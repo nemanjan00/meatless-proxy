@@ -525,8 +525,8 @@ describe('event mapping', () => {
         blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'y'.repeat(30_000) } }],
       }),
     )
-    expect((big.events[0]?.payload as any).raw).toMatchObject({ cut: true })
-    expect((big.events[0]?.payload as any).raw.json).toHaveLength(20_000)
+    expect((big.events[0]!.payload as any).raw).toMatchObject({ cut: true })
+    expect((big.events[0]!.payload as any).raw.json).toHaveLength(20_000)
     expect((await deliver(msg({ ts: '1712345004.000100' }))).events[0]?.payload).not.toHaveProperty('raw')
   })
 
