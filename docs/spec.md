@@ -1035,7 +1035,12 @@ Each integration has three parts:
   deployment-wide hooks, such as a GitLab group or project hook, a GitHub
   organization hook, or the Linear workspace. Each URL has its own secret.
 - An integration is enabled for an employee when its secrets are set, and the
-  employee's tool allow list decides which of its tools it may use.
+  employee's tool allow list decides which of its tools it may use. Until its
+  token is set, its tools are out of sight: the model isn't offered them,
+  `tools.find` and `tools.load` don't see them, and the prompt's list of tools
+  it can load leaves them out (live, an employee with no GitHub token found
+  and loaded a GitHub tool it could never call). Setting the token brings them
+  back without a new session.
 - **Webhooks set themselves up.** Nobody registers webhooks by hand: the
   harness does it through the system's API, for everything an employee works
   on. For GitLab and GitHub, that's every repository on that host linked to a
