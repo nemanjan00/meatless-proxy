@@ -982,7 +982,10 @@ Each integration has three parts:
   message reads as its text followed by those blocks; a person's message,
   whose rich_text blocks repeat its text, reads once (live, a contact-form
   ping read as its one-line `text`, and the employee reported that the form's
-  message was missing when it was in the blocks). Files people
+  message was missing when it was in the blocks). A message event keeps
+  the message's own `blocks` and `attachments` as Slack sent them in its
+  payload (`raw`, at most 20,000 characters of JSON, else `{cut, json}`), so
+  what the employee read can be checked against what was posted. Files people
   share appear in events as `[file: name, slack file F…]`; `get_file` saves
   one into the employee's own files (`/slack/<file id>-<name>`, at most 25 MB,
   downloaded by the server from Slack's own hosts only), so the bytes never

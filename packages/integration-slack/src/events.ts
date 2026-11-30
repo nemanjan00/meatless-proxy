@@ -207,6 +207,23 @@ const addressedToOthers = (text: string | undefined, self: SelfIdentity) => {
 const pick = (obj: Record<string, Json | undefined>): Json =>
   Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Json
 
+/** Most characters of a message's raw blocks and attachments kept in its event. */
+export const SLACK_MAX_RAW = 20_000
+
+/**
+ * A message's own blocks and attachments as Slack sent them, kept in the event so what the model
+ * read can be checked against what was posted. Cut to `SLACK_MAX_RAW` characters of JSON.
+ */
+export function rawOf(m: Pick<SlackMessage, 'blocks' | 'attachments'>): Json | undefined {
+  const raw = pick({
+    blocks: Array.isArray(m.blocks) && m.blocks.length ? (m.blocks as Json) : undefined,
+    attachments: m.attachments?.length ? (m.attachments as unknown as Json) : undefined,
+  }) as Record<string, Json>
+  if (!Object.keys(raw).length) return undefined
+  const json = JSON.stringify(raw)
+  return json.length > SLACK_MAX_RAW ? { cut: true, json: json.slice(0, SLACK_MAX_RAW) } : raw
+}
+
 /** The subject of a message: its thread, keyed by the thread's root ts. */
 export const subjectFor = (channel: string, ts: string) => ({ system: SLACK_SYSTEM, id: `${channel}/${ts}` })
 
@@ -322,6 +339,7 @@ export async function mapSlackEvent(env: SlackEnvelope, ctx: MapContext): Promis
           plainConversation: !isDm && !mentioned ? true : undefined,
           files: ev.files?.length ? ev.files.map((f) => pick({ id: f.id, name: f.name })) : undefined,
           shared: sharedOf(ev).length ? (sharedOf(ev) as Json) : undefined,
+          raw: rawOf(ev),
         }),
         messageKey(channel, ev.ts),
       )
@@ -346,6 +364,7 @@ export async function mapSlackEvent(env: SlackEnvelope, ctx: MapContext): Promis
           mentions_app: true,
           files: ev.files?.length ? ev.files.map((f) => pick({ id: f.id, name: f.name })) : undefined,
           shared: sharedOf(ev).length ? (sharedOf(ev) as Json) : undefined,
+          raw: rawOf(ev),
         }),
         messageKey(channel, ev.ts),
       )

@@ -508,6 +508,28 @@ describe('event mapping', () => {
     )
   })
 
+  it('an app post reads its blocks after its notification text, and the event keeps the raw blocks', async () => {
+    const blocks = [
+      { type: 'section', text: { type: 'mrkdwn', text: '*Email:* ana@example.com' } },
+      { type: 'section', text: { type: 'mrkdwn', text: '*Message:* can I pay yearly?' } },
+    ]
+    const r = await deliver(msg({ user: undefined, bot_id: 'B9', subtype: 'bot_message', text: 'New enquiry from Ana', blocks }))
+    expect(r.events[0]?.text).toBe(
+      'Slack #general B9: New enquiry from Ana\n*Email:* ana@example.com\n*Message:* can I pay yearly?',
+    )
+    expect(r.events[0]?.payload).toMatchObject({ raw: { blocks } })
+    const big = await deliver(
+      msg({
+        ts: '1712345003.000100',
+        text: 'x',
+        blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'y'.repeat(30_000) } }],
+      }),
+    )
+    expect((big.events[0]?.payload as any).raw).toMatchObject({ cut: true })
+    expect((big.events[0]?.payload as any).raw.json).toHaveLength(20_000)
+    expect((await deliver(msg({ ts: '1712345004.000100' }))).events[0]?.payload).not.toHaveProperty('raw')
+  })
+
   it('group DMs (mpim) are channel messages', async () => {
     const r = await deliver(msg({ channel: 'GMP1', channel_type: 'mpim' }))
     expect(r.events[0]?.type).toBe('message.posted')
