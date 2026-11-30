@@ -74,12 +74,13 @@ channels are optional. It gets what Meatless got: a router session, its own
 An employee only knows what it works on once it's assigned: on its page,
 **Projects** adds an existing project with a role (owner or member), and
 **New project** creates one it owns, with its repository URLs and docs links.
-A project's page adds employees and people the same way, and GitLab's setup
-step adds the repositories the employee's account can reach with **Add as
-project**. The employee sees its current projects at the start of every piece
-of work, and the harness registers GitLab webhooks on their repositories.
+A project's page adds employees and people the same way, and GitLab's and
+GitHub's setup steps add the repositories the employee's account can reach
+(**Add as project**, **Add selected**). The employee sees its current projects
+at the start of every piece of work, and the harness registers GitLab and
+GitHub webhooks on their repositories.
 
-## Connecting Slack, GitLab and Linear
+## Connecting Slack, GitLab, GitHub and Linear
 
 Each employee's page (`/employees/<id>`) has a guided setup per integration.
 Every step says what to do, gives the exact values to copy, and is ticked
@@ -94,6 +95,15 @@ only when the harness has checked it for real:
   account. The page warns about Maintainer access and unprotected default
   branches, adds the account's GitLab projects as harness projects ("Add as
   project"), and shows the webhooks the harness registered.
+- **GitHub:** paste the machine user's token (a fine-grained token, or a
+  classic one with `repo`; its expiry is checked). "Add it for me" puts the
+  employee's SSH key on the account. The page warns about admin access,
+  read-only access and unprotected default branches, adds the account's
+  repositories as harness projects ("Add selected"), and shows the webhooks
+  the harness registered. Registering them needs admin on each repository:
+  paste an admin's token as the webhook provisioning token
+  (`GITHUB_HOOKS_TOKEN`) and keep the machine user at Write. For GitHub
+  Enterprise Server, set `GITHUB_BASE_URL`.
 - **Linear:** paste the API key, then create the webhook from the page (or
   by hand) and add the trigger.
 
@@ -102,6 +112,7 @@ Webhook URLs use `PUBLIC_URL`, so set it to the address the systems can
 reach. The manual steps are in each integration's README
 ([Slack](../packages/integration-slack/README.md#setup),
 [GitLab](../packages/integration-gitlab/README.md#setup-on-gitlab),
+[GitHub](../packages/integration-github/README.md#setup-on-github),
 [Linear](../packages/integration-linear/README.md#setup-on-the-linear-side)).
 
 ## Talk to it from your own AI

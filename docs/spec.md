@@ -335,7 +335,7 @@ protected branches, cannot merge, and cannot deploy.
 - This is enforced by the employee's credentials on the git host and in CI (no
   merge or push rights on protected branches, no production deploy rights).
   It doesn't depend on the model's judgment.
-- **No merge tool exists.** Not in the standard library, not in the GitLab
+- **No merge tool exists.** Not in the standard library, not in the GitLab or GitHub
   integration, not for [local projects](#local-projects). The harness's own
   push policy refuses protected branches (`main`, `master`, `production`,
   `release/**`) and anything but the employee's own `mp/**` branches, before
@@ -345,7 +345,9 @@ protected branches, cannot merge, and cannot deploy.
 - **Its own merge requests, it may tidy.** `update_merge_request` changes a
   merge request's target branch, and closes or reopens one only when the
   employee opened it (one it replaced, one opened against the wrong branch).
-  Closing someone else's is refused, and merging stays impossible.
+  Closing someone else's is refused, and merging stays impossible. GitHub's
+  `update_pull_request` does the same with its base branch, and also turns a
+  draft ready or back (GraphQL).
 
 Open questions:
 
@@ -936,7 +938,7 @@ what's new into events.
 
 #### Integrations
 
-The harness ships **first-party integrations** for Slack, Linear and GitLab.
+The harness ships **first-party integrations** for Slack, Linear, GitLab and GitHub.
 Each one is an MCP server that lives in this repo, so the MCP principle holds:
 the harness only ever talks MCP, and any integration can be replaced by
 another MCP server or extended later.
@@ -956,11 +958,11 @@ Each integration has three parts:
   looked up in the system and linked or created
   ([identity from integrations](#identity-from-integrations)).
 
-| | Slack | Linear | GitLab |
-|---|---|---|---|
-| Tools | post, reply in thread, read channel or thread, react, look up users, open DM, [ask with inputs and buttons](#interactive-questions-in-slack), post Block Kit, save a shared file into the employee's files, share a file from the employee's files | search, get, create and update issues; comment; assign; set state and labels; list teams, projects and cycles; create sub-issues for [real forks](#real-forks-go-through-the-task-system) | projects, branches and files; create and update merge requests; comment on MRs and issues; pipeline status and job logs; issues |
-| Events in | Events API (messages, mentions, reactions, app DMs); interactivity (answers to questions asked with inputs) | webhooks (issue created, updated or assigned; comments; state changes) | webhooks (MR opened or updated; comments; pipeline and job status; push; issues) |
-| Subjects | `slack:<channel>/<thread ts>` | `linear:<issue identifier>` | `gitlab:<project>!<mr iid>`, `gitlab:<project>#<issue iid>`, `gitlab:<project>@pipeline/<id>` |
+| | Slack | Linear | GitLab | GitHub |
+|---|---|---|---|---|
+| Tools | post, reply in thread, read channel or thread, react, look up users, open DM, [ask with inputs and buttons](#interactive-questions-in-slack), post Block Kit, save a shared file into the employee's files, share a file from the employee's files | search, get, create and update issues; comment; assign; set state and labels; list teams, projects and cycles; create sub-issues for [real forks](#real-forks-go-through-the-task-system) | projects, branches and files; create and update merge requests; comment on MRs and issues; pipeline status and job logs; issues | repositories, branches and files; create and update pull requests; comment and reply in review threads; Actions runs, checks and job logs; issues |
+| Events in | Events API (messages, mentions, reactions, app DMs); interactivity (answers to questions asked with inputs) | webhooks (issue created, updated or assigned; comments; state changes) | webhooks (MR opened or updated; comments; pipeline and job status; push; issues) | webhooks, HMAC-signed (pull request opened, updated, approved, merged or closed; reviews and comments; workflow runs, failed jobs and other apps' failed checks; push; issues), mapped to the same event types as GitLab's (`pull_request.*` for `merge_request.*`) |
+| Subjects | `slack:<channel>/<thread ts>` | `linear:<issue identifier>` | `gitlab:<project>!<mr iid>`, `gitlab:<project>#<issue iid>`, `gitlab:<project>@pipeline/<id>` | `github:<owner/repo>#<number>` (pull requests and issues share their numbers), `github:<owner/repo>@<branch>` |
 
 - **Slack is company chat alongside harness chat:** a session working on a
   Slack thread subscribes to it, and replies go back to Slack. A session that
@@ -1004,13 +1006,23 @@ Each integration has three parts:
 - **Linear is the task system:** a new issue assigned to an employee starts
   work through a trigger, and comments on it come back through the
   subscription.
-- **GitLab is the git host:** employees push to their own branches over SSH
-  with their own key, open merge requests, and are notified about pipeline
-  results and review comments on their MRs. They never merge
-  ([no production access](#no-production-access)).
+- **GitLab and GitHub are git hosts:** employees push to their own branches
+  over SSH with their own key, open merge requests (pull requests on GitHub),
+  and are notified about pipeline (Actions) results and review comments on
+  them. They never merge ([no production access](#no-production-access)). A
+  repository is GitHub's when its URL is on github.com or the deployment's
+  `GITHUB_BASE_URL` (GitHub Enterprise Server); any other git host is
+  GitLab's. A push follows the branch on its host (`git.push` subscribes the
+  session to `github:<owner/repo>@<branch>` or `gitlab:<project>@<branch>`),
+  and `create_pull_request` follows the pull request until it's merged or
+  closed, as `create_merge_request` does. GitHub's client refuses merging,
+  approving, auto-merge and writing commits or refs through the API (REST or
+  GraphQL): commits reach GitHub only through `git.push`.
 - **Each employee has its own identity in each system**, like its own SSH
   key:
   - GitLab: a **service account** per employee, with its own token.
+  - GitHub: a **machine user** per employee with the Write role, with its own
+    personal access token (`GITHUB_TOKEN`).
   - Slack: a **bot** per employee (one Slack app each), with its own bot token
     and signing secret.
   - Linear: an API key per employee.
@@ -1020,21 +1032,22 @@ Each integration has three parts:
 - **Webhook URLs:** `/webhooks/<integration>/<employee>` for things that
   belong to one employee's identity, such as that employee's Slack app or its
   GitLab service account's hooks. `/webhooks/<integration>` is for
-  deployment-wide hooks, such as a GitLab group or project hook, or the Linear
-  workspace. Each URL has its own secret.
+  deployment-wide hooks, such as a GitLab group or project hook, a GitHub
+  organization hook, or the Linear workspace. Each URL has its own secret.
 - An integration is enabled for an employee when its secrets are set, and the
   employee's tool allow list decides which of its tools it may use.
 - **Webhooks set themselves up.** Nobody registers webhooks by hand: the
   harness does it through the system's API, for everything an employee works
-  on. For GitLab, that's every repository linked to a project the employee is
-  on.
+  on. For GitLab and GitHub, that's every repository on that host linked to a
+  project the employee is on (one module, `src/integrations/provisioning.ts`,
+  with a provider per host).
   - It generates each webhook's secret and stores it as a [secret](#secrets).
   - It registers the hook at the employee's webhook URL with the events the
     integration handles.
   - It repairs the hook if it drifts (wrong URL, events or secret), and never
     creates duplicates.
   - It runs when a token is set, when a repository is linked, and on every
-    start. It needs `PUBLIC_URL`, the address GitLab can reach.
+    start. It needs `PUBLIC_URL`, the address GitLab and GitHub can reach.
   - **Permissions.** Registering a GitLab project hook needs the Maintainer
     role. The recommended setup is a deployment-wide **provisioning token**
     (`GITLAB_HOOKS_TOKEN`, from a Maintainer or group Owner) used only for
@@ -1043,6 +1056,14 @@ Each integration has three parts:
     itself stops it from merging. Without a provisioning token, the
     employee's own token is used, which then needs Maintainer; `main` must
     then be protected so only named people can merge.
+  - GitHub is the same with a repository hook (JSON, signed with
+    `GITHUB_WEBHOOK_SECRET`, at `/webhooks/github/<employee>`): registering one
+    needs admin on the repository, so the recommended setup is
+    `GITHUB_HOOKS_TOKEN`, an admin's token used only for hooks, while the
+    machine user stays at **Write** and the default branch requires a pull
+    request with an approval it can't bypass. GitHub answers 404 when a token
+    can't manage a repository's hooks, and the status says what to do.
+    Their status is in `github_hook` records.
   - The model never gets a tool to manage webhooks: it's the harness's job.
 - **👀 on pickup.** When a Slack message sets an employee to work (a run
   started or woken by it), its bot reacts 👀 at once, before any model call,
@@ -1106,10 +1127,11 @@ found. **Steps are ticked by real checks, never by the admin saying so.**
   rejects, or one without the needed scope, is refused and not stored),
   then stored as [secrets](#secrets) scoped to the employee. Values are never
   returned or logged. Where a check learns the employee's account (its Slack
-  bot user, GitLab username, Linear user), the handle is added to its
+  bot user, GitLab username, GitHub login, Linear user), the handle is added to its
   contact.
 - **Webhooks arriving** are recorded per employee and integration (and per
-  project for GitLab), counting only requests whose signature checked out.
+  project for GitLab, per repository for GitHub), counting only requests whose
+  signature checked out.
 - **Actions** do what the step needs through the system's API, idempotently:
   adding the recommended trigger, adding the SSH key, registering webhooks.
 - Everyone signed in can see the status; only admins can change anything.
@@ -1118,6 +1140,7 @@ found. **Steps are ticked by real checks, never by the admin saying so.**
 |---|---|
 | Slack | **Create the app** from a manifest generated for the employee (its name, bot scopes, events, and the request URL `<PUBLIC_URL>/webhooks/slack/<employee id>`), with a one-click link that opens Slack with it filled in · **Tokens**: the bot token and signing secret, checked with `auth.test` (bot user, workspace, missing scopes) · **Events** reached the harness with a valid signature · **Buttons and forms** (optional): a signed interactivity request reached `<PUBLIC_URL>/webhooks/slack/<employee id>/interactive` (the manifest enables interactivity with that URL) · **Channels** the bot is in (`users.conversations`), with the `/invite` command · **Routing**: a trigger for its mentions and DMs, or "Add recommended trigger" (router context, ephemeral) |
 | GitLab | **Instance** (`GITLAB_BASE_URL`, or a secret) · **Service account** (a service account on Premium or Ultimate, else a dedicated user; never an administrator) · **Token** with the `api` scope, checked with `/user` and `/personal_access_tokens/self`, with a warning under 30 days to expiry · **SSH key** on the account, found by fingerprint in `/user/keys`; "Add it for me" adds it (and removes the key it replaced after a rotation), and a key that's already on another account is reported as such · **Projects** it's a member of, with a warning for Maintainer or higher and for an unprotected default branch, and whether each is one of the employee's harness projects yet: "Add as project" (or "Add selected") creates a harness project with the repository (ssh as its `url`, https as its `httpUrl`) and the employee as a member; one whose repository the harness already has is only linked, so adding twice changes nothing. Admins search every project the account reaches (GitLab searches, most recently active first) and page through them with a total; the selection holds across pages and searches, an Added filter narrows the list, and each row's default branch is checked on its own, so a page stays fast · **Webhooks**: the hooks the harness registered, their errors and when each project last sent an event, with "Register webhooks now" · **Routing**: issues assigned to its username |
+| GitHub | **Instance** (`GITHUB_BASE_URL`, or a secret; github.com by default) · **Machine user** (never a site administrator) · **Token**, checked with `/user`: a classic token needs the `repo` scope (`X-OAuth-Scopes`), a fine-grained one is taken as it is, with a warning under 30 days to expiry (`GitHub-Authentication-Token-Expiration`) · **SSH key** on the account, found by fingerprint in `/user/keys`; "Add it for me" adds it (and replaces the one a rotation made stale); a fine-grained token needs the Git SSH keys permission · **Repositories** it reaches (`/user/repos`, the 50 most recently pushed), with a warning for Admin or Maintain, for read-only access, and for an unprotected default branch (the first 20 checked), and whether each is one of its harness projects yet: "Add selected" creates a harness project per repository (ssh as its `url`, https as its `httpUrl`) with the employee as a member, or only links one the harness already has · **Webhooks**: the hooks the harness registered, their errors and when each repository last sent an event, with "Register webhooks now" · **Routing**: issues assigned to its login |
 | Linear | **API key**, checked with the `viewer` query · **Webhook**: created with `webhookCreate` and a generated signing secret (Linear admins only), or by hand with the URL shown · **Routing**: issues assigned to it |
 
 Settings → Integrations is an overview of every employee's integrations that
@@ -3572,13 +3595,15 @@ in a new tab, without the opener. Unknown subjects stay plain text.
 | `slack:<channel>/<ts>` | `Slack thread in #general` | the thread's permalink, else the channel |
 | `gitlab:<path>!<iid>`, `#<iid>` | `MR !4 · acme/app`, `Issue #12 · acme/app` | the merge request or issue |
 | `gitlab:<path>@<ref>`, `@pipeline/<id>` | `branch mp/x · acme/app`, `Pipeline #77 · acme/app` | the branch, or the pipeline |
+| `github:<owner/repo>#<n>` | `#12 · acme/widgets` | the pull request or issue (`/issues/<n>`, which GitHub opens for either) |
+| `github:<owner/repo>@<branch>` | `branch mp/x · acme/widgets` | the branch |
 | `local-git:<slug>/<branch>` | `branch mp/x · mdtoc` | the branch's review on its project's page (`?branch=`) |
 | `linear:<identifier>` | `PAY-123 · <title>` | none: the harness doesn't know the workspace's URL |
 
 - `GET /api/subscriptions` adds what links need to each subject: a thread's
-  `channelId` and title (for threads the viewer can see), a GitLab subject's
-  `baseUrl` (the session's employee's `GITLAB_BASE_URL`, else the
-  deployment's, else gitlab.com), a local branch's `projectId`, and a Slack
+  `channelId` and title (for threads the viewer can see), a GitLab or GitHub
+  subject's `baseUrl` (the session's employee's `GITLAB_BASE_URL` or
+  `GITHUB_BASE_URL`, else the deployment's, else gitlab.com or github.com), a local branch's `projectId`, and a Slack
   channel's `channelName` (the Slack integration's channel-name cache). Events
   name their Slack channel in their payload.
 - **Slack permalinks** come from `GET /api/subjects/permalink?subject=slack:<channel>/<ts>`
@@ -3597,11 +3622,13 @@ in a new tab, without the opener. Unknown subjects stay plain text.
   `group DM <C…>`, not as a channel.
 - **Handles:** a Slack user id opens a DM with them
   (`app_redirect?channel=<U…>`), a GitLab username their profile on the
-  deployment's GitLab (`GET /api/me` `deployment.gitlabBaseUrl`).
+  deployment's GitLab (`GET /api/me` `deployment.gitlabBaseUrl`), a GitHub
+  login theirs on its GitHub (`deployment.githubBaseUrl`).
 - **Repositories** (a project's page, an employee's projects): the web page,
   from `httpUrl` when set, else the `url` (`git@host:group/repo.git` becomes
   `https://host/group/repo`, `.git` dropped). On the deployment's GitLab they
-  also link to the project's merge requests and pipelines. A local repository
+  also link to the project's merge requests and pipelines, on github.com or
+  its GitHub to its pull requests and Actions. A local repository
   (`local:<slug>`) points at the project page's Repository section.
 
 #### Notifications

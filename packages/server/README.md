@@ -648,12 +648,12 @@ is a `ConflictError`; two creates with the same handle at once give one) and pro
 
 `src/setup` is the employee page's guided integration setup (docs/spec.md#guided-setup):
 
-- `setup/slack.ts`, `setup/gitlab.ts`, `setup/linear.ts`: one `IntegrationSetupModule` each: its secret fields, a
+- `setup/slack.ts`, `setup/gitlab.ts`, `setup/github.ts`, `setup/linear.ts`: one `IntegrationSetupModule` each: its secret fields, a
   `check(ctx)` returning the steps, `validate(ctx, values)` before secrets are stored (a rejected token or a missing
   scope is a 422 and nothing is stored), and actions (`add-trigger`, `add-ssh-key`, `add-projects`,
   `register-webhooks`, `create-webhook`), each given the request's JSON body as its input. Every external call goes through the injected `fetch` (the integrations' `fetch` and base URL
   overrides apply), with a 10 s timeout; secret values are masked in every message, never returned and never logged.
-- `setup/index.ts`: `createSetup(s, { integrations, provisioning })` runs the checks, cached per employee for 30 s
+- `setup/index.ts`: `createSetup(s, { integrations, provisioning, githubProvisioning })` runs the checks, cached per employee for 30 s
   (`?refresh=1` runs them again; a changed secret or trigger drops the cache), and `setupRoutes(s, setup)` serves the
   routes. Reads are for everyone signed in, writes for admins (`GUARD_RULES`).
 - `setup/gitlab-projects.ts`: GitLab's "Add as project". The projects step marks each reachable GitLab project with
@@ -661,7 +661,8 @@ is a `ConflictError`; two creates with the same handle at once give one) and pro
   `{ projects: [GitLab project ids] }` fetches each as the employee's token sees it and creates a harness project
   (ssh `url`, https `httpUrl`, default branch, description; named by its full path when the short name is taken) with
   the employee as a `member`, or only links the employee when the harness has the repository. Serialized in the
-  process, so a double click can't create a project twice.
+  process, so a double click can't create a project twice. GitHub's `add-projects` takes `{ projects: ["owner/repo"] }`
+  and goes through the same import (`setup/github.ts` maps a repository to the same shape).
 - `setup/gitlab-listing.ts`: the projects step's own listing, apart from the cached check (which keeps its first 50
   rows, with `total` from `x-total`). `GET /api/employees/:id/integrations/gitlab/projects?search=&page=&perPage=`
   (admins; perPage 50, at most 100) lists `membership=true&archived=false&simple=true&order_by=last_activity_at`
@@ -711,9 +712,30 @@ set themselves up"). Nobody adds them by hand.
   Integrations*.
 - **Off** without `PUBLIC_URL` (logged once at start), or when GitLab isn't in `INTEGRATIONS`.
 
+## GitHub webhooks
+
+The same module registers GitHub repository webhooks, over a hook provider per host (`createRepoHookProvisioning`,
+`gitlabHookProvider`, `githubHookProvider`; the app builds one provisioning per enabled host).
+
+- **Who:** every employee whose `GITHUB_TOKEN` resolves.
+- **Which repositories:** the same projects as for GitLab; a repository counts when its `url` is on github.com or the
+  employee's `GITHUB_BASE_URL` (GitHub Enterprise Server), as `owner/repo`.
+- **The hook:** `<PUBLIC_URL>/webhooks/github/<employee id>`, JSON, with `push`, `pull_request`, `pull_request_review`,
+  `pull_request_review_comment`, `issue_comment`, `issues`, `workflow_run`, `workflow_job` and `check_run`, SSL
+  verification on unless `PUBLIC_URL` is `http:`, signed with the employee's own `GITHUB_WEBHOOK_SECRET` (generated
+  when missing).
+- **The token:** the global `GITHUB_HOOKS_TOKEN` (an admin of the repositories: a fine-grained token with Webhooks read
+  and write, or classic `admin:repo_hook`) when it's set, else the employee's `GITHUB_TOKEN`, which then needs admin.
+  The machine users stay at Write.
+- **Repair, never duplicate, when, off:** as for GitLab (GitHub never returns a hook's secret either; `tokenVersion`
+  keeps a hash of the last one set). GitHub answers 404 when the token can't manage a repository's hooks, and the status
+  says "GitHub answered 404 for <repo>'s webhooks: … needs admin on the repository …; set GITHUB_HOOKS_TOKEN …".
+- **Status:** one `github_hook` record per employee and repository (key `<employee id>:<owner/repo>`, `githubRepo`), in
+  `GET /api/integrations/status` (`githubHooks`, and per employee) and in *Settings → Integrations*.
+
 ## Identity from integrations
 
-`src/integrations/identity.ts` links Slack, GitLab and Linear users to contacts
+`src/integrations/identity.ts` links Slack, GitLab, GitHub and Linear users to contacts
 (docs/spec.md#identity-from-integrations). Every webhook event goes through
 `identity.annotate(integration, lookup, event)` before it's ingested: the actor
 and the users mentioned in the text are resolved, `actorContactId` and

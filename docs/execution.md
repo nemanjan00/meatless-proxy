@@ -156,11 +156,11 @@ and tags combine as described below:
    mention later in the sentence, as in "do the same for @Ana", is what it's
    about, so a thread's owner still answers it),
    and not for reactions (the thread's owner gets them through its
-   subscription). Nor for GitLab events that aren't about the employee:
+   subscription). Nor for GitLab or GitHub events that aren't about the employee:
    pushes, pipelines and jobs never (the session that pushed follows its
    branch and merge request by subscription), merge requests and issues only
    when assigned to it or asking its review, comments only when they mention
-   its GitLab username, and never its own actions. Live, nearly every
+   its GitLab username or GitHub login, and never its own actions. Live, nearly every
    unclaimed GitLab event ended in "nothing to route", each a full router
    call. Nor for Linear events that aren't about it: only an issue assigned
    to it, a new comment that mentions it, or a new comment on an issue
@@ -176,7 +176,7 @@ and tags combine as described below:
    reply: the session it starts answers.
 
 After an event is routed (bus `event.routed`), an event that closes its
-subject ends every subscription to it: a GitLab MR merged or closed, a Linear
+subject ends every subscription to it: a GitLab MR or GitHub pull request merged or closed, a Linear
 issue completed, canceled or removed, a local project's branch merged or
 deleted (`local-git` `branch.merged` / `branch.deleted`). The closing event
 itself is delivered first, so the session still learns what happened.

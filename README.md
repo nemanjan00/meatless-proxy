@@ -4,8 +4,8 @@
 
 A *meat proxy* is the person who relays between their colleagues and an AI:
 they paste a question into a chatbot and paste the answer back. vegan cuts
-them out. It runs **AI employees** that sit in your company's Slack, GitLab
-and Linear, know who everyone is and who owns what, take work from whoever
+them out. It runs **AI employees** that sit in your company's Slack, GitLab,
+GitHub and Linear, know who everyone is and who owns what, take work from whoever
 asks, and answer like a colleague would: briefly, and correctly.
 
 [![vegan intro (video)](https://img.youtube.com/vi/HHKr9trlRIA/maxresdefault.jpg)](https://www.youtube.com/watch?v=HHKr9trlRIA)
@@ -63,7 +63,7 @@ docker compose exec app npm run login-link -- --admin
 
 A default employee, **Meatless**, is waiting in `#requests`. Ask it
 something. From there, [docs/setup.md](docs/setup.md) covers adding
-employees and projects, connecting Slack, GitLab and Linear, MCP servers,
+employees and projects, connecting Slack, GitLab, GitHub and Linear, MCP servers,
 sandboxes, limits and every setting.
 
 The model is any OpenAI-compatible Chat Completions API with tool calling
@@ -152,7 +152,7 @@ packages/
   core/               ids, errors, clock, logger, event bus, hooks, schemas
   store/ queue/ …     ports: generic interfaces with in-memory implementations
   store-postgres/ …   adapters: real implementations of the ports
-  integration-*/      Slack, GitLab and Linear, as MCP servers
+  integration-*/      Slack, GitLab, GitHub and Linear, as MCP servers
   records/ sessions/… domain: contacts, projects, sessions, chat, …
   router/ runner/     the engine
   stdlib/             the model's tools and the employee prompt
