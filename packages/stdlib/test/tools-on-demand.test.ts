@@ -101,6 +101,19 @@ describe('tools.find', () => {
     const o = await t.out('tools.find', { query: 'schedule reminder' }, t.ctxFor(narrow.id, run.id))
     expect(o.tools).toEqual([])
   })
+
+  it('doesn’t find or load what the employee isn’t offered now, e.g. an integration it has no token for', async () => {
+    const t = await stack()
+    // Offered: everything but scheduling (as the server leaves out mcp.<integration>.* without its token).
+    t.deps.offeredToolsetFor = async () => t.names.filter((n) => !n.startsWith('schedule.'))
+    const o = await t.out('tools.find', { query: 'remind me tomorrow on a schedule' })
+    expect(o.tools.map((x: { name: string }) => x.name)).not.toContain('schedule.create')
+    const r = await t.call('tools.load', { names: ['schedule.create'] })
+    expect(r.isError).toBe(true)
+    expect(JSON.stringify(r.output)).toMatch(/no tool you can use matches schedule\.create/)
+    delete t.deps.offeredToolsetFor
+    expect((await t.out('tools.find', { query: 'schedule.create' })).tools[0]).toMatchObject({ name: 'schedule.create' })
+  })
 })
 
 describe('tools.load', () => {

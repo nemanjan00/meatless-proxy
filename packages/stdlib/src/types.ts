@@ -34,6 +34,12 @@ export interface StdlibDeps {
    * sessions copy the caller's toolset.
    */
   toolsetFor?: (employeeId: string) => Promise<string[]>
+  /**
+   * The tools the model is offered now: `toolsetFor` minus those that can only fail at the moment, such as an
+   * integration's tools while the employee has no token for it. tools.find and tools.load see only these, so a
+   * session can't find and load a tool it would never be offered. Optional: without it, `toolsetFor`.
+   */
+  offeredToolsetFor?: (employeeId: string) => Promise<string[]>
   records: Records
   docs: Docs
   sessions: Sessions

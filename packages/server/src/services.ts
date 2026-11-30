@@ -783,6 +783,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       ...(containers ? { containers } : {}),
       // Work a router context starts gets the employee's full toolset, not the router's routing-only one.
       toolsetFor: async (employeeId: string) => tools.allowed(await toolListsFor(employeeId)).map((t) => t.name),
+      // tools.find and tools.load: not an integration's tools while the employee has no token for it (they can only fail).
+      offeredToolsetFor: async (employeeId: string) => tools.allowed(await offeredToolListsFor(employeeId)).map((t) => t.name),
       webhooks: {
         list: (employeeId: string) => webhooks.list(employeeId),
         create: (body: Record<string, unknown>, actor: Actor) => webhooks.create(body, actor),

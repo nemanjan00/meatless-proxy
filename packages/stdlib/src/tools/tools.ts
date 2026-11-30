@@ -65,9 +65,13 @@ function score(def: ToolDefinition, query: string[]): number {
 export function registerToolTools(kit: Kit) {
   const { registry, deps } = kit
 
-  /** The tools a session may use: its toolset, registered, allowed for the employee, and visible to the model. */
+  /**
+   * The tools a session may use: its toolset, registered, allowed for the employee and offered now (not an
+   * integration it has no token for), and visible to the model.
+   */
   const usable = async (session: Session): Promise<ToolDefinition[]> => {
-    const allowed = deps.toolsetFor ? new Set(await deps.toolsetFor(session.data.employeeId)) : null
+    const listFor = deps.offeredToolsetFor ?? deps.toolsetFor
+    const allowed = listFor ? new Set(await listFor(session.data.employeeId)) : null
     return session.data.toolset
       .map((n) => registry.get(n)?.def)
       .filter((d): d is ToolDefinition => !!d)

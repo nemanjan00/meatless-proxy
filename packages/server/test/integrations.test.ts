@@ -1226,6 +1226,24 @@ function integrationSuite(backend: Backend) {
     )
   })
 
+  it('github: an employee without a GitHub token can’t find or load its tools; one with a token can', async () => {
+    const s = t.a.services
+    const find = async (employeeId: string) => {
+      const session = await s.sessions.create({
+        employeeId,
+        title: 'find github tools',
+        toolset: [
+          ...new Set([...s.tools.allowed(await s.toolListsFor(employeeId)).map((x) => x.name), 'tools.find', 'tools.load']),
+        ],
+        entries: [],
+      })
+      const r = await s.tools.execute('tools.find', { query: 'mcp.github.*' }, { ...toolCtx(employeeId), sessionId: session.id })
+      return (((r.output as any).tools ?? []) as { name: string }[]).map((x) => x.name).filter((n) => n.startsWith('mcp.github.'))
+    }
+    expect(await find(kai)).toEqual([])
+    expect(await find(meatless)).toContain('mcp.github.create_pull_request')
+  })
+
   it('github: Kai has no GitHub token, so its calls say how to set it up', async () => {
     const s = t.a.services
     api.reset()
