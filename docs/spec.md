@@ -982,7 +982,8 @@ Each integration has three parts:
   message reads as its text followed by those blocks; a person's message,
   whose rich_text blocks repeat its text, reads once (live, a contact-form
   ping read as its one-line `text`, and the employee reported that the form's
-  message was missing when it was in the blocks). A message event keeps
+  message was missing when it was in the blocks). Slack's escapes read as the
+  characters (`&gt;` as `>`, so quoted text reads as a quote). A message event keeps
   the message's own `blocks` and `attachments` as Slack sent them in its
   payload (`raw`, at most 20,000 characters of JSON, else `{cut, json}`), so
   what the employee read can be checked against what was posted. Files people

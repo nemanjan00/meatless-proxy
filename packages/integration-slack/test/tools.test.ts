@@ -186,6 +186,17 @@ describe('slack MCP tools', () => {
     expect(m.text).toBe(
       'New enquiry from Ana: Something else\n*Topic:* Something else\n*Email:* ana@example.com *Message:* can I pay yearly?',
     )
+    // Slack's escapes read as the characters: a quote is `>`, not `&gt;`.
+    const quoted = compactMessage({
+      ts: '5.0',
+      bot_id: 'B1',
+      text: 'New enquiry from Ana',
+      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: '*Message*\n&gt;Tom &amp; Jerry &lt;3' } }],
+    })
+    expect(quoted.text).toBe('New enquiry from Ana\n*Message*\n>Tom & Jerry <3')
+    expect(compactMessage({ ts: '6.0', user: 'U1', text: 'see &lt;https://example.com|this&gt; &amp;co <@U2>' }).text).toBe(
+      'see <https://example.com|this> &co <@U2>',
+    )
     // A person's message repeats its text as rich_text: read once.
     const person = compactMessage({
       ts: '4.0',

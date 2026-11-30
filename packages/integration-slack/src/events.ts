@@ -129,6 +129,12 @@ export function blocksText(blocks: unknown): string {
     .trim()
 }
 
+/**
+ * Slack's escapes in message text (`&lt;`, `&gt;`, `&amp;`) as the characters, so quotes read as `>`.
+ * Its markup (`<@U…>`, `<url|label>`) is left as it is.
+ */
+export const unescapeSlack = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+
 const squash = (s: string) => s.replace(/[\s*_~`>]+/g, ' ').trim()
 
 /**
@@ -141,9 +147,9 @@ export function messageText(m: Pick<SlackMessage, 'text' | 'blocks'>): string {
   const extra = blocks
     .filter((b) => (b as { type?: unknown })?.type !== 'rich_text')
     .map(blocksText)
-    .filter((t) => t && !squash(m.text ?? '').includes(squash(t)))
-  if (!m.text) return extra.length ? extra.join('\n') : blocksText(blocks)
-  return extra.length ? `${m.text}\n${extra.join('\n')}` : m.text
+    .filter((t) => t && !squash(unescapeSlack(m.text ?? '')).includes(squash(unescapeSlack(t))))
+  if (!m.text) return unescapeSlack(extra.length ? extra.join('\n') : blocksText(blocks))
+  return unescapeSlack(extra.length ? `${m.text}\n${extra.join('\n')}` : m.text)
 }
 
 /** The messages and attachments a message carries, as the model reads them (who, where from, what). */
@@ -152,7 +158,9 @@ export function sharedOf(m: Pick<SlackMessage, 'attachments'>): { author?: strin
     .map((a) => {
       const body = a.text || blocksText(a.message_blocks?.map((b) => b.message?.blocks)) || blocksText(a.blocks) || a.fallback
       const fields = (a.fields ?? []).map((f) => [f.title, f.value].filter(Boolean).join(': '))
-      const text = [a.pretext, a.title, body, ...fields, filesText(a.files).trim()].filter((x) => x?.trim()).join('\n')
+      const text = unescapeSlack(
+        [a.pretext, a.title, body, ...fields, filesText(a.files).trim()].filter((x) => x?.trim()).join('\n'),
+      )
       const author = a.author_id ? `<@${a.author_id}>` : a.author_name
       return {
         ...(author ? { author } : {}),
