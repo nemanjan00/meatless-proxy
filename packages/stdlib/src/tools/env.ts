@@ -777,7 +777,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       }
       if (!env) return fail('the environment could not be started')
       const envId = env.id
-      const cmd = typeof a.cmd === 'string' ? ['sh', '-c', a.cmd] : (a.cmd as unknown[]).map(String)
+      const cmd = argvOf(a.cmd)
       if (!cmd.length) return fail('cmd is empty')
       const timeoutMs = Math.min(Math.max(1, a.timeoutSeconds ?? 300), 3600) * 1000
       // What runs where, for the Environments page: started, and finished whatever the outcome.
@@ -805,7 +805,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           stdout: stdout.text,
           stderr: stderr.text,
           ...(longest ? { note: cutNote(longest) } : {}),
-          ...(r.exitCode !== 0 && gitHint(r.stderr) ? { hint: gitHint(r.stderr) } : {}),
+          ...(r.exitCode !== 0 && gitHint(`${r.stderr}\n${r.stdout}`) ? { hint: gitHint(`${r.stderr}\n${r.stdout}`) } : {}),
           ...(started ? { started: redact(started) } : {}),
           // Started before environments mounted the employee's files: say so, or /files looks missing.
           ...(kit.deps.config.filesDir && !env.files
@@ -927,6 +927,22 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       return ok({ down: true, envId: env.id } as Json)
     },
   )
+}
+
+/**
+ * env.exec's argv: a list as it is, a string through `sh -c`. A string that is a JSON list of
+ * strings is that list: live, models passed '["sh","-c","…"]' as a string and sh ran it as a name.
+ */
+export function argvOf(cmd: unknown): string[] {
+  if (typeof cmd !== 'string') return (cmd as unknown[]).map(String)
+  const t = cmd.trim()
+  if (t.startsWith('[') && t.endsWith(']')) {
+    try {
+      const v = JSON.parse(t) as unknown
+      if (Array.isArray(v) && v.length && v.every((x) => typeof x === 'string')) return v
+    } catch {}
+  }
+  return ['sh', '-c', cmd]
 }
 
 /**
