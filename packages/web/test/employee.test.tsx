@@ -58,6 +58,36 @@ describe('employee page', () => {
     expect(await screen.findByText(/Added the key to @billing-bot/)).toBeInTheDocument()
   })
 
+  it('walks through GitHub: a token, the SSH key, and repositories added as projects', async () => {
+    const user = userEvent.setup()
+    const data = renderAt(`/employees/${EMP.billing}?setup=github`)
+    const panel = await screen.findByTestId('setup-panel')
+    expect(within(panel).getByText('GitHub for Billing Bot')).toBeInTheDocument()
+    expect(panelStep('token').dataset.status).toBe('todo')
+    const input = within(panelStep('token')).getByLabelText(/Personal access token/)
+    await user.type(input, 'github_pat_bad')
+    await user.click(within(panelStep('token')).getByRole('button', { name: 'Save and check' }))
+    expect(await within(panelStep('token')).findByRole('alert')).toHaveTextContent('GitHub rejected the token')
+    await user.clear(input)
+    await user.type(input, 'github_pat_fine')
+    await user.click(within(panelStep('token')).getByRole('button', { name: 'Save and check' }))
+    await waitFor(() => expect(panelStep('token').dataset.status).toBe('done'))
+    await user.click(within(panelStep('ssh-key')).getByRole('button', { name: 'Add it for me' }))
+    await waitFor(() => expect(panelStep('ssh-key').dataset.status).toBe('done'))
+    const repos = within(panelStep('repositories'))
+    expect(repos.getByText('example/widgets')).toBeInTheDocument()
+    const calls: unknown[] = []
+    const act = data.api.integrationAction
+    data.api.integrationAction = async (...a) => {
+      calls.push(a.slice(1))
+      return act(...a)
+    }
+    await user.click(repos.getByRole('checkbox', { name: 'Select example/widgets' }))
+    await user.click(repos.getByRole('button', { name: 'Add selected (1)' }))
+    expect(await screen.findByText(/Added 1 project: example\/widgets/)).toBeInTheDocument()
+    expect(calls).toEqual([['github', 'add-projects', { projects: ['example/widgets'] }]])
+  })
+
   it('stores a token through the step form and shows why a bad one is refused', async () => {
     const user = userEvent.setup()
     renderAt(`/employees/${EMP.support}?setup=slack`)

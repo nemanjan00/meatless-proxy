@@ -103,6 +103,15 @@ const INITIAL: Record<string, Stage> = {
       webhooks: 'done',
       routing: 'todo',
     },
+    github: {
+      instance: 'done',
+      account: 'todo',
+      token: 'todo',
+      'ssh-key': 'todo',
+      repositories: 'todo',
+      webhooks: 'todo',
+      routing: 'todo',
+    },
     linear: { 'api-key': 'todo', webhook: 'todo', routing: 'todo' },
   },
   [EMP.infra]: {
@@ -113,6 +122,15 @@ const INITIAL: Record<string, Stage> = {
       token: 'done',
       'ssh-key': 'done',
       projects: 'done',
+      webhooks: 'done',
+      routing: 'done',
+    },
+    github: {
+      instance: 'done',
+      account: 'done',
+      token: 'done',
+      'ssh-key': 'done',
+      repositories: 'done',
       webhooks: 'done',
       routing: 'done',
     },
@@ -131,11 +149,22 @@ const blank = (): Stage => ({
     webhooks: 'todo',
     routing: 'todo',
   },
+  github: {
+    instance: 'done',
+    account: 'todo',
+    token: 'todo',
+    'ssh-key': 'todo',
+    repositories: 'todo',
+    webhooks: 'todo',
+    routing: 'todo',
+  },
   linear: { 'api-key': 'todo', webhook: 'todo', routing: 'todo' },
 })
 
-const TOKEN_OF: Record<string, string> = { slack: 'tokens', gitlab: 'token', linear: 'api-key' }
-const LABEL: Record<string, string> = { slack: 'Slack', gitlab: 'GitLab', linear: 'Linear' }
+const TOKEN_OF: Record<string, string> = { slack: 'tokens', gitlab: 'token', github: 'token', linear: 'api-key' }
+const LABEL: Record<string, string> = { slack: 'Slack', gitlab: 'GitLab', github: 'GitHub', linear: 'Linear' }
+/** The integrations in the order the employee page shows them. */
+const NAMES = ['slack', 'gitlab', 'github', 'linear']
 const SECRETS: Record<string, { name: string; label: string; placeholder: string }[]> = {
   slack: [
     { name: 'SLACK_BOT_TOKEN', label: 'Bot User OAuth Token', placeholder: 'xoxb-…' },
@@ -144,6 +173,10 @@ const SECRETS: Record<string, { name: string; label: string; placeholder: string
   gitlab: [
     { name: 'GITLAB_TOKEN', label: 'Personal access token (api scope)', placeholder: 'glpat-…' },
     { name: 'GITLAB_BASE_URL', label: 'Instance URL (self-hosted only)', placeholder: 'https://gitlab.com' },
+  ],
+  github: [
+    { name: 'GITHUB_TOKEN', label: 'Personal access token (fine-grained, or classic with repo)', placeholder: 'github_pat_…' },
+    { name: 'GITHUB_BASE_URL', label: 'Instance URL (GitHub Enterprise Server only)', placeholder: 'https://github.com' },
   ],
   linear: [
     { name: 'LINEAR_API_KEY', label: 'Personal API key', placeholder: 'lin_api_…' },
@@ -436,6 +469,99 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         ),
       ]
     }
+    if (name === 'github') {
+      const key = keyOf(id)
+      const connected = st.token !== 'todo'
+      return [
+        s(
+          'instance',
+          'GitHub instance',
+          'done',
+          'github.com. For GitHub Enterprise Server, set its URL below or GITHUB_BASE_URL on the server.',
+          {
+            baseUrl: 'https://github.com',
+            source: 'default',
+            signupUrl: 'https://github.com/signup',
+          },
+        ),
+        connected
+          ? s('account', 'A machine user for the employee', 'done', `@${handle}-bot.`, {
+              login: `${handle}-bot`,
+              name: `${e.data.name} (AI)`,
+              webUrl: `https://github.com/${handle}-bot`,
+            })
+          : s(
+              'account',
+              'A machine user for the employee',
+              'todo',
+              'Create a GitHub account for the employee, then paste its token below.',
+            ),
+        connected
+          ? s('token', 'Paste its access token', 'done', 'Works, a fine-grained token; expires 2027-03-01.', {
+              fineGrained: true,
+              expiresAt: '2027-03-01',
+            })
+          : s('token', 'Paste its access token', 'todo', 'A fine-grained personal access token of the account.'),
+        s(
+          'ssh-key',
+          'Add its SSH key',
+          st['ssh-key']!,
+          st['ssh-key'] === 'done'
+            ? `On @${handle}-bot as “vegan ${handle}”.`
+            : connected
+              ? `Not on @${handle}-bot yet. Add it, so the employee can push over SSH.`
+              : 'Needs a working token, or add the key by hand.',
+          {
+            publicKey: key.publicKey,
+            fingerprint: key.fingerprint,
+            title: `vegan ${handle}`,
+            keysUrl: 'https://github.com/settings/keys',
+          },
+        ),
+        connected
+          ? s(
+              'repositories',
+              'Give it access to repositories',
+              'done',
+              'Write on 1 repository, with protected default branches.',
+              {
+                repositories: [
+                  {
+                    id: 'example/widgets',
+                    path: 'example/widgets',
+                    webUrl: 'https://github.com/example/widgets',
+                    added: null,
+                    role: 'Write',
+                    defaultBranch: 'main',
+                    protected: true,
+                    warnings: [],
+                  },
+                ],
+                notAdded: 1,
+              },
+            )
+          : s('repositories', 'Give it access to repositories', 'todo', 'Needs a working token.'),
+        st.webhooks === 'done'
+          ? s('webhooks', 'Webhooks', 'done', 'The last event arrived 4 minutes ago.', {
+              url: hookUrl('github', id),
+              hooks: [{ project: 'example/widgets', status: 'ok', error: null, lastReceivedAt: h.iso() }],
+              provisioning: true,
+            })
+          : s(
+              'webhooks',
+              'Webhooks',
+              'todo',
+              'The harness registers them on every GitHub repository of the projects the employee is on. Add a repository as one of its projects.',
+              { url: hookUrl('github', id), hooks: [], provisioning: true },
+            ),
+        routing(
+          st.routing!,
+          'GitHub',
+          `GitHub: issues assigned to @${handle}-bot`,
+          'The recommended trigger sends open issues assigned to it to the router context.',
+        ),
+      ]
+    }
     return [
       st['api-key'] === 'done'
         ? s('api-key', 'Paste its API key', 'done', `Signed in as ${handle} in Example Corp.`, {
@@ -488,6 +614,12 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
       actions.push('register-webhooks')
       if (open('routing')) actions.push('add-trigger')
     }
+    if (name === 'github' && tokenSet) {
+      if (open('ssh-key')) actions.push('add-ssh-key')
+      actions.push('add-projects')
+      actions.push('register-webhooks')
+      if (open('routing')) actions.push('add-trigger')
+    }
     if (name === 'linear' && tokenSet) {
       if (open('webhook')) actions.push('create-webhook')
       if (open('routing')) actions.push('add-trigger')
@@ -498,7 +630,7 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
       enabled: true,
       state: !tokenSet ? 'not_set_up' : steps.every((x) => x.status === 'done') ? 'connected' : 'needs_attention',
       steps,
-      secrets: SECRETS[name]!.map((f) => ({ ...f, set: f.name === 'GITLAB_BASE_URL' ? false : tokenSet, global: false })),
+      secrets: SECRETS[name]!.map((f) => ({ ...f, set: /_BASE_URL$/.test(f.name) ? false : tokenSet, global: false })),
       actions,
       checkedAt: h.iso(),
     }
@@ -509,7 +641,7 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
     return {
       employeeId: id,
       publicUrl: MOCK_PUBLIC_URL,
-      integrations: ['slack', 'gitlab', 'linear'].map((n) => statusOf(id, n)),
+      integrations: NAMES.map((n) => statusOf(id, n)),
       checkedAt: h.iso(),
     }
   }
@@ -577,8 +709,8 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
       const e = employee(id)
       const k = fakeKey(handleOf(e), ++rotations)
       keys.set(id, { ...k, createdAt: h.iso() })
-      const st = stageOf(id).gitlab!
-      st['ssh-key'] = 'todo'
+      stageOf(id).gitlab!['ssh-key'] = 'todo'
+      stageOf(id).github!['ssh-key'] = 'todo'
       return h.delay({ employeeId: id, publicKey: k.publicKey })
     },
 
@@ -607,6 +739,12 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
           st.projects = 'done'
         }
         return result(id, name, t ? `Connected as @${handleOf(employee(id))}.` : 'Instance URL saved.')
+      }
+      if (name === 'github') {
+        const t = values.GITHUB_TOKEN
+        if (t?.includes('bad')) return bad('GitHub rejected the token (401). It was not saved.')
+        if (t) st.account = st.token = st.repositories = 'done'
+        return result(id, name, t ? `Connected as @${handleOf(employee(id))}-bot.` : 'Instance URL saved.')
       }
       const k = values.LINEAR_API_KEY
       if (k?.includes('bad')) return bad('Linear rejected the API key. It was not saved.')
@@ -652,6 +790,26 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         st.webhooks = 'done'
         return result(id, name, 'Webhooks are in place on 2 projects.')
       }
+      if (name === 'github' && action === 'add-ssh-key') {
+        const was = st['ssh-key']
+        st['ssh-key'] = 'done'
+        const handle = handleOf(employee(id))
+        return result(
+          id,
+          name,
+          was === 'done' ? `The key is already on @${handle}-bot.` : `Added the key to @${handle}-bot as “vegan ${handle}”.`,
+        )
+      }
+      if (name === 'github' && action === 'add-projects') {
+        const names = input?.projects
+        if (!Array.isArray(names) || !names.length)
+          return reject(422, 'validation', 'Pick the GitHub repositories to add, as owner/name.')
+        return result(id, name, `Added ${names.length} project${names.length === 1 ? '' : 's'}: ${names.join(', ')}.`)
+      }
+      if (name === 'github' && action === 'register-webhooks') {
+        st.webhooks = 'done'
+        return result(id, name, 'Webhooks are in place on 1 repository.')
+      }
       if (name === 'linear' && action === 'create-webhook') {
         st.webhook = 'done'
         return result(id, name, 'Registered the webhook; its signing secret is saved.')
@@ -690,10 +848,16 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
     },
 
     async integrationsStatus() {
-      const TOKEN: Record<string, string> = { slack: 'SLACK_BOT_TOKEN', gitlab: 'GITLAB_TOKEN', linear: 'LINEAR_API_KEY' }
+      const TOKEN: Record<string, string> = {
+        slack: 'SLACK_BOT_TOKEN',
+        gitlab: 'GITLAB_TOKEN',
+        github: 'GITHUB_TOKEN',
+        linear: 'LINEAR_API_KEY',
+      }
       const HOOK: Record<string, string> = {
         slack: 'SLACK_SIGNING_SECRET',
         gitlab: 'GITLAB_WEBHOOK_SECRET',
+        github: 'GITHUB_WEBHOOK_SECRET',
         linear: 'LINEAR_WEBHOOK_SECRET',
       }
       const hasSecret = (name: string, id: string) =>
@@ -713,7 +877,7 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
           id: e.id,
           name: e.data.name,
           integrations: Object.fromEntries(
-            ['slack', 'gitlab', 'linear'].map((n) => [
+            NAMES.map((n) => [
               n,
               {
                 token: st[n]![TOKEN_OF[n]!] !== 'todo' || hasSecret(TOKEN[n]!, e.id),
@@ -735,8 +899,9 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         }
       })
       return h.delay({
-        enabled: ['slack', 'linear', 'gitlab'],
+        enabled: ['slack', 'linear', 'gitlab', 'github'],
         gitlabHooks: { enabled: true, provisioningToken: true, lastRunAt: h.iso() },
+        githubHooks: { enabled: true, provisioningToken: false, lastRunAt: h.iso() },
         employees,
       } satisfies IntegrationsOverview)
     },

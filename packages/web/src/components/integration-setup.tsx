@@ -7,6 +7,7 @@ import {
   CircleX,
   ExternalLink,
   GitMerge,
+  GitPullRequest,
   type LucideIcon,
   MessagesSquare,
   RefreshCw,
@@ -16,6 +17,7 @@ import { type FormEvent, type ReactNode, useState } from 'react'
 import { toast } from 'sonner'
 import { CopyButton, CopyField } from '@/components/copy.tsx'
 import { ErrorState, LoadingRows } from '@/components/empty.tsx'
+import { GithubRepositories } from '@/components/github-repositories.tsx'
 import { GitlabProjects } from '@/components/gitlab-projects.tsx'
 import { SectionTitle } from '@/components/page.tsx'
 import { Button } from '@/components/ui/button.tsx'
@@ -26,7 +28,12 @@ import { agoPhrase } from '@/lib/format.ts'
 import { HOW_INTEGRATIONS_WORK, INTEGRATION_DOCS } from '@/lib/setup-docs.ts'
 import { cn } from '@/lib/utils.ts'
 
-const ICON: Record<string, LucideIcon> = { slack: MessagesSquare, gitlab: GitMerge, linear: SquareKanban }
+const ICON: Record<string, LucideIcon> = {
+  slack: MessagesSquare,
+  gitlab: GitMerge,
+  github: GitPullRequest,
+  linear: SquareKanban,
+}
 
 const STEP_ICON: Record<SetupStepStatus, { icon: LucideIcon; color: string; label: string }> = {
   done: { icon: CircleCheck, color: 'var(--green)', label: 'Done' },
@@ -248,9 +255,74 @@ function StepExtras({ integration, step, all }: { integration: string; step: Set
         </div>
       ) : null
     case 'gitlab.projects':
-      // With its "Add as project" buttons: rendered by StepItem (GitlabProjects), which can act.
+    case 'github.repositories':
+      // With their add buttons: rendered by StepItem (GitlabProjects, GithubRepositories), which can act.
       return null
+    case 'github.instance':
+      return str(d.baseUrl) ? (
+        <Facts
+          rows={[
+            [
+              'URL',
+              <Link key="u" href={d.baseUrl}>
+                {d.baseUrl}
+              </Link>,
+            ],
+          ]}
+        />
+      ) : null
+    case 'github.account': {
+      const inst = (all.find((x) => x.id === 'instance')?.data ?? {}) as Record<string, any>
+      return (
+        <div className="flex flex-col gap-2">
+          {d.login && (
+            <div className="flex items-center gap-2">
+              {d.avatarUrl && <img src={d.avatarUrl} alt="" className="size-5 rounded-full" />}
+              <span className="text-fg-secondary">{d.webUrl ? <Link href={d.webUrl}>@{d.login}</Link> : `@${d.login}`}</span>
+              {d.name && <span className="text-fg-tertiary">{d.name}</span>}
+            </div>
+          )}
+          {step.status !== 'done' && str(inst.signupUrl) && (
+            <div>
+              <ExternalButton href={inst.signupUrl}>New account</ExternalButton>
+            </div>
+          )}
+        </div>
+      )
+    }
+    case 'github.token':
+      return d.fineGrained !== undefined || d.expiresAt ? (
+        <Facts
+          rows={[
+            ['Kind', d.fineGrained ? 'fine-grained' : `classic (${Array.isArray(d.scopes) ? d.scopes.join(', ') : ''})`],
+            ...(d.expiresAt ? ([['Expires', d.expiresAt]] as [string, ReactNode][]) : []),
+          ]}
+        />
+      ) : null
+    case 'github.ssh-key':
+      return str(d.publicKey) ? (
+        <div className="flex flex-col gap-2">
+          <CopyField value={d.publicKey} label="Copy public key" multiline />
+          <Facts
+            rows={[
+              [
+                'Fingerprint',
+                <code key="f" className="font-mono text-micro">
+                  {d.fingerprint}
+                </code>,
+              ],
+              ['Title', d.title],
+            ]}
+          />
+          {step.status !== 'done' && str(d.keysUrl) && (
+            <div>
+              <ExternalButton href={d.keysUrl}>SSH keys</ExternalButton>
+            </div>
+          )}
+        </div>
+      ) : null
     case 'gitlab.webhooks':
+    case 'github.webhooks':
       return (
         <div className="flex flex-col gap-2">
           {Array.isArray(d.hooks) && d.hooks.length > 0 && (
@@ -496,6 +568,15 @@ function StepItem({
           ))}
           <StepExtras integration={integration.name} step={step} all={integration.steps} />
           {integration.name === 'slack' && step.id === 'app' && admin && <CopyManifest employeeId={employeeId} />}
+          {integration.name === 'github' && step.id === 'repositories' && (
+            <GithubRepositories
+              employeeId={employeeId}
+              step={step}
+              admin={admin}
+              canAdd={integration.actions.includes('add-projects')}
+              onChange={onChange}
+            />
+          )}
           {integration.name === 'gitlab' && step.id === 'projects' && (
             <GitlabProjects
               employeeId={employeeId}

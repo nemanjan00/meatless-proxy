@@ -16,7 +16,7 @@ export interface WebhookActivityRecord {
   lastAt: string
   /** Signed requests counted since the harness started (in this process). */
   count: number
-  /** GitLab: the last request per project path. */
+  /** GitLab and GitHub: the last request per project path (`owner/repo` on GitHub). */
   projects?: Record<string, string>
 }
 
@@ -107,6 +107,9 @@ export function createWebhookActivity(s: Pick<Services, 'settings' | 'directory'
         // The handler has read the body already; hono caches it.
         const body = JSON.parse(await c.req.text()) as { project?: { path_with_namespace?: unknown } }
         if (typeof body.project?.path_with_namespace === 'string') project = body.project.path_with_namespace
+      } else if (parts[1] === 'github') {
+        const body = JSON.parse(await c.req.text()) as { repository?: { full_name?: unknown } }
+        if (typeof body.repository?.full_name === 'string') project = body.repository.full_name
       }
       await record(owner, parts[1], project)
     } catch (err) {

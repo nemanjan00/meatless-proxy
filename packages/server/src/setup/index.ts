@@ -12,6 +12,7 @@ import type { Services } from '../services.ts'
 import { sshFingerprint } from '../ssh.ts'
 import { createWebhookActivity, type WebhookActivity } from './activity.ts'
 import { type IntegrationSetupModule, SETUP_HTTP_TIMEOUT_MS, type SetupContext, type SetupDeps, stateOf, step } from './common.ts'
+import { githubSetup } from './github.ts'
 import { gitlabSetup } from './gitlab.ts'
 import {
   GITLAB_PAGE_DEFAULT,
@@ -30,7 +31,7 @@ export { slackManifest } from './slack.ts'
 export const SETUP_CACHE_MS = 30_000
 
 /** The guided setups, in the order the page shows them. */
-export const SETUP_MODULES: IntegrationSetupModule[] = [slackSetup, gitlabSetup, linearSetup]
+export const SETUP_MODULES: IntegrationSetupModule[] = [slackSetup, gitlabSetup, githubSetup, linearSetup]
 
 export interface SetupOptions {
   /** The integrations' options: their `fetch` and base URLs are used for the checks too. */
@@ -83,6 +84,7 @@ export function createSetup(s: Services, opts: SetupOptions = {}): Setup {
     fetch: opts.integrations?.fetch ?? ((...a: Parameters<typeof fetch>) => globalThis.fetch(...a)),
     baseUrls: {
       ...(s.config.GITLAB_BASE_URL ? { gitlab: s.config.GITLAB_BASE_URL } : {}),
+      ...(s.config.GITHUB_BASE_URL ? { github: s.config.GITHUB_BASE_URL } : {}),
       ...(opts.integrations?.baseUrls ?? {}),
     },
     provisioning: opts.provisioning ?? (() => null),

@@ -1,6 +1,6 @@
 /**
  * The employee page's server side (src/setup, src/provision.ts): creating and provisioning
- * employees, the SSH key endpoint, and the guided setup of Slack, GitLab and Linear, checked
+ * employees, the SSH key endpoint, and the guided setup of Slack, GitLab, GitHub and Linear, checked
  * live against fake APIs (an injected `fetch`; nothing real is ever called).
  */
 import { signSlackRequest } from '@mp/integration-slack'
@@ -9,12 +9,14 @@ import { provisionEmployee } from '../src/provision.ts'
 import { SLACK_BOT_SCOPES, slackManifest } from '../src/setup/slack.ts'
 import { isProtected } from '../src/setup/gitlab.ts'
 import { sshFingerprint } from '../src/ssh.ts'
+import { createHmac } from 'node:crypto'
 import { type TestApp, testApp } from './helpers.ts'
 import { type Backend, memoryBackend, realBackend } from './scenarios.ts'
 
 const SLACK_API = 'https://slack.test/api'
 const LINEAR_API = 'https://linear.test/graphql'
 const GITLAB_URL = 'https://gitlab.test'
+const GITHUB_URL = 'https://github.test'
 const PUBLIC_URL = 'https://mp.example.com'
 const SIGNING = 'abcdef0123456789abcdef0123456789'
 
@@ -73,6 +75,32 @@ function fakeWorld() {
         },
       ] as any[],
       protected: { 42: ['main'] } as Record<number, string[]>,
+    },
+    github: {
+      users: {
+        'ghp-good': { id: 17, login: 'billing-bot', name: 'Billing Bot (AI)', avatar_url: 'https://github.test/a.png' },
+        'ghp-classic-ro': { id: 17, login: 'billing-bot' },
+        'ghp-admin': { id: 18, login: 'hooks-admin' },
+      } as Record<string, { id: number; login: string; name?: string; avatar_url?: string; site_admin?: boolean }>,
+      /** Classic tokens' scopes; fine-grained ones have none (no X-OAuth-Scopes header). */
+      scopes: { 'ghp-classic-ro': ['read:user'] } as Record<string, string[]>,
+      expiresAt: null as string | null,
+      keys: [] as FakeKey[],
+      nextKeyId: 1,
+      repos: [
+        {
+          id: 420,
+          name: 'widgets',
+          full_name: 'acme/widgets',
+          description: 'Widget service.',
+          default_branch: 'main',
+          html_url: 'https://github.test/acme/widgets',
+          clone_url: 'https://github.test/acme/widgets.git',
+          ssh_url: 'git@github.test:acme/widgets.git',
+          permissions: { admin: false, maintain: false, push: true, pull: true },
+        },
+      ] as any[],
+      protected: { 'acme/widgets': true } as Record<string, boolean>,
     },
     linear: {
       keys: {
@@ -133,6 +161,40 @@ function fakeWorld() {
       if (method === 'GET' && pb) return json((w.gitlab.protected[Number(pb[1])] ?? []).map((name) => ({ name })))
       return json({ message: '404 Not found' }, 404)
     }
+    if (url.origin === GITHUB_URL) {
+      const path = url.pathname.replace(/^\/api\/v3/, '')
+      w.calls.push({ system: 'github', method, path })
+      const token = (headers.get('authorization') ?? '').replace(/^Bearer /, '')
+      const user = w.github.users[token]
+      if (!user) return json({ message: 'Bad credentials' }, 401)
+      if (method === 'GET' && path === '/user')
+        return json(user, 200, {
+          ...(w.github.scopes[token] ? { 'x-oauth-scopes': w.github.scopes[token]!.join(', ') } : {}),
+          ...(w.github.expiresAt ? { 'github-authentication-token-expiration': `${w.github.expiresAt} 00:00:00 UTC` } : {}),
+        })
+      if (method === 'GET' && path === '/user/keys')
+        return json(w.github.keys.filter((k) => k.userId === user.id).map(({ userId: _u, ...k }) => k))
+      if (method === 'POST' && path === '/user/keys') {
+        const body = JSON.parse(raw) as { title: string; key: string }
+        if (w.github.keys.some((k) => sshFingerprint(k.key) === sshFingerprint(body.key)))
+          return json(
+            { message: 'Validation Failed', errors: [{ resource: 'PublicKey', field: 'key', message: 'key is already in use' }] },
+            422,
+          )
+        const k = { id: w.github.nextKeyId++, title: body.title, key: body.key, userId: user.id }
+        w.github.keys.push(k)
+        return json({ id: k.id, title: k.title, key: k.key }, 201)
+      }
+      if (method === 'GET' && path === '/user/repos') return json(w.github.repos)
+      const branch = /^\/repos\/([^/]+\/[^/]+)\/branches\/([^/]+)$/.exec(path)
+      if (method === 'GET' && branch) return json({ name: branch[2], protected: !!w.github.protected[branch[1]!] })
+      const one = /^\/repos\/([^/]+\/[^/]+)$/.exec(path)
+      if (method === 'GET' && one) {
+        const r = w.github.repos.find((x) => x.full_name === one[1])
+        return r ? json(r) : json({ message: 'Not Found' }, 404)
+      }
+      return json({ message: 'Not Found' }, 404)
+    }
     if (url.origin === new URL(LINEAR_API).origin) {
       w.calls.push({ system: 'linear', method, path: url.pathname })
       const viewer = w.linear.keys[headers.get('authorization') ?? '']
@@ -178,7 +240,7 @@ function setupSuite(backend: Backend) {
       overrides: {
         integrations: {
           fetch: (...a) => fake.fetch(...a),
-          baseUrls: { slack: SLACK_API, linear: LINEAR_API, gitlab: GITLAB_URL },
+          baseUrls: { slack: SLACK_API, linear: LINEAR_API, gitlab: GITLAB_URL, github: GITHUB_URL },
         },
       },
     })
@@ -670,6 +732,111 @@ function setupSuite(backend: Backend) {
       expect(wrong.status).toBe(401)
       expect((await t.a.setup.activity.get(emp, 'gitlab'))?.projects?.['acme/evil']).toBeUndefined()
       expect(stepOf(await status('gitlab'), 'webhooks').status).toBe('done')
+    })
+  })
+
+  describe('GitHub', () => {
+    it('refuses a bad token and a classic token without repo', async () => {
+      const bad = await setSecrets('github', { GITHUB_TOKEN: 'ghp-bad' })
+      expect(bad.status).toBe(422)
+      expect(bad.body.error.message).toMatch(/rejected the token \(401\)/)
+      const ro = await setSecrets('github', { GITHUB_TOKEN: 'ghp-classic-ro' })
+      expect(ro.status).toBe(422)
+      expect(ro.body.error.message).toMatch(/needs the repo scope \(it has read:user\)/)
+      expect(await ownSecrets()).not.toContain('GITHUB_TOKEN')
+    })
+
+    it('stores the token, adds the handle and the SSH key, and lists the repositories', async () => {
+      const r = await setSecrets('github', { GITHUB_TOKEN: 'ghp-good' })
+      expect(r.status).toBe(200)
+      expect(r.body.message).toContain('Connected as @billing-bot')
+      expect(JSON.stringify(r.body)).not.toContain('ghp-good')
+      expect((await t.a.services.directory.employees.contact(emp)).data.handles).toContainEqual({
+        system: 'github',
+        id: 'billing-bot',
+      })
+      const gh = r.body.integration
+      expect(stepOf(gh, 'instance')).toMatchObject({ status: 'done', data: { baseUrl: GITHUB_URL } })
+      expect(stepOf(gh, 'account')).toMatchObject({ status: 'done', data: { login: 'billing-bot' } })
+      expect(stepOf(gh, 'token')).toMatchObject({ status: 'done', data: { fineGrained: true } })
+      expect(stepOf(gh, 'ssh-key').status).toBe('todo')
+      expect(stepOf(gh, 'repositories')).toMatchObject({
+        status: 'done',
+        data: { repositories: [{ path: 'acme/widgets', role: 'Write', protected: true, added: null }] },
+      })
+      expect(gh.actions).toEqual(expect.arrayContaining(['add-ssh-key', 'add-projects', 'register-webhooks', 'add-trigger']))
+
+      const added = await act('github', 'add-ssh-key')
+      expect(added.status).toBe(200)
+      expect(added.body.message).toContain('Added the key to @billing-bot')
+      expect(stepOf(added.body.integration, 'ssh-key').status).toBe('done')
+      expect((await act('github', 'add-ssh-key')).body.message).toMatch(/already on @billing-bot/)
+      expect(fake.world.github.keys).toHaveLength(1)
+    })
+
+    it('warns about admin access, an unprotected default branch, read-only access and an expiring token', async () => {
+      fake.world.github.repos[0].permissions.admin = true
+      fake.world.github.protected['acme/widgets'] = false
+      fake.world.github.repos.push({
+        ...fake.world.github.repos[0],
+        id: 421,
+        full_name: 'acme/docs',
+        name: 'docs',
+        permissions: { pull: true },
+      })
+      fake.world.github.expiresAt = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10)
+      const gh = (await setSecrets('github', { GITHUB_TOKEN: 'ghp-good' })).body.integration
+      expect(stepOf(gh, 'token').status).toBe('warning')
+      expect(stepOf(gh, 'token').detail).toMatch(/expires in [45] days/)
+      const repos = stepOf(gh, 'repositories')
+      expect(repos.status).toBe('warning')
+      expect(repos.data.repositories[0].warnings.join(' ')).toMatch(
+        /Admin: it could change branch protection.*main isn’t protected/,
+      )
+      expect(repos.data.repositories[1].warnings.join(' ')).toMatch(/Read only/)
+    })
+
+    it('adds a repository as a harness project, and a trigger for issues assigned to its login', async () => {
+      const s = t.a.services
+      await setSecrets('github', { GITHUB_TOKEN: 'ghp-good' })
+      expect((await act('github', 'add-projects', { projects: [42] })).status).toBe(422)
+      const r = await act('github', 'add-projects', { projects: ['acme/widgets', 'acme/missing'] })
+      expect(r.status).toBe(200)
+      expect(r.body.message).toBe('Added 1 project: acme/widgets. Couldn’t add: acme/missing (the token can’t see it).')
+      const contact = await s.directory.employees.contact(emp)
+      const [mine] = await s.directory.projects.forContact(contact.id)
+      expect(mine!.project.data.repositories).toEqual([
+        { url: 'git@github.test:acme/widgets.git', httpUrl: 'https://github.test/acme/widgets.git', defaultBranch: 'main' },
+      ])
+      expect(stepOf(r.body.integration, 'repositories').data.repositories[0].added.linked).toBe(true)
+
+      const trig = await act('github', 'add-trigger')
+      expect(trig.status).toBe(200)
+      const tr = (await s.events.triggers.list({ employeeId: emp })).find((x) => x.data.match.source === 'integration:github')
+      expect(tr?.data.match.filter).toEqual({ 'payload.assignees': 'billing-bot', 'payload.state': 'open' })
+      for (const m of await s.directory.projects.forContact(contact.id))
+        await s.records.delete('project', m.project.id, { cascade: true })
+    })
+
+    it('records GitHub webhooks per repository, only when signed', async () => {
+      await t.a.services.secrets.set('GITHUB_WEBHOOK_SECRET', 'gh-hook-secret', { type: 'employee', id: emp })
+      const send = (secret: string, repo: string) => {
+        const body = JSON.stringify({ ref: 'refs/heads/mp/x', repository: { full_name: repo }, commits: [] })
+        return t.a.app.request(`/webhooks/github/${emp}`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-github-event': 'push',
+            'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`,
+          },
+          body,
+        })
+      }
+      expect((await send('gh-hook-secret', 'acme/widgets')).status).toBeLessThan(300)
+      expect((await send('nope', 'acme/evil')).status).toBe(401)
+      const a = await t.a.setup.activity.get(emp, 'github')
+      expect(a?.projects?.['acme/widgets']).toBeTruthy()
+      expect(a?.projects?.['acme/evil']).toBeUndefined()
     })
   })
 

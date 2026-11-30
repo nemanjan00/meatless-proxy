@@ -25,7 +25,7 @@ export interface IntegrationDoc {
 
 /** How integrations work, at the top of the employee page's Integrations section. */
 export const HOW_INTEGRATIONS_WORK = [
-  'Each employee has its own identity in every system: its own Slack bot, its own GitLab account, its own Linear member. It never uses a person’s account.',
+  'Each employee has its own identity in every system: its own Slack bot, its own GitLab or GitHub account, its own Linear member. It never uses a person’s account.',
   'Its tools act as that account, with the token you paste here. Tokens are stored as secrets scoped to the employee and are never shown again, not even to the model.',
   'Events come in through webhooks, signed by the system and verified by the harness, and triggers route them to the employee.',
   'Its router context reads each new event and decides: answer it, hand it to the session already working on it, or start new work.',
@@ -118,6 +118,67 @@ export const INTEGRATION_DOCS: Record<string, IntegrationDoc> = {
       routing: {
         text: [
           'Its own merge requests need no trigger: it follows them by itself. The recommended trigger sends open issues assigned to its account to its router context.',
+        ],
+        action: { name: 'add-trigger', label: 'Add recommended trigger' },
+      },
+    },
+  },
+  github: {
+    summary:
+      'Its own GitHub account: it pushes its own branches over SSH, opens pull requests, and follows Actions runs and reviews.',
+    gives: 'repositories, branches and files, pull requests, review comments, Actions runs and job logs, issues',
+    steps: {
+      instance: {
+        text: [
+          'The GitHub the employee works on. Leave it for github.com; for GitHub Enterprise Server, set its URL here or `GITHUB_BASE_URL` on the server.',
+        ],
+        fields: ['GITHUB_BASE_URL'],
+      },
+      account: {
+        text: [
+          'Create a GitHub account just for this employee (a machine user), with a name that says it’s an AI, and add it to the repositories or an organization team it works on.',
+          'It must not be an owner or a repository admin. Its access comes from the Write role (step 5).',
+        ],
+        links: [
+          {
+            label: 'Machine users',
+            href: 'https://docs.github.com/en/get-started/learning-about-github/types-of-github-accounts',
+          },
+        ],
+      },
+      token: {
+        text: [
+          'Signed in as that account, create a fine-grained personal access token for the repositories it works on, with Contents, Pull requests and Issues read and write, Actions, Checks, Commit statuses and Metadata read, and Git SSH keys read and write. Set an expiry. A classic token with the `repo` scope works too.',
+          'The harness checks it with GitHub first, and records the account’s login on the employee’s contact. You get a warning when it expires within 30 days.',
+        ],
+        fields: ['GITHUB_TOKEN'],
+        links: [{ label: 'Fine-grained tokens', href: 'https://github.com/settings/personal-access-tokens' }],
+      },
+      'ssh-key': {
+        text: [
+          'The employee pushes over SSH with its own key. “Add it for me” adds the key to the account with its token (it needs the Git SSH keys permission, or `write:public_key` on a classic token); you can also add it by hand under Settings → SSH and GPG keys.',
+          'After rotating the key, add it again: the old one stops working and is removed from the account.',
+        ],
+        action: { name: 'add-ssh-key', label: 'Add it for me' },
+      },
+      repositories: {
+        text: [
+          'Give the account the Write role on the repositories it works on: enough to push branches and open pull requests. Protect each default branch with a rule or ruleset that requires a pull request and an approval, and don’t let the account bypass it.',
+          'Employees never merge, deploy or push to protected branches. The harness refuses, and GitHub should enforce it too.',
+          'Then add them as harness projects (“Add selected”): that is how the employee knows it works on them, and the harness registers their webhooks.',
+        ],
+      },
+      webhooks: {
+        text: [
+          'Nobody registers GitHub webhooks by hand: the harness adds one to every repository of the projects the employee is on, with a secret it generates, and repairs them when they drift. It needs `PUBLIC_URL`.',
+          'Registering a webhook needs admin on the repository, but the employee’s own account should stay at Write. So give the harness a separate provisioning token: an admin’s fine-grained token with Webhooks read and write (or a classic one with `admin:repo_hook`). It is used only to register and repair webhooks; the employee’s tools never see it.',
+        ],
+        fields: ['GITHUB_HOOKS_TOKEN'],
+        action: { name: 'register-webhooks', label: 'Register webhooks now' },
+      },
+      routing: {
+        text: [
+          'Its own pull requests need no trigger: it follows them by itself. The recommended trigger sends open issues assigned to its account to its router context.',
         ],
         action: { name: 'add-trigger', label: 'Add recommended trigger' },
       },
