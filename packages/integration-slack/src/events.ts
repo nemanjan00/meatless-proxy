@@ -129,8 +129,22 @@ export function blocksText(blocks: unknown): string {
     .trim()
 }
 
-/** A message's text: its `text`, else the words of its blocks (some apps post blocks only). */
-export const messageText = (m: Pick<SlackMessage, 'text' | 'blocks'>) => m.text || blocksText(m.blocks)
+const squash = (s: string) => s.replace(/[\s*_~`>]+/g, ' ').trim()
+
+/**
+ * A message's text: its `text`, plus the words of its blocks when they say more. A person's message
+ * repeats its text as rich_text blocks, but an app's `text` is often just the notification line and
+ * the content (form answers, fields) is only in its blocks. Blocks-only messages read as their blocks.
+ */
+export function messageText(m: Pick<SlackMessage, 'text' | 'blocks'>): string {
+  const blocks = Array.isArray(m.blocks) ? m.blocks : []
+  const extra = blocks
+    .filter((b) => (b as { type?: unknown })?.type !== 'rich_text')
+    .map(blocksText)
+    .filter((t) => t && !squash(m.text ?? '').includes(squash(t)))
+  if (!m.text) return extra.length ? extra.join('\n') : blocksText(blocks)
+  return extra.length ? `${m.text}\n${extra.join('\n')}` : m.text
+}
 
 /** The messages and attachments a message carries, as the model reads them (who, where from, what). */
 export function sharedOf(m: Pick<SlackMessage, 'attachments'>): { author?: string; text: string; link?: string }[] {

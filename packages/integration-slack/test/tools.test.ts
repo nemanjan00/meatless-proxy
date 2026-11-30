@@ -166,6 +166,38 @@ describe('slack MCP tools', () => {
     expect(compactMessage({ ts: '2.0', text: '' })).toEqual({ ts: '2.0', text: '' })
   })
 
+  it('an app message whose text is only the notification line carries what its blocks add', () => {
+    const m = compactMessage({
+      ts: '3.0',
+      bot_id: 'B1',
+      text: 'New enquiry from Ana: Something else',
+      blocks: [
+        { type: 'header', text: { type: 'plain_text', text: 'New enquiry from Ana' } },
+        { type: 'section', text: { type: 'mrkdwn', text: '*Topic:* Something else' } },
+        {
+          type: 'section',
+          fields: [
+            { type: 'mrkdwn', text: '*Email:* ana@example.com' },
+            { type: 'mrkdwn', text: '*Message:* can I pay yearly?' },
+          ],
+        },
+      ],
+    })
+    expect(m.text).toBe(
+      'New enquiry from Ana: Something else\n*Topic:* Something else\n*Email:* ana@example.com *Message:* can I pay yearly?',
+    )
+    // A person's message repeats its text as rich_text: read once.
+    const person = compactMessage({
+      ts: '4.0',
+      user: 'U1',
+      text: 'lunch anyone?',
+      blocks: [
+        { type: 'rich_text', elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text: 'lunch anyone?' }] }] },
+      ],
+    })
+    expect(person.text).toBe('lunch anyone?')
+  })
+
   it('read_channel filters by oldest and latest', async () => {
     const r = await call('read_channel', { channel: 'C1', oldest: '1712000001.500000', latest: '1712000002.900000' })
     expect((r.value.messages as { ts: string }[]).map((m) => m.ts)).toEqual(['1712000002.000100'])

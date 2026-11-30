@@ -977,7 +977,12 @@ Each integration has three parts:
   `attachments`, not the text) appears in events as `[shared message from
   <@U…> (link): "…"]` and in read messages as `shared`, and a message with
   blocks only reads its blocks (live, a forwarded list arrived as an empty
-  message and was answered about the wrong list). Files people
+  message and was answered about the wrong list). When an app's blocks say
+  more than its `text`, which is often only the notification line, the
+  message reads as its text followed by those blocks; a person's message,
+  whose rich_text blocks repeat its text, reads once (live, a contact-form
+  ping read as its one-line `text`, and the employee reported that the form's
+  message was missing when it was in the blocks). Files people
   share appear in events as `[file: name, slack file F…]`; `get_file` saves
   one into the employee's own files (`/slack/<file id>-<name>`, at most 25 MB,
   downloaded by the server from Slack's own hosts only), so the bytes never
