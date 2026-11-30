@@ -59,7 +59,7 @@ function parseHandles(v: unknown): Api.PersonHandle[] | undefined {
   for (const h of v) {
     const system = typeof h?.system === 'string' ? h.system.trim().toLowerCase() : ''
     const id = typeof h?.id === 'string' ? h.id.trim().replace(/^@/, '') : ''
-    if (!system || !id) throw new BadRequestError('each handle needs a system (slack, gitlab, linear…) and an id')
+    if (!system || !id) throw new BadRequestError('each handle needs a system (slack, gitlab, github, linear…) and an id')
     if (system === 'mp') throw new BadRequestError('the harness handle (mp) is set from the name, not here')
     if (!out.some((x) => x.system === system && x.id === id)) out.push({ system, id })
   }

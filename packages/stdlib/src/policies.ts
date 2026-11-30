@@ -581,4 +581,7 @@ export const REACHES_PEOPLE: ReadonlySet<string> = new Set([
   'mcp.linear.comment',
   'mcp.gitlab.comment_merge_request',
   'mcp.gitlab.reply_discussion',
+  'mcp.github.comment_pull_request',
+  'mcp.github.reply_review_comment',
+  'mcp.github.comment_issue',
 ])

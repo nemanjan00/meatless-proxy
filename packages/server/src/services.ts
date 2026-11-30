@@ -183,7 +183,7 @@ export interface Services {
   mcpServers: McpServers | null
   /** Employees' own incoming webhooks (src/webhooks). */
   webhooks: Webhooks
-  /** The first-party integrations (Slack, Linear, GitLab), null when none is enabled. */
+  /** The first-party integrations (Slack, Linear, GitLab, GitHub), null when none is enabled. */
   integrations: Integrations | null
   /** Postgres pool, when the store is Postgres. */
   pool: pg.Pool | null
@@ -556,7 +556,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     // Employees in a chat thread (their sessions posted in it, or it tagged them, e.g. an alert) hear a person's
     // untagged follow-up there.
     watchersOf,
-    // Unclaimed GitLab builds and pushes, and merge requests and comments not about the employee, cost a router
+    // Unclaimed GitLab and GitHub builds and pushes, and merge or pull requests and comments not about the employee, cost a router
     // run each for nothing (src/integrations/fallback.ts).
     wantsFallback: createWantsFallback({ sessions, directory, records }),
     // A fork of a router context does the work: it gets the employee's full toolset, not the routing-only one.
@@ -856,7 +856,11 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
 
   // ── First-party integrations (src/integrations) ──────────────────────────
   if (config.INTEGRATIONS.length) {
-    const baseUrls = { ...(config.GITLAB_BASE_URL ? { gitlab: config.GITLAB_BASE_URL } : {}), ...o.integrations?.baseUrls }
+    const baseUrls = {
+      ...(config.GITLAB_BASE_URL ? { gitlab: config.GITLAB_BASE_URL } : {}),
+      ...(config.GITHUB_BASE_URL ? { github: config.GITHUB_BASE_URL } : {}),
+      ...o.integrations?.baseUrls,
+    }
     services.integrations = await createIntegrations(
       { tools, hooks, bus, secrets, events, sessions, directory, records, files, clock, logger },
       { enabled: config.INTEGRATIONS, ...o.integrations, baseUrls },

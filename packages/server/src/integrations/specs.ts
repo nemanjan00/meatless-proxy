@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { Clock, Logger } from '@mp/core'
+import { createGithubIntegration } from '@mp/integration-github'
 import { createGitlabIntegration } from '@mp/integration-gitlab'
 import { createLinearIntegration } from '@mp/integration-linear'
 import { createSlackIntegration, type SlackInteractionStore } from '@mp/integration-slack'
 import type { Integration } from '@mp/mcp'
 import type { EffectClass } from '@mp/tools'
-import { gitlabIdentity, type IdentityLookup, linearIdentity, slackIdentity } from './identity-lookups.ts'
+import { githubIdentity, gitlabIdentity, type IdentityLookup, linearIdentity, slackIdentity } from './identity-lookups.ts'
 
 /** What an integration factory gets besides its secrets. */
 export interface IntegrationFactoryDeps {
@@ -27,7 +28,7 @@ export interface IntegrationFactoryDeps {
  * integration is one more entry.
  */
 export interface IntegrationSpec {
-  /** `slack`, `linear`, `gitlab`: the MCP server name and the webhook path segment. */
+  /** `slack`, `linear`, `gitlab`, `github`: the MCP server name and the webhook path segment. */
   name: string
   /** For messages: `Slack`. */
   label: string
@@ -162,11 +163,52 @@ export const gitlabSpec: IntegrationSpec = {
   },
 }
 
+export const githubSpec: IntegrationSpec = {
+  name: 'github',
+  label: 'GitHub',
+  tokenSecret: 'GITHUB_TOKEN',
+  webhookSecret: 'GITHUB_WEBHOOK_SECRET',
+  optionalSecrets: ['GITHUB_BASE_URL'],
+  baseUrlSecret: 'GITHUB_BASE_URL',
+  effects: {
+    get_repo: 'read',
+    list_branches: 'read',
+    get_file: 'read',
+    list_tree: 'read',
+    create_pull_request: 'non_idempotent',
+    update_pull_request: 'idempotent',
+    get_pull_request: 'read',
+    list_pull_requests: 'read',
+    pull_request_changes: 'read',
+    comment_pull_request: 'non_idempotent',
+    reply_review_comment: 'non_idempotent',
+    checks_status: 'read',
+    job_log: 'read',
+    get_issue: 'read',
+    create_issue: 'non_idempotent',
+    comment_issue: 'non_idempotent',
+    current_user: 'read',
+  },
+  identity: githubIdentity,
+  create: (v, d) => {
+    const baseUrl = v.GITHUB_BASE_URL || d.baseUrl
+    return createGithubIntegration({
+      // A random placeholder when the webhook secret is unset: no signature can match it.
+      secrets: { token: v.GITHUB_TOKEN || UNSET, webhookSecret: v.GITHUB_WEBHOOK_SECRET || `${UNSET}:${randomUUID()}` },
+      clock: d.clock,
+      logger: d.logger,
+      ...(d.fetch ? { fetch: d.fetch } : {}),
+      ...(baseUrl ? { baseUrl } : {}),
+    })
+  },
+}
+
 /** The first-party integrations, by name. */
 export const INTEGRATION_SPECS: Record<string, IntegrationSpec> = {
   slack: slackSpec,
   linear: linearSpec,
   gitlab: gitlabSpec,
+  github: githubSpec,
 }
 
 /** Every secret name an integration reads. */

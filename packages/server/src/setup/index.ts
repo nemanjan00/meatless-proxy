@@ -37,6 +37,8 @@ export interface SetupOptions {
   integrations?: IntegrationsOptions
   /** GitLab webhook provisioning, once the app has built it. */
   provisioning?: () => HookProvisioning | null
+  /** GitHub webhook provisioning, once the app has built it. */
+  githubProvisioning?: () => HookProvisioning | null
   /** Default 30 s. */
   cacheMs?: number
   timeoutMs?: number
@@ -84,6 +86,7 @@ export function createSetup(s: Services, opts: SetupOptions = {}): Setup {
       ...(opts.integrations?.baseUrls ?? {}),
     },
     provisioning: opts.provisioning ?? (() => null),
+    githubProvisioning: opts.githubProvisioning ?? (() => null),
     activity,
     timeoutMs: opts.timeoutMs ?? SETUP_HTTP_TIMEOUT_MS,
   }

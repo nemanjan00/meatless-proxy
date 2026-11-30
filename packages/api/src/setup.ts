@@ -169,26 +169,42 @@ export interface GitlabBranchProtection {
   warning: string | null
 }
 
-/** `GET /api/integrations/status` (admins): which integrations each employee has, and the GitLab hooks the harness registered. */
+/** One webhook the harness registered on a git host, and how the last attempt went. */
+export interface RegisteredHook {
+  repository?: string
+  projectIds: string[]
+  url?: string
+  hookId?: number
+  status: 'ok' | 'error'
+  error?: string
+  lastAction?: string
+  lastAttemptAt: string
+  lastOkAt?: string
+}
+
+/** How a git host's webhook provisioning stands. */
+export interface HookProvisioningOverview {
+  enabled: boolean
+  reason?: string
+  provisioningToken: boolean
+  lastRunAt: string | null
+}
+
+/**
+ * `GET /api/integrations/status` (admins): which integrations each employee has, and the GitLab and GitHub
+ * hooks the harness registered.
+ */
 export interface IntegrationsOverview {
   enabled: string[]
-  gitlabHooks: { enabled: boolean; reason?: string; provisioningToken: boolean; lastRunAt: string | null }
+  gitlabHooks: HookProvisioningOverview
+  /** Absent from servers without the GitHub integration. */
+  githubHooks?: HookProvisioningOverview
   employees: {
     id: string
     name: string
     integrations: Record<string, { token: boolean; webhookSecret: boolean }>
-    gitlabHooks: {
-      gitlabProject: string
-      repository?: string
-      projectIds: string[]
-      url?: string
-      hookId?: number
-      status: 'ok' | 'error'
-      error?: string
-      lastAction?: string
-      lastAttemptAt: string
-      lastOkAt?: string
-    }[]
+    gitlabHooks: (RegisteredHook & { gitlabProject: string })[]
+    githubHooks?: (RegisteredHook & { githubRepo: string })[]
   }[]
 }
 

@@ -19,6 +19,8 @@ export interface SetupDeps {
   baseUrls: Record<string, string>
   /** GitLab webhook provisioning (src/integrations/provisioning.ts), when GitLab is enabled. */
   provisioning: () => HookProvisioning | null
+  /** GitHub webhook provisioning (src/integrations/provisioning.ts), when GitHub is enabled. */
+  githubProvisioning: () => HookProvisioning | null
   /** Last signed webhook per employee and integration. */
   activity: WebhookActivity
   timeoutMs: number

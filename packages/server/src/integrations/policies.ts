@@ -1,4 +1,5 @@
 import { errorMessage, type EventBus, type Hooks, type Json, type Logger } from '@mp/core'
+import { githubRepoPath } from '@mp/integration-github'
 import type { Events, MpEvent, Subject } from '@mp/events'
 import { LOCAL_GIT_SYSTEM } from '@mp/git'
 import { afterRun, afterToolCall } from '@mp/runner'
@@ -36,7 +37,7 @@ const HANDOFF_TOOLS = ['sessions.fork', 'sessions.loop', 'sessions.create', 'ses
 
 /**
  * Whether an event closes its subject, so subscriptions to it end: a GitLab
- * merge request merged or closed, a Linear issue removed or moved to a
+ * merge request or a GitHub pull request merged or closed, a Linear issue removed or moved to a
  * completed or canceled state, a local project's branch merged or deleted
  * (`local-git`). Returns the reason, or null.
  */
@@ -46,6 +47,10 @@ export function closingReason(event: Pick<MpEvent['data'], 'source' | 'type' | '
   if (event.source === 'integration:gitlab') {
     if (event.type === 'merge_request.merged') return 'merge request merged'
     if (event.type === 'merge_request.closed') return 'merge request closed'
+  }
+  if (event.source === 'integration:github') {
+    if (event.type === 'pull_request.merged') return 'pull request merged'
+    if (event.type === 'pull_request.closed') return 'pull request closed'
   }
   if (event.source === LOCAL_GIT_SYSTEM) {
     if (event.type === 'branch.merged') return 'branch merged'
@@ -82,6 +87,23 @@ export function mergeRequestSubject(output: Json, gitlabBaseUrl?: string): Subje
   }
   const iid = typeof o.iid === 'number' || typeof o.iid === 'string' ? String(o.iid) : m[2]!
   return { system: 'gitlab', id: `${project}!${iid}` }
+}
+
+/** The pull request subject (`github:<owner/repo>#<number>`) of a `create_pull_request` result, from its `web_url`. */
+export function pullRequestSubject(output: Json): Subject | null {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return null
+  const o = output as { number?: unknown; web_url?: unknown }
+  if (typeof o.web_url !== 'string') return null
+  let path: string
+  try {
+    path = decodeURIComponent(new URL(o.web_url).pathname)
+  } catch {
+    return null
+  }
+  const m = /^\/*([^/]+\/[^/]+)\/pull\/(\d+)\/?$/.exec(path)
+  if (!m) return null
+  const number = typeof o.number === 'number' || typeof o.number === 'string' ? String(o.number) : m[2]!
+  return { system: 'github', id: `${m[1]}#${number}` }
 }
 
 const results = (entries: Entry[]) =>
@@ -182,7 +204,8 @@ export interface IntegrationPolicyDeps {
  *   Slack bot, and the session is subscribed to the thread.
  * - MR subscriptions (`afterToolCall`): a successful
  *   `mcp.gitlab.create_merge_request` subscribes the session to the MR as
- *   its primary subscriber, so pipelines and reviews come back to it.
+ *   its primary subscriber, so pipelines and reviews come back to it, and
+ *   `mcp.github.create_pull_request` to the pull request the same way.
  *
  * Returns a function that removes them.
  */
@@ -300,23 +323,54 @@ export function registerIntegrationPolicies(deps: IntegrationPolicyDeps): () => 
   }
 
   const gitlab = deps.specs.gitlab
-  if (gitlab) {
-    // A push to a GitLab repository subscribes the session to its branch, so the branch's pipelines and pushes
-    // reach it directly (they used to fall through to the router, which forwarded them with a model call).
+  const github = deps.specs.github
+  if (gitlab || github) {
+    // A push to a GitLab or GitHub repository subscribes the session to its branch, so the branch's pipelines and
+    // pushes reach it directly (they used to fall through to the router, which forwarded them with a model call).
+    // A repository on the employee's GitHub (github.com or its GITHUB_BASE_URL) is GitHub's; any other is GitLab's.
     offs.push(
       deps.hooks.onTransform(afterToolCall, async (p) => {
         if (p.tool.name !== 'git.push' || p.result.isError) return p
         const out = (p.result.output ?? {}) as { url?: unknown; pushed?: unknown }
-        const path = typeof out.url === 'string' ? gitlabProjectPath(out.url) : null
-        if (!path || typeof out.pushed !== 'string') return p
+        if (typeof out.url !== 'string' || typeof out.pushed !== 'string') return p
+        let subject: Subject | null = null
         try {
-          await subscribeOnce(events, p.session, { system: 'gitlab', id: `${path}@${out.pushed}` }, true)
+          const githubBase = github ? (await deps.instanceFor(github, p.run.data.employeeId)).baseUrl : undefined
+          const repo = github ? githubRepoPath(out.url, githubBase) : null
+          if (repo) subject = { system: 'github', id: `${repo}@${out.pushed}` }
+          else if (gitlab) {
+            const path = gitlabProjectPath(out.url)
+            if (path) subject = { system: 'gitlab', id: `${path}@${out.pushed}` }
+          }
+          if (subject) await subscribeOnce(events, p.session, subject, true)
         } catch (err) {
           logger.warn('could not subscribe to the pushed branch', { sessionId: p.session.id, err: errorMessage(err) })
         }
         return p
       }),
     )
+  }
+  if (github) {
+    const tool = `mcp.${github.name}.create_pull_request`
+    offs.push(
+      deps.hooks.onTransform(afterToolCall, async (p) => {
+        if (p.tool.name !== tool || p.result.isError) return p
+        const subject = pullRequestSubject(p.result.output)
+        if (!subject) {
+          logger.warn('create_pull_request: no pull request subject in the result, not subscribed', { runId: p.run.id })
+          return p
+        }
+        try {
+          if (await subscribeOnce(events, p.session, subject, true))
+            logger.info('subscribed to the pull request', { sessionId: p.session.id, subject: `${subject.system}:${subject.id}` })
+        } catch (err) {
+          logger.warn('could not subscribe to the pull request', { sessionId: p.session.id, err: errorMessage(err) })
+        }
+        return p
+      }),
+    )
+  }
+  if (gitlab) {
     const tool = `mcp.${gitlab.name}.create_merge_request`
     offs.push(
       deps.hooks.onTransform(afterToolCall, async (p) => {

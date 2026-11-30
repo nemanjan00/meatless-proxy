@@ -106,9 +106,15 @@ describe('projects.read_file and projects.list_files', () => {
     const t = await stack()
     const r = await t.call('projects.read_file', { projectId: t.project.id, path: 'README.md' })
     expect(r.isError).toBe(true)
-    expect(JSON.stringify(r.output)).toContain('mcp.gitlab.get_file')
+    // The project's repository is on GitHub: GitHub's tools.
+    expect(JSON.stringify(r.output)).toContain('mcp.github.get_file')
     expect(JSON.stringify((await t.call('projects.list_files', { projectId: t.project.id })).output)).toContain(
-      'mcp.gitlab.list_tree',
+      'mcp.github.list_tree',
+    )
+    // Any other git host: GitLab's.
+    await t.directory.projects.update(t.project.id, { repositories: [{ url: 'git@git.example.com:acme/billing.git' }] })
+    expect(JSON.stringify((await t.call('projects.read_file', { projectId: t.project.id, path: 'README.md' })).output)).toContain(
+      'mcp.gitlab.get_file',
     )
     expect((await t.call('projects.read_file', { projectId: 'prj_nope', path: 'a' })).isError).toBe(true)
   })

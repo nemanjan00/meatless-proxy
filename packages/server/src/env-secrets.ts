@@ -1,15 +1,20 @@
 import type { SecretStore } from '@mp/secrets'
-import { HOOKS_TOKEN_SECRET } from './integrations/provisioning.ts'
+import { GITHUB_HOOKS_TOKEN_SECRET, HOOKS_TOKEN_SECRET } from './integrations/provisioning.ts'
 import { INTEGRATION_SPECS, secretNamesOf } from './integrations/specs.ts'
 import { SSH_KEY_SECRET } from './ssh.ts'
 
 /**
  * Secrets the harness keeps for itself: never put into an environment, even when an admin allows the
  * name for an employee. With an integration's token in a container the model could do what its tools
- * refuse (e.g. merge with the GitLab token); with the SSH key, push past the git tools' rules.
+ * refuse (e.g. merge with the GitLab or GitHub token); with the SSH key, push past the git tools' rules.
  */
 export function reservedSecret(name: string): boolean {
-  const own = new Set([SSH_KEY_SECRET, HOOKS_TOKEN_SECRET, ...Object.values(INTEGRATION_SPECS).flatMap(secretNamesOf)])
+  const own = new Set([
+    SSH_KEY_SECRET,
+    HOOKS_TOKEN_SECRET,
+    GITHUB_HOOKS_TOKEN_SECRET,
+    ...Object.values(INTEGRATION_SPECS).flatMap(secretNamesOf),
+  ])
   return own.has(name) || name.startsWith('MCP_')
 }
 

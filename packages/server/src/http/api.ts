@@ -500,17 +500,21 @@ export function apiRoutes(deps: ApiDeps): Hono {
     const hiddenWork = await vis.hiddenWork(viewer(c))
     const out = subs.filter((x) => !hiddenWork.sessions.has(x.data.sessionId)).map(mapSubscription)
     // Chat threads have no title of their own: use the start of the thread's first message.
-    // What the UI needs to link a subject: a thread's channel, a GitLab instance, a local repository's project.
+    // What the UI needs to link a subject: a thread's channel, a GitLab or GitHub instance, a local repository's project.
     const threads = new Map<string, { title: string; channelId: string } | null>()
-    const gitlabBases = new Map<string, string>()
+    const hostBases = new Map<string, string>()
     const localProjects = new Map<string, string | null>()
-    const gitlabBaseOf = async (sessionId: string) => {
-      const known = gitlabBases.get(sessionId)
+    const hostBaseOf = async (host: 'gitlab' | 'github', sessionId: string) => {
+      const key = `${host}:${sessionId}`
+      const known = hostBases.get(key)
       if (known) return known
+      const secret = host === 'gitlab' ? 'GITLAB_BASE_URL' : 'GITHUB_BASE_URL'
       const session = await s.sessions.get(sessionId)
-      const values = session ? await s.secrets.resolve(['GITLAB_BASE_URL'], { employeeId: session.data.employeeId }) : {}
-      const base = (values.GITLAB_BASE_URL?.trim() || s.config.GITLAB_BASE_URL || 'https://gitlab.com').replace(/\/+$/, '')
-      gitlabBases.set(sessionId, base)
+      const values = session ? await s.secrets.resolve([secret], { employeeId: session.data.employeeId }) : {}
+      const fallback =
+        host === 'gitlab' ? s.config.GITLAB_BASE_URL || 'https://gitlab.com' : s.config.GITHUB_BASE_URL || 'https://github.com'
+      const base = (values[secret]?.trim() || fallback).replace(/\/+$/, '')
+      hostBases.set(key, base)
       return base
     }
     const employeeOf = new Map<string, string | undefined>()
@@ -532,8 +536,8 @@ export function apiRoutes(deps: ApiDeps): Hono {
         }
         const thread = threads.get(ref)
         if (thread) sub.data.subject = { ...subject, title: subject.title ?? thread.title, channelId: thread.channelId }
-      } else if (subject.system === 'gitlab') {
-        sub.data.subject = { ...subject, baseUrl: await gitlabBaseOf(sub.data.sessionId) }
+      } else if (subject.system === 'gitlab' || subject.system === 'github') {
+        sub.data.subject = { ...subject, baseUrl: await hostBaseOf(subject.system, sub.data.sessionId) }
       } else if (subject.system === 'slack') {
         const channel = ref.split('/')[0] ?? ''
         const name = await slackChannelName(sub.data.sessionId, channel)

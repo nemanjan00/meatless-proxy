@@ -136,7 +136,12 @@ describe('sign-in links and sessions', () => {
       name: 'Ana Example',
       access: 'member',
       via: 'session',
-      deployment: { defaultNetwork: 'direct', directNetwork: true, gitlabBaseUrl: 'https://gitlab.com' },
+      deployment: {
+        defaultNetwork: 'direct',
+        directNetwork: true,
+        gitlabBaseUrl: 'https://gitlab.com',
+        githubBaseUrl: 'https://github.com',
+      },
     })
 
     // Once only.

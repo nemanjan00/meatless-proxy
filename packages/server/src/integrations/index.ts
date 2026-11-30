@@ -16,14 +16,19 @@ import type { ProvisioningOptions } from './provisioning.ts'
 import { slackGetFileHandler, slackUploadFileHandler } from './slack-files.ts'
 import { INTEGRATION_SPECS, type IntegrationSpec } from './specs.ts'
 
-export { closingReason, mergeRequestSubject, needsExternalReply } from './policies.ts'
+export { closingReason, mergeRequestSubject, needsExternalReply, pullRequestSubject } from './policies.ts'
 export { INTEGRATION_SPECS, type IntegrationSpec } from './specs.ts'
 export { identityRoutes } from './identity-routes.ts'
 export type { IdentityLookup } from './identity-lookups.ts'
 export type { IdentityResolver, ResolvedUser } from './identity.ts'
 export type { IntegrationInstance } from './instances.ts'
 export {
+  createGithubHookProvisioning,
   createHookProvisioning,
+  createRepoHookProvisioning,
+  GITHUB_HOOK_KIND,
+  GITHUB_HOOKS_TOKEN_SECRET,
+  githubHookProvisioning,
   GITLAB_HOOK_KIND,
   gitlabHookProvisioning,
   type HookProvisioning,
@@ -40,7 +45,7 @@ const INGEST_ATTEMPTS = 4
 
 /** Options for the integrations, mostly for tests. */
 export interface IntegrationsOptions {
-  /** Integrations to enable. Default: all first-party ones (`slack`, `linear`, `gitlab`). */
+  /** Integrations to enable. Default: all first-party ones (`slack`, `linear`, `gitlab`, `github`). */
   enabled?: string[]
   /** Replaces `fetch` for every integration API call. */
   fetch?: typeof fetch
@@ -115,7 +120,7 @@ const jsonResponse = (status: number, value: unknown): WebhookResponse => ({
 })
 
 /**
- * The first-party integrations (Slack, Linear, GitLab), per employee
+ * The first-party integrations (Slack, Linear, GitLab, GitHub), per employee
  * (docs/spec.md#integrations):
  *
  * - **Instances** per employee and secret version, from the employee's

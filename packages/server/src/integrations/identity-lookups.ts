@@ -47,4 +47,6 @@ export const slackIdentity: IdentityLookup = {
 
 export const gitlabIdentity: IdentityLookup = { system: 'gitlab', lookup: viaResolveUser }
 
+export const githubIdentity: IdentityLookup = { system: 'github', lookup: viaResolveUser }
+
 export const linearIdentity: IdentityLookup = { system: 'linear', lookup: viaResolveUser }

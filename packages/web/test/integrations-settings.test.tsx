@@ -24,7 +24,7 @@ describe('Settings → Integrations', () => {
     const root = await screen.findByTestId('integrations-overview')
     const row = (await within(root).findAllByTestId('integrations-row')).find((r) => within(r).queryByText(employee!.data.name))!
     expect(
-      within(row).getByText(/1 GitLab webhook failed: acme\/billing: the token needs Maintainer on acme\/billing/),
+      within(row).getByText(/1 webhook failed: GitLab acme\/billing: the token needs Maintainer on acme\/billing/),
     ).toBeInTheDocument()
     const gitlab = within(row)
       .getAllByRole('link')

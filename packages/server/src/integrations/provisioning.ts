@@ -2,13 +2,13 @@ import { createHash, randomBytes } from 'node:crypto'
 import { type Clock, type EventBus, errorMessage, isMpError, type KindSchema, type Logger } from '@mp/core'
 import type { Directory, Employee } from '@mp/directory'
 import {
-  createGitlabClient,
-  createGitlabHooks,
-  DEFAULT_BASE_URL,
-  gitlabProjectPath,
-  HOOK_EVENTS,
-  type EnsureHookResult,
-} from '@mp/integration-gitlab'
+  createGithubClient,
+  createGithubHooks,
+  DEFAULT_BASE_URL as GITHUB_DEFAULT_BASE_URL,
+  githubRepoPath,
+  HOOK_EVENTS as GITHUB_HOOK_EVENTS,
+} from '@mp/integration-github'
+import { createGitlabClient, createGitlabHooks, DEFAULT_BASE_URL, gitlabProjectPath, HOOK_EVENTS } from '@mp/integration-gitlab'
 import type { Records } from '@mp/records'
 import type { SecretStore } from '@mp/secrets'
 import type { StoredRecord } from '@mp/store'
@@ -16,7 +16,9 @@ import type { Services } from '../services.ts'
 import type { IntegrationsOptions } from './index.ts'
 
 /**
- * GitLab webhook self-provisioning (docs/spec.md#integrations, "Webhooks set themselves up").
+ * GitLab and GitHub webhook self-provisioning (docs/spec.md#integrations, "Webhooks set themselves up").
+ * One module for both, over a `HookProvider` per git host; described here for GitLab, GitHub works the
+ * same with its own secrets (`GITHUB_*`), record kind (`github_hook`) and URL (`/webhooks/github/<id>`).
  *
  * For every employee with GitLab set up (its `GITLAB_TOKEN` resolves), the harness registers one
  * project hook per GitLab repository the employee works on, at `<PUBLIC_URL>/webhooks/gitlab/<employee id>`,
@@ -40,6 +42,10 @@ const WEBHOOK_SECRET = 'GITLAB_WEBHOOK_SECRET'
 const BASE_URL_SECRET = 'GITLAB_BASE_URL'
 /** Secrets whose change re-runs provisioning. */
 export const PROVISIONING_SECRETS = [TOKEN_SECRET, HOOKS_TOKEN_SECRET, WEBHOOK_SECRET, BASE_URL_SECRET]
+/** The record kind holding each GitHub hook's status, keyed `<employee id>:<owner/repo>`. */
+export const GITHUB_HOOK_KIND = 'github_hook'
+/** A deployment-wide GitHub token (admin on the repositories) used only to register hooks. */
+export const GITHUB_HOOKS_TOKEN_SECRET = 'GITHUB_HOOKS_TOKEN'
 /** Quiet time after a change before provisioning runs. */
 export const PROVISIONING_DEBOUNCE_MS = 2000
 /** The slow repair pass. */
@@ -78,6 +84,62 @@ export interface GitlabHookData extends Record<string, unknown> {
   lastAction?: string
   lastAttemptAt: string
   lastOkAt?: string
+}
+
+export const githubHookSchema: KindSchema = {
+  kind: GITHUB_HOOK_KIND,
+  prefix: 'ghh',
+  description: 'A GitHub repository webhook the harness registered for an employee, and how the last attempt went.',
+  core: [
+    { name: 'employeeId', type: 'ref', ref: 'employee', required: true },
+    { name: 'githubRepo', type: 'string', required: true, description: 'The GitHub repository, owner/name, e.g. acme/widgets.' },
+    ...gitlabHookSchema.core.filter((f) => f.name !== 'employeeId' && f.name !== 'gitlabProject'),
+  ],
+}
+
+export interface GithubHookData extends Record<string, unknown> {
+  employeeId: string
+  githubRepo: string
+  repository?: string
+  projectIds?: string[]
+  url?: string
+  hookId?: number
+  tokenVersion?: string
+  status: 'ok' | 'error'
+  error?: string
+  lastAction?: string
+  lastAttemptAt: string
+  lastOkAt?: string
+}
+
+/** What a hook pass needs to know about a git host. */
+export interface HookProvider {
+  /** `gitlab`, `github`: the integration and the webhook path segment. */
+  name: string
+  label: string
+  kind: KindSchema
+  /** The record field with the repository's path on the host (`gitlabProject`, `githubRepo`). */
+  pathField: string
+  tokenSecret: string
+  hooksTokenSecret: string
+  webhookSecret: string
+  baseUrlSecret: string
+  defaultBaseUrl: string
+  /** The repository's path on this host, or null when the URL is elsewhere. */
+  pathOf(repoUrl: string, baseUrl: string): string | null
+  /** Hook operations with a token. */
+  hooks(
+    o: { baseUrl: string; token: string; logger: Logger; clock: Clock; fetch?: typeof fetch },
+    retry: ProvisioningOptions['retry'],
+  ): {
+    ensure(
+      path: string,
+      i: { url: string; secret: string; knownFor?: number },
+    ): Promise<{ action: string; hookId: number; changed: string[]; removedDuplicates: number[] }>
+    remove(path: string, hook: number | { url: string }): Promise<number>
+  }
+  /** A message a person can act on. */
+  errorMessage(err: unknown, path: string, usedHooksToken: boolean): string
 }
 
 export interface ProvisioningDeps {
@@ -127,12 +189,12 @@ export interface HookProvisioning {
 }
 
 /** A short hash of a webhook secret, to tell when the one set on a hook is out of date. */
-export const tokenVersionOf = (secret: string) =>
-  createHash('sha256').update(`mp-gitlab-hook\0${secret}`).digest('hex').slice(0, 16)
+export const tokenVersionOf = (secret: string, host = 'gitlab') =>
+  createHash('sha256').update(`mp-${host}-hook\0${secret}`).digest('hex').slice(0, 16)
 
 /** The hook URL of an employee. */
-export const employeeHookUrl = (publicUrl: string, employeeId: string) =>
-  `${publicUrl.replace(/\/+$/, '')}/webhooks/gitlab/${employeeId}`
+export const employeeHookUrl = (publicUrl: string, employeeId: string, host = 'gitlab') =>
+  `${publicUrl.replace(/\/+$/, '')}/webhooks/${host}/${employeeId}`
 
 /** A message a person can act on. GitLab's own text is kept for everything else. */
 export function hookErrorMessage(err: unknown, project: string, usedHooksToken = false): string {
@@ -149,20 +211,130 @@ export function hookErrorMessage(err: unknown, project: string, usedHooksToken =
   return errorMessage(err)
 }
 
+/** The same for GitHub: it answers 404, not 403, when the token can't manage a repository's hooks. */
+export function githubHookErrorMessage(err: unknown, repo: string, usedHooksToken = false): string {
+  const status = isMpError(err) ? (err.details?.status as number | undefined) : undefined
+  const which = usedHooksToken ? GITHUB_HOOKS_TOKEN_SECRET : "the employee's GITHUB_TOKEN"
+  if (status === 404 || status === 403)
+    return `GitHub answered ${status} for ${repo}'s webhooks: ${which} needs admin on the repository (a fine-grained token with Webhooks: read and write, or a classic one with admin:repo_hook); set ${GITHUB_HOOKS_TOKEN_SECRET} to an admin's token so the machine user can stay at Write`
+  if (status === 401) return `GitHub rejected the token (401): check ${GITHUB_HOOKS_TOKEN_SECRET} or the employee's GITHUB_TOKEN`
+  if (status === 422) return `GitHub refused the webhook for ${repo} (422): ${errorMessage(err)}`
+  return errorMessage(err)
+}
+
 /** Defines the `gitlab_hook` kind (idempotent). */
 export function defineGitlabHookKind(records: Records) {
   if (!records.kinds.has(GITLAB_HOOK_KIND)) records.kinds.define(gitlabHookSchema)
 }
 
+/** Defines the `github_hook` kind (idempotent). */
+export function defineGithubHookKind(records: Records) {
+  if (!records.kinds.has(GITHUB_HOOK_KIND)) records.kinds.define(githubHookSchema)
+}
+
+export const gitlabHookProvider: HookProvider = {
+  name: 'gitlab',
+  label: 'GitLab',
+  kind: gitlabHookSchema,
+  pathField: 'gitlabProject',
+  tokenSecret: TOKEN_SECRET,
+  hooksTokenSecret: HOOKS_TOKEN_SECRET,
+  webhookSecret: WEBHOOK_SECRET,
+  baseUrlSecret: BASE_URL_SECRET,
+  defaultBaseUrl: DEFAULT_BASE_URL,
+  pathOf: gitlabProjectPath,
+  hooks(o, retry) {
+    const hooks = createGitlabHooks(createGitlabClient({ ...o, ...retry }))
+    return {
+      async ensure(path, i) {
+        const r = await hooks.ensureProjectHook(path, {
+          url: i.url,
+          token: i.secret,
+          events: HOOK_EVENTS,
+          ...(i.knownFor !== undefined ? { tokenKnownFor: i.knownFor } : {}),
+        })
+        return { action: r.action, hookId: r.hook.id, changed: r.changed, removedDuplicates: r.removedDuplicates }
+      },
+      remove: (path, hook) => hooks.removeProjectHook(path, hook),
+    }
+  },
+  errorMessage: hookErrorMessage,
+}
+
+export const githubHookProvider: HookProvider = {
+  name: 'github',
+  label: 'GitHub',
+  kind: githubHookSchema,
+  pathField: 'githubRepo',
+  tokenSecret: 'GITHUB_TOKEN',
+  hooksTokenSecret: GITHUB_HOOKS_TOKEN_SECRET,
+  webhookSecret: 'GITHUB_WEBHOOK_SECRET',
+  baseUrlSecret: 'GITHUB_BASE_URL',
+  defaultBaseUrl: GITHUB_DEFAULT_BASE_URL,
+  pathOf: githubRepoPath,
+  hooks(o, retry) {
+    const hooks = createGithubHooks(createGithubClient({ ...o, ...retry }))
+    return {
+      async ensure(path, i) {
+        const r = await hooks.ensureRepoHook(path, {
+          url: i.url,
+          secret: i.secret,
+          events: GITHUB_HOOK_EVENTS,
+          ...(i.knownFor !== undefined ? { secretKnownFor: i.knownFor } : {}),
+        })
+        return { action: r.action, hookId: r.hook.id, changed: r.changed, removedDuplicates: r.removedDuplicates }
+      },
+      remove: (path, hook) => hooks.removeRepoHook(path, hook),
+    }
+  },
+  errorMessage: githubHookErrorMessage,
+}
+
+/** GitLab's provisioning (the provider defaults to GitLab: `createRepoHookProvisioning` takes any). */
 export function createHookProvisioning(deps: ProvisioningDeps, opts: ProvisioningOptions = {}): HookProvisioning {
-  const log = deps.logger.child({ component: 'gitlab-hooks' })
+  return createRepoHookProvisioning(gitlabHookProvider, deps, opts)
+}
+
+/** GitHub's provisioning. */
+export function createGithubHookProvisioning(deps: ProvisioningDeps, opts: ProvisioningOptions = {}): HookProvisioning {
+  return createRepoHookProvisioning(githubHookProvider, deps, opts)
+}
+
+/** Hook data with its path under the provider's field (`gitlabProject`, `githubRepo`). */
+interface HookData extends Record<string, unknown> {
+  employeeId: string
+  repository?: string
+  projectIds?: string[]
+  url?: string
+  hookId?: number
+  tokenVersion?: string
+  status: 'ok' | 'error'
+  error?: string
+  lastAction?: string
+  lastAttemptAt: string
+  lastOkAt?: string
+}
+
+export function createRepoHookProvisioning(
+  provider: HookProvider,
+  deps: ProvisioningDeps,
+  opts: ProvisioningOptions = {},
+): HookProvisioning {
+  const log = deps.logger.child({ component: `${provider.name}-hooks` })
+  const KIND = provider.kind.kind
+  const pathOf = (d: Record<string, unknown>) => String(d[provider.pathField] ?? '')
+  const TOKEN = provider.tokenSecret
+  const HOOKS_TOKEN = provider.hooksTokenSecret
+  const WEBHOOK = provider.webhookSecret
+  const BASE_URL = provider.baseUrlSecret
+  const SECRETS = [TOKEN, HOOKS_TOKEN, WEBHOOK, BASE_URL]
   const debounceMs = opts.debounceMs ?? PROVISIONING_DEBOUNCE_MS
   const repairEveryMs = opts.repairEveryMs ?? PROVISIONING_REPAIR_MS
   const publicUrl = deps.publicUrl?.replace(/\/+$/, '') || undefined
   const reason = publicUrl
     ? undefined
-    : 'PUBLIC_URL is not set: GitLab needs the address it can reach the harness at, so webhook provisioning is off'
-  defineGitlabHookKind(deps.records)
+    : `PUBLIC_URL is not set: ${provider.label} needs the address it can reach the harness at, so webhook provisioning is off`
+  if (!deps.records.kinds.has(KIND)) deps.records.kinds.define(provider.kind)
 
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const chains = new Map<string, Promise<ProvisioningResult>>()
@@ -209,7 +381,7 @@ export function createHookProvisioning(deps: ProvisioningDeps, opts: Provisionin
     for (const id of await projectIdsFor(employee)) {
       const project = await deps.directory.projects.get(id)
       for (const r of project?.data.repositories ?? []) {
-        const path = gitlabProjectPath(r.url, baseUrl)
+        const path = provider.pathOf(r.url, baseUrl)
         if (!path) continue
         const hit = wanted.get(path)
         if (hit) hit.projectIds.push(id)
@@ -222,63 +394,55 @@ export function createHookProvisioning(deps: ProvisioningDeps, opts: Provisionin
   // ── Secrets ─────────────────────────────────────────────────────────────
   const ensureWebhookSecret = async (employeeId: string) => {
     const own = (await deps.secrets.list()).some(
-      (m) => m.name === WEBHOOK_SECRET && m.scope.type === 'employee' && m.scope.id === employeeId,
+      (m) => m.name === WEBHOOK && m.scope.type === 'employee' && m.scope.id === employeeId,
     )
     if (!own) {
       selfWritten.add(employeeId)
-      await deps.secrets.set(
-        WEBHOOK_SECRET,
-        randomBytes(32).toString('base64url'),
-        { type: 'employee', id: employeeId },
-        'system',
-      )
-      log.info('generated the GitLab webhook secret', { employeeId })
+      await deps.secrets.set(WEBHOOK, randomBytes(32).toString('base64url'), { type: 'employee', id: employeeId }, 'system')
+      log.info(`generated the ${provider.label} webhook secret`, { employeeId })
     }
-    return (await deps.secrets.resolve([WEBHOOK_SECRET], { employeeId }))[WEBHOOK_SECRET]!
+    return (await deps.secrets.resolve([WEBHOOK], { employeeId }))[WEBHOOK]!
   }
 
   // ── One employee's pass ─────────────────────────────────────────────────
-  const saveStatus = async (existing: StoredRecord<GitlabHookData> | null, key: string, data: GitlabHookData) => {
-    if (existing) return deps.records.update<GitlabHookData>(GITLAB_HOOK_KIND, existing.id, data, { replace: true })
-    return deps.records.create<GitlabHookData>(GITLAB_HOOK_KIND, data, { key })
+  const saveStatus = async (existing: StoredRecord<HookData> | null, key: string, data: HookData) => {
+    if (existing) return deps.records.update<HookData>(KIND, existing.id, data, { replace: true })
+    return deps.records.create<HookData>(KIND, data, { key })
   }
 
   const pass = async (employeeId: string): Promise<ProvisioningResult> => {
     if (!publicUrl) return { employeeId, outcome: 'off', reason: reason!, hooks: [] }
     const employee = await deps.directory.employees.get(employeeId)
     if (!employee) return { employeeId, outcome: 'not_set_up', reason: 'no such employee', hooks: [] }
-    const values = await deps.secrets.resolve([TOKEN_SECRET, HOOKS_TOKEN_SECRET, BASE_URL_SECRET], { employeeId })
-    if (!values[TOKEN_SECRET])
-      return { employeeId, outcome: 'not_set_up', reason: `${TOKEN_SECRET} is not set for this employee`, hooks: [] }
-    const baseUrl = values[BASE_URL_SECRET] || deps.baseUrl || DEFAULT_BASE_URL
-    const hooksTokenUsed = !!values[HOOKS_TOKEN_SECRET]
+    const values = await deps.secrets.resolve([TOKEN, HOOKS_TOKEN, BASE_URL], { employeeId })
+    if (!values[TOKEN]) return { employeeId, outcome: 'not_set_up', reason: `${TOKEN} is not set for this employee`, hooks: [] }
+    const baseUrl = values[BASE_URL] || deps.baseUrl || provider.defaultBaseUrl
+    const hooksTokenUsed = !!values[HOOKS_TOKEN]
     const secret = await ensureWebhookSecret(employeeId)
-    const version = tokenVersionOf(secret)
-    const url = employeeHookUrl(publicUrl, employeeId)
-    const client = createGitlabClient({
-      baseUrl,
-      token: hooksTokenUsed ? values[HOOKS_TOKEN_SECRET]! : values[TOKEN_SECRET]!,
-      logger: log,
-      clock: deps.clock,
-      ...(deps.fetch ? { fetch: deps.fetch } : {}),
-      ...opts.retry,
-    })
-    const hooks = createGitlabHooks(client)
+    const version = tokenVersionOf(secret, provider.name)
+    const url = employeeHookUrl(publicUrl, employeeId, provider.name)
+    const hooks = provider.hooks(
+      {
+        baseUrl,
+        token: hooksTokenUsed ? values[HOOKS_TOKEN]! : values[TOKEN]!,
+        logger: log,
+        clock: deps.clock,
+        ...(deps.fetch ? { fetch: deps.fetch } : {}),
+      },
+      opts.retry,
+    )
     const wanted = await reposFor(employee, baseUrl)
     const existing = new Map(
-      (await deps.records.query<GitlabHookData>(GITLAB_HOOK_KIND, { where: { employeeId } })).items.map((r) => [
-        r.data.gitlabProject,
-        r,
-      ]),
+      (await deps.records.query<HookData>(KIND, { where: { employeeId } })).items.map((r) => [pathOf(r.data), r]),
     )
-    const out: StoredRecord<GitlabHookData>[] = []
+    const out: StoredRecord<HookData>[] = []
 
     for (const [path, repo] of wanted) {
       const rec = existing.get(path) ?? null
       const now = deps.clock.iso()
-      const base: GitlabHookData = {
+      const base: HookData = {
         employeeId,
-        gitlabProject: path,
+        [provider.pathField]: path,
         repository: repo.repository,
         projectIds: repo.projectIds,
         url,
@@ -290,16 +454,11 @@ export function createHookProvisioning(deps: ProvisioningDeps, opts: Provisionin
       }
       try {
         // PUBLIC_URL (or the id scheme) changed: the old hook goes first.
-        if (rec?.data.url && rec.data.url !== url) await hooks.removeProjectHook(path, { url: rec.data.url })
+        if (rec?.data.url && rec.data.url !== url) await hooks.remove(path, { url: rec.data.url })
         const known = rec && rec.data.url === url && rec.data.tokenVersion === version ? rec.data.hookId : undefined
-        const r: EnsureHookResult = await hooks.ensureProjectHook(path, {
-          url,
-          token: secret,
-          events: HOOK_EVENTS,
-          ...(known !== undefined ? { tokenKnownFor: known } : {}),
-        })
+        const r = await hooks.ensure(path, { url, secret, ...(known !== undefined ? { knownFor: known } : {}) })
         if (r.action !== 'unchanged' || r.removedDuplicates.length)
-          log.info('gitlab hook provisioned', {
+          log.info(`${provider.name} hook provisioned`, {
             employeeId,
             project: path,
             action: r.action,
@@ -309,15 +468,15 @@ export function createHookProvisioning(deps: ProvisioningDeps, opts: Provisionin
         out.push(
           await saveStatus(rec, `${employeeId}:${path}`, {
             ...base,
-            hookId: r.hook.id,
+            hookId: r.hookId,
             tokenVersion: version,
             lastAction: r.action,
             lastOkAt: now,
           }),
         )
       } catch (err) {
-        const error = hookErrorMessage(err, path, hooksTokenUsed)
-        log.warn('gitlab hook could not be provisioned', { employeeId, project: path, error })
+        const error = provider.errorMessage(err, path, hooksTokenUsed)
+        log.warn(`${provider.name} hook could not be provisioned`, { employeeId, project: path, error })
         out.push(await saveStatus(rec, `${employeeId}:${path}`, { ...base, status: 'error', error, lastAction: 'failed' }))
       }
     }
@@ -326,11 +485,11 @@ export function createHookProvisioning(deps: ProvisioningDeps, opts: Provisionin
     for (const [path, rec] of existing) {
       if (wanted.has(path)) continue
       try {
-        await hooks.removeProjectHook(path, rec.data.hookId ?? { url: rec.data.url ?? url })
-        await deps.records.delete(GITLAB_HOOK_KIND, rec.id)
-        log.info('gitlab hook removed: the repository is no longer linked', { employeeId, project: path })
+        await hooks.remove(path, rec.data.hookId ?? { url: rec.data.url ?? url })
+        await deps.records.delete(KIND, rec.id)
+        log.info(`${provider.name} hook removed: the repository is no longer linked`, { employeeId, project: path })
       } catch (err) {
-        const error = `no longer linked, and the hook could not be removed: ${hookErrorMessage(err, path, hooksTokenUsed)}`
+        const error = `no longer linked, and the hook could not be removed: ${provider.errorMessage(err, path, hooksTokenUsed)}`
         out.push(
           await saveStatus(rec, rec.key ?? `${employeeId}:${path}`, {
             ...rec.data,
@@ -342,7 +501,7 @@ export function createHookProvisioning(deps: ProvisioningDeps, opts: Provisionin
         )
       }
     }
-    return { employeeId, outcome: 'done', hooks: out }
+    return { employeeId, outcome: 'done', hooks: out as StoredRecord<any>[] }
   }
 
   const run = (employeeId: string): Promise<ProvisioningResult> => {
@@ -389,10 +548,10 @@ export function createHookProvisioning(deps: ProvisioningDeps, opts: Provisionin
     if (m.kind === 'secret') {
       const r = await deps.records.get<{ name?: string; scope?: { type: string; id?: string } }>('secret', m.id)
       if (!r) return scheduleAll() // deleted: we can't tell whose it was
-      if (!PROVISIONING_SECRETS.includes(r.data.name ?? '')) return
+      if (!SECRETS.includes(r.data.name ?? '')) return
       const scope = r.data.scope
       if (scope?.type === 'employee' && scope.id) {
-        if (r.data.name === WEBHOOK_SECRET && selfWritten.delete(scope.id)) return
+        if (r.data.name === WEBHOOK && selfWritten.delete(scope.id)) return
         return scheduleOne(scope.id)
       }
       if (scope?.type === 'global') return scheduleAll()
@@ -466,6 +625,29 @@ export function createHookProvisioning(deps: ProvisioningDeps, opts: Provisionin
       await Promise.all([...chains.values(), ...background]).catch(() => {})
     },
   }
+}
+
+/** GitHub's provisioning for a composed server, or null when the GitHub integration is disabled. */
+export function githubHookProvisioning(
+  s: Pick<Services, 'config' | 'records' | 'directory' | 'secrets' | 'bus' | 'clock' | 'logger' | 'integrations'>,
+  o: IntegrationsOptions = {},
+): HookProvisioning | null {
+  if (!s.integrations?.specs.github) return null
+  const baseUrl = o.baseUrls?.github ?? s.config.GITHUB_BASE_URL
+  return createGithubHookProvisioning(
+    {
+      records: s.records,
+      directory: s.directory,
+      secrets: s.secrets,
+      bus: s.bus,
+      clock: s.clock,
+      logger: s.logger,
+      publicUrl: s.config.PUBLIC_URL,
+      ...(baseUrl ? { baseUrl } : {}),
+      ...(o.fetch ? { fetch: o.fetch } : {}),
+    },
+    o.provisioning ?? {},
+  )
 }
 
 /** The provisioning for a composed server, or null when the GitLab integration is disabled. */

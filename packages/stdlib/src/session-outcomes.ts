@@ -145,7 +145,7 @@ export async function runView(deps: Deps, run: Run, cache?: OutcomeCache): Promi
   }
 }
 
-const MR_URL_RE = /https?:\/\/[^\s)>\]"'`]+\/-\/merge_requests\/\d+/g
+const MR_URL_RE = /https?:\/\/[^\s)>\]"'`]+\/(?:-\/merge_requests|pull)\/\d+/g
 
 /** The first line of a session document, without markdown heading marks. */
 export function documentLine(doc: string | undefined): string | undefined {
@@ -193,6 +193,11 @@ async function subscriptionWait(deps: Deps, sub: Subscription, cache: OutcomeCac
     // Merge request subscriptions end when it's merged or closed: an active one is an open merge request.
     const m = /^(.+)!(\d+)$/.exec(id)
     if (m) return `MR !${m[2]} review (${m[1]})`
+  }
+  if (system === 'github') {
+    // The same for a pull request it opened (its primary subscription); pull requests and issues share `owner/repo#<n>`.
+    const m = /^([^/]+\/[^/@]+)#(\d+)$/.exec(id)
+    if (m && sub.data.primary) return `#${m[2]} on GitHub (${m[1]})`
   }
   return undefined
 }

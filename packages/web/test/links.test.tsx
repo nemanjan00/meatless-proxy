@@ -73,6 +73,23 @@ describe('subjectView', () => {
     expect(view('gitlab:acme/app')).toEqual({ label: 'gitlab:acme/app', raw: 'gitlab:acme/app' })
   })
 
+  it('GitHub pull requests, issues and branches link to GitHub', () => {
+    expect(view('github:acme/widgets#12')).toEqual({
+      label: '#12 · acme/widgets',
+      raw: 'github:acme/widgets#12',
+      href: 'https://github.com/acme/widgets/issues/12',
+    })
+    expect(view('github:acme/widgets@mp/bot/fix', {}, { githubBaseUrl: 'https://ghe.example.com' })).toMatchObject({
+      label: 'branch mp/bot/fix · acme/widgets',
+      href: 'https://ghe.example.com/acme/widgets/tree/mp/bot/fix',
+    })
+    expect(view('github:acme/widgets#7', { title: 'Fix rounding', baseUrl: 'https://gh.example.com' })).toMatchObject({
+      label: '#7 · Fix rounding',
+      href: 'https://gh.example.com/acme/widgets/issues/7',
+    })
+    expect(view('github:nonsense').href).toBeUndefined()
+  })
+
   it("a local repository's branch links to its review on the project page", () => {
     expect(view('local-git:mdtoc/mp/x', { projectId: 'pro_01TEST' })).toEqual({
       label: 'branch mp/x · mdtoc',
@@ -127,19 +144,47 @@ describe('handles and repositories', () => {
     expect(repoWebUrl({ url: 'not a url' })).toBeNull()
   })
 
+  it('GitHub repositories get pull requests and Actions, on github.com or the deployment’s own', () => {
+    expect(repoView({ url: 'git@github.com:acme/tool.git' })).toEqual({
+      raw: 'git@github.com:acme/tool.git',
+      label: 'acme/tool',
+      href: 'https://github.com/acme/tool',
+      host: 'github',
+      mergeRequests: 'https://github.com/acme/tool/pulls',
+      pipelines: 'https://github.com/acme/tool/actions',
+    })
+    expect(
+      repoView({ url: 'https://ghe.example.com/acme/tool.git' }, { githubBaseUrl: 'https://ghe.example.com' }),
+    ).toMatchObject({
+      host: 'github',
+      mergeRequests: 'https://ghe.example.com/acme/tool/pulls',
+    })
+  })
+
+  it('a GitHub user opens their profile', () => {
+    expect(handleView({ system: 'github', id: 'ana-novak' })).toMatchObject({
+      label: '@ana-novak',
+      href: 'https://github.com/ana-novak',
+    })
+    expect(handleView({ system: 'github', id: 'bo' }, { githubBaseUrl: 'https://ghe.example.com' }).href).toBe(
+      'https://ghe.example.com/bo',
+    )
+  })
+
   it('GitLab repositories get merge requests and pipelines; other hosts only the page; local ones the section', () => {
     const ctx = { gitlabBaseUrl: 'https://git.example.com' }
     expect(repoView({ url: 'git@git.example.com:acme/refunds.git' }, ctx)).toEqual({
       raw: 'git@git.example.com:acme/refunds.git',
       label: 'acme/refunds',
       href: 'https://git.example.com/acme/refunds',
+      host: 'gitlab',
       mergeRequests: 'https://git.example.com/acme/refunds/-/merge_requests',
       pipelines: 'https://git.example.com/acme/refunds/-/pipelines',
     })
-    expect(repoView({ url: 'https://github.com/acme/tool' }, ctx)).toEqual({
-      raw: 'https://github.com/acme/tool',
+    expect(repoView({ url: 'https://bitbucket.example.com/acme/tool' }, ctx)).toEqual({
+      raw: 'https://bitbucket.example.com/acme/tool',
       label: 'acme/tool',
-      href: 'https://github.com/acme/tool',
+      href: 'https://bitbucket.example.com/acme/tool',
     })
     expect(repoView({ url: 'local:mdtoc' }, ctx)).toEqual({
       raw: 'local:mdtoc',

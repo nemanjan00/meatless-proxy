@@ -370,7 +370,7 @@ export const configSchema = z.object({
   ALERT_UNAVAILABLE_MINUTES: z.coerce.number().min(0.01).default(10),
   /** First-party integrations to enable (src/integrations): comma-separated, or `none`. Default all. */
   INTEGRATIONS: optStr.transform((v) => {
-    if (v === undefined) return ['slack', 'linear', 'gitlab']
+    if (v === undefined) return ['slack', 'linear', 'gitlab', 'github']
     if (v === 'none') return []
     return v
       .split(',')
@@ -379,6 +379,8 @@ export const configSchema = z.object({
   }),
   /** Self-hosted GitLab's URL; a `GITLAB_BASE_URL` secret overrides it per employee. Default https://gitlab.com. */
   GITLAB_BASE_URL: url(['http:', 'https:']),
+  /** GitHub Enterprise Server's URL; a `GITHUB_BASE_URL` secret overrides it per employee. Default https://github.com. */
+  GITHUB_BASE_URL: url(['http:', 'https:']),
   /** Webhook requests per minute per client address. */
   WEBHOOK_RATE_LIMIT: z.coerce.number().int().min(1).default(300),
   // ── Sign-in (src/auth) ──

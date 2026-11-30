@@ -55,7 +55,7 @@ export function registerProjectTools(kit: Kit, localProjects: NonNullable<Stdlib
     {
       name: 'projects.branches',
       description:
-        "List a project's branches with their last commit and how far each is ahead of and behind the default branch, straight from the repository: no checkout and no environment needed. A branch ahead of it and not behind is waiting to be merged. Local projects (repositories the harness hosts); for a project on GitLab use mcp.gitlab.list_branches.",
+        "List a project's branches with their last commit and how far each is ahead of and behind the default branch, straight from the repository: no checkout and no environment needed. A branch ahead of it and not behind is waiting to be merged. Local projects (repositories the harness hosts); for a project on GitLab use mcp.gitlab.list_branches, on GitHub mcp.github.list_branches.",
       effect: 'read',
       params: { properties: { projectId: { type: 'string' } }, required: ['projectId'] },
     },
@@ -65,9 +65,12 @@ export function registerProjectTools(kit: Kit, localProjects: NonNullable<Stdlib
       const repos = (project.data.repositories ?? []).map((r) => ({ url: r.url, slug: localRepoSlug(r.url) }))
       const local = repos.filter((r): r is { url: string; slug: string } => !!r.slug)
       if (!local.length)
-        return fail(`${project.data.name} has no repository hosted by the harness: for GitLab use mcp.gitlab.list_branches`, {
-          repositories: repos.map((r) => r.url),
-        })
+        return fail(
+          `${project.data.name} has no repository hosted by the harness: for GitLab use mcp.gitlab.list_branches, for GitHub mcp.github.list_branches`,
+          {
+            repositories: repos.map((r) => r.url),
+          },
+        )
       if (!localProjects.branches) return fail('branch listing is not available in this deployment')
       const out = []
       for (const r of local) {
@@ -90,10 +93,12 @@ export function registerProjectTools(kit: Kit, localProjects: NonNullable<Stdlib
     const repo = project.data.repositories?.[i]
     if (!repo) return { failure: fail(`project ${project.data.name} has no repository #${i}`) }
     const slug = localRepoSlug(repo.url)
+    // A repository on GitHub is read with GitHub's tools, any other git host's with GitLab's.
+    const tools = /(^|[@/.])github\.com[:/]/i.test(repo.url) ? hostTools.replace('mcp.gitlab.', 'mcp.github.') : hostTools
     if (!slug)
       return {
         failure: fail(
-          `${project.data.name}'s repository is on a git host, not hosted by the harness: read it with ${hostTools}, or git.checkout it`,
+          `${project.data.name}'s repository is on a git host, not hosted by the harness: read it with ${tools}, or git.checkout it`,
           { repository: repo.url },
         ),
       }
@@ -133,7 +138,7 @@ export function registerProjectTools(kit: Kit, localProjects: NonNullable<Stdlib
     {
       name: 'projects.read_file',
       description:
-        "Read a file of a project's repository on any branch or commit, straight from the repository: no checkout and no environment needed (your own checkout stays on your branch). ref: a branch (e.g. one projects.branches says is waiting for review) or a commit; default: the default branch. A local project's default branch may be empty until its work is merged: the result then names the branches to read. For a big file, read the part you need with offset and limit (lines, numbered in the result). Local projects (repositories the harness hosts); for a project on GitLab use mcp.gitlab.get_file.",
+        "Read a file of a project's repository on any branch or commit, straight from the repository: no checkout and no environment needed (your own checkout stays on your branch). ref: a branch (e.g. one projects.branches says is waiting for review) or a commit; default: the default branch. A local project's default branch may be empty until its work is merged: the result then names the branches to read. For a big file, read the part you need with offset and limit (lines, numbered in the result). Local projects (repositories the harness hosts); for a project on GitLab use mcp.gitlab.get_file, on GitHub mcp.github.get_file.",
       effect: 'read',
       params: {
         properties: {
@@ -177,7 +182,7 @@ export function registerProjectTools(kit: Kit, localProjects: NonNullable<Stdlib
     {
       name: 'projects.list_files',
       description:
-        "List a directory of a project's repository on any branch or commit, straight from the repository: no checkout needed. ref default: the default branch; a local project's default branch may be empty until its work is merged, and the result then names the branches to look at. Local projects; for a project on GitLab use mcp.gitlab.list_tree.",
+        "List a directory of a project's repository on any branch or commit, straight from the repository: no checkout needed. ref default: the default branch; a local project's default branch may be empty until its work is merged, and the result then names the branches to look at. Local projects; for a project on GitLab use mcp.gitlab.list_tree, on GitHub mcp.github.list_tree.",
       effect: 'read',
       params: {
         properties: {

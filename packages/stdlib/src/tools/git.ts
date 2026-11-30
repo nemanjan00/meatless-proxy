@@ -76,7 +76,7 @@ export function accessFailure(err: unknown, url: string, hasKey: boolean): strin
     hasKey
       ? "Your SSH key isn't accepted there: your account on the git host is likely not a member of this project."
       : 'You have no SSH key set up for git.',
-    "Ask an admin to add your git host account to the project (the harness can't grant it). Meanwhile, if you have the git host's tools (e.g. mcp.gitlab.get_file, mcp.gitlab.list_tree), read the files through them, or ask a colleague who has access to do the part that needs the checkout.",
+    "Ask an admin to add your git host account to the project (the harness can't grant it). Meanwhile, if you have the git host's tools (e.g. mcp.gitlab.get_file or mcp.github.get_file, and list_tree), read the files through them, or ask a colleague who has access to do the part that needs the checkout.",
   ].join(' ')
 }
 
@@ -371,7 +371,7 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
     {
       name: 'git.checkout',
       description:
-        "Get your own checkout of a project repository: a worktree of the local mirror on a new branch of your own (from the default branch or ref). Calling it again returns the existing checkout and doesn't switch it: to read another branch use projects.read_file { ref }, or env.up { repos: [{ project, ref }] } for a read-only copy of it in an environment. Edit with git.write_file, then git.commit and git.push; changes reach production only through a pull request. Without access to the repository, read it through the git host's tools (e.g. mcp.gitlab.get_file, mcp.gitlab.list_tree) and ask an admin to add your account to the project.",
+        "Get your own checkout of a project repository: a worktree of the local mirror on a new branch of your own (from the default branch or ref). Calling it again returns the existing checkout and doesn't switch it: to read another branch use projects.read_file { ref }, or env.up { repos: [{ project, ref }] } for a read-only copy of it in an environment. Edit with git.write_file, then git.commit and git.push; changes reach production only through a pull request. Without access to the repository, read it through the git host's tools (e.g. mcp.gitlab.get_file or mcp.github.get_file) and ask an admin to add your account to the project.",
       effect: 'idempotent',
       params: {
         properties: {

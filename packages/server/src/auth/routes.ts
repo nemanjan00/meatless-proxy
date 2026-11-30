@@ -187,6 +187,7 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
         defaultNetwork: cfg.DEFAULT_NETWORK,
         directNetwork: cfg.DOCKER_DIRECT_NETWORK,
         gitlabBaseUrl: (cfg.GITLAB_BASE_URL ?? 'https://gitlab.com').replace(/\/+$/, ''),
+        githubBaseUrl: (cfg.GITHUB_BASE_URL ?? 'https://github.com').replace(/\/+$/, ''),
       },
     } satisfies Api.Me)
   })

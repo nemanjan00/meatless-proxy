@@ -23,7 +23,13 @@ import { ChatActivity, chatActivityRoutes } from './chat-activity.ts'
 import { notificationPrefsRoutes } from './notification-prefs.ts'
 import { HarnessMcpServer } from './mcp-server.ts'
 import { AdminMcpServer } from './admin-mcp.ts'
-import { gitlabHookProvisioning, type HookProvisioning, identityRoutes, integrationStatusRoutes } from './integrations/index.ts'
+import {
+  githubHookProvisioning,
+  gitlabHookProvisioning,
+  type HookProvisioning,
+  identityRoutes,
+  integrationStatusRoutes,
+} from './integrations/index.ts'
 import { createPreviews, type Previews } from './previews/index.ts'
 import { EnvironmentMonitor, EnvironmentViews, IdleEnvironmentStopper, environmentRoutes } from './environments/index.ts'
 import { procedureRoutes } from './procedures/index.ts'
@@ -72,6 +78,8 @@ export interface App {
   idleStopper: IdleEnvironmentStopper
   /** GitLab webhook self-provisioning (src/integrations/provisioning.ts), null when GitLab is disabled. It starts with the workers. */
   hookProvisioning: HookProvisioning | null
+  /** GitHub's webhook self-provisioning, the same over the GitHub API; null when GitHub is disabled. */
+  githubHookProvisioning: HookProvisioning | null
   /** Guided integration setup (src/setup): cached checks and webhook activity. */
   setup: Setup
   /** Starts workers, rebuilds the queues from the database, and listens. Resolves with the bound ports. */
@@ -111,8 +119,13 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   // Router contexts created before a stdlib tool existed (time.now, code.run) get it now.
   await addStdlibToolsToRouters(services)
   const hookProvisioning = gitlabHookProvisioning(services, overrides.integrations)
+  const githubProvisioning = githubHookProvisioning(services, overrides.integrations)
   // Guided integration setup and new employees (src/setup): the employee page.
-  const setup = createSetup(services, { integrations: overrides.integrations, provisioning: () => hookProvisioning })
+  const setup = createSetup(services, {
+    integrations: overrides.integrations,
+    provisioning: () => hookProvisioning,
+    githubProvisioning: () => githubProvisioning,
+  })
 
   const tracker = new NowTracker(services)
   // Who is working on each chat thread (src/chat-activity.ts), before the live hub that forwards it.
@@ -176,7 +189,11 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   const idleStopper = new IdleEnvironmentStopper(services, environmentViews, config.ENV_IDLE_STOP_MINUTES)
   app.route(
     '/',
-    integrationStatusRoutes(services, () => hookProvisioning),
+    integrationStatusRoutes(
+      services,
+      () => hookProvisioning,
+      () => githubProvisioning,
+    ),
   )
   app.route('/', identityRoutes(services)) // integration users and their contacts (src/integrations/identity-routes.ts)
   app.route('/', mcpServerRoutes(services))
@@ -208,6 +225,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
     environments,
     idleStopper,
     hookProvisioning,
+    githubHookProvisioning: githubProvisioning,
     setup,
     async start(opts = {}) {
       if (opts.workers !== false) {
@@ -215,6 +233,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         const recovered = await recoverQueues(services)
         if (recovered.events || recovered.runs || recovered.timers) log.info('queues rebuilt from the database', recovered)
         hookProvisioning?.start()
+        githubProvisioning?.start()
         idleStopper.start()
       }
       environments.start()
@@ -255,6 +274,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         await previews.close().catch((err) => log.warn('preview listener close failed', { err: errorMessage(err) }))
         await workers?.stop(opts.timeoutMs ?? 30_000)
         await hookProvisioning?.close()
+        await githubProvisioning?.close()
         setup.close()
         await setup.activity.idle()
         await closing.catch((err) => log.warn('http close failed', { err: errorMessage(err) }))

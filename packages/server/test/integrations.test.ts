@@ -1,7 +1,7 @@
 /**
  * The first-party integrations through the composition root: per-employee
  * instances and secrets, tools, webhooks in, actor mapping, and the
- * integration policies. The Slack, Linear and GitLab APIs are faked with a
+ * integration policies. The Slack, Linear, GitLab and GitHub APIs are faked with a
  * `fetch` stub that records every call (and the token it carried).
  */
 import { createHmac } from 'node:crypto'
@@ -11,17 +11,17 @@ import { callTools, type ModelRequest, reply, type ScriptResult } from '@mp/mode
 import type { ToolContext } from '@mp/tools'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createRateLimiter } from '../src/http/webhooks.ts'
-import { closingReason, mergeRequestSubject, needsExternalReply } from '../src/integrations/index.ts'
+import { closingReason, mergeRequestSubject, needsExternalReply, pullRequestSubject } from '../src/integrations/index.ts'
 import { type TestApp, testApp, until } from './helpers.ts'
 import { type Backend, memoryBackend, quiet, realBackend } from './scenarios.ts'
 
 // ─── Fake APIs ────────────────────────────────────────────────────────────────
 
 interface ApiCall {
-  system: 'slack' | 'linear' | 'gitlab'
+  system: 'slack' | 'linear' | 'gitlab' | 'github'
   method: string
   path: string
-  /** The credential the call carried: Slack's bearer token, Linear's key, GitLab's PRIVATE-TOKEN. */
+  /** The credential the call carried: Slack's bearer token, Linear's key, GitLab's PRIVATE-TOKEN, GitHub's bearer token. */
   token: string | null
   body: any
 }
@@ -29,6 +29,7 @@ interface ApiCall {
 const SLACK_API = 'https://slack.test/api'
 const LINEAR_API = 'https://linear.test/graphql'
 const GITLAB_URL = 'https://gitlab.test'
+const GITHUB_URL = 'https://github.test'
 
 function fakeApis() {
   const calls: ApiCall[] = []
@@ -36,6 +37,7 @@ function fakeApis() {
     new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
   const slackUsers: Record<string, { id: string; real_name: string; profile: { email?: string } }> = {}
   const gitlabUsers: Record<string, { id: number; username: string; name: string; public_email?: string }> = {}
+  const githubUsers: Record<string, { id: number; login: string; name: string; email?: string }> = {}
   const slackFiles: Record<string, { name: string; mimetype: string; bytes: Uint8Array }> = {}
   /** Files shared with upload_file, by id: getUploadURLExternal, the POSTed bytes, completeUploadExternal. */
   const slackUploads: Record<string, { filename: string; length: number; bytes?: Uint8Array; complete?: any }> = {}
@@ -180,10 +182,33 @@ function fakeApis() {
       }
       return json({ message: '404 Not found' }, 404)
     }
+    if (url.origin === GITHUB_URL) {
+      const path = url.pathname.replace(/^\/api\/v3/, '')
+      calls.push({ system: 'github', method, path, token: headers.get('authorization'), body })
+      const user = /^\/users\/([^/]+)$/.exec(path)
+      if (method === 'GET' && user) {
+        const u = githubUsers[user[1]!]
+        return u ? json({ ...u, type: 'User' }) : json({ message: 'Not Found' }, 404)
+      }
+      const pulls = /^\/repos\/([^/]+\/[^/]+)\/pulls$/.exec(path)
+      if (method === 'POST' && pulls)
+        return json(
+          {
+            number: 7,
+            title: body.title,
+            state: 'open',
+            head: { ref: body.head },
+            base: { ref: body.base, repo: { full_name: pulls[1] } },
+            html_url: `${GITHUB_URL}/${pulls[1]}/pull/7`,
+          },
+          201,
+        )
+      return json({ message: 'Not Found' }, 404)
+    }
     throw new Error(`unexpected fetch ${url.href}`)
   }) as typeof globalThis.fetch
 
-  return { fetch, calls, slackUsers, gitlabUsers, slackFiles, slackUploads, slackApp, reset: () => calls.splice(0) }
+  return { fetch, calls, slackUsers, gitlabUsers, githubUsers, slackFiles, slackUploads, slackApp, reset: () => calls.splice(0) }
 }
 
 // ─── Webhook helpers ─────────────────────────────────────────────────────────
@@ -191,6 +216,7 @@ function fakeApis() {
 const SLACK_SECRET_A = 'slack-signing-secret-a'
 const LINEAR_SECRET = 'linear-webhook-secret'
 const GITLAB_SECRET = 'gitlab-webhook-secret'
+const GITHUB_SECRET = 'github-webhook-secret'
 
 function slackRequest(secret: string, envelope: unknown, badSignature = false) {
   const body = JSON.stringify(envelope)
@@ -253,6 +279,40 @@ function gitlabRequest(payload: unknown, uuid: string, token = GITLAB_SECRET) {
   }
 }
 
+function githubRequest(event: string, payload: unknown, delivery: string, secret = GITHUB_SECRET) {
+  const body = JSON.stringify(payload)
+  return {
+    body,
+    headers: {
+      'content-type': 'application/json',
+      'x-github-event': event,
+      'x-github-delivery': delivery,
+      'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`,
+    },
+  }
+}
+
+const githubIssue = (number: number, login: string) => ({
+  action: 'opened',
+  sender: { login },
+  repository: { id: 1, full_name: 'acme/app' },
+  issue: { number, title: 'Rounding bug', state: 'open', body: 'Totals are off', assignees: [{ login: 'bot' }] },
+})
+
+const githubMerge = (number: number) => ({
+  action: 'closed',
+  sender: { login: 'maintainer' },
+  repository: { id: 1, full_name: 'acme/app' },
+  pull_request: {
+    number,
+    title: 'Fix rounding',
+    state: 'closed',
+    merged: true,
+    head: { ref: 'mp/rounding' },
+    base: { ref: 'main' },
+  },
+})
+
 const gitlabIssue = (iid: number, username: string) => ({
   object_kind: 'issue',
   user: { username },
@@ -311,10 +371,12 @@ const script = async (req: ModelRequest): Promise<ScriptResult> => {
   if (tool === 'mcp.slack.react') return reply('Hello Ana, looking into it.')
   if (tool === 'mcp.linear.viewer') return reply('Took PAY-1.')
   if (tool === 'mcp.gitlab.create_merge_request') return reply('Opened the MR.')
+  if (tool === 'mcp.github.create_pull_request') return reply('Opened the PR.')
   if (tool === 'mcp.slack.upload_file') return reply('Here is the chart.')
   if (tool) return reply('done')
   const text = lastUser(req)
-  if (text.includes('merge request merged') || text.includes('moved to Done')) return reply('NO_REPLY')
+  if (text.includes('merge request merged') || text.includes('pull request merged') || text.includes('moved to Done'))
+    return reply('NO_REPLY')
   if (text.includes('integration:slack') && text.includes('please react'))
     return callTools([{ name: 'mcp.slack.react', args: { channel: 'C1', ts: '1700000000.000100', name: 'eyes' } }])
   // A router that ends with its decision and no answer (live: "Logged." was posted in Slack).
@@ -326,6 +388,13 @@ const script = async (req: ModelRequest): Promise<ScriptResult> => {
     ])
   if (text.includes('integration:slack')) return reply('NO_REPLY')
   if (text.includes('integration:linear')) return callTools([{ name: 'mcp.linear.viewer', args: {} }])
+  if (text.includes('integration:github'))
+    return callTools([
+      {
+        name: 'mcp.github.create_pull_request',
+        args: { repo: 'acme/app', head_branch: 'mp/rounding', base_branch: 'main', title: 'Fix rounding' },
+      },
+    ])
   if (text.includes('integration:gitlab'))
     return callTools([
       {
@@ -375,7 +444,12 @@ function integrationSuite(backend: Backend) {
     t = await testApp({
       script,
       env: b.env,
-      overrides: { integrations: { fetch: api.fetch, baseUrls: { slack: SLACK_API, linear: LINEAR_API, gitlab: GITLAB_URL } } },
+      overrides: {
+        integrations: {
+          fetch: api.fetch,
+          baseUrls: { slack: SLACK_API, linear: LINEAR_API, gitlab: GITLAB_URL, github: GITHUB_URL },
+        },
+      },
     })
     const s = t.a.services
     meatless = (await s.directory.employees.byHandle('meatless'))!.id
@@ -390,6 +464,9 @@ function integrationSuite(backend: Backend) {
     await s.secrets.set('GITLAB_TOKEN', 'glpat-meatless', emp(meatless))
     await s.secrets.set('GITLAB_TOKEN', 'glpat-kai', emp(kai))
     await s.secrets.set('GITLAB_WEBHOOK_SECRET', GITLAB_SECRET, { type: 'global' })
+    // GitHub: Meatless's token, the webhook secret deployment-wide (an organization hook).
+    await s.secrets.set('GITHUB_TOKEN', 'ghp-meatless', emp(meatless))
+    await s.secrets.set('GITHUB_WEBHOOK_SECRET', GITHUB_SECRET, { type: 'global' })
 
     await s.events.triggers.create({
       name: 'Slack: mentions and DMs',
@@ -403,6 +480,14 @@ function integrationSuite(backend: Backend) {
       name: 'Linear: assigned to Meatless',
       employeeId: meatless,
       match: { source: 'integration:linear', type: 'issue.assigned', where: { 'payload.assignee.id': 'lin-meatless' } },
+      target: { type: 'router' },
+      fork: true,
+      mode: 'continuing',
+    })
+    await s.events.triggers.create({
+      name: 'GitHub: new issues',
+      employeeId: meatless,
+      match: { source: 'integration:github', type: 'issue.opened' },
       target: { type: 'router' },
       fork: true,
       mode: 'continuing',
@@ -449,7 +534,7 @@ function integrationSuite(backend: Backend) {
     const deny = async (id: string) => [...(await s.toolListsFor(id)).deny, ...(await s.integrations!.hiddenToolsFor(id))]
     // Meatless has every token; Kai only GitLab's.
     expect((await deny(meatless)).filter((p) => p.startsWith('mcp.'))).toEqual([])
-    expect(await deny(kai)).toEqual(expect.arrayContaining(['mcp.slack.*', 'mcp.linear.*']))
+    expect(await deny(kai)).toEqual(expect.arrayContaining(['mcp.slack.*', 'mcp.linear.*', 'mcp.github.*']))
     expect(await deny(kai)).not.toContain('mcp.gitlab.*')
     const lists = { ...(await s.toolListsFor(kai)), deny: await deny(kai) }
     expect(s.tools.isAllowed('mcp.slack.post_message', lists)).toBe(false)
@@ -927,6 +1012,23 @@ function integrationSuite(backend: Backend) {
     expect(subs.map((x) => `${x.data.subject.system}:${x.data.subject.id}`)).toEqual(['gitlab:acme/app@mp/meatless/fix'])
   })
 
+  it('a push to a GitHub repository subscribes the session to its branch on GitHub, not GitLab', async () => {
+    const s = t.a.services
+    const { afterToolCall } = await import('@mp/runner')
+    const session = await s.sessions.create({ employeeId: meatless, title: 'GitHub branch work', entries: [] })
+    const run = { id: 'run_test_push_gh', data: { employeeId: meatless, sessionId: session.id } } as any
+    const push = (output: Record<string, unknown>) =>
+      s.hooks.transform(afterToolCall, { run, session, tool: { name: 'git.push' } as any, result: { output } as any })
+    await push({ key: 'github.com/acme/widgets', url: 'git@github.com:acme/widgets.git', pushed: 'mp/meatless/fix' })
+    // The deployment's own GitHub (GITHUB_BASE_URL) counts too.
+    await push({ key: 'github.test/acme/app', url: 'https://github.test/acme/app.git', pushed: 'mp/meatless/two' })
+    const subs = await s.events.subscriptions.forSession(session.id)
+    expect(subs.map((x) => `${x.data.subject.system}:${x.data.subject.id}`).sort()).toEqual([
+      'github:acme/app@mp/meatless/two',
+      'github:acme/widgets@mp/meatless/fix',
+    ])
+  })
+
   it('reads GitLab project paths from repository URLs', async () => {
     const { gitlabProjectPath } = await import('../src/integrations/policies.ts')
     expect(gitlabProjectPath('git@gitlab.com:acme/platform/app.git')).toBe('acme/platform/app')
@@ -1082,6 +1184,57 @@ function integrationSuite(backend: Backend) {
     )
   })
 
+  it('github end to end: a signed issue reaches the router, the PR is opened with the employee’s token and followed until merged', async () => {
+    const s = t.a.services
+    api.reset()
+    api.githubUsers.cleo = { id: 15, login: 'cleo', name: 'Cleo', email: 'cleo@example.com' }
+    const cleo = await s.directory.contacts.create({ name: 'Cleo', kind: 'person', email: 'cleo@example.com' })
+
+    const bad = await post('/webhooks/github', githubRequest('issues', githubIssue(98, 'cleo'), 'gh-bad', 'wrong-secret'))
+    expect(bad.status).toBe(401)
+    const r = await post('/webhooks/github', githubRequest('issues', githubIssue(3, 'cleo'), 'gh-issue-3'))
+    expect(r.status).toBe(200)
+    await settle()
+
+    const event = (await s.rawEvents.query({ source: 'integration:github', type: 'issue.opened' })).at(-1)!
+    expect(event.data.subject).toEqual({ system: 'github', id: 'acme/app#3' })
+    expect(event.data.actorContactId).toBe(cleo.id)
+    expect((await s.directory.contacts.require(cleo.id)).data.handles).toContainEqual({ system: 'github', id: 'cleo' })
+    expect((await s.rawEvents.query({ source: 'integration:github' })).some((e) => (e.data.payload as any)?.number === 98)).toBe(
+      false,
+    )
+
+    const create = api.calls.find((c) => c.system === 'github' && c.method === 'POST' && c.path.endsWith('/pulls'))!
+    expect(create.token).toBe('Bearer ghp-meatless')
+    expect(create.body).toMatchObject({ head: 'mp/rounding', base: 'main', title: 'Fix rounding' })
+
+    const run = (await s.sessions.runs({ state: ['completed'] })).find((x) => x.data.cause.eventId === event.id)!
+    const subs = await s.events.subscriptions.forSubject({ system: 'github', id: 'acme/app#7' })
+    expect(subs.map((x) => [x.data.sessionId, x.data.primary])).toEqual([[run.data.sessionId, true]])
+
+    api.reset()
+    const merged = await post('/webhooks/github', githubRequest('pull_request', githubMerge(7), 'gh-merge-7'))
+    expect(merged.status).toBe(200)
+    await settle()
+    const mergedEvent = (await s.rawEvents.query({ source: 'integration:github', type: 'pull_request.merged' })).at(-1)!
+    expect((await s.sessions.runs({ sessionId: run.data.sessionId })).some((x) => x.data.cause.eventId === mergedEvent.id)).toBe(
+      true,
+    )
+    await until(
+      async () => (await s.events.subscriptions.forSubject({ system: 'github', id: 'acme/app#7' })).length === 0,
+      'ended',
+    )
+  })
+
+  it('github: Kai has no GitHub token, so its calls say how to set it up', async () => {
+    const s = t.a.services
+    api.reset()
+    const r = await s.tools.execute('mcp.github.current_user', {}, toolCtx(kai))
+    expect(r.isError).toBe(true)
+    expect((r.output as any).error).toBe("GitHub isn't set up for this employee: set the GITHUB_TOKEN secret")
+    expect(api.calls).toEqual([])
+  })
+
   it('actors: an unknown user with no matching email maps to nobody, and no contact is created', async () => {
     const s = t.a.services
     const count = (await s.directory.contacts.list({ limit: 500 })).items.length
@@ -1172,6 +1325,9 @@ describe('integration helpers', () => {
     expect(closingReason(ev('integration:linear', 'issue.state_changed', { stateType: 'canceled' }))).toBe('issue canceled')
     expect(closingReason(ev('integration:linear', 'issue.state_changed', { stateType: 'started' }))).toBeNull()
     expect(closingReason({ source: 'integration:gitlab', type: 'merge_request.merged', payload: {} })).toBeNull()
+    expect(closingReason(ev('integration:github', 'pull_request.merged'))).toBe('pull request merged')
+    expect(closingReason(ev('integration:github', 'pull_request.closed'))).toBe('pull request closed')
+    expect(closingReason(ev('integration:github', 'pull_request.updated'))).toBeNull()
     expect(closingReason(ev('local-git', 'branch.merged'))).toBe('branch merged')
     expect(closingReason(ev('local-git', 'branch.deleted'))).toBe('branch deleted')
     expect(closingReason(ev('local-git', 'branch.pushed'))).toBeNull()
@@ -1190,6 +1346,19 @@ describe('integration helpers', () => {
     ).toEqual({ system: 'gitlab', id: 'acme/app!3' })
     expect(mergeRequestSubject({ iid: 3 })).toBeNull()
     expect(mergeRequestSubject('text')).toBeNull()
+  })
+
+  it('pullRequestSubject: from web_url', () => {
+    expect(pullRequestSubject({ number: 12, web_url: 'https://github.com/acme/widgets/pull/12' })).toEqual({
+      system: 'github',
+      id: 'acme/widgets#12',
+    })
+    expect(pullRequestSubject({ web_url: 'https://ghe.example.com/acme/widgets/pull/3/' })).toEqual({
+      system: 'github',
+      id: 'acme/widgets#3',
+    })
+    expect(pullRequestSubject({ web_url: 'https://github.com/acme/widgets/issues/3' })).toBeNull()
+    expect(pullRequestSubject({ number: 3 })).toBeNull()
   })
 
   it('needsExternalReply: asked, final text, no answer tool and no hand-off', () => {

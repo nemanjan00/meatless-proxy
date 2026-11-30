@@ -5,15 +5,18 @@ import { shortId } from '@/lib/format.ts'
  * Where the things the harness talks about live: a subject (`<system>:<id>`, what an event or
  * subscription is about), a person's handle in another system, a project's repository. Each becomes
  * a short label and, when there is one, a link: in-app routes for the harness's own records,
- * web pages on Slack and GitLab for theirs. Anything unknown stays plain text.
+ * web pages on Slack, GitLab and GitHub for theirs. Anything unknown stays plain text.
  */
 
 export const DEFAULT_GITLAB_URL = 'https://gitlab.com'
+export const DEFAULT_GITHUB_URL = 'https://github.com'
 
 /** What a link or label needs to know about the deployment. */
 export interface LinkContext {
   /** The deployment's GitLab (`GITLAB_BASE_URL`); a subject's own `baseUrl` wins. */
   gitlabBaseUrl?: string
+  /** The deployment's GitHub (`GITHUB_BASE_URL`); a subject's own `baseUrl` wins. */
+  githubBaseUrl?: string
 }
 
 /** A subject, a handle or a repository as shown: a label, its raw form, and where it opens. */
@@ -93,6 +96,26 @@ export function subjectView(subject: EventSubject, ctx: LinkContext = {}): LinkV
         return link(`Issue #${ref.slice(hash + 1)}`, ref.slice(0, hash), `issues/${ref.slice(hash + 1)}`)
       return plain(title ?? raw)
     }
+    case 'github': {
+      const base = trimBase(subject.baseUrl ?? ctx.githubBaseUrl ?? DEFAULT_GITHUB_URL)
+      const at = ref.indexOf('@')
+      const hash = ref.lastIndexOf('#')
+      const repoOk = (path: string) => /^[^/]+\/[^/]+$/.test(path)
+      const link = (label: string, path: string, tail: string): LinkView => ({
+        label: title ? `${label} · ${title}` : `${label} · ${path}`,
+        raw,
+        href: `${base}/${gitlabPath(path)}/${tail}`,
+      })
+      if (at > 0 && repoOk(ref.slice(0, at))) {
+        const path = ref.slice(0, at)
+        const what = ref.slice(at + 1)
+        if (what) return link(`branch ${what}`, path, `tree/${what.split('/').map(encodeURIComponent).join('/')}`)
+      }
+      // Pull requests and issues share their numbers: GitHub's /issues/<n> opens either.
+      if (hash > 0 && repoOk(ref.slice(0, hash)) && /^\d+$/.test(ref.slice(hash + 1)))
+        return link(`#${ref.slice(hash + 1)}`, ref.slice(0, hash), `issues/${ref.slice(hash + 1)}`)
+      return plain(title ?? raw)
+    }
     case 'local-git': {
       const slash = ref.indexOf('/')
       if (slash <= 0) return plain(title ?? raw)
@@ -111,7 +134,7 @@ export function subjectView(subject: EventSubject, ctx: LinkContext = {}): LinkV
   }
 }
 
-/** A person's handle: a Slack user opens a DM with them, a GitLab user their profile. */
+/** A person's handle: a Slack user opens a DM with them, a GitLab or GitHub user their profile. */
 export function handleView(handle: { system: string; id: string }, ctx: LinkContext = {}): LinkView {
   const raw = `${handle.system}:${handle.id}`
   if (handle.system === 'slack' && /^[UW][A-Z0-9]+$/.test(handle.id))
@@ -121,6 +144,12 @@ export function handleView(handle: { system: string; id: string }, ctx: LinkCont
       label: `@${handle.id}`,
       raw,
       href: `${trimBase(ctx.gitlabBaseUrl ?? DEFAULT_GITLAB_URL)}/${encodeURIComponent(handle.id)}`,
+    }
+  if (handle.system === 'github' && /^[\w.[\]-]+$/.test(handle.id))
+    return {
+      label: `@${handle.id}`,
+      raw,
+      href: `${trimBase(ctx.githubBaseUrl ?? DEFAULT_GITHUB_URL)}/${encodeURIComponent(handle.id)}`,
     }
   return { label: handle.id, raw }
 }
@@ -169,7 +198,10 @@ export function repoWebUrl(repo: { url: string; httpUrl?: string }): string | nu
   return null
 }
 
-/** A repository as shown: its web page, and for one on the deployment's GitLab its merge requests and pipelines. */
+/**
+ * A repository as shown: its web page, and for one on the deployment's GitLab its merge requests and pipelines
+ * (on its GitHub, its pull requests and Actions runs).
+ */
 export interface RepoView {
   raw: string
   /** Its project path or URL, shortened: `acme/app`. */
@@ -177,7 +209,11 @@ export interface RepoView {
   href?: string
   /** A repository the harness hosts: its Repository section on the project page. */
   local?: boolean
+  /** The git host it's on, when it's the deployment's GitLab or GitHub: names the two links below. */
+  host?: 'gitlab' | 'github'
+  /** Merge requests (pull requests on GitHub). */
   mergeRequests?: string
+  /** Pipelines (Actions on GitHub). */
   pipelines?: string
 }
 
@@ -189,8 +225,12 @@ export function repoView(repo: { url: string; httpUrl?: string }, ctx: LinkConte
   const url = new URL(web)
   const label = url.pathname.replace(/^\//, '')
   const gitlabHost = new URL(trimBase(ctx.gitlabBaseUrl ?? DEFAULT_GITLAB_URL)).host
-  if (url.host !== gitlabHost) return { raw, label, href: web }
-  return { raw, label, href: web, mergeRequests: `${web}/-/merge_requests`, pipelines: `${web}/-/pipelines` }
+  const githubHosts = new Set(['github.com', new URL(trimBase(ctx.githubBaseUrl ?? DEFAULT_GITHUB_URL)).host])
+  if (url.host === gitlabHost)
+    return { raw, label, href: web, host: 'gitlab', mergeRequests: `${web}/-/merge_requests`, pipelines: `${web}/-/pipelines` }
+  if (githubHosts.has(url.host) && /^[^/]+\/[^/]+$/.test(label))
+    return { raw, label, href: web, host: 'github', mergeRequests: `${web}/pulls`, pipelines: `${web}/actions` }
+  return { raw, label, href: web }
 }
 
 /** A harness thread subject with its title and channel filled in from threads the page already knows. */

@@ -191,8 +191,10 @@ export const ROUTER_MCP_TOOLS: readonly string[] = [
   'mcp.slack.open_dm',
   'mcp.gitlab.get_merge_request',
   'mcp.gitlab.get_issue',
+  'mcp.github.get_pull_request',
+  'mcp.github.get_issue',
   'mcp.linear.get_issue',
 ]
 
 /** The version of the router toolset's shape: router contexts with an older one get it again at start. */
-export const ROUTER_TOOLSET_VERSION = 2
+export const ROUTER_TOOLSET_VERSION = 3

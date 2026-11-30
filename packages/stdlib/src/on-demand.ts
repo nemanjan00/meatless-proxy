@@ -82,6 +82,9 @@ export const CORE_TOOLS: readonly string[] = [
   'mcp.gitlab.create_merge_request',
   'mcp.gitlab.get_file',
   'mcp.gitlab.list_tree',
+  'mcp.github.create_pull_request',
+  'mcp.github.get_file',
+  'mcp.github.list_tree',
   'mcp.linear.comment',
   'mcp.linear.get_issue',
 ]
@@ -170,6 +173,12 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
     about: 'merge request reviews, issues, pipelines, job logs',
     tools: ['mcp.gitlab.*'],
     list: 'mcp.gitlab.get_merge_request/merge_request_changes/comment_merge_request/reply_discussion/pipeline_status/job_log/get_issue/create_issue…',
+  },
+  {
+    name: 'github',
+    about: 'pull request reviews, issues, Actions runs, job logs',
+    tools: ['mcp.github.*'],
+    list: 'mcp.github.get_pull_request/pull_request_changes/comment_pull_request/reply_review_comment/checks_status/job_log/get_issue/create_issue…',
   },
   {
     name: 'linear',

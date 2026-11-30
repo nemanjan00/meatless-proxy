@@ -82,7 +82,7 @@ export const mcpOAuthStateKind: KindSchema = {
 /** Server names: lowercase letters, digits and inner hyphens, up to 40 characters. */
 export const MCP_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
 /** Names of the first-party integrations: their tools are `mcp.<name>.*` too. */
-export const RESERVED_MCP_NAMES = ['slack', 'linear', 'gitlab', 'harness']
+export const RESERVED_MCP_NAMES = ['slack', 'linear', 'gitlab', 'github', 'harness']
 
 const HEADER_RE = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/
 const SECRET_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/

@@ -54,10 +54,13 @@ export function ChatLink({
   )
 }
 
-/** The deployment's link context (its GitLab), from `GET /api/me`. */
+/** The deployment's link context (its GitLab and GitHub), from `GET /api/me`. */
 export function useLinkContext(): LinkContext {
   const d = useDeploymentNetwork()
-  return d?.gitlabBaseUrl ? { gitlabBaseUrl: d.gitlabBaseUrl } : {}
+  return {
+    ...(d?.gitlabBaseUrl ? { gitlabBaseUrl: d.gitlabBaseUrl } : {}),
+    ...(d?.githubBaseUrl ? { githubBaseUrl: d.githubBaseUrl } : {}),
+  }
 }
 
 /** A Slack thread's permalink (null when Slack can't say), and whether it's in a DM or group DM. */
@@ -176,7 +179,8 @@ export function HandleLink({ handle, className }: { handle: { system: string; id
 
 /**
  * A project's repository: its web page, plus merge requests and pipelines on the deployment's
- * GitLab; a local one points at the project's Repository section. The raw URL is in the tooltip.
+ * GitLab (pull requests and Actions on its GitHub); a local one points at the project's Repository
+ * section. The raw URL is in the tooltip.
  */
 export function RepoLinks({
   repo,
@@ -208,12 +212,12 @@ export function RepoLinks({
       {v.local && !compact && <span className="shrink-0 text-micro text-fg-quaternary">hosted here</span>}
       {v.mergeRequests && (
         <ChatLink href={v.mergeRequests} className="shrink-0 text-micro">
-          Merge requests
+          {v.host === 'github' ? 'Pull requests' : 'Merge requests'}
         </ChatLink>
       )}
       {v.pipelines && (
         <ChatLink href={v.pipelines} className="shrink-0 text-micro">
-          Pipelines
+          {v.host === 'github' ? 'Actions' : 'Pipelines'}
         </ChatLink>
       )}
     </span>

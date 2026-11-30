@@ -3,13 +3,13 @@ import type { MpEvent } from '@mp/events'
 import type { Records } from '@mp/records'
 import type { Sessions } from '@mp/sessions'
 
-/** GitLab events about builds and branches: the session that pushed follows them by subscription, nobody else acts on them. */
+/** GitLab and GitHub events about builds and branches: the session that pushed follows them by subscription, nobody else acts on them. */
 const GITLAB_BUILD_NOISE = /^(push|pipeline\.|job\.)/
 
 const lower = (x: unknown) => (typeof x === 'string' ? x.toLowerCase() : undefined)
 const listed = (v: unknown, name: string) => Array.isArray(v) && v.some((x) => lower(x) === name)
 
-/** Whether a text mentions `@name` (GitLab usernames: letters, digits, `.`, `_`, `-`). */
+/** Whether a text mentions `@name` (GitLab usernames and GitHub logins: letters, digits, `.`, `_`, `-`). */
 export function mentionsUser(text: unknown, name: string): boolean {
   if (typeof text !== 'string' || !name) return false
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -31,10 +31,21 @@ export function gitlabWantsRouter(event: Pick<MpEvent['data'], 'type' | 'payload
   const p = (event.payload ?? {}) as Record<string, unknown>
   if (lower(p.actor) === name) return false
   if (event.type === 'comment.created') return p.system !== true && mentionsUser(p.body, name)
-  if (/^(merge_request|issue)\./.test(event.type))
-    return listed(p.assignees, name) || listed(p.reviewers, name) || mentionsUser(p.description, name)
+  if (/^(merge_request|pull_request|issue)\./.test(event.type))
+    return (
+      listed(p.assignees, name) ||
+      listed(p.reviewers, name) ||
+      lower(p.requested_reviewer) === name ||
+      mentionsUser(p.description, name)
+    )
   return true
 }
+
+/**
+ * The same for GitHub, with the employee's GitHub login: its events have the same types and payload fields
+ * (`pull_request.*` for merge requests, `requested_reviewer` when a review is asked of someone).
+ */
+export const githubWantsRouter = gitlabWantsRouter
 
 /** Who the employee is in Linear: its user id, and the names a comment may `@`-mention it by. */
 export interface LinearSelf {
@@ -89,6 +100,7 @@ export interface FallbackContext {
  */
 export const FALLBACK_RULES: Record<string, (event: MpEvent, ctx: FallbackContext) => Promise<boolean> | boolean> = {
   'integration:gitlab': (event, ctx) => gitlabWantsRouter(event.data, ctx.handle('gitlab')),
+  'integration:github': (event, ctx) => githubWantsRouter(event.data, ctx.handle('github')),
   'integration:linear': async (event, ctx) => {
     const me = { id: ctx.handle('linear'), names: ctx.names }
     return linearWantsRouter(event.data, me, await linearIssueSeen(ctx.records, event, me.id), !!ctx.handle('slack'))

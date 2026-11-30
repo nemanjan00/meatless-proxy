@@ -809,6 +809,8 @@ export interface DeploymentNetwork {
   directNetwork: boolean
   /** The deployment's GitLab (`GITLAB_BASE_URL`, default https://gitlab.com), for links to repositories and people. */
   gitlabBaseUrl?: string
+  /** The deployment's GitHub (`GITHUB_BASE_URL`, default https://github.com), for links to repositories and people. */
+  githubBaseUrl?: string
 }
 
 /** `GET /api/auth/config` (public): what the login page offers. */
