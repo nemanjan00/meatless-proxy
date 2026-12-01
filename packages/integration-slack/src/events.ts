@@ -183,15 +183,17 @@ export const sharedText = (m: Pick<SlackMessage, 'attachments'>) =>
     .join('')
 
 /**
- * Where a reply sits, for the event text: the thread's root ts, labelled so it isn't taken for the reply's own,
- * and, when known, who started the thread and what it says (a bare mention in a thread is about its root).
+ * Where a reply sits, for the event text: its own ts and the thread's root ts, each labelled so neither is taken
+ * for the other, and, when known, who started the thread and what it says (a bare mention in a thread is about
+ * its root). Live, a model that had only the root's ts reacted to its own earlier reply instead of the new one.
  */
-const threadLabel = (threadTs: string, root: SlackMessage | undefined, self: SelfIdentity) => {
-  if (!root) return ` (reply in thread ${threadTs})`
+const threadLabel = (ts: string | undefined, threadTs: string, root: SlackMessage | undefined, self: SelfIdentity) => {
+  const own = ts ? `message ts ${ts}, ` : ''
+  if (!root) return ` (${own}reply in thread ${threadTs})`
   const who = isSelf(root, self) ? 'you' : root.user ? `<@${root.user}>` : (root.bot_id ?? 'someone')
   const text = messageText(root).replace(/\s+/g, ' ').trim()
   const quoted = text.length > SLACK_MAX_ROOT_TEXT ? `${text.slice(0, SLACK_MAX_ROOT_TEXT)}… [read_thread for the rest]` : text
-  return ` (reply in thread ${threadTs}, started by ${who}: "${quoted}"${filesText(root.files)})`
+  return ` (${own}reply in thread ${threadTs}, started by ${who}: "${quoted}"${filesText(root.files)})`
 }
 
 const mentionsApp = (text: string | undefined, self: SelfIdentity) =>
@@ -330,7 +332,7 @@ export async function mapSlackEvent(env: SlackEnvelope, ctx: MapContext): Promis
         type,
         ev.thread_ts ?? ev.ts,
         ev.user,
-        `Slack ${await where()}${reply ? threadLabel(ev.thread_ts!, root, self) : ''} ${who}: ${clip(messageText(ev))}${filesText(ev.files)}${sharedText(ev)}`,
+        `Slack ${await where()}${reply ? threadLabel(ev.ts, ev.thread_ts!, root, self) : ''} ${who}: ${clip(messageText(ev))}${filesText(ev.files)}${sharedText(ev)}`,
         pick({
           ...(await common()),
           user: ev.user,
@@ -360,7 +362,7 @@ export async function mapSlackEvent(env: SlackEnvelope, ctx: MapContext): Promis
         'message.mentioned',
         ev.thread_ts ?? ev.ts,
         ev.user,
-        `Slack ${await where()}${reply ? threadLabel(ev.thread_ts!, root, self) : ''} ${ev.user ?? 'someone'}: ${clip(messageText(ev))}${filesText(ev.files)}${sharedText(ev)}`,
+        `Slack ${await where()}${reply ? threadLabel(ev.ts, ev.thread_ts!, root, self) : ''} ${ev.user ?? 'someone'}: ${clip(messageText(ev))}${filesText(ev.files)}${sharedText(ev)}`,
         pick({
           ...(await common()),
           user: ev.user,

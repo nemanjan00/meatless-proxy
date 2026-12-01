@@ -207,9 +207,18 @@ describe('router', () => {
     await t.events.subscriptions.subscribe(work.id, subject, { primary: true })
     const active = await t.sessions.createRun({ sessionId: work.id, cause: { type: 'manual' } })
     await t.sessions.transition(active.id, 'queued', 'running')
+    const routed: unknown[] = []
+    t.bus.subscribe('event.routed', (m) => {
+      routed.push(m.payload)
+    })
     const e1 = await t.ingest({ source: 'chat', type: 'message.replied', subject, text: 'first reply' })
     const [d1] = (await t.router.route(e1.id)).deliveries
     expect(d1!.outcome).toMatchObject({ type: 'inbox', runId: active.id })
+    // The routed message says whether the busy run should act on it: the Slack 👀 depends on it.
+    expect(routed).toContainEqual({
+      eventId: e1.id,
+      deliveries: [expect.objectContaining({ outcome: 'inbox', expectedToAct: d1!.expectedToAct, runId: active.id })],
+    })
     await t.sessions.suspend(active.id, { type: 'delivery' })
     const e2 = await t.ingest({
       source: 'chat',

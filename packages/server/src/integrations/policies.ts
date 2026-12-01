@@ -233,32 +233,36 @@ export function registerIntegrationPolicies(deps: IntegrationPolicyDeps): () => 
   const slack = deps.specs.slack
   if (slack)
     offs.push(
-      // An instant "on it": as soon as a Slack message sets someone to work (a run started or woken),
-      // the employee's bot reacts :eyes: to it, without waiting for a model call.
-      deps.bus.subscribe<{ eventId: string; deliveries?: { outcome?: string; runId?: string; reason?: string }[] }>(
-        'event.routed',
-        async (m) => {
-          // A watched channel's message only has the router decide whether to join in: no "on it" for that.
-          const working = (m.payload.deliveries ?? []).some(
-            (d) => (d.outcome === 'run' || d.outcome === 'woke') && d.reason !== 'watch',
-          )
-          if (!working) return
-          try {
-            const event = await events.get(m.payload.eventId)
-            if (event?.data.source !== `integration:${slack.name}` || !event.data.employeeId) return
-            if (!/^message\./.test(event.data.type)) return
-            if (deps.acknowledges && !(await deps.acknowledges(event.data.employeeId))) return
-            const p = (event.data.payload ?? {}) as { channel?: unknown; ts?: unknown }
-            if (typeof p.channel !== 'string' || typeof p.ts !== 'string') return
-            const instance = await deps.instanceFor(slack, event.data.employeeId)
-            if (!instance.hasToken) return
-            const r = await instance.callTool('react', { channel: p.channel, ts: p.ts, name: 'eyes' })
-            if (r.isError) logger.debug('slack: could not react to acknowledge', { eventId: event.id, output: r.output })
-          } catch (err) {
-            logger.debug('slack: could not react to acknowledge', { eventId: m.payload.eventId, err: errorMessage(err) })
-          }
-        },
-      ),
+      // An instant "on it": as soon as a Slack message sets someone to work (a run started or woken), or
+      // reaches a run already at work that should act on it, the employee's bot reacts :eyes: to it, without
+      // waiting for a model call. Live, a model asked to react to a message that came in during its work
+      // didn't have that message's ts, and reacted to its own reply instead.
+      deps.bus.subscribe<{
+        eventId: string
+        deliveries?: { outcome?: string; runId?: string; reason?: string; expectedToAct?: boolean }[]
+      }>('event.routed', async (m) => {
+        // A watched channel's message only has the router decide whether to join in: no "on it" for that.
+        const working = (m.payload.deliveries ?? []).some(
+          (d) =>
+            (d.outcome === 'run' || d.outcome === 'woke' || (d.outcome === 'inbox' && d.expectedToAct === true)) &&
+            d.reason !== 'watch',
+        )
+        if (!working) return
+        try {
+          const event = await events.get(m.payload.eventId)
+          if (event?.data.source !== `integration:${slack.name}` || !event.data.employeeId) return
+          if (!/^message\./.test(event.data.type)) return
+          if (deps.acknowledges && !(await deps.acknowledges(event.data.employeeId))) return
+          const p = (event.data.payload ?? {}) as { channel?: unknown; ts?: unknown }
+          if (typeof p.channel !== 'string' || typeof p.ts !== 'string') return
+          const instance = await deps.instanceFor(slack, event.data.employeeId)
+          if (!instance.hasToken) return
+          const r = await instance.callTool('react', { channel: p.channel, ts: p.ts, name: 'eyes' })
+          if (r.isError) logger.debug('slack: could not react to acknowledge', { eventId: event.id, output: r.output })
+        } catch (err) {
+          logger.debug('slack: could not react to acknowledge', { eventId: m.payload.eventId, err: errorMessage(err) })
+        }
+      }),
     )
   if (slack)
     offs.push(

@@ -1071,8 +1071,10 @@ Each integration has three parts:
     Their status is in `github_hook` records.
   - The model never gets a tool to manage webhooks: it's the harness's job.
 - **👀 on pickup.** When a Slack message sets an employee to work (a run
-  started or woken by it), its bot reacts 👀 at once, before any model call,
-  so people see it was picked up. Not for a [watched
+  started or woken by it), or reaches a run already at work that should act
+  on it, its bot reacts 👀 at once, before any model call, so people see it
+  was picked up. The prompt leaves that reaction to the harness. Each Slack
+  message's event text carries its own ts next to its thread's root ts. Not for a [watched
   channel](#watched-channels) message the router only reads to decide. Admins
   turn it off per employee in Settings → Employees (`ackReaction: false`).
 
@@ -2830,8 +2832,8 @@ Built-in policies, each configurable per deployment, employee or project:
   after "looking"). Not for router contexts, runs nobody asked for, or a
   scheduled run nobody has written into since it fired (live, a daily brief
   was told to update a person who wasn't waiting). The prompt asks for an update at least
-  every dozen tool calls or few minutes, and a one-line answer (or 👀) to a
-  message that arrives during the work. Live, a person wrote three times
+  every dozen tool calls or few minutes, and a one-line answer to a
+  message that arrives during the work (the harness adds the 👀). Live, a person wrote three times
   during seven minutes and 40 tool calls of work and heard nothing until the
   end.
 - **The agent decides whether to answer.** Not every message needs a reply:

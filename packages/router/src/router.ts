@@ -550,6 +550,7 @@ export function createRouter(opts: RouterOptions): Router {
         deliveries: results.map((r) => ({
           sessionId: r.sessionId,
           reason: r.reason,
+          expectedToAct: r.expectedToAct,
           outcome: r.outcome.type,
           ...('runId' in r.outcome ? { runId: r.outcome.runId } : {}),
         })),

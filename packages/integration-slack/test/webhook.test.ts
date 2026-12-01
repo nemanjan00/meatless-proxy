@@ -188,7 +188,7 @@ describe('event mapping', () => {
     expect(r.events[0]).toMatchObject({
       type: 'message.replied',
       subject: { system: 'slack', id: 'C1/1712345000.000100' },
-      text: 'Slack #general (reply in thread 1712345000.000100) U1: answer',
+      text: 'Slack #general (message ts 1712345001.000200, reply in thread 1712345000.000100) U1: answer',
       payload: { is_reply: true, thread_ts: '1712345000.000100', ts: '1712345001.000200' },
     })
     // A plain reply doesn't look the thread up: the sessions following it have it.
@@ -200,7 +200,7 @@ describe('event mapping', () => {
     expect(r.events[0]).toMatchObject({
       type: 'message.mentioned',
       subject: { system: 'slack', id: 'C1/1712000002.000100' },
-      text: 'Slack #general (reply in thread 1712000002.000100, started by <@U1>: "deploy?") U2: <@UBOT>',
+      text: 'Slack #general (message ts 1712000009.000100, reply in thread 1712000002.000100, started by <@U1>: "deploy?") U2: <@UBOT>',
       payload: { thread_ts: '1712000002.000100', thread_root: { user: 'U1', text: 'deploy?' } },
     })
     // Slack sends the same mention as app_mention too: the root is read once.
@@ -227,7 +227,7 @@ describe('event mapping', () => {
       )
     const own = await deliver(msg({ ts: '1712000010.500100', thread_ts: '1712000010.000100', text: '<@UBOT> why?' }))
     expect(own.events[0]?.text).toBe(
-      'Slack #general (reply in thread 1712000010.000100, started by you: "build is red") U1: <@UBOT> why?',
+      'Slack #general (message ts 1712000010.500100, reply in thread 1712000010.000100, started by you: "build is red") U1: <@UBOT> why?',
     )
     const long = await deliver(msg({ ts: '1712000011.500100', thread_ts: '1712000011.000100', text: '<@UBOT>' }))
     expect(long.events[0]?.text).toContain(`"${'x'.repeat(500)}… [read_thread for the rest]")`)
@@ -235,7 +235,10 @@ describe('event mapping', () => {
 
   it('when the thread cannot be read, the mention still names the thread', async () => {
     const r = await deliver(msg({ channel: 'C2', ts: '9.5', thread_ts: '9.0', text: '<@UBOT> here' }))
-    expect(r.events[0]).toMatchObject({ type: 'message.mentioned', text: 'Slack #random (reply in thread 9.0) U1: <@UBOT> here' })
+    expect(r.events[0]).toMatchObject({
+      type: 'message.mentioned',
+      text: 'Slack #random (message ts 9.5, reply in thread 9.0) U1: <@UBOT> here',
+    })
     expect(r.events[0]?.payload).not.toHaveProperty('thread_root')
   })
 
