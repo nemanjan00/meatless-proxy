@@ -3437,6 +3437,15 @@ in automatically when a session starts working on a project or with a person.
 
 - **One fact per entry.** An existing entry is updated when it covers the same
   fact, instead of adding a duplicate.
+- **Notes, not rules.** Recalled memories are shown as notes that the
+  employee's standing instructions and the prompt's rules win over. Feedback is
+  saved as what was said, by whom and where, as narrowly as it was meant (that
+  thread, that person). It changes how the employee works, never whether: no
+  memory makes it go quiet in a channel or drop part of its role; only an
+  admin's standing instructions do. Swearing at or teasing the AI is taken
+  lightly, as a sign to be briefer at most. Live, a single "shut up" in a
+  thread and a request to stop reacting in another were each saved as "stay
+  silent there", and an admin had to override both.
 - **Recall.** Memories are found by summary, content, metadata or links. The
   harness can load relevant memories into a session up front, which saves a
   round trip.
