@@ -21,9 +21,12 @@ export const NO_REPLY = 'NO_REPLY'
 /**
  * `NO_REPLY`, alone or followed by a reason (`NO_REPLY: just a thanks`), at the start of the final text
  * or as its last line: models often think aloud first ("Nothing needed from me here…\n\nNO_REPLY: …"),
- * and that text must not be posted. "No reply from the vendor yet" is still a reply.
+ * and that text must not be posted. "No reply from the vendor yet" is still a reply. A final text whose first
+ * line says the employee didn't reply ("I didn't reply in the thread: …") counts too: it's a report on a
+ * decision to stay out, and live, the harness posted one in the thread it had decided to stay out of.
  */
-export const NO_REPLY_RE = /^\s*\[?no[_ -]?reply\]?\s*(?::|\n|$)|(?:^|\n)\s*\[?no[_ -]?reply\]?\s*(?::[^\n]*)?\s*$/i
+export const NO_REPLY_RE =
+  /^\s*\[?no[_ -]?reply\]?\s*(?::|\n|$)|(?:^|\n)\s*\[?no[_ -]?reply\]?\s*(?::[^\n]*)?\s*$|^[^\n]*\bI(?:\s+(?:did|will|have|am)\s+not|\s+(?:didn|won|haven)['’]t|['’]m\s+not)\s+(?:repl(?:y|ied|ying)|respond(?:ed|ing)?|answer(?:ed|ing)?|post(?:ed|ing)?)(?:\s+anything)?(?:\s+(?:in|here|there|since|because|as)\b|\s*[:;,.]|\s*$)/i
 
 /**
  * A router context's final text that is its decision log, not an answer: a decision line in the commit

@@ -31,7 +31,8 @@ const ROUTER_LOG_RE =
   /\bNO_REPLY\b|(→|->)\s*(started|forwarded|ran|answered|noted|ignored|skipped)\b|^\s*decision (recorded|logged|committed)\b|^\s*(logged|noted|recorded|done|committed)\.?\s*$/i
 
 /** What the model ends with when it decides a message needs no answer (the stdlib's convention). */
-const NO_REPLY_RE = /^\s*\[?no[_ -]?reply\]?\s*(?::|\n|$)|(?:^|\n)\s*\[?no[_ -]?reply\]?\s*(?::[^\n]*)?\s*$/i
+const NO_REPLY_RE =
+  /^\s*\[?no[_ -]?reply\]?\s*(?::|\n|$)|(?:^|\n)\s*\[?no[_ -]?reply\]?\s*(?::[^\n]*)?\s*$|^[^\n]*\bI(?:\s+(?:did|will|have|am)\s+not|\s+(?:didn|won|haven)['’]t|['’]m\s+not)\s+(?:repl(?:y|ied|ying)|respond(?:ed|ing)?|answer(?:ed|ing)?|post(?:ed|ing)?)(?:\s+anything)?(?:\s+(?:in|here|there|since|because|as)\b|\s*[:;,.]|\s*$)/i
 /** Tools that hand the work to another session: that session answers, not this run. */
 const HANDOFF_TOOLS = ['sessions.fork', 'sessions.loop', 'sessions.create', 'sessions.message', 'procedures.run']
 

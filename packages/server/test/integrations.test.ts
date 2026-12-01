@@ -1388,6 +1388,11 @@ describe('integration helpers', () => {
     expect(needsExternalReply([event(src, false)], 'hi', src, tools)).toBe(false)
     expect(needsExternalReply([event('chat', true)], 'hi', src, tools)).toBe(false)
     expect(needsExternalReply([event(src, true)], 'NO_REPLY: just thanks', src, tools)).toBe(false)
+    // A report on staying out isn't an answer: live, one was posted in the thread it had stayed out of.
+    expect(
+      needsExternalReply([event(src, true)], "Bo agreed. I didn't reply in the thread, since it's Ana's move.", src, tools),
+    ).toBe(false)
+    expect(needsExternalReply([event(src, true)], "Here's the fix. I didn't post it earlier.", src, tools)).toBe(true)
     expect(needsExternalReply([event(src, true)], '  ', src, tools)).toBe(false)
     expect(needsExternalReply([event(src, true), result('mcp.slack.reply')], 'hi', src, tools)).toBe(false)
     expect(needsExternalReply([event(src, true), result('mcp.slack.reply', true)], 'hi', src, tools)).toBe(true)

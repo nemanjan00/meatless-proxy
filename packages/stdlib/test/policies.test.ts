@@ -375,6 +375,24 @@ describe('answer where asked: the agent may decide not to answer', async () => {
     expect(NO_REPLY_RE.test('No reply from the vendor yet, so I will check again tomorrow.')).toBe(false)
     expect(NO_REPLY_RE.test('The vendor sent no reply yet.')).toBe(false)
   })
+
+  it('a final text that opens by saying it stayed out is not posted', () => {
+    for (const out of [
+      "I didn't reply in the thread, since the next step is Ana's.\n\nI saved a note.",
+      'Bo agreed, so Ana can switch it on. I didn’t reply in the thread, since the next step is hers.',
+      'I did not answer: the question was for Bo.',
+      "I'm not replying here; it's between Ana and Bo.",
+      "I won't post anything: the thread is resolved.",
+    ])
+      expect(needsAutoReply([ev], out), out).toBe(false)
+    for (const out of [
+      'Ana asked when the deploy runs. It runs at 18:00.',
+      "Done. Later on I didn't reply to Bo's thanks.",
+      'I replied in the thread with the numbers.',
+      "Here's the fix. I didn't post it earlier because the tests were still running.",
+    ])
+      expect(needsAutoReply([ev], out), out).toBe(true)
+  })
 })
 
 describe('router decisions', () => {

@@ -2839,7 +2839,10 @@ Built-in policies, each configurable per deployment, employee or project:
   message says whether it came from a person, another AI session, or a local
   AI agent (and whom it acts for). When the
   employee concludes that nothing is needed from it, it ends with `NO_REPLY`
-  (optionally with a reason) and nothing is posted. The router doesn't filter
+  (optionally with a reason) and nothing is posted. A final text whose first
+  line reports that it didn't reply ("I didn't reply in the thread, since…")
+  counts as `NO_REPLY` too: it's a note on staying out, not an answer, and
+  is never posted as one. The router doesn't filter
   on the employee's behalf. The [AI-to-AI streak limit](#configurable-limits)
   stays as the safety net.
 - **Session-to-session budget.** Two sessions may send each other at most 20
