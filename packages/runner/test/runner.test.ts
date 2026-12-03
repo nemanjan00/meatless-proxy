@@ -198,6 +198,20 @@ describe('runner', () => {
     expect(await h2.runner.execute(run2.id)).toMatchObject({ status: 'paused' })
   })
 
+  it('starts the finish block count again when the model works in between', async () => {
+    const h = harness(
+      [reply('a'), reply('b'), callTools([{ name: 'math__add', args: { a: 1, b: 1 } }]), reply('c'), reply('d'), reply('e')],
+      { maxFinishBlocks: 2 },
+    )
+    h.tool({ name: 'math.add' }, async (a) => ({ output: (a.a as number) + (a.b as number) }))
+    h.hooks.on(beforeFinish, () => ({ block: 'never satisfied' }))
+    const s = await h.session()
+    const run = await h.start(s.id)
+    // Blocked at a and b, then a tool call starts the count again: blocked at c and d, paused at e.
+    expect(await h.runner.execute(run.id)).toMatchObject({ status: 'paused' })
+    expect(h.model.calls).toHaveLength(6)
+  })
+
   it('injects secrets into tools and redacts them from results', async () => {
     const h = harness([callTools([{ name: 'api__call' }]), reply('ok')])
     await h.secrets.set('API_TOKEN', 'tok-very-secret-123', { type: 'global' })

@@ -105,7 +105,8 @@ Executes runs, as described in [docs/execution.md](../../docs/execution.md).
 - **Finishing:**
   - `beforeFinish` can block, like a Stop hook, so policies such as docs
     maintenance or the checklist gate plug in there. After `maxFinishBlocks`
-    blocks the run pauses for a person.
+    blocks in a row (default 5) the run pauses for a person; tool calls in
+    between, working on what was asked, start the count again.
   - Continuing runs commit. Ephemeral runs commit only when asked to.
   - If the session's head moved in the meantime, the run commits a summary on
     top of the new head.

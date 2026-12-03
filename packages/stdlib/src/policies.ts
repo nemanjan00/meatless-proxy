@@ -12,7 +12,7 @@ import type { PolicyConfig, StdlibDeps } from './types.ts'
 
 export const AUTO_COMMIT_MESSAGE = 'Work in progress (auto-commit at end of run)'
 /** What the model writes to finish a run that committed code without touching docs. */
-export const NO_DOCS_PHRASE = /no docs update needed:\s*\S/i
+export const NO_DOCS_PHRASE = /no (?:other |further |more )?docs? updates? (?:is |are )?needed:\s*\S/i
 /** Paths that count as docs when written with git.write_file or git.edit_file. */
 export const DOCS_PATH = /(^|\/)docs\/|\.mdx?$/i
 
@@ -98,17 +98,19 @@ const outputOf = (r: ToolResultContent): Record<string, unknown> =>
 export const committedCode = (entries: Entry[]) =>
   results(entries).some((r) => r.name === 'git.commit' && !r.isError && typeof outputOf(r).sha === 'string')
 
-/** Whether the run wrote docs: `docs.write`, `docs.write_chapter`, or `git.write_file`/`git.edit_file` on a docs path or markdown file. */
+/**
+ * Whether the run wrote docs: `docs.write`, `docs.write_chapter`, `git.write_file`/`git.edit_file` on a docs path
+ * or markdown file, or a `git.commit` whose files include one (docs edited in an environment, then committed).
+ */
 export const wroteDocs = (entries: Entry[]) =>
-  results(entries).some(
-    (r) =>
-      !r.isError &&
-      (r.name === 'docs.write' ||
-        r.name === 'docs.write_chapter' ||
-        ((r.name === 'git.write_file' || r.name === 'git.edit_file') &&
-          typeof outputOf(r).path === 'string' &&
-          DOCS_PATH.test(outputOf(r).path as string))),
-  )
+  results(entries).some((r) => {
+    if (r.isError) return false
+    if (r.name === 'docs.write' || r.name === 'docs.write_chapter') return true
+    const o = outputOf(r)
+    if (r.name === 'git.write_file' || r.name === 'git.edit_file') return typeof o.path === 'string' && DOCS_PATH.test(o.path)
+    if (r.name === 'git.commit') return Array.isArray(o.files) && o.files.some((f) => typeof f === 'string' && DOCS_PATH.test(f))
+    return false
+  })
 
 /**
  * Whether a run should have its final text posted where it was asked: it was

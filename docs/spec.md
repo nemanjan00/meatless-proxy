@@ -1702,6 +1702,7 @@ and can run it.
 - **Partial commits.** `git.commit { paths }` commits only those files or
   directories (relative to the repository root, refused outside it); the
   rest stays uncommitted and is listed. A path with no changes is an error.
+  Every commit lists the files it included.
   During a merge `paths` is refused: a merge commit includes everything.
 - Worktrees are removed with `git worktree remove` when the session ends, and
   `git worktree prune` cleans up after crashes. Fetching into the mirror is
@@ -2799,8 +2800,11 @@ Built-in policies, each configurable per deployment, employee or project:
 
 - **Docs maintenance.** A run that changed a project's code (commits in its
   worktree) can't finish until the project's docs were updated in the same
-  run, or it states why no update is needed. A run can't finish without
-  updating its session document.
+  run, or it states why no update is needed. Docs written with the docs or
+  file tools count, and so does a commit that includes a docs or markdown
+  file (docs edited in an environment, then committed: `git.commit` lists
+  the files it committed). A run can't finish without updating its session
+  document.
 - **Checklist gate.** A run can't finish as successful while required
   [checklist](#checklists) items are unchecked.
 - **Commit on stop.** Uncommitted changes in a session's worktree are
@@ -3062,8 +3066,8 @@ defaults, set by environment variables and changed by admins in
 | fork depth | 5 |
 | fan-out (children per loop) | 20 |
 | runs working at once, per employee (more wait in the queue) | 8 |
-| model calls per run | 60 (`MAX_STEPS`) |
-| wall-clock time a run works | 30 minutes |
+| model calls per run | 150 (`MAX_STEPS`) |
+| wall-clock time a run works | 60 minutes |
 | tokens per employee per day | 5 million |
 | cost per employee per day | off (it needs prices) |
 | tokens and cost for the whole deployment per day | off |

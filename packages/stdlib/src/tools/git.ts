@@ -544,10 +544,13 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
         await patchWorktree(kit, ctx.sessionId, w.key, ({ pendingBaseSha: _, ...rest }) => ({ ...rest, baseSha: base }))
       }
       const after = paths ? await git.status(w.path) : null
+      // What went into the commit: what was changed before, less what is still uncommitted after it.
+      const files = after ? before.files.filter((f) => !after.files.includes(f)) : before.files
       return ok({
         key: w.key,
         branch: w.branch,
         sha,
+        ...(files.length ? { files: files.slice(0, 200) } : {}),
         ...(before.merging ? { note: 'merge finished: git.push when you are ready' } : {}),
         ...(after?.files.length ? { uncommitted: after.files.slice(0, 200) } : {}),
       })

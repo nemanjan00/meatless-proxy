@@ -236,7 +236,7 @@ export const configSchema = z.object({
   /** Base backoff between run job attempts, doubled each time. */
   RUN_BACKOFF_MS: z.coerce.number().int().min(0).default(2000),
   /** Model calls per run before it pauses. */
-  MAX_STEPS: z.coerce.number().int().min(1).default(60),
+  MAX_STEPS: z.coerce.number().int().min(1).default(150),
   // ── Runaway protection defaults (src/limits.ts). Settings → Limits overrides them per deployment, employee or requester. ──
   /** How deep forks may go. */
   LIMIT_MAX_DEPTH: numOr(5),
@@ -245,7 +245,7 @@ export const configSchema = z.object({
   /** Runs of one employee working at once; more wait in the queue. */
   LIMIT_MAX_CONCURRENT_RUNS: numOr(8),
   /** Minutes of work per run before it pauses (0 = no limit). */
-  LIMIT_RUN_WALL_MINUTES: numOr(30),
+  LIMIT_RUN_WALL_MINUTES: numOr(60),
   /** Tokens per employee per UTC day before its new work pauses (0 = no limit). */
   LIMIT_EMPLOYEE_DAILY_TOKENS: numOr(5_000_000),
   /** USD per employee per UTC day (unset = no cost budget; it counts only models with a price). */

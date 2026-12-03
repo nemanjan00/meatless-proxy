@@ -70,6 +70,24 @@ describe('docs maintenance', () => {
     expect(await finish(t, 'done')).toBeUndefined()
   })
 
+  it('counts a commit that includes a docs file, as when docs were edited in an environment', async () => {
+    const t = await stack()
+    registerPolicies(t.hooks, t.deps)
+    await t.recordCall(t.run.id, 'git.commit', { sha: 'abc123', files: ['src/assets.js'] })
+    expect((await finish(t, 'done'))?.block).toContain('updated no docs')
+    await t.recordCall(t.run.id, 'git.commit', { sha: 'def456', files: ['docs/api/changelog.md'] })
+    expect(await finish(t, 'done')).toBeUndefined()
+  })
+
+  it('accepts the no-docs statement with "other" or "further" in it', async () => {
+    const t = await stack()
+    registerPolicies(t.hooks, t.deps)
+    await t.recordCall(t.run.id, 'git.commit', { sha: 'abc123' })
+    expect(await finish(t, 'No other docs update needed: nothing else describes it.')).toBeUndefined()
+    expect(await finish(t, 'No further docs updates needed: the README covers it.')).toBeUndefined()
+    expect((await finish(t, 'Docs are needed later.'))?.block).toContain('updated no docs')
+  })
+
   it('accepts docs tools, ignores failed ones and commits with nothing to commit', async () => {
     const t = await stack()
     registerPolicies(t.hooks, t.deps)

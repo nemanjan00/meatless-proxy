@@ -146,7 +146,7 @@ export interface RunnerOptions {
   limitsFor?: (run: Run, session: Session) => Promise<RunLimits>
   /** How long a run held back by its employee's concurrency cap waits before it is tried again. Default 3000. */
   concurrencyRetryMs?: number
-  /** Times `beforeFinish` may block before the run pauses for a person. Default 3. */
+  /** Times in a row `beforeFinish` may block before the run pauses for a person. Work in between (tool calls) starts the count again. Default 5. */
   maxFinishBlocks?: number
   maxTokens?: number
   /**
@@ -254,8 +254,8 @@ export function createRunner(opts: RunnerOptions): Runner {
   const { sessions, tools, model, queue, hooks } = opts
   const clock = opts.clock ?? systemClock
   const baseLogger = opts.logger ?? silentLogger
-  const maxSteps = opts.maxSteps ?? 60
-  const maxFinishBlocks = opts.maxFinishBlocks ?? 3
+  const maxSteps = opts.maxSteps ?? 150
+  const maxFinishBlocks = opts.maxFinishBlocks ?? 5
   const noLimits: RunLimits = {}
   const limitsOf = async (run: Run, session: Session): Promise<RunLimits> =>
     opts.limitsFor ? await opts.limitsFor(run, session) : noLimits
@@ -1220,6 +1220,9 @@ export function createRunner(opts: RunnerOptions): Runner {
         }
         await sessions.updateRun(runId, { steps: step + 1, context })
 
+        // Working on what a finish block asked for starts its count again: live, a run that fixed the docs it was
+        // asked for after its third block was paused anyway.
+        if (calls.length) finishBlocks = 0
         if (calls.length) continue // executed at the top of the loop, so a crash between here and there is recoverable
 
         const output = response.message.content ?? undefined

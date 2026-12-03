@@ -38,8 +38,8 @@ describe('defaults', () => {
       maxDepth: 5,
       maxFanOut: 20,
       maxConcurrentSessions: 8,
-      maxSteps: 60,
-      maxWallMs: 30 * 60_000,
+      maxSteps: 150,
+      maxWallMs: 60 * 60_000,
       maxAiStreak: 20,
       budgets: [{ target: 'employee', period: 'day', maxTokens: 5_000_000 }],
       warnAt: 0.8,
@@ -82,7 +82,7 @@ describe('defaults', () => {
     const { s, employee } = await make()
     expect(await s.usage.limits.list()).toEqual([])
     const eff = await s.usage.limits.effective({ employeeId: employee.id })
-    expect(eff).toMatchObject({ maxDepth: 5, maxFanOut: 20, maxConcurrentSessions: 8, maxWallMs: 1_800_000, maxSteps: 60 })
+    expect(eff).toMatchObject({ maxDepth: 5, maxFanOut: 20, maxConcurrentSessions: 8, maxWallMs: 3_600_000, maxSteps: 150 })
     expect(eff.budgets).toEqual([
       { key: 'day:employee', period: 'day', scope: 'employee', maxTokens: 5_000_000, sources: { maxTokens: 'default' } },
     ])
