@@ -583,6 +583,7 @@ export const REACHES_PEOPLE: ReadonlySet<string> = new Set([
   'mcp.slack.react',
   'mcp.slack.ask',
   'mcp.slack.update_message',
+  'mcp.slack.upload_file',
   'mcp.linear.comment',
   'mcp.gitlab.comment_merge_request',
   'mcp.gitlab.reply_discussion',
