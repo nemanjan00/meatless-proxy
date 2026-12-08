@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fakeRuntime, isStartLaunch, startCommandsOf, type FakeRuntime } from '@mp/containers'
+import { fakeRuntime, isStartLaunch, isStartRevive, startCommandsOf, type FakeRuntime } from '@mp/containers'
 import { newId } from '@mp/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { isIdle, keepEnvironments } from '../src/environments/index.ts'
@@ -107,6 +107,56 @@ describe('env.up start', () => {
     const out = await s.tool('env.up', { profile: 'default', start: ['broken'] })
     expect(out.start.error).toContain('read-only')
     expect((await metaEnv(s.id)).start).toBeUndefined()
+  })
+
+  it('the same start again checks each command runs and starts the dead ones again; restartStart restarts only them', async () => {
+    const s = await newSession('Revive')
+    const cmds = ['python app.py', 'node worker.js']
+    const out = await s.tool('env.up', { profile: 'default', start: cmds })
+    const revives = () => rt.calls.filter((c) => c.envId === out.envId && isStartRevive(c.cmd))
+    // All running: nothing started, no note about it.
+    rt.on((cmd) => isStartRevive(cmd), { stdout: 'alive 0\nalive 1\n' })
+    const same = await s.tool('env.up', {})
+    expect(revives()).toHaveLength(1)
+    expect(startCommandsOf(revives()[0]!.cmd)).toEqual(cmds)
+    expect(same.existing).toBe(true)
+    expect(same.start.relaunched).toBeUndefined()
+    expect(same.note ?? '').not.toContain('not running')
+    // A pkill -f took the first one's supervisor down: env.up says so and it is started again.
+    rt.on((cmd) => isStartRevive(cmd), { stdout: 'started 0\nalive 1\n' })
+    const revived = await s.tool('env.up', { start: cmds })
+    expect(revived.start.relaunched).toEqual(['python app.py'])
+    expect(revived.note).toContain('started again: python app.py')
+    expect(launches(out.envId)).toHaveLength(1)
+    // The check failing is reported, not hidden.
+    rt.on((cmd) => isStartRevive(cmd), { exitCode: 1, stderr: 'sh: mkdir: permission denied' })
+    expect((await s.tool('env.up', {})).start.error).toContain('could not be checked')
+    // restartStart: the start commands only, stopped and started again; the environment stays.
+    const restarted = await s.tool('env.up', { restartStart: true })
+    expect(restarted.envId).toBe(out.envId)
+    expect(restarted.note).toContain('start commands restarted')
+    expect(launches(out.envId).map((c) => startCommandsOf(c.cmd))).toEqual([cmds, cmds])
+    expect((await rt.getEnv(out.envId))?.status).toBe('running')
+    await s.tool('env.up', { restartStart: 'yes' }, true)
+    // With no start commands there is nothing to restart.
+    await s.tool('env.up', { start: [] })
+    expect((await s.tool('env.up', { restartStart: true })).note).toContain('no start commands to restart')
+  })
+
+  it('env.exec: a pkill -f that killed its own shell gets a hint; a plain sleep starts no environment', async () => {
+    const s = await newSession('Pkill')
+    const before = rt.created.length
+    const slept = await s.tool('env.exec', { cmd: 'sleep 5' }, true)
+    expect(slept.error).toContain('time.sleep')
+    expect(rt.created.length).toBe(before)
+    expect(await metaEnv(s.id)).toBeUndefined()
+    await s.tool('env.up', { profile: 'default' })
+    rt.on((cmd) => cmd.join(' ').includes('pkill -f'), { exitCode: 143 })
+    const killed = await s.tool('env.exec', { cmd: 'pkill -f "python app.py"; python app.py &' }, true)
+    expect(killed.exitCode).toBe(143)
+    expect(killed.hint).toContain("pkill -f '^python")
+    // With an environment running, a sleep runs there as asked.
+    expect((await s.tool('env.exec', { cmd: 'sleep 1' })).exitCode).toBe(0)
   })
 
   it('env.logs includes the start commands output', async () => {

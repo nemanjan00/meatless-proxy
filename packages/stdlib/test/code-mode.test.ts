@@ -270,6 +270,9 @@ describe('code mode: tools called from code.run', () => {
     const refused = w.seen(w.requests[1]!, 'call_code1').json
     expect(refused.result).toContain('ToolError: mcp.shop_db.create_ticket changes things outside your files')
     expect(refused.result).toContain('ToolError: chat.post changes things outside your files')
+    // An MCP tool's refusal says an admin can mark it read-only; a harness tool's doesn't.
+    expect(refused.result).toMatch(/create_ticket[^\n]*an admin can mark it read-only/)
+    expect(refused.result).not.toMatch(/chat\.post[^\n]*an admin can mark it read-only/)
     expect(refused).toMatchObject({ tool_calls: 2, tool_errors: 2 })
     expect(w.hub.calls).toHaveLength(0)
 

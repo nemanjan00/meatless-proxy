@@ -191,6 +191,24 @@ function mcpSuite(backend: Backend) {
       expect(s.tools.get('mcp.notes.echo')).not.toBeNull()
     })
 
+    it("says where each tool's effect comes from: one nobody set is a write until the admin marks it", async () => {
+      const tools = async () =>
+        Object.fromEntries(
+          ((await t.req('GET', `/api/mcp-servers/${id}/tools`)).body as any[]).map((x) => [x.name, [x.effect, x.effectSource]]),
+        )
+      expect(await tools()).toEqual({ echo: ['read', 'server'], whoami: ['read', 'server'] })
+      // Without the server's effect, and with no annotations from the server: non-idempotent, flagged as not set.
+      expect((await t.req('PATCH', `/api/mcp-servers/${id}`, { effect: null })).status).toBe(200)
+      expect(await tools()).toEqual({ echo: ['non_idempotent', 'default'], whoami: ['non_idempotent', 'default'] })
+      expect(s.tools.get('mcp.notes.whoami')!.def.effect).toBe('non_idempotent')
+      // The admin marks one read-only: code may call it without allowWrites.
+      expect((await t.req('PATCH', `/api/mcp-servers/${id}`, { effects: { whoami: 'read' } })).status).toBe(200)
+      expect(await tools()).toEqual({ echo: ['non_idempotent', 'default'], whoami: ['read', 'tool'] })
+      expect(s.tools.get('mcp.notes.whoami')!.def.effect).toBe('read')
+      expect((await t.req('PATCH', `/api/mcp-servers/${id}`, { effect: 'read', effects: null })).status).toBe(200)
+      expect(await tools()).toEqual({ echo: ['read', 'server'], whoami: ['read', 'server'] })
+    })
+
     it('refuses a changed name, a global name for an employee, and a stale version', async () => {
       expect((await t.req('PATCH', `/api/mcp-servers/${id}`, { name: 'other' })).status).toBe(422)
       expect((await t.req('POST', '/api/mcp-servers', { name: 'notes', url: tokenFake.url, employeeId: ana })).status).toBe(409)
@@ -550,5 +568,16 @@ describe('effects from MCP tool hints', () => {
     expect(effectFromHints({ annotations: { idempotentHint: true } })).toBe('idempotent')
     expect(effectFromHints({ annotations: { idempotentHint: true, destructiveHint: true } })).toBe('non_idempotent')
     expect(effectFromHints({})).toBe('non_idempotent')
+  })
+
+  it("names where an effect comes from: the admin's per tool, the server's, the annotations, or nothing", async () => {
+    const { effectSourceOf } = await import('../src/mcp-servers/manager.ts')
+    const tool = { name: 'run_query' }
+    expect(effectSourceOf({ effects: { run_query: 'read' }, effect: 'non_idempotent' }, tool)).toBe('tool')
+    expect(effectSourceOf({ effects: { other: 'read' }, effect: 'idempotent' }, tool)).toBe('server')
+    expect(effectSourceOf({}, { ...tool, annotations: { readOnlyHint: true } })).toBe('annotations')
+    expect(effectSourceOf({}, { ...tool, annotations: { destructiveHint: true } })).toBe('annotations')
+    expect(effectSourceOf({}, { ...tool, annotations: {} })).toBe('default')
+    expect(effectSourceOf({}, tool)).toBe('default')
   })
 })

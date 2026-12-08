@@ -68,6 +68,36 @@ describe('time.now', () => {
   })
 })
 
+describe('time.sleep', () => {
+  it('waits the seconds asked for, refuses none or more than a minute, and stops when the call is aborted', async () => {
+    const t = await stack()
+    const started = Date.now()
+    expect((await t.out('time.sleep', { seconds: 0.05 })).slept).toBeGreaterThanOrEqual(0)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(45)
+    for (const seconds of [0, -1, 61]) {
+      const r = await t.call('time.sleep', { seconds })
+      expect(r.isError).toBe(true)
+      expect(JSON.stringify(r.output)).toContain('sessions.wait')
+    }
+    for (const args of [{ seconds: 'soon' }, {}]) expect((await t.call('time.sleep', args)).isError).toBe(true)
+    const stop = new AbortController()
+    const call = t.call('time.sleep', { seconds: 30 }, t.ctx({ signal: stop.signal }))
+    setTimeout(() => stop.abort(), 20)
+    const r = await call
+    expect(r.isError).toBe(true)
+    expect(JSON.stringify(r.output)).toContain('stopped')
+    expect(t.tools.get('time.sleep')!.def.effect).toBe('read')
+  })
+
+  it('is in the default and core toolsets, and not offered to routers', async () => {
+    const { CORE_TOOLS, DEFAULT_TOOLSET, ROUTER_EXCLUDED_TOOLS } = await import('../src/index.ts')
+    const { globMatch } = await import('@mp/core')
+    expect(DEFAULT_TOOLSET).toContain('time.sleep')
+    expect(CORE_TOOLS).toContain('time.sleep')
+    expect(ROUTER_EXCLUDED_TOOLS.some((p) => globMatch(p, 'time.sleep'))).toBe(true)
+  })
+})
+
 describe('time and prompt caching', () => {
   it('the prompt says where the time comes from and holds no clock time of its own', async () => {
     const t = await stack()

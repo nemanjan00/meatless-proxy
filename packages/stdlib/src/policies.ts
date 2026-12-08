@@ -12,8 +12,12 @@ import { authorFor, trailersFor, worktreeFor } from './tools/git.ts'
 import type { PolicyConfig, StdlibDeps } from './types.ts'
 
 export const AUTO_COMMIT_MESSAGE = 'Work in progress (auto-commit at end of run)'
-/** What the model writes to finish a run that committed code without touching docs. */
-export const NO_DOCS_PHRASE = /no (?:other |further |more )?docs? updates? (?:is |are )?needed:\s*\S/i
+/**
+ * What the model writes to finish a run that committed code without touching docs: the phrase, then a reason after a
+ * colon, any other punctuation ("no docs update needed." live was refused for want of a colon), or the end of the text.
+ */
+export const NO_DOCS_PHRASE =
+  /no (?:other |further |more )?(?:docs?|documentation) updates? (?:is |are )?needed\s*(?:[:.;,!?)\]—–-]|$)/i
 /** Paths that count as docs when written with git.write_file or git.edit_file. */
 export const DOCS_PATH = /(^|\/)docs\/|\.mdx?$/i
 

@@ -38,15 +38,17 @@ export function invalidStart(start: unknown): string[] {
 export const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
 /**
- * The supervisor of one command, run as `sh -c SUPERVISE mp-start <cmd> <log> <first> <max> <reset> <maxlog>`.
- * The wait before restart n (counting from 0 since the last long run) is `first * 2^n`, at most `max`.
+ * The supervisor of one command, run as `sh <dir>/supervise.sh <cmd file> <log> <first> <max> <reset> <maxlog>`.
+ * Neither it nor the command's shell (`sh <cmd file>`) has the command in its argv: live, a `pkill -f <pattern>`
+ * the model ran matched the supervisor, which then never started the command again. The wait before restart n
+ * (counting from 0 since the last long run) is `first * 2^n`, at most `max`.
  */
-const SUPERVISE = `cmd=$1; log=$2; first=$3; max=$4; reset=$5; maxlog=$6
+const SUPERVISE = `cmdf=$1; log=$2; first=$3; max=$4; reset=$5; maxlog=$6
 n=0
 while :; do
-  echo "[mp-start] $(date -u +%Y-%m-%dT%H:%M:%SZ) starting: $cmd" >> "$log"
+  echo "[mp-start] $(date -u +%Y-%m-%dT%H:%M:%SZ) starting: $(tr '\\n' ' ' < "$cmdf")" >> "$log"
   t0=$(date +%s)
-  sh -c "$cmd" < /dev/null >> "$log" 2>&1
+  sh "$cmdf" < /dev/null >> "$log" 2>&1
   code=$?
   t1=$(date +%s)
   if [ $((t1 - t0)) -ge "$reset" ]; then n=0; fi
@@ -61,12 +63,34 @@ while :; do
 done`
 
 /**
+ * Shell functions the launchers share. Files a running supervisor or command reads are replaced (written aside, then
+ * moved), never rewritten in place: `sh` reads a script as it goes. `spawn i` starts the supervisor of command `i`,
+ * detached and leading its own process group when `setsid` exists (so the command goes with it); its pid is in `$!`.
+ * `alive p` tells whether supervisor `p` runs (not a zombie).
+ */
+const COMMON = `put() { printf '%s\\n' "$2" > "$1.new" && mv "$1.new" "$1"; }
+put "$d/supervise.sh" ${shQuote(SUPERVISE)} || exit 1
+spawn() {
+  if command -v setsid > /dev/null 2>&1; then
+    setsid sh "$d/supervise.sh" "$d/$1.cmd" "$d/$1.log" "$first" "$max" "$reset" "$maxlog" < /dev/null > /dev/null 2>&1 &
+  else
+    sh "$d/supervise.sh" "$d/$1.cmd" "$d/$1.log" "$first" "$max" "$reset" "$maxlog" < /dev/null > /dev/null 2>&1 &
+  fi
+}
+alive() {
+  kill -0 "$1" 2>/dev/null || return 1
+  if [ -r "/proc/$1/stat" ] && grep -q ') Z' "/proc/$1/stat" 2>/dev/null; then return 1; fi
+  return 0
+}`
+
+/**
  * The launcher, run as `sh -c LAUNCH mp-start <dir> <first> <max> <reset> <maxlog> <cmd>...`: it stops the
  * supervisors an earlier launch left (each leads its own process group when `setsid` exists, so the
  * command goes with it), then starts one per command, detached, and records their process groups.
  */
 const LAUNCH = `d=$1; first=$2; max=$3; reset=$4; maxlog=$5; shift 5
 mkdir -p "$d" || exit 1
+${COMMON}
 if [ -f "$d/pids" ]; then
   while read -r p; do
     [ -n "$p" ] || continue
@@ -77,18 +101,44 @@ fi
 : > "$d/commands"
 i=0
 for c in "$@"; do
-  log="$d/$i.log"
-  : > "$log"
+  : > "$d/$i.log"
+  put "$d/$i.cmd" "$c"
   printf '%s\\n' "$c" | tr '\\n' ' ' >> "$d/commands"; echo >> "$d/commands"
-  if command -v setsid > /dev/null 2>&1; then
-    setsid sh -c ${shQuote(SUPERVISE)} mp-start "$c" "$log" "$first" "$max" "$reset" "$maxlog" < /dev/null > /dev/null 2>&1 &
-  else
-    sh -c ${shQuote(SUPERVISE)} mp-start "$c" "$log" "$first" "$max" "$reset" "$maxlog" < /dev/null > /dev/null 2>&1 &
-  fi
+  spawn "$i"
   echo $! >> "$d/pids"
   i=$((i + 1))
 done
 echo "started $i"`
+
+/**
+ * The reviver, run as `sh -c REVIVE mp-start-revive <dir> <first> <max> <reset> <maxlog> <cmd>...`: it leaves the
+ * supervisors that run alone and starts again the ones that don't (killed, or gone with a wiped /tmp), stopping
+ * what is left of a dead one's process group first. It prints `alive <i>` or `started <i>` per command.
+ */
+const REVIVE = `d=$1; first=$2; max=$3; reset=$4; maxlog=$5; shift 5
+mkdir -p "$d" || exit 1
+${COMMON}
+: > "$d/pids.next"
+: > "$d/commands.next"
+i=0
+for c in "$@"; do
+  put "$d/$i.cmd" "$c"
+  printf '%s\\n' "$c" | tr '\\n' ' ' >> "$d/commands.next"; echo >> "$d/commands.next"
+  p=$(sed -n "$((i + 1))p" "$d/pids" 2>/dev/null)
+  if [ -n "$p" ] && alive "$p"; then
+    echo "$p" >> "$d/pids.next"
+    echo "alive $i"
+  else
+    if [ -n "$p" ]; then kill -TERM -- "-$p" 2>/dev/null; fi
+    echo "[mp-start] $(date -u +%Y-%m-%dT%H:%M:%SZ) its supervisor was not running: starting it again" >> "$d/$i.log"
+    spawn "$i"
+    echo $! >> "$d/pids.next"
+    echo "started $i"
+  fi
+  i=$((i + 1))
+done
+mv "$d/pids.next" "$d/pids"
+mv "$d/commands.next" "$d/commands"`
 
 export interface StartOptions {
   /** Where the logs go. Default `START_DIR`. */
@@ -113,6 +163,35 @@ export function startArgv(commands: string[], o: StartOptions = {}): string[] {
  */
 export function launchStart(rt: ContainerRuntime, envId: string, commands: string[], o: StartOptions = {}): Promise<ExecResult> {
   return rt.exec(envId, startArgv(commands, o), { timeoutMs: 30_000 })
+}
+
+/** The argv that starts again the supervisors of `commands` that aren't running, leaving the ones that are. */
+export function reviveArgv(commands: string[], o: StartOptions = {}): string[] {
+  return ['sh', '-c', REVIVE, 'mp-start-revive', ...startArgv(commands, o).slice(4)]
+}
+
+/** What `reviveStart` found: the indexes of the commands it started again, and of the ones that ran. */
+export interface ReviveResult {
+  exitCode: number
+  started: number[]
+  alive: number[]
+  stderr: string
+}
+
+/**
+ * Checks that each start command's supervisor runs, and starts again the ones that don't (after a `pkill`, or
+ * a wiped /tmp), leaving the others as they are.
+ */
+export async function reviveStart(
+  rt: ContainerRuntime,
+  envId: string,
+  commands: string[],
+  o: StartOptions = {},
+): Promise<ReviveResult> {
+  const r = await rt.exec(envId, reviveArgv(commands, o), { timeoutMs: 30_000 })
+  const of = (word: string) =>
+    [...r.stdout.matchAll(new RegExp(`^${word} (\\d+)$`, 'gm'))].map((m) => Number(m[1])).filter((i) => i < commands.length)
+  return { exitCode: r.exitCode, started: of('started'), alive: of('alive'), stderr: r.stderr }
 }
 
 /** The argv that prints the end of each start command's log, with a header naming the command. */
@@ -142,5 +221,7 @@ export async function startLogs(rt: ContainerRuntime, envId: string, lines = 100
 
 /** Whether a command is the start launcher (for fakes and tests). */
 export const isStartLaunch = (cmd: string[]) => cmd[0] === 'sh' && cmd[1] === '-c' && cmd[3] === 'mp-start'
+/** Whether a command is the start reviver (for fakes and tests). */
+export const isStartRevive = (cmd: string[]) => cmd[0] === 'sh' && cmd[1] === '-c' && cmd[3] === 'mp-start-revive'
 /** The commands a launcher argv starts. */
-export const startCommandsOf = (cmd: string[]) => (isStartLaunch(cmd) ? cmd.slice(9) : [])
+export const startCommandsOf = (cmd: string[]) => (isStartLaunch(cmd) || isStartRevive(cmd) ? cmd.slice(9) : [])

@@ -144,6 +144,19 @@ export function effectFromHints(tool: Pick<McpToolInfo, 'annotations'>): Api.Mcp
   return 'non_idempotent'
 }
 
+/** Where a tool's effect comes from (see `Api.McpEffectSource`). */
+export function effectSourceOf(
+  data: { effect?: Api.McpEffect; effects?: Record<string, Api.McpEffect> },
+  tool: Pick<McpToolInfo, 'name' | 'annotations'>,
+): Api.McpEffectSource {
+  if (data.effects?.[tool.name]) return 'tool'
+  if (data.effect) return 'server'
+  const a = tool.annotations
+  if (a && (a.readOnlyHint !== undefined || a.idempotentHint !== undefined || a.destructiveHint !== undefined))
+    return 'annotations'
+  return 'default'
+}
+
 export class McpServers {
   private readonly live = new Map<string, Live>()
   private readonly owners = new Map<string, Map<string, Owner>>()
@@ -664,6 +677,7 @@ export class McpServers {
           description: o.tool.description,
           inputSchema: o.tool.inputSchema,
           effect: o.effect,
+          effectSource: effectSourceOf(this.live.get(id)!.record.data, o.tool),
         })
     }
     return out

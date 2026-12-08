@@ -1023,7 +1023,7 @@ Postgres.
 
 | Tool        | What it does |
 |-------------|--------------|
-| image.view  | `{ attachment?: id, path?: string, describe_only?: boolean }` → the image, attached to the result, next to its saved description and visible text: an attachment of a message in a channel the employee can see (a DM only if the employee, its contact or one of its sessions is a member), or an image in its filesystem (own files, or shared with it). `describe_only: true` returns only the description and visible text (cheap, no image in context), and the tool's description recommends it first. A file attachment is refused, pointing at `chat.attachment_text`. Read-only; tagged `vision` (see [model calls](#model-calls)). |
+| image.view  | `{ attachment?: id, path?: string, describe_only?: boolean }` → the image, attached to the result, next to its saved description and visible text: an attachment of a message in a channel the employee can see (a DM only if the employee, its contact or one of its sessions is a member), or an image in its filesystem (own files, or shared with it). `describe_only: true` returns only the description and visible text (cheap, no image in context), and the tool's description recommends it first. A file attachment is refused, pointing at `chat.attachment_text`; a Slack file id (`F…`) given as either is refused, saying to save it first with `mcp.slack.get_file`. Read-only; tagged `vision` (see [model calls](#model-calls)). |
 | chat.attachment_text | `{ attachment: id, maxChars? }` → a text attachment's content (default 20,000 characters, at most 100,000, from the first 256 KB; `truncated` when cut), with the same visibility as `image.view`, marked as information from whoever attached it. Images and binary files are refused. Read-only. |
 
 #### Image descriptions
@@ -2603,6 +2603,15 @@ page). It's for trusted employees only.
   start and its end (3000 characters of each for stdout) with a marker between,
   and the result then says to redirect it to a file (`> /files/out.txt`, or in
   `/workspace`) and read ranges with `fs.read` or `git.read_file`.
+- A failed `env.exec` carries a `hint` for the failures models misread live:
+  git over https without credentials, a fetch in a read-only copy, git
+  writing the history (`git stash`, `commit`, `checkout -b`: `.git` is mounted
+  read-only; edit the files, then `git.commit` and `git.push`), and a quick
+  exit 143 of a command with `pkill -f` or `pgrep -f` (the pattern matched the
+  shell running it: anchor it, `pkill -f '^python app.py'`, or kill by PID;
+  `env.up { restartStart: true }` for start commands).
+- A plain wait (`sleep 5`) with no environment running starts none: env.exec
+  refuses it and points at `time.sleep`.
 
 #### What survives, and keeping an app running
 
@@ -2630,8 +2639,18 @@ keeps an environment's own processes up while the employee works:
   (`/tmp/.mp-start/<n>.log`, cut when it passes 5 MB) that `env.logs` (as
   `startLogs`) and the Environment page's logs show, masked like other output.
   Each supervisor leads its own process group, so a new launch stops the old
-  commands with their children. On a running environment a different `start`
-  replaces the running ones (`[]` stops them) without a restart. Without
+  commands with their children. Neither the supervisor nor the command's
+  shell has the command in its argv: the command is in a file
+  (`/tmp/.mp-start/<n>.cmd`, run as `sh <file>`), so a `pkill -f <pattern>`
+  the model runs stops the command, which its supervisor then starts again,
+  and never the supervisor. On a running environment a different `start`
+  replaces the running ones (`[]` stops them) without a restart. The same
+  `start` again (or none) checks each command's supervisor runs and starts
+  the ones that don't (killed, or gone with a wiped /tmp) again, stopping
+  what is left of their process groups first; the result lists them
+  (`start.relaunched`) and the note says so. `restartStart: true` stops and
+  starts only the start commands (after changing the code they run), not the
+  environment, so its files stay. Without
   `start`, env.up uses the ones the session gave last (session meta
   `envStart`), so a restart, or env.exec starting a stopped environment by
   itself, brings the app back. A launch that fails is reported
@@ -3826,7 +3845,7 @@ without capabilities has none). The page uses it through `window.vegan`
 
 | Capability | The page gets | Limits and rules |
 |------------|---------------|------------------|
-| `db` `{ notify?, collections? }` | A database shared by everyone who may open it: collections of JSON documents. `get`, `query` (`where` equality or `$gt $gte $lt $lte $ne $in $nin $contains $exists` on fields, `orderBy`, `limit`, `after`, `since`), `set`, `update`, `delete` (`ifVersion`: compare-and-swap on the document's version), `subscribe` (polls, at least every 2 s) | A document at most 64 KB of JSON, a collection at most 5,000 documents, all documents and viewer stores at most 20 MB. Rules per collection: `schema` (fields as in a form, checked on the server, unknown keys refused), `perViewer` (one document per person, with their id), `visibility: 'own'` (viewers see and change only what they created), `readOnly` (the employee writes it), `public` (anyone with an approved public link may add documents; a schema is required), `notify` |
+| `db` `{ notify?, collections? }` | A database shared by everyone who may open it: collections of JSON documents. `get`, `query` (`where` equality or `$gt $gte $lt $lte $ne $in $nin $contains $exists` on fields, `orderBy`, `limit`, `after`, `since`), `set`, `update`, `delete` (`ifVersion`: compare-and-swap on the document's version), `subscribe` (polls, at least every 2 s) | A document at most 64 KB of JSON, a collection at most 5,000 documents, all documents and viewer stores at most 20 MB. Rules per collection: `schema` (fields as in a form, `[{ name, type, label?, required?, options? }]`, checked on the server, unknown keys refused; a simple JSON Schema object with `properties` and `required` is turned into fields, and an error names the format with an example), `perViewer` (one document per person, with their id), `visibility: 'own'` (viewers see and change only what they created), `readOnly` (the employee writes it), `public` (anyone with an approved public link may add documents; a schema is required), `notify` |
 | `viewer` | Who is viewing (`id`, `name`), and their own key-value store on the server (`viewer.store.get/set/delete/keys`), which the page can't otherwise have (no storage on an opaque origin). Without it, the page sees nobody's name | The same per-artifact bytes |
 | `files` `{ maxBytes?, types?, notify? }` | Viewers upload files (`upload`, `list`, `get`); the employee reads them | At most 10 MB a file (or `maxBytes`), 100 MB and 500 files an artifact; `types` like `image/*`, `application/pdf`, `.csv` |
 | `ask` | `vegan.use('ask')(question)`: asks the employee; resolves with the answer | 4,000 characters; 20 waiting per person |
@@ -4130,6 +4149,9 @@ touching the cached prompt prefix:
   timezone, weekday, unix }`, in the company timezone (the `timezone` setting,
   an IANA name, default `UTC`) or the one asked for. An unknown timezone is an
   error naming an example.
+- **`time.sleep { seconds }`** waits up to 60 s (for a server to come up, a
+  job to progress) without an environment; longer waits are `sessions.wait`
+  (runs, a reply) or `schedule.create`. Routers don't get it.
 - The system prompt never contains the current time. It says that messages
   carry their time and to call `time.now` for the time now or elsewhere.
 - Router contexts get `time.now` too. Router contexts created before a
@@ -4285,6 +4307,12 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   annotations say (`readOnlyHint` → `read`, `idempotentHint` without
   `destructiveHint` → `idempotent`), else `non_idempotent`: mark a server's
   reading tools `read` when its annotations don't, for code to use them freely.
+  The server's tools list (Settings → MCP servers, `GET
+  /api/mcp-servers/:id/tools`) says where each effect comes from
+  (`effectSource`: `tool`, `server`, `annotations` or `default`) and flags the
+  `default` ones as "not set · write", with Read and Idempotent buttons that
+  set the tool's effect on the server. Code's refusal of an MCP tool says an
+  admin can mark it read-only there.
   First-party [integrations](#integrations) declare an effect for every tool
   (their spec's table, checked against the tools they list by a test): lookups
   such as Slack's `search`, `read_*`, `get_*`, `list_*`, status and logs are
@@ -4385,7 +4413,8 @@ Built-in policies, each configurable per deployment, employee or project:
 
 - **Docs maintenance.** A run that changed a project's code (commits in its
   worktree) can't finish until the project's docs were updated in the same
-  run, or it states why no update is needed. Docs written with the docs or
+  run, or it states that none is needed ("no docs update needed", then a
+  reason after a colon, other punctuation or nothing). Docs written with the docs or
   file tools count, and so does a commit that includes a docs or markdown
   file (docs edited in an environment, then committed: `git.commit` lists
   the files it committed). A run can't finish without updating its session

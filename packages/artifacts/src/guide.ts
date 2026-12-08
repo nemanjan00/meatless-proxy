@@ -23,6 +23,7 @@ Design:
 const SDK = `Declare what the page may do at publishing (capabilities) and use it from window.vegan (the harness adds _kit/sdk.js to the page). It works when people open the page in vegan or with their personal link; everyone it is shared with may use it, and every write is attributed to them.
 
 capabilities: { db: { collections?: { <name>: { schema?, perViewer?, visibility?: 'all' | 'own', readOnly?, public?, notify? } }, notify? }, viewer: {}, files: { maxBytes?, types?: ['image/*', '.csv'], notify? }, ask: {} }
+A schema is a list of fields [{ name, type, label?, required?, options? }], not JSON Schema; type is text, textarea, email, url, number, date, select, multiselect, checkbox or rating. E.g. collections: { notes: { schema: [{ name: 'title', type: 'text', required: true }, { name: 'done', type: 'checkbox' }] } }.
 
 - vegan.use('db'): get(collection, id), query(collection, { where: { status: 'open', votes: { $gte: 3 } }, orderBy: { field: 'createdAt', dir: 'desc' }, limit, after }) → { docs, next }, list(collection), set(collection, id | null, value, { ifVersion }), update(collection, id, patch, { ifVersion }), delete(collection, id), subscribe(collection, docs => …) (polls). Documents: { id, value, version, createdAt, updatedAt, createdBy, updatedBy, mine }. At most 64 KB each, 5000 per collection.
 - vegan.use('viewer'): id and name of who is viewing (after vegan.ready), and store.get/set/delete/keys: their own small store on the server.

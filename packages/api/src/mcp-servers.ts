@@ -139,6 +139,13 @@ export interface McpServerPatch {
   version?: number
 }
 
+/**
+ * Where a tool's effect comes from: the admin's per-tool `effects`, the server's `effect`, the server's own MCP annotations
+ * (`readOnlyHint`, `idempotentHint`, `destructiveHint`), or nothing (`default`): then it is `non_idempotent`, and code mode
+ * treats it as a write (callable only with `allowWrites`), whatever it does.
+ */
+export type McpEffectSource = 'tool' | 'server' | 'annotations' | 'default'
+
 /** A tool of a server, as registered. */
 export interface McpServerTool {
   /** The server's own tool name. */
@@ -148,6 +155,8 @@ export interface McpServerTool {
   description: string
   inputSchema: Record<string, unknown>
   effect: McpEffect
+  /** Where `effect` comes from (servers from `MCP_SERVERS` don't say). `default`: nobody set it, so it counts as a write. */
+  effectSource?: McpEffectSource
 }
 
 /** `GET /api/mcp-servers/:id/tools?q=`: the tools whose name, registered name or description contains `q`, ignoring case. */

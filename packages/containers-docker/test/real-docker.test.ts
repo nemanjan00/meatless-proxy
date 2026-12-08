@@ -9,6 +9,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import Docker from 'dockerode'
+import { launchStart, reviveStart } from '@mp/containers'
 import { runtimeContract } from '@mp/containers/contract'
 import { afterAll, describe, expect, it } from 'vitest'
 import { dockerRuntime } from '../src/index.ts'
@@ -87,6 +88,32 @@ describe.skipIf(!ENABLED)('docker runtime against a real daemon', () => {
     expect(await runtime.getEnv(env.id)).toBeNull()
     expect(await leftovers()).toEqual([])
   }, 180_000)
+
+  it('start commands: pkill -f the command leaves its supervisor, which starts it again; a killed supervisor is revived', async () => {
+    const env = await runtime.createEnv({ name: 'start', image: IMAGE })
+    created.push(env.id)
+    const sh = async (cmd: string) => runtime.exec(env.id, ['sh', '-c', cmd])
+    const runs = async () => Number((await sh('wc -l < /tmp/runs 2>/dev/null || echo 0')).stdout.trim())
+    const until = async (want: number) => {
+      for (let i = 0; i < 50 && (await runs()) !== want; i++) await new Promise((r) => setTimeout(r, 200))
+      return runs()
+    }
+    const cmd = "echo x >> /tmp/runs; exec sh -c 'sleep 300; :' mp-itest-marker"
+    const backoff = { firstS: 1, maxS: 1, resetAfterS: 60 }
+    expect((await launchStart(runtime, env.id, [cmd], { backoff })).exitCode).toBe(0)
+    expect(await until(1)).toBe(1)
+    // The model's own shell matches the pattern too (exit 143, as live); the supervisor doesn't, and starts it again.
+    const own = await sh('pkill -f mp-itest-marker; echo after')
+    expect(own.exitCode).toBe(143)
+    expect(await until(2)).toBe(2)
+    expect((await reviveStart(runtime, env.id, [cmd], { backoff })).alive).toEqual([0])
+    // The supervisor killed on its own: the reviver starts it again.
+    await sh('kill -9 "$(head -n 1 /tmp/.mp-start/pids)"')
+    const revived = await reviveStart(runtime, env.id, [cmd], { backoff })
+    expect(revived).toMatchObject({ exitCode: 0, started: [0], alive: [] })
+    expect(await until(3)).toBe(3)
+    await runtime.destroyEnv(env.id)
+  }, 120_000)
 
   it('reaches an exposed port through the preview forwarder, with nothing published on the host', async () => {
     const env = await runtime.createEnv({ name: 'preview', image: 'python:3-alpine', expose: [8000] })

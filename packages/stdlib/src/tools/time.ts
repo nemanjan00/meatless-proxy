@@ -1,5 +1,8 @@
 import { ValidationError } from '@mp/core'
-import { ok, str, type Kit } from '../kit.ts'
+import { fail, ok, str, TOOL_TIMEOUT_GRACE_MS, type Kit } from '../kit.ts'
+
+/** The longest wait of `time.sleep`, in seconds. */
+export const MAX_SLEEP_S = 60
 
 /** The timezone `time.now` uses when neither the call nor the company setting names one. */
 export const DEFAULT_TIMEZONE = 'UTC'
@@ -75,6 +78,41 @@ export function registerTimeTools(kit: Kit): void {
     async (a) => {
       const tz = str(a.timezone) ?? (await kit.deps.defaultTimezone?.()) ?? DEFAULT_TIMEZONE
       return ok(timeIn(kit.deps.clock.now(), tz.trim()))
+    },
+  )
+
+  kit.tool(
+    {
+      name: 'time.sleep',
+      timeoutMs: MAX_SLEEP_S * 1000 + TOOL_TIMEOUT_GRACE_MS,
+      description: `Wait a few seconds (at most ${MAX_SLEEP_S}) before going on, e.g. for a server to come up or a job to make progress. No environment needed: never start one (env.exec sleep) only to wait. To wait for runs or a reply, use sessions.wait; for later, schedule.create.`,
+      effect: 'read',
+      params: {
+        properties: { seconds: { type: 'number', description: `How long, 0 < seconds <= ${MAX_SLEEP_S}.` } },
+        required: ['seconds'],
+      },
+    },
+    async (a, ctx) => {
+      const seconds = Number(a.seconds)
+      if (!(seconds > 0) || seconds > MAX_SLEEP_S)
+        return fail(
+          `seconds must be more than 0 and at most ${MAX_SLEEP_S}: for longer waits, sessions.wait (runs, a reply) or schedule.create`,
+        )
+      const started = Date.now()
+      const finished = await new Promise<boolean>((done) => {
+        if (ctx.signal.aborted) return done(false)
+        const timer = setTimeout(() => {
+          ctx.signal.removeEventListener('abort', stop)
+          done(true)
+        }, seconds * 1000)
+        const stop = () => {
+          clearTimeout(timer)
+          done(false)
+        }
+        ctx.signal.addEventListener('abort', stop, { once: true })
+      })
+      if (!finished) return fail('the wait was stopped')
+      return ok({ slept: Math.round((Date.now() - started) / 100) / 10 })
     },
   )
 }

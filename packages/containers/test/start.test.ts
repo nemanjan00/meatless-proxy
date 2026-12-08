@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -10,6 +10,8 @@ import {
   invalidStart,
   invalidTerminalSize,
   isStartLaunch,
+  isStartRevive,
+  reviveArgv,
   shQuote,
   startArgv,
   startCommandsOf,
@@ -97,6 +99,71 @@ describe('start commands', () => {
     expect(readFileSync(marks, 'utf8').length).toBe(after)
     expect(readFileSync(join(d, 'pids'), 'utf8')).toBe('')
   }, 10_000)
+})
+
+/** How many times a marks file was written to. */
+const count = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).length : 0)
+/** Waits until `ok` holds, up to `ms`. */
+const until = async (ok: () => boolean, ms = 6000) => {
+  for (let t = 0; t < ms && !ok(); t += 100) await sleep(100)
+  return ok()
+}
+/** Whether a process runs (signal 0 reaches it). */
+const running = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+describe('start commands survive pkill -f, and come back when their supervisor died', () => {
+  it('neither the supervisor nor the command shell has the command in argv: pkill -f the command, and it is started again', async () => {
+    const d = tmp()
+    const marks = join(d, 'runs')
+    const marker = `mp-test-${process.pid}-${Date.now()}`
+    // A command whose own process carries the marker in its argv (as `node server.js` would).
+    const cmd = `echo x >> ${shQuote(marks)}; exec sh -c 'sleep 30; :' ${marker}`
+    await sh(startArgv([cmd], { dir: d, backoff: { firstS: 1, maxS: 1, resetAfterS: 60 } }))
+    expect(await until(() => count(marks) === 1)).toBe(true)
+    // Only the command's process matches: before, the supervisor's argv held the whole command, and went too.
+    const { stdout } = await run('pgrep', ['-f', marker]).catch(() => ({ stdout: '' }))
+    expect(stdout.trim().split('\n').filter(Boolean)).toHaveLength(1)
+    await run('pkill', ['-f', marker])
+    expect(await until(() => count(marks) === 2)).toBe(true)
+    expect(readFileSync(join(d, '0.cmd'), 'utf8')).toBe(`${cmd}\n`)
+    expect(readFileSync(join(d, '0.log'), 'utf8')).toContain(`starting: ${cmd}`)
+  }, 15_000)
+
+  it('the reviver leaves running supervisors alone and starts again a killed one, and ones gone with their directory', async () => {
+    const d = tmp()
+    const marks = [join(d, 'a'), join(d, 'b')]
+    const cmds = marks.map((m) => `echo x >> ${shQuote(m)}; sleep 30`)
+    const o = { dir: d, backoff: { firstS: 1, maxS: 1, resetAfterS: 60 } }
+    expect(isStartRevive(reviveArgv(cmds, o))).toBe(true)
+    expect(startCommandsOf(reviveArgv(cmds, o))).toEqual(cmds)
+    await sh(startArgv(cmds, o))
+    expect(await until(() => marks.every((m) => count(m) === 1))).toBe(true)
+    expect((await sh(reviveArgv(cmds, o))).stdout.trim().split('\n')).toEqual(['alive 0', 'alive 1'])
+    // The second supervisor is killed on its own (as a pkill of its old argv did): its command is left running.
+    const pids = readFileSync(join(d, 'pids'), 'utf8').trim().split('\n').map(Number)
+    process.kill(pids[1]!, 'SIGKILL')
+    expect(await until(() => !running(pids[1]!))).toBe(true)
+    expect((await sh(reviveArgv(cmds, o))).stdout.trim().split('\n')).toEqual(['alive 0', 'started 1'])
+    expect(await until(() => count(marks[1]!) === 2)).toBe(true)
+    expect(count(marks[0]!)).toBe(1)
+    const after = readFileSync(join(d, 'pids'), 'utf8').trim().split('\n').map(Number)
+    expect(after[0]).toBe(pids[0])
+    expect(after[1]).not.toBe(pids[1])
+    expect(readFileSync(join(d, '1.log'), 'utf8')).toContain('its supervisor was not running')
+    // Everything stopped and the directory wiped (a restart, or rm -rf /tmp): all are started again.
+    await sh(startArgv([], o))
+    for (const p of after) expect(await until(() => !running(p))).toBe(true)
+    rmSync(d, { recursive: true, force: true })
+    expect((await sh(reviveArgv(cmds, o))).stdout.trim().split('\n')).toEqual(['started 0', 'started 1'])
+    expect(await until(() => marks.every((m) => count(m) === 1))).toBe(true)
+  }, 20_000)
 })
 
 describe('the fake runtime: terminals and starting stopped environments', () => {

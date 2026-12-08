@@ -60,7 +60,7 @@ describe('MCP servers', () => {
   it("narrows a server's tools by text (?q=), in the mock as on the server", async () => {
     const data = layer()
     const docs = (await data.api.mcpServers()).find((s) => s.name === 'docs')!
-    expect(await data.api.mcpServerTools(docs.id)).toHaveLength(4)
+    expect(await data.api.mcpServerTools(docs.id)).toHaveLength(5)
     expect((await data.api.mcpServerTools(docs.id, 'SEARCH')).map((t) => t.name)).toEqual([
       'search',
       'search_pages_by_space_and_label_with_attachments',
@@ -194,5 +194,40 @@ describe('MCP servers', () => {
     renderSection(data)
     await user.click(within(await row('docs')).getByRole('button', { name: 'Show tools of docs' }))
     expect(await screen.findByText('mcp.docs.search')).toBeInTheDocument()
+  })
+
+  it('flags a tool with no effect set as a write, and marks it read-only on the server in one click', async () => {
+    const user = userEvent.setup()
+    const data = layer()
+    const update = vi.spyOn(data.api, 'updateMcpServer')
+    renderSection(data)
+    await user.click(within(await row('docs')).getByRole('button', { name: 'Show tools of docs' }))
+    expect(await screen.findByTestId('mcp-unset-effects')).toHaveTextContent('1 tool has no effect set')
+    expect(screen.getByTestId('mcp-tool-unset-export_space')).toHaveTextContent('not set · write')
+    // Tools whose effect someone set aren't flagged.
+    expect(screen.queryByTestId('mcp-tool-unset-create_page')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Mark mcp.docs.export_space read' }))
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        expect.stringMatching(/^mcs_/),
+        expect.objectContaining({ effects: { export_space: 'read' } }),
+      ),
+    )
+    await waitFor(() => expect(screen.queryByTestId('mcp-tool-unset-export_space')).toBeNull())
+    expect(screen.queryByTestId('mcp-unset-effects')).toBeNull()
+    const docs = (await data.api.mcpServers()).find((s) => s.name === 'docs')!
+    expect((await data.api.mcpServerTools(docs.id)).find((t) => t.name === 'export_space')).toMatchObject({
+      effect: 'read',
+      effectSource: 'tool',
+    })
+  })
+
+  it('offers no effect buttons on a config server: it is read-only', async () => {
+    const user = userEvent.setup()
+    const data = layer()
+    renderSection(data)
+    await user.click(within(await row('tasks')).getByRole('button', { name: 'Show tools of tasks' }))
+    expect(await screen.findByText('mcp.tasks.list_tasks')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Mark mcp\.tasks/ })).toBeNull()
   })
 })

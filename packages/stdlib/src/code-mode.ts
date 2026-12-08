@@ -45,12 +45,19 @@ export function codeAccess(def: ToolDefinition): 'read' | 'write' | 'never' {
   return 'write'
 }
 
+/**
+ * Added to the refusal of an MCP tool: live, a server that declared no effects had its read tools refused as writes, and
+ * only an admin can say otherwise.
+ */
+export const MCP_READ_ONLY_NOTE =
+  ". MCP tools whose server declares no effect count as writes: if it only reads, an admin can mark it read-only (Settings → MCP servers, the server's tools), and code may then call it without allowWrites"
+
 /** Why code may not call a tool now, or undefined when it may. */
 export function codeRefusal(def: ToolDefinition, allowWrites: boolean): string | undefined {
   const access = codeAccess(def)
   if (access === 'never') return `${def.name} can't be called from code: call it directly`
   if (access === 'write' && !allowWrites)
-    return `${def.name} changes things outside your files, so code may call it only in a code.run with allowWrites: true (or call it directly)`
+    return `${def.name} changes things outside your files, so code may call it only in a code.run with allowWrites: true (or call it directly)${def.name.startsWith('mcp.') ? MCP_READ_ONLY_NOTE : ''}`
   return undefined
 }
 

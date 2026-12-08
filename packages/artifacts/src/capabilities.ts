@@ -26,13 +26,68 @@ const FIELD_TYPES: readonly ArtifactFormField['type'][] = [
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-/** Checks and cleans a list of form fields (a form, or a collection's schema). */
-export function normalizeFields(raw: unknown, where = 'fields'): ArtifactFormField[] {
-  if (!Array.isArray(raw) || !raw.length) throw new ValidationError(`${where} is a non-empty list of fields`)
+/** How a list of fields is written, for errors that reject one. */
+export const FIELDS_FORMAT = `a non-empty list of fields [{ name, type, label?, required?, options? }] (not JSON Schema), e.g. [{ "name": "title", "type": "text", "required": true }, { "name": "votes", "type": "number" }]; type is one of ${FIELD_TYPES.join(', ')}`
+
+/** A JSON Schema property's type as a field type, or null when it has no field type. */
+function fieldTypeOf(p: Record<string, unknown>): ArtifactFormField['type'] | null {
+  const items = isObj(p.items) ? p.items : {}
+  if (p.type === 'array') return Array.isArray(items.enum) ? 'multiselect' : null
+  if (Array.isArray(p.enum)) return 'select'
+  if (p.type === 'number' || p.type === 'integer') return 'number'
+  if (p.type === 'boolean') return 'checkbox'
+  if (p.type === 'string' || p.type === undefined) {
+    if (p.format === 'email') return 'email'
+    if (p.format === 'uri' || p.format === 'url') return 'url'
+    if (p.format === 'date' || p.format === 'date-time') return 'date'
+    return 'text'
+  }
+  return null
+}
+
+/**
+ * A simple JSON Schema object (`{ type: 'object', properties, required? }`), which models write by habit, as a list of
+ * fields: strings (email, uri and date formats), numbers, booleans, enums and arrays of an enum. Anything else (nested
+ * objects, arrays of objects) has no field type, and is refused with the format to use.
+ */
+function fieldsFromJsonSchema(raw: Record<string, unknown>, where: string): unknown[] {
+  if (!isObj(raw.properties) || !Object.keys(raw.properties).length) throw new ValidationError(`${where} is ${FIELDS_FORMAT}`)
+  const required = new Set(Array.isArray(raw.required) ? raw.required.map(String) : [])
+  return Object.entries(raw.properties).map(([name, p]) => {
+    const prop = isObj(p) ? p : {}
+    const type = fieldTypeOf(prop)
+    if (!type)
+      throw new ValidationError(
+        `${where}.${name}: ${JSON.stringify(prop.type ?? null)} has no field type; ${where} is ${FIELDS_FORMAT}`,
+      )
+    const options =
+      type === 'select' ? prop.enum : type === 'multiselect' ? (prop.items as Record<string, unknown>).enum : undefined
+    return {
+      name,
+      type,
+      ...(typeof prop.title === 'string' ? { label: prop.title } : {}),
+      ...(typeof prop.description === 'string' ? { help: prop.description } : {}),
+      ...(required.has(name) ? { required: true } : {}),
+      ...(options ? { options } : {}),
+      ...(typeof prop.minimum === 'number' ? { min: prop.minimum } : {}),
+      ...(typeof prop.maximum === 'number' ? { max: prop.maximum } : {}),
+    }
+  })
+}
+
+/**
+ * Checks and cleans a list of form fields (a form, or a collection's schema). A simple JSON Schema object is taken
+ * too, and turned into fields.
+ */
+export function normalizeFields(input: unknown, where = 'fields'): ArtifactFormField[] {
+  const raw =
+    isObj(input) && (input.properties !== undefined || input.type === 'object') ? fieldsFromJsonSchema(input, where) : input
+  if (!Array.isArray(raw) || !raw.length) throw new ValidationError(`${where} is ${FIELDS_FORMAT}`)
   if (raw.length > 100) throw new ValidationError(`${where} has at most 100 fields`)
   const seen = new Set<string>()
   return raw.map((f, i) => {
-    if (!isObj(f)) throw new ValidationError(`${where}[${i}] is an object { name, type, label?, required?, … }`)
+    if (!isObj(f))
+      throw new ValidationError(`${where}[${i}] is an object { name, type, label?, required?, … }: ${where} is ${FIELDS_FORMAT}`)
     const name = String(f.name ?? '')
     if (!FIELD_RE.test(name))
       throw new ValidationError(`${where}[${i}].name "${name}" must start with a letter, then letters, digits or _`)

@@ -59,6 +59,56 @@ describe('the artifact runtime', () => {
     expect(() => normalizeCapabilities({ db: { collections: { s: { schema: [{ name: '1x' }] } } } })).toThrow(/name/)
   })
 
+  it('a schema error names the format, with an example; a simple JSON Schema is taken and turned into fields', () => {
+    for (const schema of [
+      [],
+      'title',
+      { type: 'object' },
+      { type: 'object', properties: { tags: { type: 'array', items: { type: 'object' } } } },
+    ]) {
+      let message = ''
+      try {
+        normalizeCapabilities({ db: { collections: { notes: { schema } } } })
+      } catch (e) {
+        message = (e as Error).message
+      }
+      expect(message).toContain('collections.notes')
+      expect(message).toContain('[{ name, type')
+      expect(message).toContain('not JSON Schema')
+      expect(message).toContain('"name": "title"')
+    }
+    const caps = normalizeCapabilities({
+      db: {
+        collections: {
+          notes: {
+            schema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', title: 'Title' },
+                votes: { type: 'integer', minimum: 0 },
+                done: { type: 'boolean' },
+                email: { type: 'string', format: 'email' },
+                due: { type: 'string', format: 'date' },
+                size: { type: 'string', enum: ['S', 'M'] },
+                tags: { type: 'array', items: { enum: ['a', 'b'] } },
+              },
+              required: ['title'],
+            },
+          },
+        },
+      },
+    })
+    expect(caps?.db?.collections?.notes?.schema).toEqual([
+      { name: 'title', type: 'text', label: 'Title', required: true },
+      { name: 'votes', type: 'number', min: 0 },
+      { name: 'done', type: 'checkbox' },
+      { name: 'email', type: 'email' },
+      { name: 'due', type: 'date' },
+      { name: 'size', type: 'select', options: ['S', 'M'] },
+      { name: 'tags', type: 'multiselect', options: ['a', 'b'] },
+    ])
+  })
+
   it('offers only what was declared; hello says who is viewing only with viewer', async () => {
     const none = await publish()
     expect((await err(call(none, ana, { op: 'db.query', args: { collection: 'rows' } }))).code).toBe('denied')

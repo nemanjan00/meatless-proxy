@@ -130,6 +130,7 @@ export const DEFAULT_TOOLSET: readonly string[] = [
   'subscriptions.subscribe',
   'subscriptions.unsubscribe',
   'time.now',
+  'time.sleep',
   'tools.find',
   'tools.load',
   'triggers.create',
@@ -201,6 +202,8 @@ export const ROUTER_EXCLUDED_TOOLS: readonly string[] = [
   'employees.propose_change',
   // Suggesting a public skill follows a conversation about it: work for the session the router starts.
   'skills.propose_install',
+  // A router decides at once; waiting is work for the session it starts.
+  'time.sleep',
   // Recording what it learns about people is work too: the session the router starts has it, with the conversation to cite.
   'directory.update_contact',
   // MCP servers' and integrations' tools, but the few in ROUTER_MCP_TOOLS: live, a router carried every tool of

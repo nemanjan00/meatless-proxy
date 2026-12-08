@@ -371,7 +371,11 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
 
   // ── The runtime: what people wrote, and answers ─────────────────────────
 
-  const asEmployee = (a: Artifact, ctx: ToolContext): RuntimeCaller => ({ kind: 'employee', id: ctx.employeeId, name: a.id })
+  /** The employee as the author of what it writes in an artifact's database: by its name, as people know it. */
+  const asEmployee = async (ctx: ToolContext): Promise<RuntimeCaller> => {
+    const emp = await kit.employee(ctx.employeeId).catch(() => null)
+    return { kind: 'employee', id: ctx.employeeId, ...(emp?.data.name ? { name: emp.data.name } : {}) }
+  }
   const untrusted = <T extends Record<string, unknown>>(x: T) => ({ ...x, peoplesInput: PEOPLES_INPUT_NOTE })
 
   kit.tool(
@@ -406,7 +410,7 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
     async (a, ctx) => {
       const art = await own(String(a.id), ctx)
       const rt = arts.runtime
-      const me = asEmployee(art, ctx)
+      const me = await asEmployee(ctx)
       const write = async (o: Record<string, unknown>): Promise<Json> => {
         const op = String(o.op)
         const base = { collection: o.collection, ...(o.ifVersion !== undefined ? { ifVersion: o.ifVersion } : {}) }
