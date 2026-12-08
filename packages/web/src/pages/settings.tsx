@@ -839,7 +839,9 @@ export function SettingsPage() {
         ))}
       </nav>
       <div className="min-w-0 flex-1 overflow-auto px-4 py-6 md:px-8">
-        <h2 className="mb-5 text-title2 font-semibold">{current?.label}</h2>
+        <h2 className="mb-5 text-title2 font-semibold" data-assistant-target={`settings-${section}`}>
+          {current?.label}
+        </h2>
         {!allowed && <EmptyState text="Only admins can see this." />}
         {allowed && section === 'employees' && <Employees />}
         {allowed && section === 'secrets' && <Secrets />}

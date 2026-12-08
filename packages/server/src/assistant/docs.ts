@@ -49,15 +49,14 @@ const STOP = new Set(
   ),
 )
 
-const terms = (q: string) =>
-  [
-    ...new Set(
-      q
-        .toLowerCase()
-        .split(/[^\p{L}\p{N}_.-]+/u)
-        .filter((t) => t.length > 1 && !STOP.has(t)),
-    ),
-  ]
+const terms = (q: string) => [
+  ...new Set(
+    q
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}_.-]+/u)
+      .filter((t) => t.length > 1 && !STOP.has(t)),
+  ),
+]
 
 const count = (hay: string, needle: string) => {
   let n = 0
@@ -121,8 +120,7 @@ export class DocsIndex {
     add('readme', join(this.root, 'README.md'))
     const packages = join(this.root, 'packages')
     if (existsSync(packages))
-      for (const p of readdirSync(packages).sort())
-        if (p.startsWith('integration-')) add(p, join(packages, p, 'README.md'))
+      for (const p of readdirSync(packages).sort()) if (p.startsWith('integration-')) add(p, join(packages, p, 'README.md'))
     this.docs = docs
     return docs
   }

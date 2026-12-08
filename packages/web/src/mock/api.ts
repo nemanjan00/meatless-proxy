@@ -47,6 +47,7 @@ import {
 } from '@mp/api'
 import { type MockDb, mockId } from './data.ts'
 import { createMockSetupApi } from './setup.ts'
+import { createMockAssistantApi } from './assistant.ts'
 import { createMockMcpApi } from './mcp.ts'
 import { createMockWebhooksApi } from './webhooks.ts'
 import { createMockAttachmentsApi } from './attachments.ts'
@@ -1331,6 +1332,9 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
 
     // Scheduled tasks and follow-ups (./schedules.ts).
     ...createMockSchedulesApi({ db, delay, get, whoami: () => api.me() }),
+
+    // The dashboard assistant's sidebar: canned, streamed replies (./assistant.ts).
+    ...createMockAssistantApi({ delay, emit, now: db.now, me: () => me.id }),
 
     // Proposals an HR employee drafted, and the employee presets (./proposals.ts).
     ...createMockProposalsApi({ db, iso, delay, get, createEmployee: (b) => api.createEmployee(b) }),

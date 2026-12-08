@@ -153,6 +153,18 @@ The app is dense, like Linear's app. The layout follows its patterns:
 - **Session view:** the history is a timeline of entries (messages, tool calls
   collapsed to one line, summaries and pointers marked). The fork tree is in a
   side panel, and threads and usage are in tabs.
+- **Assistant sidebar** (`⌘J` / `Ctrl J`, or the ✨ button at the right of
+  every page header): the [dashboard assistant](spec.md#the-dashboard-assistant)
+  in a resizable panel on the right (380 px by default, 300–640 px), a
+  right-hand sheet on phones. Its header is the 44 px bar like a page's; the
+  person's messages are right-aligned bubbles (bg secondary, 14 px), its
+  replies are rendered markdown next to a sparkle mark on the accent tint,
+  a page it opened is one tertiary line, and a change it prepared is a card
+  (bg level 1, 12 px radius) with the summary, the request in mono, and
+  **Confirm** (primary) / **Cancel** (ghost). A field or section it points
+  at gets a 2 px accent outline (4 px offset) for 2.5 s, after scrolling
+  into view (no smooth scroll with reduced motion). Pages mark what it can
+  point at with `data-assistant-target`.
 - **Command menu** (`⌘K` / `Ctrl K`) to jump anywhere and run any action. Every
   common action has a keyboard shortcut, shown in menus and tooltips as
   `<kbd>` hints.

@@ -1,12 +1,13 @@
 import type { AssistantChange, AssistantSendResult, AssistantThread, DocContent, DocInfo } from '@mp/api'
 import { NotFoundError } from '@mp/core'
+import { beforeToolCall } from '@mp/runner'
 import { Hono } from 'hono'
 import { principalOf } from '../auth/guard.ts'
 import { jsonBody } from '../http/util.ts'
 import type { Services } from '../services.ts'
 import { AssistantApiCaller } from './api-calls.ts'
 import { DocsIndex } from './docs.ts'
-import { type ProposalSink, noProposals } from './proposals.ts'
+import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_PROPOSAL_TOOLS } from './constants.ts'
 import { AssistantService } from './service.ts'
 import { registerAssistantTools } from './tools.ts'
 
@@ -14,7 +15,6 @@ export * from './api-calls.ts'
 export * from './constants.ts'
 export * from './docs.ts'
 export * from './prompt.ts'
-export * from './proposals.ts'
 export * from './service.ts'
 
 export interface AssistantOptions {
@@ -24,8 +24,6 @@ export interface AssistantOptions {
   routes: () => { method: string; path: string }[]
   /** The repository root the docs are read from (default: this checkout's, or the image's /app). */
   docsRoot?: string
-  /** Where approvals of proposed changes go (default: none yet, see src/assistant/proposals.ts). */
-  proposals?: ProposalSink
 }
 
 export interface Assistant {
@@ -33,8 +31,6 @@ export interface Assistant {
   docs: DocsIndex
   /** `/api/assistant…` and `/api/docs…`. */
   routes: Hono
-  /** Plugs in the proposals mechanism (the HR/proposals work): `assistant.propose_change` files with it from then on. */
-  setProposals(sink: ProposalSink): void
 }
 
 /**
@@ -46,8 +42,8 @@ export function registerAssistant(s: Services, opts: AssistantOptions): Assistan
   const api = new AssistantApiCaller(s, opts.fetch, base)
   const service = new AssistantService(s, api)
   const docs = new DocsIndex(opts.docsRoot)
-  let proposals = opts.proposals ?? noProposals
-  registerAssistantTools(s, { service, api, docs, proposals: () => proposals, routes: opts.routes })
+  registerAssistantTools(s, { service, api, docs, routes: opts.routes })
+  guardProposals(s)
 
   const app = new Hono()
   const me = (c: Parameters<typeof principalOf>[0]) => principalOf(c).contactId
@@ -72,12 +68,22 @@ export function registerAssistant(s: Services, opts: AssistantOptions): Assistan
     return c.json(doc satisfies DocContent)
   })
 
-  return {
-    service,
-    docs,
-    routes: app,
-    setProposals: (sink) => {
-      proposals = sink
-    },
-  }
+  return { service, docs, routes: app }
+}
+
+/**
+ * The proposal tools act for whoever asked for the run (`requesterId`): in an assistant conversation
+ * that has to be the person it is for. A run started by something else there (an admin's decision on
+ * a proposal, delivered back to the conversation) may not draft one in that admin's name.
+ */
+export function guardProposals(s: Services): () => void {
+  const proposalTools = new Set<string>(ASSISTANT_PROPOSAL_TOOLS)
+  return s.hooks.on(beforeToolCall, async ({ run, session, tool }) => {
+    if (!proposalTools.has(tool.name) || session.data.employeeId !== ASSISTANT_EMPLOYEE_ID) return undefined
+    const person = session.data.meta?.assistantFor
+    if (typeof person === 'string' && run.data.requesterId === person) return undefined
+    return {
+      deny: 'only the person this conversation is for can have you draft a proposal, in a message they sent: wait for one',
+    }
+  })
 }

@@ -58,7 +58,7 @@ import { createIntegrations, type Integrations, type IntegrationsOptions } from 
 import { defineSshFields, ensureSshKey, sshPrivateKey } from './ssh.ts'
 import { envSecretValues } from './env-secrets.ts'
 import { routerKeeps, routerToolset } from './provision.ts'
-import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_ROLE, ASSISTANT_TOOL_PATTERN, ASSISTANT_TOOLS } from './assistant/constants.ts'
+import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_ROLE, ASSISTANT_TOOL_PATTERN, ASSISTANT_TOOLSET } from './assistant/constants.ts'
 import { createWantsFallback } from './integrations/fallback.ts'
 import { Webhooks } from './webhooks/service.ts'
 import { wireOutsiderDms } from './integrations/outsiders.ts'
@@ -427,7 +427,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
   let integrationsForTools: Integrations | null = null
   const toolListsFor = async (employeeId: string): Promise<ToolLists> => {
     // The dashboard assistant (src/assistant) has its own tools and nothing else; nobody else ever has them.
-    if (employeeId === ASSISTANT_EMPLOYEE_ID) return { allow: [...ASSISTANT_TOOLS], deny: [] }
+    if (employeeId === ASSISTANT_EMPLOYEE_ID) return { allow: [...ASSISTANT_TOOLSET], deny: [] }
     const lists = await baseToolLists(employeeId)
     const hidden = [...(mcpServers?.hiddenFor(employeeId) ?? []), ASSISTANT_TOOL_PATTERN]
     return { ...lists, deny: [...lists.deny, ...hidden] }

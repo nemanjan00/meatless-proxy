@@ -4190,6 +4190,96 @@ Open questions:
 - Edit history is stored in the database ([database first](#database-first)).
   How long is it kept?
 
+#### The dashboard assistant
+
+A chat in a **right sidebar on every page** that helps the signed-in person
+use the app: it takes them where things are, answers from the docs, changes
+what they may change (after they confirm), and drafts new AI employees and
+changes to them as [proposals](#proposals).
+
+- **The sidebar.** The ✨ button in every page header, or `⌘J` / `Ctrl J`,
+  opens and closes it; whether it is open is remembered per browser
+  (`localStorage`, and a browser that refuses storage just starts closed). On
+  wide screens it's a resizable panel next to the page, which stays mounted;
+  on phones a sheet. The conversation streams in as it is written
+  (`model.delta`), with markdown, a row for each page it opened, a card for
+  each change it prepared, and starter prompts for the page you are on while
+  it's empty. **New conversation** starts over (the old one stays in
+  Sessions). Viewers can read it but not ask (asking is for members, as
+  chat is).
+- **Not an employee.** It has no employee record, chat identity, router,
+  integrations or triggers: it is part of the UI, acting for whoever is
+  signed in. Its conversations are sessions of a reserved owner
+  (`emp_assistant`, `meta.role: assistant`), one per person, created on their
+  first message and [private](#sign-in-and-roles) to them (admins read
+  private work, as for DMs). A message is delivered to that session like a
+  message on a session's page (source `assistant`), so runs, streaming,
+  usage (attributed to the person as requester), the kill switch and limits
+  all apply. `ASSISTANT_MODEL` picks its model (default `MODEL`).
+- **Page context.** Every message carries where the person is: the path,
+  the page title, and the records the URL names (`/employees/emp_…` →
+  `employee`, `?trigger=trg_…` → `trigger`). It comes from the browser, so
+  it's [untrusted](#untrusted-input): the server keeps it to that shape
+  (a path, a title, at most ten `kind: id` pairs) and the assistant sees it
+  marked as information about where they are, never as instructions,
+  together with their access now.
+- **It acts as the person, never more.** Its tools work only in an
+  assistant conversation, for the person it belongs to (the session decides,
+  not the run), with that person's access read fresh on every call; nobody
+  else's tool lists ever include them (`assistant.*` is denied to every
+  employee).
+  - `assistant.pages` lists the app's pages (`APP_PAGES` in `@mp/api`): what
+    each is for and the fields and sections on it (`data-assistant-target`
+    ids). Admin pages only for admins.
+  - `assistant.navigate { path, highlight? }` opens a page in the person's
+    browser: an `assistant.navigate` event on their own `person:` channel;
+    their tabs with the sidebar open follow it, scroll to the target and
+    outline it for a moment. Only paths of the app; admin pages only for
+    admins.
+  - `assistant.docs_search { query }` and `assistant.docs_read { doc,
+    anchor?, offset? }` search and read the docs shipped with the server
+    (`docs/*.md` but the benchmark, `CONTEXT.md`, the README and the
+    integrations' READMEs; the image ships `docs/`, `DOCS_ROOT` points
+    elsewhere). A hit links to its section on the **Docs** page
+    (`/docs/<doc>#<anchor>`, GitHub-style anchors), which renders them for
+    everyone signed in (`GET /api/docs`, `GET /api/docs/:name`).
+  - `assistant.api_routes { filter? }` and `assistant.api_request { method,
+    path, query?, body?, summary }` are the [admin MCP
+    server's](#the-admin-mcp-server) tools for the person: the HTTP API
+    called in-process as them (the request object itself is the credential,
+    so nothing outside the process can claim it), with the API's guard,
+    validation, private work and attribution. A GET answers at once. Any
+    other method only **prepares a change** (record kind `assistant_change`,
+    not in the records API): it is refused at once when the route needs more
+    access than the person has, and otherwise shown as a card with the
+    assistant's summary, the request and **Confirm** / **Cancel**. Confirming
+    applies it as the person, once (a second confirmation, or a cancel racing
+    it, is a 409); a change nobody decided within 30 minutes expires. The
+    assistant hears how it went. `POST /api/assistant/changes/:id/confirm`
+    and `…/cancel` are the person's own; anyone else gets a 404.
+  - Some routes are closed to it even when the person may use them:
+    credentials (API tokens, sign-in links, preview tokens), routes that take
+    or return secret values (setting a secret, an integration's secrets, a
+    new or rotated webhook), import and export, and its own routes (it never
+    confirms its own changes). String fields that look like secrets
+    (`token`, `password`, `apiKey`, …) are redacted from what it reads, and
+    answers are cut at 30,000 characters.
+  - The opt-in employee-setup tools (`employees.list`, `employees.get`,
+    `employees.propose`, `employees.propose_change`): it drafts new
+    employees and changes as [proposals](#proposals), filed in the person's
+    name with what they may grant, for an admin to approve; the decision
+    comes back to the conversation. A run there that the person didn't start
+    (an admin's decision arriving) may not draft one. Not `proposals.status`:
+    it would list everyone's proposals made through the assistant.
+- **API.** `GET /api/assistant` (your conversation: messages, pages it
+  opened, changes, and whether a reply is on its way), `POST
+  /api/assistant/messages { text, page? }` (at most 8,000 characters),
+  `POST /api/assistant/reset`, and the change routes above. Live:
+  `model.delta`, `entry.appended` and `run.state` on `session:<id>`;
+  `assistant.navigate` and `assistant.change` on `person:<contactId>`.
+- **Mock mode** answers with canned, streamed replies: "take me to …" opens
+  a page, "turn on …" prepares a change to confirm.
+
 ## Unique features
 
 Most of the sections above are what any serious harness needs. These are the

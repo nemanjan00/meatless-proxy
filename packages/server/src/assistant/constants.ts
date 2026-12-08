@@ -10,7 +10,7 @@ export const ASSISTANT_EMPLOYEE_ID = 'emp_assistant'
 export const ASSISTANT_ROLE = 'assistant'
 export const ASSISTANT_RETIRED_ROLE = 'assistant-retired'
 
-/** Its tools, and only its: every employee's tool lists deny them (src/services.ts). */
+/** Its own tools, and only its: every employee's tool lists deny them (src/services.ts). */
 export const ASSISTANT_TOOLS = [
   'assistant.pages',
   'assistant.navigate',
@@ -18,8 +18,23 @@ export const ASSISTANT_TOOLS = [
   'assistant.docs_read',
   'assistant.api_routes',
   'assistant.api_request',
-  'assistant.propose_change',
 ] as const
+
+/**
+ * The employee-setup tools it is opted into (docs/spec.md#proposals): it drafts new AI employees and
+ * changes to them as proposals an admin reviews, attributed to the person it works for. Not
+ * `proposals.status`: it lists every proposal of the (one, shared) assistant, so other people's too;
+ * the decision comes back to the conversation that proposed it anyway.
+ */
+export const ASSISTANT_PROPOSAL_TOOLS = [
+  'employees.list',
+  'employees.get',
+  'employees.propose',
+  'employees.propose_change',
+] as const
+
+/** Everything it may use: its allow list, and its conversations' toolset (those registered). */
+export const ASSISTANT_TOOLSET: readonly string[] = [...ASSISTANT_TOOLS, ...ASSISTANT_PROPOSAL_TOOLS]
 
 /** The pattern denied to every employee. */
 export const ASSISTANT_TOOL_PATTERN = 'assistant.*'

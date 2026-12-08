@@ -11,10 +11,21 @@ import { useLoad } from '@/lib/api.tsx'
 import { useNotifications } from '@/lib/notifications.tsx'
 import { type DesktopPermission, desktopPermission, playChime, requestDesktopPermission } from '@/lib/notify.ts'
 
-function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: (id: string) => ReactNode }) {
+function Row({
+  label,
+  hint,
+  target,
+  children,
+}: {
+  label: string
+  hint?: ReactNode
+  /** Its `data-assistant-target`, for the dashboard assistant to point at. */
+  target?: string
+  children: (id: string) => ReactNode
+}) {
   const id = useId()
   return (
-    <div className="flex items-start gap-4 py-2.5">
+    <div className="flex items-start gap-4 py-2.5" data-assistant-target={target}>
       <label htmlFor={id} className="min-w-0 flex-1">
         <span className="block text-fg-secondary">{label}</span>
         {hint && <span className="block text-micro text-fg-quaternary">{hint}</span>}
@@ -97,11 +108,16 @@ export function NotificationSettings() {
         wait on you. These settings are yours and follow you to every device.
       </p>
       <div className="divide-y rounded-xl border px-4">
-        <Row label="Toasts" hint="A toast in the corner, unless you're already looking at that channel or thread.">
+        <Row
+          label="Toasts"
+          target="notifications-toasts"
+          hint="A toast in the corner, unless you're already looking at that channel or thread."
+        >
           {(id) => <Switch id={id} checked={prefs.toasts} onCheckedChange={(v) => save({ toasts: v })} />}
         </Row>
         <Row
           label="Desktop notifications"
+          target="notifications-desktop"
           hint={<span data-testid="desktop-hint">{prefs.desktop ? PERMISSION_HINT.granted : PERMISSION_HINT[permission]}</span>}
         >
           {(id) => (
@@ -116,7 +132,7 @@ export function NotificationSettings() {
         <Row label="Hide DM text" hint="Desktop notifications for DMs say who wrote, not what.">
           {(id) => <Switch id={id} checked={prefs.hideDmText} onCheckedChange={(v) => save({ hideDmText: v })} />}
         </Row>
-        <Row label="Sound" hint="A short, quiet chime.">
+        <Row label="Sound" target="notifications-sound" hint="A short, quiet chime.">
           {(id) => (
             <>
               <Button size="xs" variant="ghost" className="text-fg-tertiary" onClick={playChime} aria-label="Play the sound">

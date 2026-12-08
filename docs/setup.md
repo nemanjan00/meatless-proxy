@@ -39,6 +39,8 @@ an employee.
 | Variable | Default | What it does |
 |----------|---------|--------------|
 | `ROUTER_MODEL` | `MODEL` | the model of router contexts (same provider), e.g. a cheaper one: they only decide where work goes; the work they start uses `MODEL` |
+| `ASSISTANT_MODEL` | `MODEL` | the model of the [dashboard assistant](spec.md#the-dashboard-assistant), the sidebar chat of the web UI (same provider) |
+| `DOCS_ROOT` | the checkout (`/app` in the image) | where the assistant and the Docs page read the docs from: a directory with `docs/`, `CONTEXT.md`, `README.md` and `packages/integration-*/README.md` |
 | `TASK_NAMES` | `model` | scheduled tasks and follow-ups made without a name: `model` names them with one short call, `off` takes the instruction's first line (also the fallback when the call fails) |
 | `TASK_NAME_MODEL` | `ROUTER_MODEL`, else `MODEL` | the model that names scheduled tasks, on the same provider |
 | `MODEL_CACHE_MARKERS` | `auto` | prompt cache breakpoints at the end of each run's starting history: `auto` is on for Claude models; `on` or `off` to say so |

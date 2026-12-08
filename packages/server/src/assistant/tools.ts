@@ -9,14 +9,12 @@ import { type AssistantApiCaller, blockedRoute } from './api-calls.ts'
 import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_RETIRED_ROLE, ASSISTANT_ROLE } from './constants.ts'
 import type { DocsIndex } from './docs.ts'
 import { pagesFor } from './prompt.ts'
-import type { ProposalSink } from './proposals.ts'
 import type { AssistantService } from './service.ts'
 
 export interface AssistantToolDeps {
   service: AssistantService
   api: AssistantApiCaller
   docs: DocsIndex
-  proposals: () => ProposalSink
   /** The HTTP app's routes (`app.routes`), read on each listing. */
   routes: () => { method: string; path: string }[]
 }
@@ -269,45 +267,6 @@ export function registerAssistantTools(s: Services, d: AssistantToolDeps): void 
           note: 'Shown to the person with Confirm and Cancel. Nothing has changed yet: tell them it waits for their confirmation. You will get a message when they decide.',
         },
       }
-    },
-    replace,
-  )
-
-  reg(
-    {
-      name: 'assistant.propose_change',
-      description:
-        'Files a proposal for a change that needs someone else\'s approval, e.g. a new AI employee drafted for review: kind ("employee.create", "employee.update", …), a one-line title, a summary (markdown) and data (the change itself). It is never applied by you: whoever reviews proposals approves it.',
-      parameters: {
-        type: 'object',
-        properties: {
-          kind: { type: 'string' },
-          title: { type: 'string' },
-          summary: { type: 'string' },
-          data: {},
-          target: { type: 'object', properties: { kind: { type: 'string' }, id: { type: 'string' } } },
-        },
-        required: ['kind', 'title', 'summary', 'data'],
-      },
-      effect: 'non_idempotent',
-      source: 'stdlib',
-      tags: ['assistant'],
-    },
-    async (args: { kind: string; title: string; summary: string; data: Json; target?: { kind?: unknown; id?: unknown } }, ctx) => {
-      const { contactId, access } = await personOf(ctx)
-      const t = args.target
-      const target = t && typeof t.kind === 'string' && typeof t.id === 'string' ? { kind: t.kind, id: t.id } : undefined
-      const r = await d.proposals().proposeChange(
-        {
-          kind: String(args.kind),
-          title: String(args.title).slice(0, 200),
-          summary: String(args.summary).slice(0, 4000),
-          data: args.data ?? null,
-          ...(target ? { target } : {}),
-        },
-        { contactId, access, sessionId: ctx.sessionId, runId: ctx.runId },
-      )
-      return { output: r as unknown as Json, ...(r.status === 'submitted' ? {} : { isError: true }) }
     },
     replace,
   )

@@ -21,7 +21,7 @@ import {
   ASSISTANT_EMPLOYEE_ID,
   ASSISTANT_RETIRED_ROLE,
   ASSISTANT_ROLE,
-  ASSISTANT_TOOLS,
+  ASSISTANT_TOOLSET,
 } from './constants.ts'
 import { assistantPrompt, cleanPageContext, messageText } from './prompt.ts'
 
@@ -132,7 +132,7 @@ export class AssistantService {
         employeeId: ASSISTANT_EMPLOYEE_ID,
         title: `Assistant: ${contact.data.name}`,
         slug: `assistant-${contactId.toLowerCase()}`,
-        toolset: [...ASSISTANT_TOOLS],
+        toolset: ASSISTANT_TOOLSET.filter((n) => this.s.tools.get(n)),
         document: `# Dashboard assistant\n\n${contact.data.name}'s conversation with the dashboard assistant in the web UI.\n`,
         entries: [{ kind: 'system', content: { text: assistantPrompt({ name: contact.data.name }) } }],
         meta: { role: ASSISTANT_ROLE, assistantFor: contactId, toolsetFixed: true },
@@ -364,7 +364,12 @@ export class AssistantService {
     const r = await this.expireIfDue(await this.mine(contactId, id))
     if (r.data.status !== 'pending' || r.data.claimed) throw new ConflictError(`this change is already ${r.data.status}`)
     try {
-      return await this.s.records.update<ChangeData>(ASSISTANT_CHANGE_KIND, r.id, { claimed: true }, { expectedVersion: r.version })
+      return await this.s.records.update<ChangeData>(
+        ASSISTANT_CHANGE_KIND,
+        r.id,
+        { claimed: true },
+        { expectedVersion: r.version },
+      )
     } catch (err) {
       if (err instanceof ConflictError) throw new ConflictError('this change is already being decided')
       throw err

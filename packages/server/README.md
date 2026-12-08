@@ -574,6 +574,37 @@ from it:
 claude mcp add --transport http vegan-admin <PUBLIC_URL>/mcp/admin --header "Authorization: Bearer mpt_…"
 ```
 
+## Dashboard assistant (`src/assistant`)
+
+The web UI's sidebar chat (docs/spec.md "The dashboard assistant"). Not an
+employee: its conversations are sessions of the reserved `emp_assistant`
+(`meta.role: assistant`, `meta.assistantFor: <contact>`), one per person,
+private to them. `registerAssistant` (called by `createApp` once the app
+exists) registers its tools, the routes (`/api/assistant…`, `/api/docs…`)
+and a `beforeToolCall` guard for the proposal tools.
+
+- `service.ts`: the conversation (`ensure`, `send`, `thread`, `reset`) and
+  the changes it prepares (`assistant_change` records: `prepare`, `confirm`
+  once with a claim, `cancel`, a 30-minute expiry), with a follow-up event to
+  the conversation after each decision.
+- `api-calls.ts`: `app.fetch` in-process as the person, through
+  `asContact(req, contactId)` in `auth/guard.ts` (a `WeakMap` of `Request`
+  objects: only this process can mark one). `ASSISTANT_BLOCKED` closes
+  credentials, secret values, import/export and its own routes; secret-looking
+  string fields are redacted.
+- `tools.ts`: `assistant.pages`, `assistant.navigate` (a bus message on the
+  person's `person:` live channel), `assistant.docs_search` /
+  `assistant.docs_read`, `assistant.api_routes` / `assistant.api_request`
+  (`apiRouteList` is shared with the admin MCP server). Each checks that the
+  session is an assistant conversation and acts for its person, with their
+  access now. `toolListsFor` gives `emp_assistant` these plus the opt-in
+  `employees.*` proposal tools, and denies `assistant.*` to every employee.
+- `docs.ts`: `DocsIndex` over `docs/*.md`, `CONTEXT.md`, `README.md` and the
+  integrations' READMEs under `DOCS_ROOT` (default: the checkout; the image
+  copies `docs/`). Sections by heading, anchors as on GitHub (`docAnchor` in
+  `@mp/api`).
+- `ASSISTANT_MODEL` picks its model.
+
 ## Composition
 
 `createApp(config, overrides?)` (`src/app.ts`) returns `{ app, services, live, mcp, previews, hookProvisioning, start(), stop() }`.

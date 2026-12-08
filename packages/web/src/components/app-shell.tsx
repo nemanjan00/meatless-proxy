@@ -1,6 +1,7 @@
 import {
   Activity,
   BookOpen,
+  BookText,
   Brain,
   CalendarClock,
   ChartBar,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react'
 import { type ReactNode, Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { AssistantPanel } from '@/components/assistant-panel.tsx'
 import { CommandMenu } from '@/components/command-menu.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import {
@@ -39,6 +41,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable.tsx'
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet.tsx'
 import {
   Sidebar,
   SidebarContent,
@@ -56,7 +60,9 @@ import {
   SidebarRail,
 } from '@/components/ui/sidebar.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
+import { useIsMobile } from '@/hooks/use-mobile.ts'
 import { useData, useLiveStatus } from '@/lib/api.tsx'
+import { AssistantProvider, useAssistant } from '@/lib/assistant.tsx'
 import { useAuth } from '@/lib/auth.tsx'
 import { useEmployees } from '@/lib/employees.tsx'
 import { NotificationsProvider, useNotifications } from '@/lib/notifications.tsx'
@@ -309,6 +315,7 @@ export function AppSidebar({ onSearch }: { onSearch: () => void }) {
           label="Workspace"
           items={[
             { to: '/usage', label: 'Usage', icon: <ChartBar /> },
+            { to: '/docs', label: 'Docs', icon: <BookText /> },
             { to: '/settings', label: 'Settings', icon: <Settings /> },
           ]}
         />
@@ -329,11 +336,56 @@ export function AppSidebar({ onSearch }: { onSearch: () => void }) {
   )
 }
 
+/**
+ * The page, and the assistant's sidebar on its right (docs/spec.md#the-dashboard-assistant): a resizable
+ * panel on wide screens, a sheet on phones. The page stays mounted when the assistant opens or closes.
+ */
+function ShellBody() {
+  const { pathname } = useLocation()
+  const mobile = useIsMobile()
+  const assistant = useAssistant()!
+  const page = (
+    <PageErrorBoundary key={pathname}>
+      <Suspense fallback={<div className="h-11 border-b" aria-busy="true" />}>
+        <Outlet />
+      </Suspense>
+    </PageErrorBoundary>
+  )
+  const close = () => assistant.setOpen(false)
+  if (mobile)
+    return (
+      <>
+        {page}
+        <Sheet open={assistant.open} onOpenChange={assistant.setOpen}>
+          <SheetContent side="right" showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-md">
+            <SheetTitle className="sr-only">Assistant</SheetTitle>
+            <SheetDescription className="sr-only">Ask the assistant about the app</SheetDescription>
+            <AssistantPanel onClose={close} />
+          </SheetContent>
+        </Sheet>
+      </>
+    )
+  return (
+    <ResizablePanelGroup orientation="horizontal" className="h-svh">
+      <ResizablePanel id="page" minSize={360}>
+        <div className="h-full min-w-0 overflow-hidden">{page}</div>
+      </ResizablePanel>
+      {assistant.open && (
+        <>
+          <ResizableHandle />
+          <ResizablePanel id="assistant" defaultSize={380} minSize={300} maxSize={640}>
+            <AssistantPanel onClose={close} className="border-l-0" />
+          </ResizablePanel>
+        </>
+      )}
+    </ResizablePanelGroup>
+  )
+}
+
 /** The app shell: collapsible sidebar, the page, the command menu, global shortcuts and live notifications. */
 export function AppShell() {
   const [open, setOpen] = useState(false)
   const { toggle } = useTheme()
-  const { pathname } = useLocation()
   const { employees, setCurrentId } = useEmployees()
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -351,17 +403,15 @@ export function AppShell() {
   }, [employees, setCurrentId])
   return (
     <NotificationsProvider>
-      <SidebarProvider>
-        <AppSidebar onSearch={() => setOpen(true)} />
-        <SidebarInset className="min-w-0">
-          <PageErrorBoundary key={pathname}>
-            <Suspense fallback={<div className="h-11 border-b" aria-busy="true" />}>
-              <Outlet />
-            </Suspense>
-          </PageErrorBoundary>
-        </SidebarInset>
-        <CommandMenu open={open} onOpenChange={setOpen} onToggleTheme={toggle} />
-      </SidebarProvider>
+      <AssistantProvider>
+        <SidebarProvider>
+          <AppSidebar onSearch={() => setOpen(true)} />
+          <SidebarInset className="min-w-0">
+            <ShellBody />
+          </SidebarInset>
+          <CommandMenu open={open} onOpenChange={setOpen} onToggleTheme={toggle} />
+        </SidebarProvider>
+      </AssistantProvider>
     </NotificationsProvider>
   )
 }

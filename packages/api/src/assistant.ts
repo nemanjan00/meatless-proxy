@@ -156,8 +156,7 @@ export function docAnchor(heading: string): string {
   return heading
     .trim()
     .toLowerCase()
-    .replace(/[`*_~[\]()]/g, '')
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
     .replace(/\s/g, '-')
 }
 
@@ -176,7 +175,11 @@ export interface AppPage {
 
 export const APP_PAGES: AppPage[] = [
   { path: '/inbox', title: 'Inbox', description: 'Threads you were pulled into, approvals and paused runs waiting for you.' },
-  { path: '/now', title: 'Now', description: 'Live: every running session, what it is doing, its streamed output; the kill switch state.' },
+  {
+    path: '/now',
+    title: 'Now',
+    description: 'Live: every running session, what it is doing, its streamed output; the kill switch state.',
+  },
   {
     path: '/sessions',
     title: 'Sessions',
@@ -203,10 +206,22 @@ export const APP_PAGES: AppPage[] = [
   { path: '/events', title: 'Events', description: 'Every ingested event and how it was routed.' },
   { path: '/projects', title: 'Projects', description: 'Company projects: repositories, docs, who works on them.' },
   { path: '/projects/:id', title: 'Project', description: 'One project: its fields, repositories, people and links.' },
-  { path: '/procedures', title: 'Procedures', description: 'How recurring work is done: steps, triggers, the context each runs in.' },
+  {
+    path: '/procedures',
+    title: 'Procedures',
+    description: 'How recurring work is done: steps, triggers, the context each runs in.',
+  },
   { path: '/procedures/:id', title: 'Procedure', description: 'One procedure: its steps, triggers and runs.' },
-  { path: '/contacts', title: 'People', description: 'People and AI employees the harness knows, and what employees learned about them.' },
-  { path: '/contacts/:id', title: 'Person', description: 'One person: profile, identities in Slack/GitLab/Linear, access, memories.' },
+  {
+    path: '/contacts',
+    title: 'People',
+    description: 'People and AI employees the harness knows, and what employees learned about them.',
+  },
+  {
+    path: '/contacts/:id',
+    title: 'Person',
+    description: 'One person: profile, identities in Slack/GitLab/Linear, access, memories.',
+  },
   { path: '/memory', title: 'Memory', description: 'What employees remember: entries, who may see them, links.' },
   { path: '/skills', title: 'Skills', description: 'Skills employees can load: instructions for a kind of task.' },
   { path: '/skills/:id', title: 'Skill', description: 'One skill: its text and who uses it.' },
@@ -228,7 +243,23 @@ export const APP_PAGES: AppPage[] = [
       { id: 'employee-integrations', label: 'Integrations' },
     ],
   },
-  { path: '/docs', title: 'Docs', description: 'The documentation shipped with this deployment. /docs/:name#anchor opens a section.' },
+  {
+    path: '/docs',
+    title: 'Docs',
+    description: 'The documentation shipped with this deployment. /docs/:name#anchor opens a section.',
+  },
+  {
+    path: '/proposals',
+    title: 'Proposals',
+    description: 'New AI employees and changes to them that someone proposed, waiting for an admin to approve or reject.',
+    admin: true,
+  },
+  {
+    path: '/proposals/:id',
+    title: 'Proposal',
+    description: 'One proposal: the whole setup, what is held, approve or reject.',
+    admin: true,
+  },
   {
     path: '/settings/employees',
     title: 'Settings › Employees',

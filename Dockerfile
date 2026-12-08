@@ -44,6 +44,9 @@ COPY --from=build /app/package.json /app/package-lock.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
 COPY --from=web /app/packages/web/dist ./packages/web/dist
+# The docs, for the dashboard assistant and the Docs page (packages/server/src/assistant/docs.ts).
+COPY docs ./docs
+COPY CONTEXT.md README.md ./
 COPY docker/app-entrypoint.sh /usr/local/bin/app-entrypoint.sh
 RUN mkdir -p /data /var/lib/meatless-proxy/files && chown 1000:1000 /data /var/lib/meatless-proxy/files
 # The container starts as root only long enough for the entrypoint to give the

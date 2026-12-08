@@ -1,6 +1,38 @@
+import { Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { Button } from '@/components/ui/button.tsx'
+import { Kbd } from '@/components/ui/kbd.tsx'
 import { SidebarTrigger } from '@/components/ui/sidebar.tsx'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
+import { useAssistant, usePageTitle } from '@/lib/assistant.tsx'
 import { cn } from '@/lib/utils.ts'
+
+/** Opens and closes the assistant's sidebar (⌘J). Nothing outside the app shell. */
+function AssistantButton() {
+  const assistant = useAssistant()
+  if (!assistant) return null
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Assistant"
+          aria-pressed={assistant.open}
+          onClick={assistant.toggle}
+          className={cn('text-fg-tertiary', assistant.open && 'bg-secondary text-foreground')}
+          data-testid="assistant-toggle"
+        >
+          <Sparkles />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent className="flex items-center gap-1.5">
+        Assistant <Kbd>⌘</Kbd>
+        <Kbd>J</Kbd>
+      </TooltipContent>
+    </Tooltip>
+  )
+}
 
 /** A page: a 44px header bar with the title and actions, an optional filter bar, then the body. */
 export function Page({
@@ -18,13 +50,17 @@ export function Page({
   children: ReactNode
   className?: string
 }) {
+  usePageTitle(typeof title === 'string' ? title : undefined)
   return (
     <div className="flex h-svh min-h-0 flex-col">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b px-4">
         <SidebarTrigger className="-ml-1 text-fg-tertiary md:hidden" />
         {icon && <span className="text-fg-tertiary [&_svg]:size-4">{icon}</span>}
         <h1 className="min-w-0 truncate font-medium text-foreground">{title}</h1>
-        <div className="ml-auto flex items-center gap-1.5">{actions}</div>
+        <div className="ml-auto flex items-center gap-1.5">
+          {actions}
+          <AssistantButton />
+        </div>
       </header>
       {filters && <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-1.5">{filters}</div>}
       <div className={cn('min-h-0 flex-1 overflow-auto', className)}>{children}</div>

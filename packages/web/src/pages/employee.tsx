@@ -272,10 +272,24 @@ export function EmployeePage() {
               </Button>
             </div>
           )}
-          <Profile employee={e} contact={contact.data?.data} admin={admin} reload={employee.reload} />
-          <EmployeeProjects employeeId={e.id} employeeName={e.data.name} />
-          <SshKey employeeId={e.id} admin={admin} />
-          <EmployeeIntegrationsSection employeeId={e.id} employeeName={e.data.name} admin={admin} initial={params.get('setup')} />
+          {/* data-assistant-target: what the dashboard assistant can point at (APP_PAGES in @mp/api). */}
+          <div data-assistant-target="employee-profile">
+            <Profile employee={e} contact={contact.data?.data} admin={admin} reload={employee.reload} />
+          </div>
+          <div data-assistant-target="employee-projects">
+            <EmployeeProjects employeeId={e.id} employeeName={e.data.name} />
+          </div>
+          <div data-assistant-target="employee-ssh-key">
+            <SshKey employeeId={e.id} admin={admin} />
+          </div>
+          <div data-assistant-target="employee-integrations">
+            <EmployeeIntegrationsSection
+              employeeId={e.id}
+              employeeName={e.data.name}
+              admin={admin}
+              initial={params.get('setup')}
+            />
+          </div>
           {/* Its own MCP servers (admins; the component renders nothing for others). */}
           <McpServers employeeId={e.id} />
           {/* Its own webhooks (admins; nothing for others). */}

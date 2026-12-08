@@ -15,6 +15,7 @@ const page = <M extends Record<K, ComponentType<any>>, K extends keyof M>(load: 
   lazy(() => load().then((m) => ({ default: m[name] })))
 
 const ChatPage = page(() => import('@/pages/chat.tsx'), 'ChatPage')
+const DocsPage = page(() => import('@/pages/docs.tsx'), 'DocsPage')
 const EmployeePage = page(() => import('@/pages/employee.tsx'), 'EmployeePage')
 const EnvironmentsPage = page(() => import('@/pages/environments.tsx'), 'EnvironmentsPage')
 const EventsPage = page(() => import('@/pages/events.tsx'), 'EventsPage')
@@ -115,6 +116,8 @@ export function AppRoutes() {
         <Route path="proposals/:id" element={<ProposalPage />} />
         <Route path="files" element={<FilesPage />} />
         <Route path="usage" element={<UsagePage />} />
+        <Route path="docs" element={<DocsPage />} />
+        <Route path="docs/:name" element={<DocsPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="settings/:section" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/now" replace />} />

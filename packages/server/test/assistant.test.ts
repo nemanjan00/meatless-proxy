@@ -5,13 +5,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   ASSISTANT_CHANGE_KIND,
   ASSISTANT_EMPLOYEE_ID,
-  ASSISTANT_TOOLS,
+  ASSISTANT_TOOLSET,
   DocsIndex,
   blockedRoute,
   cleanPageContext,
   redactSecrets,
 } from '../src/assistant/index.ts'
 import { asContact } from '../src/auth/guard.ts'
+import { beforeToolCall } from '@mp/runner'
 import { testApp, until, type TestApp } from './helpers.ts'
 
 let t: TestApp
@@ -29,13 +30,29 @@ beforeAll(async () => {
   t = await testApp({
     script: (req: ModelRequest) => {
       const last = req.messages.at(-1)!
-      if (last.role === 'tool') return reply('Opened your notification settings.')
+      if (last.role === 'tool')
+        return reply(
+          String(last.content).includes('employee.new') ? 'Drafted: an admin reviews it.' : 'Opened your notification settings.',
+        )
       const text = lastText(req)
       if (text.includes('take me to notifications'))
         return callTools([
           { name: 'assistant__navigate', args: { path: '/settings/notifications', highlight: 'notifications-desktop' } },
         ])
       if (text.includes('confirmed the change')) return reply('Done: desktop notifications are on.')
+      if (text.includes('draft a support employee'))
+        return callTools([
+          {
+            name: 'employees__propose',
+            args: {
+              name: 'Sam Example',
+              role: 'Support',
+              description: 'Answers support questions.',
+              instructions: 'You answer support questions in #support.',
+              summary: 'A support employee',
+            },
+          },
+        ])
       return reply('Hello from the assistant.')
     },
   })
@@ -84,16 +101,20 @@ describe('dashboard assistant: tools are its own', () => {
     expect(theirs.length).toBeGreaterThan(10)
     expect(theirs.filter((n) => n.startsWith('assistant.'))).toEqual([])
     const mine = s.tools.allowed(await s.toolListsFor(ASSISTANT_EMPLOYEE_ID)).map((x) => x.name)
-    expect(mine.sort()).toEqual([...ASSISTANT_TOOLS].sort())
+    expect(mine.sort()).toEqual([...ASSISTANT_TOOLSET].sort())
+    // The opt-in employee-setup tools, but not proposals.status (it would list everyone's).
+    expect(mine).toContain('employees.propose')
+    expect(mine).not.toContain('proposals.status')
+    expect(theirs.filter((n) => n.startsWith('employees.'))).toEqual([])
   })
 
   it('refuses a call from any session that is not an assistant conversation', async () => {
     const s = t.a.services
     const employee = (await s.directory.employees.list()).items[0]!
     const routerId = (await s.routerSessionFor(employee.id))!
-    await expect(
-      run('assistant.pages', {}, await ctxFor(ana, { employeeId: employee.id, sessionId: routerId })),
-    ).rejects.toThrow(/only the dashboard assistant/)
+    await expect(run('assistant.pages', {}, await ctxFor(ana, { employeeId: employee.id, sessionId: routerId }))).rejects.toThrow(
+      /only the dashboard assistant/,
+    )
     // The assistant's id on another employee's session is refused too: the session decides.
     await expect(run('assistant.pages', {}, await ctxFor(ana, { sessionId: routerId }))).rejects.toThrow(
       /only a dashboard assistant conversation/,
@@ -106,7 +127,10 @@ describe('dashboard assistant: conversations', () => {
     const sent = await t.req(
       'POST',
       '/api/assistant/messages',
-      { text: 'hi there', page: { path: '/triggers?x=1', title: 'Triggers', selection: { trigger: 'trg_01TEST', bad: 'no id' } } },
+      {
+        text: 'hi there',
+        page: { path: '/triggers?x=1', title: 'Triggers', selection: { trigger: 'trg_01TEST', bad: 'no id' } },
+      },
       { 'x-mp-contact': ana },
     )
     expect(sent.status).toBe(201)
@@ -141,9 +165,7 @@ describe('dashboard assistant: conversations', () => {
   it('refuses viewers, empty and oversized messages', async () => {
     expect((await t.req('POST', '/api/assistant/messages', { text: 'hello' }, { 'x-mp-contact': vic })).status).toBe(403)
     expect((await t.req('POST', '/api/assistant/messages', { text: '  ' }, { 'x-mp-contact': bo })).status).toBe(422)
-    expect((await t.req('POST', '/api/assistant/messages', { text: 'x'.repeat(9000) }, { 'x-mp-contact': bo })).status).toBe(
-      422,
-    )
+    expect((await t.req('POST', '/api/assistant/messages', { text: 'x'.repeat(9000) }, { 'x-mp-contact': bo })).status).toBe(422)
     // A viewer may still read (an empty) conversation.
     expect((await t.req('GET', '/api/assistant', undefined, { 'x-mp-contact': vic })).status).toBe(200)
   })
@@ -344,24 +366,39 @@ describe('dashboard assistant: the API as the person', () => {
   })
 })
 
-describe('dashboard assistant: proposals seam', () => {
-  it('says proposals are unavailable until a sink is plugged in, then files them as the person', async () => {
-    const ctx = await ctxFor(bo)
-    const args = { kind: 'employee.create', title: 'A support employee', summary: 'Answers support questions.', data: { name: 'Sam' } }
-    const none = await run('assistant.propose_change', args, ctx)
-    expect(none.isError).toBe(true)
-    expect(none.output).toMatchObject({ status: 'unavailable' })
-    const filed: any[] = []
-    t.a.assistant.setProposals({
-      async proposeChange(input, c) {
-        filed.push({ input, c })
-        return { status: 'submitted', id: 'prp_1' }
-      },
+describe('dashboard assistant: proposals', () => {
+  it('drafts a new employee through the proposals flow, in the name of the person who asked', async () => {
+    const s = t.a.services
+    const sent = await t.req('POST', '/api/assistant/messages', { text: 'draft a support employee' }, { 'x-mp-contact': bo })
+    expect(sent.status).toBe(201)
+    await t.settle()
+    const proposals = await s.records.query<any>('proposal', { limit: 100 })
+    const mine = proposals.items.find((p) => p.data.proposedBy?.sessionId === sent.body.sessionId)
+    expect(mine?.data).toMatchObject({
+      type: 'employee.new',
+      state: 'pending',
+      requesterId: bo,
+      proposedBy: { employeeId: ASSISTANT_EMPLOYEE_ID },
     })
-    const ok = await run('assistant.propose_change', args, ctx)
-    expect(ok.output).toMatchObject({ status: 'submitted', id: 'prp_1' })
-    expect(filed[0].c).toMatchObject({ contactId: bo, access: 'member', sessionId: ctx.sessionId })
-    expect(filed[0].input).toMatchObject({ kind: 'employee.create', data: { name: 'Sam' } })
+    const thread = (await t.req('GET', '/api/assistant', undefined, { 'x-mp-contact': bo })).body
+    expect(thread.items.at(-1)).toMatchObject({ role: 'assistant', text: 'Drafted: an admin reviews it.' })
+  })
+
+  it("refuses a proposal in a run someone else's event started there", async () => {
+    const s = t.a.services
+    const session = await t.a.assistant.service.ensure(bo)
+    const decide = (requesterId: string | undefined, name = 'employees.propose') =>
+      s.hooks.decide(beforeToolCall, {
+        run: { id: 'run_x', data: { requesterId } } as any,
+        session,
+        tool: { name } as any,
+        args: {},
+        callId: 'c1',
+      })
+    expect(await decide(bo)).toBeUndefined()
+    expect(await decide(adminId)).toMatchObject({ deny: expect.stringContaining('only the person') })
+    expect(await decide(undefined)).toMatchObject({ deny: expect.any(String) })
+    expect(await decide(adminId, 'assistant.pages')).toBeUndefined()
   })
 })
 
@@ -398,8 +435,8 @@ describe('dashboard assistant: docs', () => {
 
   it('keeps page context to its documented shape', () => {
     expect(cleanPageContext({ path: 'nope' })).toBeUndefined()
-    expect(cleanPageContext({ path: '/x"<script>', title: 'a\nb', selection: { employee: 'emp_01X', 'Bad Key': 'emp_1' } })).toEqual(
-      { path: '/xscript', title: 'a b', selection: { employee: 'emp_01X' } },
-    )
+    expect(
+      cleanPageContext({ path: '/x"<script>', title: 'a\nb', selection: { employee: 'emp_01X', 'Bad Key': 'emp_1' } }),
+    ).toEqual({ path: '/xscript', title: 'a b', selection: { employee: 'emp_01X' } })
   })
 })
