@@ -106,7 +106,7 @@ import { PreviewShares } from './previews/shares.ts'
 import { McpServers } from './mcp-servers/index.ts'
 import { privateEvents, privateSessions, watchDmLinks } from './private-work.ts'
 import { scheduledTaskRecipients } from './schedules/recipients.ts'
-import { createLocalProjectForEmployee } from './local-projects/index.ts'
+import { createLocalProjectForEmployee, startDefaultBranch } from './local-projects/index.ts'
 
 /** Integrations whose webhooks are per employee (an app each), by event source: the secret that sets one up. */
 const SLACK_SOURCE = 'integration:slack'
@@ -1135,6 +1135,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         // projects.read_file / list_files: any ref of a local repository, without a checkout.
         tree: (slug: string, o?: { ref?: string; path?: string }) => localRepos.tree(slug, o),
         readFile: (slug: string, o: { ref?: string; path: string; maxBytes?: number }) => localRepos.readFile(slug, o),
+        // projects.import_files into an empty repository: its default branch moves to the import (src/local-projects).
+        startDefaultBranch: (slug: string, branch: string) => startDefaultBranch(services, slug, branch),
       },
       defaultTimezone: async () => (await settings.get<string>(SettingNames.timezone)) || DEFAULT_SETTINGS.timezone,
       scheduledTasks,

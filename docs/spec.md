@@ -2455,6 +2455,41 @@ and work that has no GitLab project yet.
 | `POST /api/projects/:id/local/remote` | admins |
 | `POST /api/projects/:id/local/promote` | admins, the project's owners and leads, the owner of an app built from it |
 
+#### Importing files into a project
+
+An employee moves something it prototyped in its own files (a mini app in
+`/apps/foo`) into a project repository with **`projects.import_files {
+projectId, from, to?, branch?, message? }`**: one commit, by the employee,
+with the usual trailers.
+
+- **Only its own files.** `from` is a folder (or a file) of the employee's
+  filesystem; `..` and `/shared/...` (others' files shared with it) are
+  refused. `to` is a directory of the repository (default its root), never
+  outside it or in `.git`.
+- **Never a protected branch.** The commit goes on a new branch of the
+  employee's own (`branch`, which must be its own and new, or one named for
+  the folder, e.g. `mp/<employee>/import-foo-1a2b`), pushed like `git.push`.
+  On GitLab or GitHub the result says to open a merge request with the
+  host's tools; on a harness-hosted project the session follows the branch,
+  and a person reviews it on the project's page.
+- **A new harness-hosted repository** (its default branch has no files yet,
+  e.g. right after `projects.create_local` or `apps.create`): nothing to
+  review, so the harness fast-forwards the default branch to the import and
+  deletes the import branch. Only while it has no files and the branch
+  simply extends it; otherwise the branch waits for review. The employee
+  still never pushes `main`.
+- **Left out, and said so:** `node_modules`, virtualenvs (`.venv`, `venv`),
+  `__pycache__` and other caches, `.git`, data directories (`data`,
+  `.data`), databases (`*.db`, `*.sqlite`, their journals), compiled Python,
+  OS litter, `.env` files (keys go in secret config, never a repository),
+  and what the folder's own `.gitignore` names. The result lists what was
+  skipped and why (the first 50).
+- **Caps:** files over 10 MB are left out; more than 2000 files or 50 MB in
+  all is refused (import a smaller folder). Binary files are copied as they
+  are.
+- The result: the branch, the commit, how many files and bytes, and what to
+  do next. A retried call returns the same commit.
+
 #### Agent instructions in repositories
 
 Repositories often carry instructions for coding agents: `AGENTS.md`, and

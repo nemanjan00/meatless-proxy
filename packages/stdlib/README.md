@@ -13,7 +13,8 @@ table), [docs/employee.md](../../docs/employee.md) (the rules in the prompt),
 - `registerStdlib(registry, deps: StdlibDeps): string[]` registers the tools
   and returns their names. `git.*` needs `deps.git`, `env.*` needs
   `deps.containers`, `code.*` needs `deps.sandbox` (`@mp/sandbox`),
-  `projects.create_local` needs `deps.localProjects`.
+  `projects.create_local` needs `deps.localProjects`, `projects.import_files`
+  `deps.git` (and `localProjects.startDefaultBranch` to start an empty repository).
   `deps.defaultTimezone()` gives `time.now` the company timezone (default UTC).
 - `employeePrompt({ employee, contact, procedures?, skills?, memories?, now })`:
   the system prompt (identity, personality, the employee rules, how to use the
@@ -324,6 +325,8 @@ environments keep what they started with).
 push of a local repository without the SSH key and the branch subscription, protected branches refused, and that no
 tool merges. `test/project-files.test.ts` covers `projects.read_file` / `list_files` (a branch while main is empty,
 the empty-main hint, ranges, binary and big files, git host projects) and the `git.checkout` ref note.
+`test/import-files.test.ts` covers `projects.import_files`: own branch only (protected and others refused), what is
+left out and why, caps, path escapes and shared files, an empty local repository started by a fast-forward, once per call.
 `test/env-repos.test.ts` covers `env.up { repos }`: missing checkouts made, read-only ref worktrees, the `/workspace`
 choice, several checkouts without `repos`, the read-only mirror mounts, a running environment and `restart`.
 `packages/server/test/env-git-docker.test.ts` (opt-in, `MP_DOCKER_TEST=1`) runs git log/show/status inside a real

@@ -54,6 +54,13 @@ export function nodeWorktreeFs(): WorktreeFs {
       await inside(root, abs)
       await writeFile(abs, content, 'utf8')
     },
+    async writeBytes(root, rel, bytes) {
+      const abs = join(root, rel)
+      await inside(root, abs)
+      await mkdir(dirname(abs), { recursive: true })
+      await inside(root, abs)
+      await writeFile(abs, bytes)
+    },
     async setExecutable(root, rel, executable) {
       const abs = join(root, rel)
       await inside(root, abs)

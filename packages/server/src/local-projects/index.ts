@@ -217,6 +217,23 @@ export async function mergeLocalBranch(
   return r
 }
 
+/**
+ * The first files of an empty local repository (`projects.import_files`, docs/spec.md "Importing files into a
+ * project"): the employee committed them on a branch of its own, and the default branch, which has no files yet, moves
+ * there by a fast-forward. Nothing to review in an empty repository; once it has files, every change goes through a
+ * person's merge again. Returns null (and changes nothing) when the default branch has files by now or the branch
+ * doesn't simply extend it; the import branch is deleted once it is the default branch.
+ */
+export async function startDefaultBranch(s: Services, slug: string, branch: string): Promise<{ sha: string } | null> {
+  if ((await s.localRepos.tree(slug)).entries.length) return null
+  const cmp = await s.localRepos.compare(slug, branch, { maxDiffBytes: 1 })
+  if (!cmp.fastForward || cmp.behind > 0) return null
+  const r = await s.localRepos.merge(slug, branch, { author: HARNESS_AUTHOR })
+  await s.localRepos.deleteBranch(slug, branch).catch(() => undefined)
+  s.logger.info('local repository started from an import', { slug, branch, sha: r.sha })
+  return { sha: r.sha }
+}
+
 export async function deleteLocalBranch(
   s: Services,
   projectId: string,

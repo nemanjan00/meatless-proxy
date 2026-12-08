@@ -190,9 +190,9 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
   },
   {
     name: 'projects',
-    about: 'branches awaiting review, harness-hosted local projects, procedure details',
+    about: 'branches awaiting review, harness-hosted local projects, importing your files into a project, procedure details',
     tools: ['projects.*', 'directory.*'],
-    list: 'projects.branches/create_local, directory.get_procedure',
+    list: 'projects.branches/create_local/import_files, directory.get_procedure',
   },
   {
     name: 'slack',
