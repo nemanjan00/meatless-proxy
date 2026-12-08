@@ -3098,9 +3098,11 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   `assistant.*`, `employees.*`, `proposals.*`, `procedures.*` and
   `skills.propose_install`; the model calls those itself. Pushing to a
   protected branch stays impossible either way (the gate is a
-  `beforeToolCall` policy). MCP tools are `non_idempotent` unless their
-  server's `effects` say otherwise, so mark a server's reading tools `read`
-  for code to use them freely.
+  `beforeToolCall` policy). An MCP tool's effect is its server's `effects`
+  (per tool) or `effect` when an admin set them, else what the server's MCP
+  annotations say (`readOnlyHint` → `read`, `idempotentHint` without
+  `destructiveHint` → `idempotent`), else `non_idempotent`: mark a server's
+  reading tools `read` when its annotations don't, for code to use them freely.
 - **Accounting.** Each call from code is a tool call: at most
   `CODE_MAX_TOOL_CALLS` (200) per cell and `CODE_MAX_TOOL_CALLS_PER_RUN`
   (1000) per run (`run.data.nestedCalls`); calls over either are refused with

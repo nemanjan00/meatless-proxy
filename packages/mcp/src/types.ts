@@ -26,6 +26,8 @@ export interface McpToolInfo {
   name: string
   description: string
   inputSchema: Record<string, unknown>
+  /** What the server says the tool does (MCP tool annotations): hints, not guarantees. */
+  annotations?: { readOnlyHint?: boolean; idempotentHint?: boolean; destructiveHint?: boolean }
 }
 
 export interface McpCallResult {

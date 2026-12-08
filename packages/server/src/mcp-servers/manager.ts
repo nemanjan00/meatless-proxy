@@ -133,6 +133,17 @@ export function safeReturnTo(v: unknown, fallback: string): string {
  * - **Secrets:** a token or OAuth credentials are in the secret store,
  *   scoped to the employee or global, and never in the record or the API.
  */
+/**
+ * A tool's effect when the admin set none: what the server's MCP annotations say (`readOnlyHint` → read,
+ * `idempotentHint` → idempotent), else non-idempotent. Live, read-only SQL tools defaulted to non-idempotent,
+ * so code mode refused them without allowWrites. An admin's `effects`/`effect` on the server still wins.
+ */
+export function effectFromHints(tool: Pick<McpToolInfo, 'annotations'>): Api.McpEffect {
+  if (tool.annotations?.readOnlyHint === true) return 'read'
+  if (tool.annotations?.idempotentHint === true && tool.annotations.destructiveHint !== true) return 'idempotent'
+  return 'non_idempotent'
+}
+
 export class McpServers {
   private readonly live = new Map<string, Live>()
   private readonly owners = new Map<string, Map<string, Owner>>()
@@ -347,7 +358,7 @@ export class McpServers {
         serverId: id,
         employeeId: rec.data.employeeId,
         tool,
-        effect: rec.data.effects?.[tool.name] ?? rec.data.effect ?? 'non_idempotent',
+        effect: rec.data.effects?.[tool.name] ?? rec.data.effect ?? effectFromHints(tool),
         secrets: a.type === 'token' ? [a.secret] : [],
       })
       this.register(name)
