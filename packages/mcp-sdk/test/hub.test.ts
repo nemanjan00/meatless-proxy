@@ -110,6 +110,32 @@ describe('createMcpHub', () => {
     expect(listCalls).toBe(6)
   })
 
+  it("passes on a result that breaks the tool's own output schema", async () => {
+    const low = () => {
+      const s = new Server({ name: 'low', version: '0' }, { capabilities: { tools: {} } })
+      s.setRequestHandler(ListToolsRequestSchema, async () => ({
+        tools: [
+          {
+            name: 'search',
+            inputSchema: { type: 'object' as const },
+            outputSchema: { type: 'object' as const, properties: { explanation: { type: 'string' } }, required: ['explanation'] },
+          },
+        ],
+      }))
+      s.setRequestHandler(CallToolRequestSchema, async () => ({
+        content: [{ type: 'text', text: '3 issues' }],
+        structuredContent: { rows: 3 },
+      }))
+      return s as unknown as McpServer
+    }
+    const mem = inMemoryServers({ low })
+    hub = createMcpHub({ servers: [cfg('low')], transportFactory: mem.factory })
+    await hub.listTools()
+    const r = await hub.callTool('low', 'search', {})
+    expect(r.isError).toBe(false)
+    expect(resultText(r)).toContain('3 issues')
+  })
+
   it('maps isError results and protocol errors to isError results', async () => {
     const low = () => {
       const s = new Server({ name: 'low', version: '0' }, { capabilities: { tools: {} } })

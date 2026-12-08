@@ -723,7 +723,8 @@ export function createRunner(opts: RunnerOptions): Runner {
     resumed: boolean,
     logger: Logger,
   ): Promise<{ content: ToolResultContent; control: ControlSignal[] }> => {
-    const name = tools.resolveProviderName(call.name) ?? call.name
+    const name =
+      tools.resolveProviderName(call.name) ?? strayPrefixTool(call.name, session.data.toolset, tools.providerName) ?? call.name
     const registered = tools.get(name)
     const base = { toolCallId: call.id, name }
     if (!registered) {
@@ -1300,6 +1301,33 @@ export function createRunner(opts: RunnerOptions): Runner {
   }
 
   return { execute, wake, enqueue }
+}
+
+/**
+ * The tool of a toolset that `asked` names with a stray prefix: its provider name (`git__edit_file`), or that name
+ * without `mcp__` (`sentry__search_issues`), ends `asked` after an underscore. Live, models wrote real tool names
+ * behind made-up prefixes (`mcp__orchard_git__edit_file`, `mcp__acme-mcp__loop_code__run`) and repeated the
+ * call after a "did you mean". Only a whole namespaced name counts, and the longest match must be the only one.
+ */
+export function strayPrefixTool(
+  asked: string,
+  toolset: readonly string[],
+  providerName: (name: string) => string,
+): string | null {
+  const matches = toolset
+    .map((name) => {
+      const pn = providerName(name)
+      const len = [pn, pn.replace(/^mcp__/, '')]
+        .filter(
+          (p) => p.includes('__') && asked.length > p.length && asked.endsWith(p) && asked[asked.length - p.length - 1] === '_',
+        )
+        .reduce((m, p) => Math.max(m, p.length), 0)
+      return { name, len }
+    })
+    .filter((m) => m.len > 0)
+    .sort((a, b) => b.len - a.len)
+  if (!matches.length || matches[1]?.len === matches[0]!.len) return null
+  return matches[0]!.name
 }
 
 /**

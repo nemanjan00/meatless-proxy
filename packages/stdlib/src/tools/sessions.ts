@@ -217,6 +217,31 @@ const parseLinks = (links: unknown): { ref: Ref; role: string }[] => {
 
 const sessionRef = (id: string): Ref => ({ kind: 'session', id })
 
+/** Systems a contact link's id is tried as a handle in, when it isn't a contact id. */
+const LINK_HANDLE_SYSTEMS = ['slack', 'gitlab', 'github', 'linear', 'email']
+
+/**
+ * Contact links given by a handle instead of a contact id: `slack:U0TEST0001`, or a bare `U0TEST0001` that is
+ * one contact's handle. Live, a router linked the requester by the Slack id it read in the event and the
+ * session wasn't created. Anything else is left as it is, for the link to report.
+ */
+const resolveContactLinks = async (
+  links: { ref: Ref; role: string }[],
+  byHandle: (system: string, id: string) => Promise<{ id: string } | null>,
+  exists: (id: string) => Promise<boolean>,
+) =>
+  Promise.all(
+    links.map(async (l) => {
+      if (l.ref.kind !== 'contact' || (await exists(l.ref.id))) return l
+      const m = /^([a-z]+):(.+)$/.exec(l.ref.id)
+      const found = m
+        ? [await byHandle(m[1]!, m[2]!)]
+        : await Promise.all(LINK_HANDLE_SYSTEMS.map((sys) => byHandle(sys, l.ref.id)))
+      const ids = [...new Set(found.filter((c): c is { id: string } => !!c).map((c) => c.id))]
+      return ids.length === 1 ? { ...l, ref: { kind: 'contact', id: ids[0]! } as Ref } : l
+    }),
+  )
+
 function taskTool(ts: TaskSystemConfig): string | null {
   if (ts.tool) return ts.tool
   if (ts.server && ts.createTool) return mcpToolName(ts.server, ts.createTool)
@@ -350,7 +375,11 @@ export function registerSessionTools(kit: Kit): void {
       if (!a.templateId && !instruction) return fail('give an instruction (or a templateId)')
       if (!a.templateId && !str(a.title)) return fail('give a title')
       const mode = checkMode(a.mode)
-      const links = parseLinks(a.links)
+      const links = await resolveContactLinks(
+        parseLinks(a.links),
+        (system, id) => deps.directory.contacts.byHandle(system, id),
+        async (id) => !!(await records.get('contact', id)),
+      )
       const output = await kit.once('sessions.create', ctx, async () => {
         const caller = await kit.ownSession(undefined, ctx)
         await kit.refuseOwnedSubject(ctx)

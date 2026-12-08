@@ -28,6 +28,26 @@ describe('sessions.create', () => {
     expect(roles).toEqual([`created_by:${t.session.id}`, `requested_by:${t.ana.id}`, `works_on:${t.project.id}`].sort())
   })
 
+  it('links a contact given by a handle instead of its id', async () => {
+    const t = await stack()
+    const bo = await t.directory.contacts.create({ name: 'Bo', handles: [{ system: 'slack', id: 'U0TEST0002' }] })
+    for (const id of ['U0TEST0002', 'slack:U0TEST0002']) {
+      const o = await t.out('sessions.create', {
+        title: `X ${id}`,
+        instruction: 'x',
+        links: [{ kind: 'contact', id, role: 'requested_by' }],
+      })
+      const links = await t.records.links({ from: { kind: 'session', id: o.sessionId } })
+      expect(links.filter((l) => l.to.id === bo.id).map((l) => l.role)).toContain('requested_by')
+    }
+    const r = await t.call('sessions.create', {
+      title: 'Y',
+      instruction: 'y',
+      links: [{ kind: 'contact', id: 'U0NOBODY', role: 'requested_by' }],
+    })
+    expect(r.isError).toBe(true)
+  })
+
   it('is idempotent per tool call: a retry returns the same session', async () => {
     const t = await stack()
     const c = t.ctx()

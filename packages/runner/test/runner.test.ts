@@ -2,7 +2,15 @@ import { UnavailableError, type Json } from '@mp/core'
 import { callTools, reply } from '@mp/model'
 import type { AssistantContent, ToolResultContent } from '@mp/sessions'
 import { describe, expect, it } from 'vitest'
-import { afterModelCall, beforeFinish, beforeModelCall, beforeToolCall, renderMessages, similarTools } from '../src/index.ts'
+import {
+  afterModelCall,
+  beforeFinish,
+  beforeModelCall,
+  beforeToolCall,
+  renderMessages,
+  similarTools,
+  strayPrefixTool,
+} from '../src/index.ts'
 import { harness } from './harness.ts'
 
 const kinds = (entries: { kind: string }[]) => entries.map((e) => e.kind)
@@ -148,6 +156,39 @@ describe('runner', () => {
     expect(similarTools('mcp__gitlab__list_commits', toolset)).toEqual(['mcp.gitlab.list_commits', 'mcp.gitlab.get_file'])
     expect(similarTools('mcp__mail_food__mcp__linear__search_issues', toolset)[0]).toBe('mcp.linear.search_issues')
     expect(similarTools('weather.today', toolset)).toEqual([])
+  })
+
+  it('runs the tool a stray-prefixed name ends with, only when one tool matches', async () => {
+    const pn = (n: string) => n.replace(/\./g, '__')
+    const toolset = [
+      'git.edit_file',
+      'git.commit',
+      'env.exec',
+      'code.run',
+      'mcp.sentry.search_issues',
+      'mcp.linear.search_issues',
+    ]
+    expect(strayPrefixTool('mcp__orchard_git__edit_file', toolset, pn)).toBe('git.edit_file')
+    expect(strayPrefixTool('mcp__kick_git__commit', toolset, pn)).toBe('git.commit')
+    expect(strayPrefixTool('plate_env__exec', toolset, pn)).toBe('env.exec')
+    expect(strayPrefixTool('mcp__acme-mcp__loop_code__run', toolset, pn)).toBe('code.run')
+    expect(strayPrefixTool('mcp__acme-mcp__sentry__search_issues', toolset, pn)).toBe('mcp.sentry.search_issues')
+    expect(strayPrefixTool('mcp__mail_food__mcp__linear__search_issues', toolset, pn)).toBe('mcp.linear.search_issues')
+    // No underscore before the match, only the last part, or nothing like it: no guess.
+    expect(strayPrefixTool('xgit__commit', toolset, pn)).toBeNull()
+    expect(strayPrefixTool('mcp__kick__commit', toolset, pn)).toBeNull()
+    expect(strayPrefixTool('mcp__stripe__stripe_api_read', toolset, pn)).toBeNull()
+    // Two tools end it equally: no guess.
+    expect(strayPrefixTool('x_a__run', ['a.run', 'mcp.a.run'], pn)).toBeNull()
+  })
+
+  it('calls the tool behind a stray prefix', async () => {
+    const h = harness([callTools([{ name: 'mcp__orchard_math__add', args: { a: 2, b: 3 } }]), reply('5')])
+    h.tool({ name: 'math.add' }, async (a) => ({ output: (a.a as number) + (a.b as number) }))
+    const s = await h.session(['math.add'])
+    await h.runner.execute((await h.start(s.id)).id)
+    expect(JSON.stringify(h.model.calls[1]!.messages.at(-1))).toContain('5')
+    expect(JSON.stringify(h.model.calls[1]!.messages.at(-1))).not.toContain('unknown tool')
   })
 
   it('records usage through afterModelCall', async () => {

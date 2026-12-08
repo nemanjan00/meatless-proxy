@@ -22,6 +22,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
+import type { jsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/types.js'
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 
 /** A server config with its variables resolved, secrets included. Never log `env`. */
@@ -87,6 +88,15 @@ interface ServerState {
   connecting?: Promise<Conn>
   removed: boolean
   status: McpServerStatus
+}
+
+/**
+ * Tool results are passed on as they come, not checked against the tool's own output schema: live, a server's
+ * results broke its schema (a required field missing) and the SDK turned every such call into an error, though
+ * the content was fine for the model to read.
+ */
+const TRUST_OUTPUT: jsonSchemaValidator = {
+  getValidator: () => (input: unknown) => ({ valid: true as const, data: input as never, errorMessage: undefined }),
 }
 
 /** The error a server that needs (new) authorization fails with. `details.needsAuth` is true. */
@@ -183,7 +193,7 @@ export function createMcpHub(opts: CreateMcpHubOptions = {}): SdkMcpHub {
       .map((secret) => resolved[secret]!)
       .filter((v) => v.length >= 4)
     const authProvider = config.transport === 'http' ? opts.authProviderFor?.(config) : undefined
-    const client = new Client(clientInfo, { capabilities: {} })
+    const client = new Client(clientInfo, { capabilities: {}, jsonSchemaValidator: TRUST_OUTPUT })
     const conn: Conn = { client, closed: false, secretValues, ...(authProvider ? { authProvider } : {}) }
     client.fallbackNotificationHandler = async (n) => {
       if (n.method === 'notifications/tools/list_changed') conn.tools = undefined

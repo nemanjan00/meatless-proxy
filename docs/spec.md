@@ -564,6 +564,13 @@ tools** from the start and loads the rest when it needs them
 - **Calling a tool that isn't loaded** but is in the session's toolset and
   allowed runs it and loads it: the call is valid. A tool outside the
   toolset, or not allowed, is refused as before.
+- **A tool name with a stray prefix** (`mcp__orchard_git__edit_file`) runs
+  the one toolset tool whose name ends it after an underscore (`git.edit_file`;
+  an `mcp.` tool also matches without its `mcp__`). Only a whole namespaced
+  name counts and the match must be unique; otherwise the call fails as an
+  unknown tool, with the session's tools that look like it.
+- **MCP results are passed on as returned:** a result that breaks its tool's
+  own output schema isn't turned into an error.
 - **The toolset stays the permission boundary**: only its tools, allowed
   for the employee, can be found, loaded or called. A session without
   `tools.load` in its toolset (a router context, a reviewer, a narrowed
@@ -2230,7 +2237,7 @@ The model has tools for working with sessions:
 
 | Tool           | What it does                                                  |
 |----------------|---------------------------------------------------------------|
-| create         | start a new session, blank or from a template                 |
+| create         | start a new session, blank or from a template, with links to contacts, projects and sessions (a contact may be given by a handle, `slack:U0TEST0001` or one contact's bare handle) |
 | fork           | fork a session at a given point                               |
 | loop           | split a session into *n* children, one per item               |
 | look up        | find sessions by id, title, status, any metadata field, link, or text in their document |
