@@ -897,6 +897,7 @@ export function SettingsPage() {
   const allowed = !!current && (admin || !current.admin)
   const nav = useRef<HTMLElement>(null)
   // On a phone the section row scrolls sideways: keep the open section in view.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs again when the open section changes
   useEffect(() => {
     nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [section])
