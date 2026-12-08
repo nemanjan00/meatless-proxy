@@ -1,6 +1,6 @@
 /**
  * The employee page's server side (src/setup, src/provision.ts): creating and provisioning
- * employees, the SSH key endpoint, and the guided setup of Slack, GitLab, GitHub and Linear, checked
+ * employees, the SSH key endpoint, and the guided setup of Slack, Telegram, GitLab, GitHub and Linear, checked
  * live against fake APIs (an injected `fetch`; nothing real is ever called).
  */
 import { signSlackRequest } from '@mp/integration-slack'
@@ -17,6 +17,8 @@ const SLACK_API = 'https://slack.test/api'
 const LINEAR_API = 'https://linear.test/graphql'
 const GITLAB_URL = 'https://gitlab.test'
 const GITHUB_URL = 'https://github.test'
+const TELEGRAM_API = 'https://telegram.test'
+const TG_GOOD = '123456:TESTgood'
 const PUBLIC_URL = 'https://mp.example.com'
 const SIGNING = 'abcdef0123456789abcdef0123456789'
 
@@ -101,6 +103,18 @@ function fakeWorld() {
         },
       ] as any[],
       protected: { 'acme/widgets': true } as Record<string, boolean>,
+    },
+    telegram: {
+      bots: {
+        [TG_GOOD]: {
+          id: 123456,
+          is_bot: true,
+          first_name: 'Billing',
+          username: 'billing_bot',
+          can_read_all_group_messages: false,
+        },
+      } as Record<string, Record<string, unknown>>,
+      webhook: { url: '', secret: '', allowed: [] as string[] },
     },
     linear: {
       keys: {
@@ -195,6 +209,24 @@ function fakeWorld() {
       }
       return json({ message: 'Not Found' }, 404)
     }
+    if (url.origin === TELEGRAM_API) {
+      const [, token, name] = /^\/bot([^/]+)\/(\w+)$/.exec(url.pathname) ?? []
+      w.calls.push({ system: 'telegram', method, path: name ?? url.pathname })
+      const bot = w.telegram.bots[token ?? '']
+      if (!bot) return json({ ok: false, error_code: 401, description: 'Unauthorized' }, 401)
+      const body = raw ? JSON.parse(raw) : {}
+      if (name === 'getMe') return json({ ok: true, result: bot })
+      if (name === 'getWebhookInfo')
+        return json({
+          ok: true,
+          result: { url: w.telegram.webhook.url, pending_update_count: 0, allowed_updates: w.telegram.webhook.allowed },
+        })
+      if (name === 'setWebhook') {
+        w.telegram.webhook = { url: body.url, secret: body.secret_token, allowed: body.allowed_updates }
+        return json({ ok: true, result: true, description: 'Webhook was set' })
+      }
+      return json({ ok: false, error_code: 404, description: 'Not Found' }, 404)
+    }
     if (url.origin === new URL(LINEAR_API).origin) {
       w.calls.push({ system: 'linear', method, path: url.pathname })
       const viewer = w.linear.keys[headers.get('authorization') ?? '']
@@ -240,7 +272,7 @@ function setupSuite(backend: Backend) {
       overrides: {
         integrations: {
           fetch: (...a) => fake.fetch(...a),
-          baseUrls: { slack: SLACK_API, linear: LINEAR_API, gitlab: GITLAB_URL, github: GITHUB_URL },
+          baseUrls: { slack: SLACK_API, linear: LINEAR_API, gitlab: GITLAB_URL, github: GITHUB_URL, telegram: TELEGRAM_API },
         },
       },
     })
@@ -837,6 +869,75 @@ function setupSuite(backend: Backend) {
       const a = await t.a.setup.activity.get(emp, 'github')
       expect(a?.projects?.['acme/widgets']).toBeTruthy()
       expect(a?.projects?.['acme/evil']).toBeUndefined()
+    })
+  })
+
+  describe('Telegram', () => {
+    it('checks the bot token, registers the webhook with a secret it keeps, sees updates arrive, and adds a trigger', async () => {
+      expect((await setSecrets('telegram', { TELEGRAM_BOT_TOKEN: '123456:TESTbad' })).status).toBe(422)
+      expect(await ownSecrets()).not.toContain('TELEGRAM_BOT_TOKEN')
+      expect((await setSecrets('telegram', { TELEGRAM_WEBHOOK_SECRET: 'not ok!' })).status).toBe(422)
+
+      const r = await setSecrets('telegram', { TELEGRAM_BOT_TOKEN: TG_GOOD })
+      expect(r.status).toBe(200)
+      expect(r.body.message).toMatch(/@billing_bot/)
+      expect(JSON.stringify(r.body)).not.toContain(TG_GOOD)
+      const i = r.body.integration
+      expect(stepOf(i, 'bot')).toMatchObject({ status: 'done', data: { botId: 123456, username: 'billing_bot' } })
+      expect(stepOf(i, 'webhook').status).toBe('todo')
+      expect(stepOf(i, 'groups')).toMatchObject({ status: 'todo', data: { optional: true, readsAll: false } })
+      expect(i.actions).toEqual(expect.arrayContaining(['register-webhook', 'add-trigger']))
+      const employee = await t.a.services.directory.employees.require(emp)
+      const contact = await t.a.services.directory.contacts.require(employee.data.contactId)
+      expect(contact.data.handles).toEqual(expect.arrayContaining([{ system: 'telegram', id: '123456' }]))
+
+      const wh = await act('telegram', 'register-webhook')
+      expect(wh.status).toBe(200)
+      const stored = await t.a.services.secrets.resolve(['TELEGRAM_WEBHOOK_SECRET'], { employeeId: emp })
+      expect(fake.world.telegram.webhook).toEqual({
+        url: `${PUBLIC_URL}/webhooks/telegram/${emp}`,
+        secret: stored.TELEGRAM_WEBHOOK_SECRET,
+        allowed: expect.arrayContaining(['message', 'message_reaction']),
+      })
+      expect(JSON.stringify(wh.body)).not.toContain(stored.TELEGRAM_WEBHOOK_SECRET!)
+      expect(stepOf(wh.body.integration, 'webhook')).toMatchObject({ status: 'done' })
+
+      // An update with the secret token counts as activity; one without it doesn't get in.
+      const update = JSON.stringify({
+        update_id: 1,
+        message: { message_id: 1, chat: { id: 5, type: 'private' }, from: { id: 5, first_name: 'Ana' }, text: 'hi' },
+      })
+      const bad = await t.a.app.request(`/webhooks/telegram/${emp}`, {
+        method: 'POST',
+        body: update,
+        headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'wrong' },
+      })
+      expect(bad.status).toBe(401)
+      const good = await t.a.app.request(`/webhooks/telegram/${emp}`, {
+        method: 'POST',
+        body: update,
+        headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': stored.TELEGRAM_WEBHOOK_SECRET! },
+      })
+      expect(good.status).toBe(200)
+      await t.a.services.integrations!.idle()
+      expect(stepOf(await status('telegram'), 'webhook').detail).toMatch(/last update arrived/)
+
+      const trig = await act('telegram', 'add-trigger')
+      expect(trig.status).toBe(200)
+      const tr = (await t.a.services.events.triggers.list({ employeeId: emp })).find(
+        (x) => x.data.match.source === 'integration:telegram',
+      )
+      expect(tr?.data.target).toEqual({ type: 'router' })
+      // Registering again keeps the secret it has.
+      await act('telegram', 'register-webhook')
+      expect(fake.world.telegram.webhook.secret).toBe(stored.TELEGRAM_WEBHOOK_SECRET)
+    })
+
+    it('says when the bot reads all group messages, and refuses a webhook without the token', async () => {
+      expect((await act('telegram', 'register-webhook')).status).toBe(422)
+      fake.world.telegram.bots[TG_GOOD]!.can_read_all_group_messages = true
+      const r = await setSecrets('telegram', { TELEGRAM_BOT_TOKEN: TG_GOOD })
+      expect(stepOf(r.body.integration, 'groups')).toMatchObject({ status: 'done' })
     })
   })
 

@@ -1,0 +1,16 @@
+{
+  "name": "@mp/integration-telegram",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "First-party Telegram integration: an MCP server over the Bot API, webhook updates in, and user lookup.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mp/core": "0.0.0",
+    "@mp/mcp": "0.0.0",
+    "@modelcontextprotocol/sdk": "^1.31.0",
+    "zod": "^4.6.5"
+  }
+}

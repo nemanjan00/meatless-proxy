@@ -79,4 +79,9 @@ export interface ExternalUser {
    * or `external`, someone from another organisation (Slack Connect).
    */
   outside?: 'guest' | 'external'
+  /**
+   * Other ids people may have recorded for this user in a contact's handles, e.g. a Telegram username
+   * (without the `@`) for a user whose handle is their numeric id. A contact with one is this person.
+   */
+  aliases?: string[]
 }

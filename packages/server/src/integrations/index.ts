@@ -15,6 +15,7 @@ import { registerIntegrationPolicies } from './policies.ts'
 import type { ProvisioningOptions } from './provisioning.ts'
 import { slackGetFileHandler, slackUploadFileHandler } from './slack-files.ts'
 import { INTEGRATION_SPECS, type IntegrationSpec } from './specs.ts'
+import { telegramGetFileHandler, telegramReadMessagesHandler, telegramUploadFileHandler } from './telegram-tools.ts'
 
 export { closingReason, mergeRequestSubject, needsExternalReply, pullRequestSubject } from './policies.ts'
 export { INTEGRATION_SPECS, type IntegrationSpec } from './specs.ts'
@@ -45,7 +46,7 @@ const INGEST_ATTEMPTS = 4
 
 /** Options for the integrations, mostly for tests. */
 export interface IntegrationsOptions {
-  /** Integrations to enable. Default: all first-party ones (`slack`, `linear`, `gitlab`, `github`). */
+  /** Integrations to enable. Default: all first-party ones (`slack`, `linear`, `gitlab`, `github`, `telegram`). */
   enabled?: string[]
   /** Replaces `fetch` for every integration API call. */
   fetch?: typeof fetch
@@ -120,7 +121,7 @@ const jsonResponse = (status: number, value: unknown): WebhookResponse => ({
 })
 
 /**
- * The first-party integrations (Slack, Linear, GitLab, GitHub), per employee
+ * The first-party integrations (Slack, Linear, GitLab, GitHub, Telegram), per employee
  * (docs/spec.md#integrations):
  *
  * - **Instances** per employee and secret version, from the employee's
@@ -129,8 +130,8 @@ const jsonResponse = (status: number, value: unknown): WebhookResponse => ({
  *   the calling employee's instance, over its own in-process MCP client.
  * - **Webhooks** in, verified by the integration, turned into events with the
  *   actor mapped to a contact.
- * - **Policies**: subscription hygiene, Slack replies going back out, and MR
- *   subscriptions after `create_merge_request`.
+ * - **Policies**: subscription hygiene, the 👀 and chat replies going back out
+ *   (Slack, Telegram), and MR subscriptions after `create_merge_request`.
  */
 export async function createIntegrations(deps: IntegrationsDeps, opts: IntegrationsOptions = {}): Promise<Integrations> {
   const logger = deps.logger.child({ component: 'integrations' })
@@ -168,8 +169,8 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
   // ── Tools: definitions from an instance with placeholder secrets, calls to the caller's instance ──
   const toolNames: string[] = []
   /**
-   * Tools the server does itself instead of the MCP server: Slack's get_file writes into the employee's files, and
-   * upload_file reads from them.
+   * Tools the server does itself instead of the MCP server: Slack's and Telegram's get_file write into the
+   * employee's files, and upload_file reads from them; Telegram's read_messages reads the stored events.
    */
   const serverHandlers: Record<string, ToolHandler> = {}
   if (specs.slack && deps.files) {
@@ -180,6 +181,19 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
     }
     serverHandlers[`mcp.${specs.slack.name}.get_file`] = slackGetFileHandler(slackFileDeps)
     serverHandlers[`mcp.${specs.slack.name}.upload_file`] = slackUploadFileHandler(slackFileDeps)
+  }
+  if (specs.telegram) {
+    // Telegram's read_messages reads the stored events (bots have no chat history); its files go through the employee's files.
+    const tg = { instanceFor: (employeeId: string) => instanceFor(specs.telegram!, employeeId), logger }
+    serverHandlers[`mcp.${specs.telegram.name}.read_messages`] = telegramReadMessagesHandler({
+      ...tg,
+      events: deps.events,
+      now: () => deps.clock.now(),
+    })
+    if (deps.files) {
+      serverHandlers[`mcp.${specs.telegram.name}.get_file`] = telegramGetFileHandler({ ...tg, files: deps.files })
+      serverHandlers[`mcp.${specs.telegram.name}.upload_file`] = telegramUploadFileHandler({ ...tg, files: deps.files })
+    }
   }
   for (const spec of Object.values(specs)) {
     const definitions = createInstance(spec, undefined, {}, { clock: deps.clock, logger, ...factoryDeps(spec) })

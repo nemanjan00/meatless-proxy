@@ -50,3 +50,6 @@ export const gitlabIdentity: IdentityLookup = { system: 'gitlab', lookup: viaRes
 export const githubIdentity: IdentityLookup = { system: 'github', lookup: viaResolveUser }
 
 export const linearIdentity: IdentityLookup = { system: 'linear', lookup: viaResolveUser }
+
+/** Telegram users by their numeric id; names come from the updates themselves, or getChat for people who messaged the bot. */
+export const telegramIdentity: IdentityLookup = { system: 'telegram', lookup: viaResolveUser }

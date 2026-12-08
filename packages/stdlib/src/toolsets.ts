@@ -177,7 +177,7 @@ export const ROUTER_EXCLUDED_TOOLS: readonly string[] = [
 ]
 
 /**
- * MCP tools a router keeps although `mcp.**` is excluded: answering and asking in Slack, reading the thread
+ * MCP tools a router keeps although `mcp.**` is excluded: answering and asking in Slack and Telegram, reading the thread
  * or channel a request came from, and looking at the ticket or merge request it is about.
  */
 export const ROUTER_MCP_TOOLS: readonly string[] = [
@@ -189,6 +189,7 @@ export const ROUTER_MCP_TOOLS: readonly string[] = [
   'mcp.slack.read_channel',
   'mcp.slack.lookup_user',
   'mcp.slack.open_dm',
+  'mcp.telegram.reply',
   'mcp.gitlab.get_merge_request',
   'mcp.gitlab.get_issue',
   'mcp.github.get_pull_request',
@@ -197,4 +198,4 @@ export const ROUTER_MCP_TOOLS: readonly string[] = [
 ]
 
 /** The version of the router toolset's shape: router contexts with an older one get it again at start. */
-export const ROUTER_TOOLSET_VERSION = 3
+export const ROUTER_TOOLSET_VERSION = 4

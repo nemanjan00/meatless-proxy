@@ -25,7 +25,7 @@ export interface IntegrationDoc {
 
 /** How integrations work, at the top of the employee page's Integrations section. */
 export const HOW_INTEGRATIONS_WORK = [
-  'Each employee has its own identity in every system: its own Slack bot, its own GitLab or GitHub account, its own Linear member. It never uses a person’s account.',
+  'Each employee has its own identity in every system: its own Slack and Telegram bots, its own GitLab or GitHub account, its own Linear member. It never uses a person’s account.',
   'Its tools act as that account, with the token you paste here. Tokens are stored as secrets scoped to the employee and are never shown again, not even to the model.',
   'Events come in through webhooks, signed by the system and verified by the harness, and triggers route them to the employee.',
   'Its router context reads each new event and decides: answer it, hand it to the session already working on it, or start new work.',
@@ -64,6 +64,41 @@ export const INTEGRATION_DOCS: Record<string, IntegrationDoc> = {
       routing: {
         text: [
           'A trigger decides which Slack events reach the employee. The recommended one sends its mentions and DMs to its router context, in ephemeral runs: the router answers or starts a session that then owns the thread.',
+        ],
+        action: { name: 'add-trigger', label: 'Add recommended trigger' },
+      },
+    },
+  },
+  telegram: {
+    summary: 'Its own Telegram bot: it answers DMs, and mentions and replies in the groups it’s added to.',
+    gives: 'send and reply, react, edit its messages, read what the bot received, files in and out',
+    steps: {
+      bot: {
+        text: [
+          'Every employee is its own Telegram bot. In Telegram, open @BotFather, send `/newbot`, and give it the employee’s name and a username ending in `bot`. BotFather answers with a token (`123456789:AA…`): paste it here.',
+          'The harness checks it with Telegram (getMe) before it saves it, and records the bot’s user id on the employee’s contact. Optionally set its picture and description with `/setuserpic` and `/setdescription`, and say it’s an AI.',
+        ],
+        fields: ['TELEGRAM_BOT_TOKEN'],
+        links: [{ label: 'Open BotFather', href: 'https://t.me/BotFather' }],
+      },
+      webhook: {
+        text: [
+          'Telegram sends the bot’s updates to the harness. “Register webhook” calls setWebhook with the URL below and a secret token it generates and stores; every update must carry it, or it is refused.',
+          'Telegram only delivers to a public https URL on port 443, 80, 88 or 8443, so `PUBLIC_URL` must be one. A bot has one webhook: registering it here replaces any other.',
+        ],
+        fields: ['TELEGRAM_WEBHOOK_SECRET'],
+        action: { name: 'register-webhook', label: 'Register webhook' },
+        links: [{ label: 'setWebhook', href: 'https://core.telegram.org/bots/api#setwebhook' }],
+      },
+      groups: {
+        text: [
+          'Add the bot to a group like a person. With privacy mode on (Telegram’s default) it sees only mentions of it, replies to its messages and commands: enough to answer when asked.',
+          'To let it read whole conversations (for read_messages and context), send BotFather `/setprivacy`, pick the bot and choose Disable, then remove the bot from each group and add it again. Reactions in groups reach it only when it is an admin there.',
+        ],
+      },
+      routing: {
+        text: [
+          'A trigger decides which Telegram messages reach the employee. The recommended one sends its DMs and its mentions and replies in groups to its router context, which answers or starts a session that then owns the conversation.',
         ],
         action: { name: 'add-trigger', label: 'Add recommended trigger' },
       },
