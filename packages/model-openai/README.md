@@ -24,6 +24,11 @@
   the turn's last tool message. An image without `data` is noted as no longer available.
 - `capabilities(model?)`: `GET {baseUrl}/models`, reading `supports_image_in` (Kimi) or `modalities.input` for the model;
   cached per model, null when the provider doesn't list it or fails.
+- `listModels()`: `GET {baseUrl}/models`, every model with what the provider says about it (`modelInfoOf`: `owned_by`;
+  a context window from `context_length`, `context_window`, `max_model_len` or LiteLLM's `model_info.max_input_tokens`;
+  input modalities from `modalities.input`, `input_modalities`, `architecture.input_modalities` or `supports_image_in`).
+  Kept for `modelListTtlMs` (10 minutes), shared while in flight; a failure throws an `UnavailableError` with the reason
+  (key redacted) and is remembered for `modelListFailureTtlMs` (1 minute).
 - Also exports `mapUsage(usage)` and `parseRetryAfter(value, nowMs)`.
 
 ## Tests

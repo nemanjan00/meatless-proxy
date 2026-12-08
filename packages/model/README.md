@@ -10,12 +10,16 @@ The model port: OpenAI-compatible Chat Completions shapes (`ChatMessage`, `ToolS
   `name`, `mime`, size): what histories keep; the runner fills in `data` (base64) before a call.
 - `ModelClient.capabilities?(model?)` → `{ vision? }` or null: what the provider says a model can do.
   `knownVisionModel(name)` guesses from the name when it doesn't say.
+- `ModelClient.listModels?()` → `ModelInfo[]` (`id`, and `name`, `ownedBy`, `contextLength`, `inputModalities`,
+  `created` when the provider says), sorted by id: the models the provider serves, for the web UI's model pickers.
+  Throws an `UnavailableError` when the provider has no list or it fails.
 - `ModelClient` — `complete(req)`; streams through `req.onDelta` when the implementation streams; honours `req.signal`.
-- `scriptedModel(script, { model?, chunkSize?, chunkDelayMs? })` — a fake `ModelClient`. `script` is an array of steps
+- `scriptedModel(script, { model?, chunkSize?, chunkDelayMs?, models? })` — a fake `ModelClient`. `script` is an array of steps
   (a `ModelResponse`, a `PartialModelResponse`, a string reply, an `Error` to throw, or a `(req, callIndex) => …`
   responder) or a single responder function. It records every request in `model.calls`, streams reasoning then content to
   `onDelta` in chunks, honours `signal`, estimates missing usage (~4 chars per token) and throws an `MpError`
   `script_exhausted` naming the call when the script runs out. `remaining()` and `push()` help in long scenarios.
+  With `models` (a list, an `Error`, or a function giving either) it has a `listModels()`; without, none.
 - `reply(text, usage?)`, `callTools([{ name, args?, id? }], text?, usage?)` — build assistant responses; tool calls get
   generated `call_…` ids.
 - `parseToolArguments(call)` — safe JSON parse of a tool call's arguments: `{ ok: true, args } | { ok: false, error, raw }`.

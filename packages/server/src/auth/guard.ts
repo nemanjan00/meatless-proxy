@@ -133,6 +133,8 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'POST', path: '/api/auth/tokens', need: 'viewer' },
   { method: 'DELETE', path: '/api/auth/tokens/:id', need: 'viewer' },
   { method: 'POST', path: '/api/mcp/tokens', need: 'viewer' },
+  // The provider's models, for the model pickers (src/http/models.ts).
+  { method: 'GET', path: '/api/models', need: 'viewer' },
   { method: 'POST', path: '/api/auth/links', need: 'admin' },
 
   // Admin: secrets (even their names), employees, the kill switch, import and export.

@@ -4,6 +4,7 @@ import { ChevronRight, UserPlus } from 'lucide-react'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
+import { ModelPicker } from '@/components/model-picker.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
 import { Input } from '@/components/ui/input.tsx'
@@ -223,13 +224,7 @@ export function NewEmployeeDialog({ open, onOpenChange }: { open: boolean; onOpe
                 <Textarea id="ne-instructions" value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={2} />
               </Row>
               <Row id="ne-model" label="Model">
-                <Input
-                  id="ne-model"
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  placeholder="The deployment default"
-                  className="font-mono text-micro"
-                />
+                <ModelPicker id="ne-model" value={model} onChange={setModel} defaultLabel="Deployment default" />
               </Row>
               <Row id="ne-projects" label="Projects" hint="It works on them, as a member">
                 <div id="ne-projects" className="flex flex-wrap gap-1">

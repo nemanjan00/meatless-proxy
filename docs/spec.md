@@ -176,6 +176,17 @@ with a base URL, an API key and a model name.
   notes) are sent as user messages marked as harness notes: Anthropic moves
   every system message to the top of the prompt, so a per-request one
   changed the start of every request.
+- **Model list.** `GET /api/models` (everyone signed in) gives the provider's
+  models from its `GET /models`, with what it says about each (owner, context
+  window, input modalities), and the deployment default. The list is cached
+  for 10 minutes (a failure for 1). A provider without a list, or one that
+  fails, gives an empty list and the reason, never an error. Every model
+  field in the web UI (an employee's model in Settings → Employees and New
+  employee, a model in Settings → Pricing) is a **model picker**: search the
+  list, see the default, or type any name, since providers serve models they
+  don't list; a name the list doesn't have is marked "not in the provider's
+  list". Where the field is optional, its first option is the deployment
+  default. In Settings → Pricing, models without a price say "no price yet".
 - **Router model** (`ROUTER_MODEL`): router contexts run on it when set (same
   provider); the sessions they start and forks of them run on `MODEL`.
 - **Web search** comes from an MCP server (Brave Search, Tavily, SearXNG, …)

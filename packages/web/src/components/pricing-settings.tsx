@@ -7,6 +7,7 @@ import { SectionTitle } from '@/components/page.tsx'
 import { Badge } from '@/components/ui/badge.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
+import { ModelPicker } from '@/components/model-picker.tsx'
 import { useApi, useLoad } from '@/lib/api.tsx'
 import { NO_PRICING } from '@/lib/format.ts'
 
@@ -52,6 +53,12 @@ export function buildPricing(rows: Row[]): { pricing: Record<string, ModelPriceV
   return { pricing }
 }
 
+/** Loosely the same model, as prices are matched: case, a provider prefix and `.` against `-` don't count. */
+export const sameModel = (a: string, b: string) => {
+  const loose = (m: string) => m.toLowerCase().replace(/^.*\//, '').replace(/\./g, '-')
+  return loose(a) === loose(b)
+}
+
 const SOURCE_LABEL = { custom: 'set here', env: 'PRICING', builtin: 'built-in' } as const
 
 const usd = (n: number | undefined) => (n === undefined ? '—' : `$${n}`)
@@ -93,6 +100,10 @@ export function PricingSettings() {
     }
   }
   const reference = { ...info.builtin, ...info.env }
+  const priced = (model: string) =>
+    rows.some((r) => r.model.trim() === model) ||
+    info.models.some((m) => m.model === model && m.price) ||
+    [info.custom, info.env, info.builtin].some((t) => Object.keys(t).some((k) => sameModel(k, model)))
   return (
     <div className="flex max-w-[860px] flex-col gap-6" data-testid="pricing-settings">
       <p className="text-fg-tertiary">
@@ -155,12 +166,14 @@ export function PricingSettings() {
               key={i}
               className="grid grid-cols-2 gap-2 border-b px-3 py-1.5 last:border-0 sm:grid-cols-[1fr_110px_110px_110px_28px]"
             >
-              <Input
+              <ModelPicker
                 aria-label={`Model ${i + 1}`}
-                className="col-span-2 h-7 font-mono text-micro sm:col-span-1"
-                placeholder="model name"
+                compact
+                className="col-span-2 sm:col-span-1"
+                placeholder="Pick a model"
                 value={r.model}
-                onChange={(e) => setRow(i, { model: e.target.value })}
+                onChange={(model) => setRow(i, { model })}
+                hint={(m) => (priced(m) ? undefined : 'no price yet')}
               />
               {(
                 [

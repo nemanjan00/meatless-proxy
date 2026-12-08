@@ -31,6 +31,7 @@ import { NetworkSetting } from '@/components/network-setting.tsx'
 import { WatchedChannels, cleanWatch } from '@/components/watched-channels.tsx'
 import { NewEmployeeButton } from '@/components/new-employee-dialog.tsx'
 import { RecordPicker } from '@/components/record-picker.tsx'
+import { ModelPicker } from '@/components/model-picker.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
@@ -220,13 +221,7 @@ function EmployeeEditor({ employee, onSaved }: { employee: ApiRecord<EmployeeDat
         <Switch id="emp-outsiders" checked={outsiders} onCheckedChange={setOutsiders} />
       </Field>
       <Field id="emp-model" label="Model">
-        <Input
-          id="emp-model"
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          placeholder="The deployment default"
-          className="font-mono text-micro"
-        />
+        <ModelPicker id="emp-model" value={model} onChange={setModel} defaultLabel="Deployment default" className="max-w-96" />
       </Field>
       <Field id="emp-network" label="Network" hint="What its sandbox and environments can reach">
         <NetworkSetting employee={employee} admin onSaved={onSaved} />

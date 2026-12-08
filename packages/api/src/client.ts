@@ -60,6 +60,7 @@ import { ATTACHMENT_ROUTES, type AttachmentsApi, attachmentsMethods } from './at
 import { NOTIFICATION_ROUTES, type NotificationsApi, notificationsMethods } from './notifications.ts'
 import { ACTIVITY_ROUTES, type ActivityApi, activityMethods } from './activity.ts'
 import { LIMIT_ROUTES, type LimitsApi, limitsMethods } from './limits.ts'
+import { MODEL_ROUTES, type ModelsApi, modelsMethods } from './models.ts'
 import { KNOWLEDGE_ROUTES, type KnowledgeApi, knowledgeMethods } from './knowledge.ts'
 import { ENVIRONMENT_ROUTES, type EnvironmentsApi, environmentsMethods } from './environments.ts'
 import { IDENTITY_ROUTES, type IdentityApi, identityMethods } from './identity.ts'
@@ -181,6 +182,7 @@ export const ROUTES = {
   ...NOTIFICATION_ROUTES,
   ...LIMIT_ROUTES,
   ...ACTIVITY_ROUTES,
+  ...MODEL_ROUTES,
   ...KNOWLEDGE_ROUTES,
   ...ENVIRONMENT_ROUTES,
   ...IDENTITY_ROUTES,
@@ -292,6 +294,7 @@ export interface ApiClient
     ChatActivityApi,
     LimitsApi,
     ActivityApi,
+    ModelsApi,
     KnowledgeApi,
     EnvironmentsApi,
     IdentityApi,
@@ -762,6 +765,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...notificationsMethods(call),
     ...limitsMethods(call),
     ...activityMethods(call),
+    ...modelsMethods(call),
     ...knowledgeMethods(call),
     ...environmentsMethods(call),
     ...identityMethods(call),

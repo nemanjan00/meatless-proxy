@@ -153,6 +153,9 @@ Exactly the routes of `@mp/api` (`ROUTES`), plus:
   origin filter scans at most 10,000 matching sessions.
 
 - `POST /api/mcp/tokens`: the same as `POST /api/auth/tokens` (kept for MCP clients).
+- `GET /api/models` (`src/http/models.ts`, everyone signed in): the provider's models (`ModelClient.listModels`, cached
+  by the adapter) and the deployment default (`MODEL`), for the web UI's model pickers. A provider without a model list,
+  a failing one or none at all gives `models: []` and a `reason`, never an error.
 - `GET /api/inbox` and `POST /api/inbox/read { ids?, clear? }` (`src/inbox.ts`, `PersonInbox`): the signed-in person's
   mentions, messages in their DMs, replies in their threads (started, posted in or tagged in), alerts that tag them
   (`alert`), and runs they asked for that paused (`paused_run`, `limit`) or wait on a delivery (`waiting`); admins also

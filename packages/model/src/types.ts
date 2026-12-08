@@ -106,11 +106,32 @@ export interface ModelCapabilities {
   vision?: boolean
 }
 
+/** A model the provider lists (`GET /models` on OpenAI-compatible APIs). Only `id` is always there. */
+export interface ModelInfo {
+  /** The name requests use, e.g. `model-large`. */
+  id: string
+  /** A display name, when the provider gives one. */
+  name?: string
+  /** Who serves or made it, e.g. `system` or `openai`. */
+  ownedBy?: string
+  /** Context window in tokens, when the provider says. */
+  contextLength?: number
+  /** What it takes as input, e.g. `['text', 'image']`, when the provider says. */
+  inputModalities?: string[]
+  /** Unix seconds, when the provider says. */
+  created?: number
+}
+
 export interface ModelClient {
   readonly defaultModel: string
   complete(req: ModelRequest): Promise<ModelResponse>
   /** Optional: what the provider says a model (default: the default model) can do; null when it doesn't say. */
   capabilities?(model?: string): Promise<ModelCapabilities | null>
+  /**
+   * Optional: the models the provider serves, sorted by id. Throws (an `UnavailableError`) when the provider
+   * has no list or it can't be read. Implementations may cache it.
+   */
+  listModels?(): Promise<ModelInfo[]>
 }
 
 export const emptyUsage = (): Usage => ({

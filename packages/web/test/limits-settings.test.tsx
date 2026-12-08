@@ -183,7 +183,7 @@ describe('Settings → Pricing', () => {
     expect(within(within(models).getByText('kimi-k2-7-code').parentElement!).getByText('built-in')).toBeInTheDocument()
     await userEvent.click(within(k3).getByRole('button', { name: 'Set a price' }))
     const editor = screen.getByTestId('pricing-editor')
-    expect(within(editor).getByLabelText('Model 1')).toHaveValue('k3')
+    expect(within(editor).getByLabelText('Model 1')).toHaveTextContent('k3')
     fireEvent.change(within(editor).getByLabelText('Input price of k3'), { target: { value: '2' } })
     await userEvent.click(screen.getByRole('button', { name: 'Save prices' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('k3: enter the output price.')

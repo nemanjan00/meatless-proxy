@@ -4,6 +4,7 @@ import {
   type ImagePart,
   type ModelCapabilities,
   type ModelClient,
+  type ModelInfo,
   type ModelRequest,
   type ModelResponse,
   type ToolCall,
@@ -45,6 +46,10 @@ export interface OpenAiModelOptions {
    * other providers may refuse the field.
    */
   cacheMarkers?: boolean
+  /** How long `listModels()` keeps the provider's list. Default 600 000 ms (10 minutes). */
+  modelListTtlMs?: number
+  /** How long `listModels()` remembers that the list couldn't be read before asking again. Default 60 000 ms. */
+  modelListFailureTtlMs?: number
 }
 
 const RETRYABLE = (status: number) => status === 408 || status === 429 || status >= 500
@@ -198,11 +203,15 @@ export function openAiModel(opts: OpenAiModelOptions): ModelClient {
     }
     return p
   }
-  async function fetchCapabilities(name: string): Promise<ModelCapabilities | null> {
-    const res = await doFetch(`${opts.baseUrl.replace(/\/+$/, '')}/models`, {
+  /** `GET {baseUrl}/models` → the response; throws on network errors and timeouts. */
+  function fetchModels(): Promise<Response> {
+    return doFetch(`${opts.baseUrl.replace(/\/+$/, '')}/models`, {
       headers: { accept: 'application/json', ...opts.headers, authorization: `Bearer ${opts.apiKey}` },
       signal: AbortSignal.timeout(Math.min(timeoutMs, 10_000)),
     })
+  }
+  async function fetchCapabilities(name: string): Promise<ModelCapabilities | null> {
+    const res = await fetchModels()
     if (!res.ok) return null
     const list = ((await res.json()) as { data?: unknown })?.data
     if (!Array.isArray(list)) return null
@@ -216,7 +225,97 @@ export function openAiModel(opts: OpenAiModelOptions): ModelClient {
     return {}
   }
 
-  return { defaultModel: opts.model, complete, capabilities }
+  const listTtlMs = opts.modelListTtlMs ?? 600_000
+  const listFailureTtlMs = opts.modelListFailureTtlMs ?? 60_000
+  let listed: { at: number; ok: boolean; promise: Promise<ModelInfo[]> } | null = null
+  /** `GET {baseUrl}/models`, every model with what the provider says about it. Kept for 10 minutes; a failure for 1. */
+  function listModels(): Promise<ModelInfo[]> {
+    const now = clock.now()
+    if (listed && now - listed.at < (listed.ok ? listTtlMs : listFailureTtlMs)) return listed.promise
+    const entry: { at: number; ok: boolean; promise: Promise<ModelInfo[]> } = { at: now, ok: true, promise: null as never }
+    entry.promise = fetchModelList().catch((e) => {
+      entry.ok = false
+      const reason = redact(e instanceof Error ? e.message : String(e))
+      log.debug('model list unavailable', { err: reason })
+      throw isMpError(e) ? e : new UnavailableError(`couldn't read the provider's model list: ${reason}`)
+    })
+    // A list that is still loading is shared; its outcome decides how long it is kept.
+    entry.promise.catch(() => {})
+    listed = entry
+    return entry.promise
+  }
+  async function fetchModelList(): Promise<ModelInfo[]> {
+    const res = await fetchModels()
+    if (!res.ok) {
+      const text = redact(await res.text().catch(() => ''))
+      const why = providerMessage(text)
+      throw new UnavailableError(
+        res.status === 404 || res.status === 405
+          ? `the provider has no model list (GET /models: HTTP ${res.status})`
+          : `the provider's model list failed: HTTP ${res.status}${why ? `: ${why}` : ''}`,
+        { status: res.status },
+      )
+    }
+    let body: unknown
+    try {
+      body = await res.json()
+    } catch {
+      throw new UnavailableError("the provider's model list isn't JSON")
+    }
+    const data = (body as { data?: unknown } | null)?.data ?? (Array.isArray(body) ? body : undefined)
+    if (!Array.isArray(data)) throw new UnavailableError("the provider's model list has no `data` array")
+    const seen = new Set<string>()
+    const out: ModelInfo[] = []
+    for (const raw of data) {
+      const m = modelInfoOf(raw)
+      if (m && !seen.has(m.id)) {
+        seen.add(m.id)
+        out.push(m)
+      }
+    }
+    return out.sort((a, b) => a.id.localeCompare(b.id))
+  }
+
+  return { defaultModel: opts.model, complete, capabilities, listModels }
+}
+
+const posInt = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+
+/**
+ * One entry of `GET /models`, with the metadata providers add when they give it: `owned_by` (OpenAI),
+ * `context_length` (OpenRouter, Kimi), `context_window` (Groq), `max_model_len` (vLLM), `max_input_tokens`
+ * (LiteLLM's `model_info`), and input modalities (`modalities.input`, `input_modalities`,
+ * `architecture.input_modalities`, Kimi's `supports_image_in`).
+ */
+export function modelInfoOf(raw: unknown): ModelInfo | null {
+  if (!raw || typeof raw !== 'object') return null
+  const m = raw as Record<string, any>
+  const id = str(m.id)
+  if (!id) return null
+  const info: ModelInfo = { id }
+  const name = str(m.display_name) ?? str(m.name)
+  if (name && name !== id) info.name = name
+  const ownedBy = str(m.owned_by)
+  if (ownedBy) info.ownedBy = ownedBy
+  const contextLength =
+    posInt(m.context_length) ??
+    posInt(m.context_window) ??
+    posInt(m.max_context_length) ??
+    posInt(m.max_model_len) ??
+    posInt(m.top_provider?.context_length) ??
+    posInt(m.model_info?.max_input_tokens) ??
+    posInt(m.max_input_tokens)
+  if (contextLength) info.contextLength = contextLength
+  const input = m.modalities?.input ?? m.input_modalities ?? m.architecture?.input_modalities
+  if (Array.isArray(input)) {
+    const list = input.filter((x: unknown): x is string => typeof x === 'string')
+    if (list.length) info.inputModalities = list
+  } else if (typeof m.supports_image_in === 'boolean') info.inputModalities = m.supports_image_in ? ['text', 'image'] : ['text']
+  const created = posInt(m.created)
+  if (created) info.created = created
+  return info
 }
 
 /** A short note for an image the model gets as an attachment, e.g. `image chart.png, 800x600, attached below`. */

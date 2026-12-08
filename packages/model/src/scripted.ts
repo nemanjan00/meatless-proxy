@@ -1,6 +1,6 @@
 import { MpError } from '@mp/core'
 import { estimateTokens, type PartialModelResponse } from './helpers.ts'
-import type { ChatMessage, ModelClient, ModelRequest, ModelResponse, Usage } from './types.ts'
+import type { ChatMessage, ModelClient, ModelInfo, ModelRequest, ModelResponse, Usage } from './types.ts'
 
 /** What a script step may produce: a full or partial response, plain text (a reply), or an error to throw. */
 export type ScriptResult = ModelResponse | PartialModelResponse | string | Error
@@ -18,6 +18,11 @@ export interface ScriptedModelOptions {
   chunkSize?: number
   /** Wait this long between streamed chunks (ms). Default 0 (a microtask yield). */
   chunkDelayMs?: number
+  /**
+   * What `listModels()` returns: a list, an error to throw, or a function giving either. Without it the
+   * scripted model has no `listModels`, like a provider without a model list.
+   */
+  models?: ModelInfo[] | Error | (() => ModelInfo[] | Error | Promise<ModelInfo[] | Error>)
 }
 
 /** A request as recorded by the scripted model: messages and tools are copies, `signal`/`onDelta` are kept. */
@@ -74,10 +79,18 @@ export function scriptedModel(script: Script, opts: ScriptedModelOptions = {}): 
     return response
   }
 
+  const models = opts.models
+  const listModels = async (): Promise<ModelInfo[]> => {
+    const got = typeof models === 'function' ? await models() : models
+    if (got instanceof Error) throw got
+    return structuredClone(got ?? []).sort((a, b) => a.id.localeCompare(b.id))
+  }
+
   return {
     defaultModel,
     calls,
     complete,
+    ...(models !== undefined ? { listModels } : {}),
     remaining: () => (steps ? Math.max(0, steps.length - index) : Number.POSITIVE_INFINITY),
     push: (...more) => {
       if (!steps) throw new MpError('invalid', 'scripted model: cannot push to a function script')
