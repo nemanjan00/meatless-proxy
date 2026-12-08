@@ -118,6 +118,9 @@ export const DEFAULT_KEEP_ALIVE_MAX = 3
 /** Told with every environment: what survives, and how to keep an app running for people. */
 export const PERSIST_NOTE =
   'What survives env.down, a restart or the idle stop: the repositories (commit and push with git.*) and /files. Everything else is lost: packages installed outside them, files elsewhere, running processes. For an app people use beyond this session, keep its code in /files/<app> (or a repository), run it with start (supervised: restarted when it crashes and after every restart) and keepAlive: true so it is not stopped when idle.'
+/** The same, for an environment without the employee's files (they aren't on disk here). */
+export const PERSIST_NOTE_NO_FILES =
+  'What survives env.down, a restart or the idle stop: only the repositories (commit and push with git.*). Everything else is lost: packages installed, other files, running processes. For an app people use beyond this session, keep its code in a repository, run it with start (supervised: restarted when it crashes and after every restart) and keepAlive: true so it is not stopped when idle.'
 
 /** Where files shared with the employee are in an environment: `/shared/<owner>/<path>`. */
 export const SHARED_MOUNT = '/shared'
@@ -901,7 +904,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           net.direct || net.allow.length ? NETWORK_NOTE : NO_NETWORK_NOTE,
           ...(ownFiles ? [FILES_NOTE] : []),
           ...(secretNames.length ? [secretsNote(secretNames)] : []),
-          PERSIST_NOTE,
+          ownFiles ? PERSIST_NOTE : PERSIST_NOTE_NO_FILES,
         ].join(' '),
       })
     }),
