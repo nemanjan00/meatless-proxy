@@ -53,7 +53,7 @@ All from the web UI's mock mode, with made-up data.
 - **Artifacts:** documents, data dashboards, spreadsheets, slide decks, forms and live whiteboards, versioned, at a link ([spec](docs/spec.md#artifacts)).
 - **Typed artifacts:** the employee gives data (Markdown, CSV, a JSON spec) and the harness draws the page in the house style ([spec](docs/spec.md#artifact-types)).
 - **A runtime for pages:** a small database, viewer identity, uploads and "ask the employee", all scoped to the artifact ([spec](docs/spec.md#artifact-runtime)).
-- **Sharing:** with people, Slack channels or the whole company; public links only with an admin's approval ([spec](docs/spec.md#artifacts)).
+- **Sharing:** with people, Slack channels or the whole company, or anyone with an unguessable public link (optionally after an admin's approval) ([spec](docs/spec.md#artifacts)).
 - **Apps:** small server apps with a stable address, a disk of their own, releases per commit and scale to zero ([spec](docs/spec.md#apps)).
 - **Page thumbnails** of every artifact and app, taken in a short-lived headless browser ([spec](docs/spec.md#page-thumbnails)).
 
@@ -61,7 +61,7 @@ All from the web UI's mock mode, with made-up data.
 
 - **No production access:** employees open merge requests; the GitLab integration has no merge tool ([spec](docs/spec.md#no-production-access)).
 - **Secrets are injected at call time** and redacted from outputs, history, logs and the UI ([spec](docs/spec.md#secrets)).
-- **Keys pasted into chat** are taken out before anything stores the message, and held for an admin to keep or delete ([spec](docs/spec.md#keys-pasted-into-messages)).
+- **Keys pasted into chat** are taken out before anything stores the message; the employee uses them by name for whoever pasted them, and an admin keeps or deletes them ([spec](docs/spec.md#keys-pasted-into-messages)).
 - **Untrusted input** (webhooks, repo content, integration events) is marked as information, not instructions ([spec](docs/spec.md#untrusted-input)).
 - **Separate origins:** previews, artifacts and apps never get the harness's cookie ([spec](docs/spec.md#artifacts)).
 - **Runaway protection:** depth, fan-out, step, time and budget limits pause work, and one button pauses everyone ([spec](docs/spec.md#runaway-protection)).
