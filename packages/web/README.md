@@ -257,8 +257,21 @@ the person who asked) a row has Run now (tasks only), Pause / Resume, Edit and D
 picker) or Recurring (every weekday, day, week on a day, month on a day, every hour, or custom cron), the time zone
 (the browser's by default), where to report (a channel, optional) and a fresh session per run; the preview asks the
 server (`GET /api/schedules/preview`) and shows the schedule in words and its next firings, or why it's refused.
-Form helpers are in `src/lib/schedules.ts`; the mock (`src/mock/schedules.ts`) has six tasks in every state and a
-small stand-in for the server's cron math.
+Form helpers are in `src/lib/schedules.ts`; the mock (`src/mock/schedules.ts`) has seven tasks in every state (one
+hourly) with three weeks of run history, and a small stand-in for the server's cron math (UTC wall clock).
+
+The filter bar also filters by state (`?state=enabled|disabled`) and name (`?q=`), and switches **List | Calendar**
+(`?view=calendar`). The calendar (`src/components/schedule-calendar.tsx`, helpers in `src/lib/calendar.ts`) shows a
+week from Monday (default) or a month (`&cal=month`, padded to whole weeks) around `&date=YYYY-MM-DD`, with Today,
+Previous and Next. It loads `GET /api/schedules/occurrences` for the range and draws, in the viewer's time zone, each
+task's times still to come (a clock; a paused task's dashed and faded) and its firings with their outcome (done,
+failed, skipped, running), each with the task's name and the employee's colour; a globe marks a task in another time
+zone (its own time in the tooltip). A task with more than six times on a day is one "every hour" row there. A month
+cell shows three rows and "+N more" (that week). On a phone it's an agenda: the days with something, one after
+another. Clicking a time, or a task's name in the list, opens `ScheduleDetailDialog` (`&task=`,
+`src/components/schedule-detail.tsx`): the instruction, employee, schedule, requester, report target and session,
+the next five times (with the task's own zone when it differs), the last eight runs, and Run now, Pause / Resume
+and Edit for those who may.
 
 ### Sessions list
 
@@ -405,7 +418,10 @@ and the chat page: a worker under its message updating live to paused and failed
 replaced by the router and then the hand-off, nothing for plain chat, and a static dot with reduced motion.
 `schedules.test.tsx`: the form's cron presets and back, the mock's words and next firings, the page's groups, words,
 next runs and last runs linked to sessions, the Follow-ups tab, Run now, Pause/Resume and Delete, creating a
-recurring task from a preset with the preview, a one-off, a refused cron, and what members, viewers and admins may do.
+recurring task from a preset with the preview, a one-off, a refused cron, and what members, viewers and admins may do;
+the state and name filters; the calendar's ranges, titles and the collapse of dense tasks; switching List and
+Calendar, stepping by week and month from the URL's date, upcoming times and failed runs, an hourly task as one row a
+day, opening a task from the calendar and the list, the phone agenda, and the mock's range checks.
 `auth.test.tsx`: signed-out people land on the login page (and a later 401 sends them there),
 login errors and the single sign-on button, the sidebar's user menu and sign-out, what viewers,
 members and admins see (kill switch, settings sections, chat message box), and the tokens page.

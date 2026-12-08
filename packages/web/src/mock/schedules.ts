@@ -4,14 +4,20 @@ import {
   type EmployeeData,
   type Me,
   type ScheduleCreateBody,
+  MAX_OCCURRENCE_RANGE_DAYS,
   type ScheduledTask,
   type ScheduleLastRun,
+  type ScheduleOccurrences,
+  type ScheduleRunMark,
+  type ScheduleRunState,
+  type ScheduleTaskOccurrences,
   type SchedulePatchBody,
   type SchedulePreview,
   type ScheduleWhen,
   type ScheduleWhenInput,
   type SchedulesApi,
   type SessionData,
+  runOutcome,
 } from '@mp/api'
 import { CHN, CON, EMP, type MockDb, SES, mockId } from './data.ts'
 
@@ -90,31 +96,37 @@ export function mockDescribe(when: ScheduleWhen, tz: string): string {
   return `every ${c.dow.map((d) => DAYS[d]).join(', ')} ${time} ${tz}`
 }
 
-/** The next `n` firings after `from` (UTC wall clock). */
-export function mockNext(when: ScheduleWhen, from: number, n = 5): string[] {
-  if (when.type === 'once') return Date.parse(when.at) > from ? [when.at] : []
+/** Firings after `after` (exclusive) up to `until` (exclusive), at most `limit`, oldest first (UTC wall clock). */
+export function mockFirings(when: ScheduleWhen, after: number, until: number, limit = Number.MAX_SAFE_INTEGER): string[] {
+  if (when.type === 'once') {
+    const at = Date.parse(when.at)
+    return at > after && at < until && limit > 0 ? [when.at] : []
+  }
   const c = mockParseCron(when.cron)
   if (!c) return []
   const out: string[] = []
   if (typeof c.minute === 'object' || typeof c.hour === 'object' || c.hour === '*') {
     const stepMs = typeof c.minute === 'object' ? c.minute.every * MIN : typeof c.hour === 'object' ? c.hour.every * HOUR : HOUR
-    let t = Math.floor(from / stepMs) * stepMs + stepMs
-    while (out.length < n) {
+    for (let t = Math.floor(after / stepMs) * stepMs + stepMs; t < until && out.length < limit; t += stepMs)
       out.push(new Date(t).toISOString())
-      t += stepMs
-    }
     return out
   }
-  const start = new Date(from)
-  for (let i = 0; i < 400 && out.length < n; i++) {
+  const start = new Date(after)
+  for (let i = 0; out.length < limit; i++) {
     const day = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate() + i, c.hour, c.minute)
+    if (day >= until) break
     const d = new Date(day)
-    if (day <= from) continue
+    if (day <= after) continue
     if (c.dom !== '*' && d.getUTCDate() !== c.dom) continue
     if (c.dow !== '*' && !c.dow.includes(d.getUTCDay())) continue
     out.push(d.toISOString())
   }
   return out
+}
+
+/** The next `n` firings after `from` (UTC wall clock). */
+export function mockNext(when: ScheduleWhen, from: number, n = 5): string[] {
+  return mockFirings(when, from, from + 400 * DAY, n)
 }
 
 /** A `when` from the form: exactly one of at, in, every or cron. */
@@ -168,9 +180,52 @@ interface MockTask {
   createdAt: string
 }
 
-const state = new WeakMap<MockDb, { tasks: MockTask[]; seq: number }>()
+interface MockState {
+  tasks: MockTask[]
+  seq: number
+  /** Each task's firings, oldest first: what the calendar shows in the past. */
+  runs: Map<string, ScheduleRunMark[]>
+}
 
-function seed(db: MockDb): { tasks: MockTask[]; seq: number } {
+const state = new WeakMap<MockDb, MockState>()
+
+/** The most occurrences listed for one task in a range, like the server's. */
+const MAX_TASK_OCCURRENCES = 2000
+
+const mark = (at: string, s: ScheduleRunState, extra: Partial<ScheduleRunMark> = {}): ScheduleRunMark => ({
+  at,
+  state: s,
+  outcome: runOutcome(s),
+  ...extra,
+})
+
+/**
+ * A task's past firings, for the calendar: its slots from when it was made (at most three weeks back) to its
+ * last run, all done but for a few skipped ones and the last run as it is.
+ */
+function seedRuns(t: MockTask, now: number): ScheduleRunMark[] {
+  const last = t.lastRun
+  const out: ScheduleRunMark[] = []
+  if (t.when.type === 'cron') {
+    const end = last ? Date.parse(last.at) : t.enabled ? now : Date.parse(t.createdAt)
+    const slots = mockFirings(t.when, Math.max(Date.parse(t.createdAt), now - 21 * DAY), end)
+    slots.forEach((at, i) => {
+      out.push(mark(at, i % 9 === 4 ? 'cancelled' : 'completed', t.sessionId ? { sessionId: t.sessionId } : {}))
+    })
+  }
+  if (last) {
+    out.push(
+      mark(last.at, last.state, {
+        ...(last.runId ? { runId: last.runId } : {}),
+        ...(last.sessionId ? { sessionId: last.sessionId } : {}),
+        ...(last.manual ? { manual: true } : {}),
+      }),
+    )
+  }
+  return out
+}
+
+function seed(db: MockDb): MockState {
   const now = db.now()
   const at = (ms: number) => new Date(ms).toISOString()
   const task = (
@@ -280,8 +335,29 @@ function seed(db: MockDb): { tasks: MockTask[]; seq: number } {
       fired: 1,
       lastRun: { at: at(now - 2 * DAY), state: 'completed', output: 'Reminded Eli in #support.' },
     }),
+    task(7, {
+      kind: 'task',
+      name: 'Deploy queue health check',
+      instruction: 'Check the deploy queue: anything stuck for more than 15 minutes goes to #deploys.',
+      when: { type: 'cron', cron: '0 * * * *' },
+      timezone: 'UTC',
+      enabled: true,
+      employeeId: EMP.infra,
+      requesterId: CON.chen,
+      sessionId: SES.inc42,
+      sessionMode: 'fresh',
+      report: null,
+      fired: 70,
+      createdAt: at(now - 3 * DAY),
+      lastRun: {
+        at: at(Math.floor(now / HOUR) * HOUR),
+        state: 'completed',
+        runId: mockId('run', 7),
+        output: 'Queue is clear.',
+      },
+    }),
   ]
-  return { tasks, seq: 100 }
+  return { tasks, seq: 100, runs: new Map(tasks.map((t) => [t.id, seedRuns(t, now)])) }
 }
 
 function stateOf(db: MockDb) {
@@ -368,6 +444,34 @@ export function createMockSchedulesApi(h: MockSchedulesHelpers): SchedulesApi {
       } satisfies SchedulePreview)
     },
 
+    async scheduleOccurrences(q) {
+      const from = Date.parse(q.from)
+      const to = Date.parse(q.to)
+      if (Number.isNaN(from) || Number.isNaN(to)) return fail(400, 'bad_request', 'from and to must be ISO times')
+      if (!(to > from)) return fail(400, 'bad_request', 'to must be after from')
+      if (to - from > MAX_OCCURRENCE_RANGE_DAYS * DAY)
+        return fail(400, 'bad_request', `the range must be at most ${MAX_OCCURRENCE_RANGE_DAYS} days`)
+      const s = stateOf(db)
+      const now = db.now()
+      const items: ScheduleTaskOccurrences[] = []
+      for (const t of s.tasks) {
+        if (q.employeeId && t.employeeId !== q.employeeId) continue
+        if (q.taskId && t.id !== q.taskId) continue
+        const all = t.done
+          ? []
+          : mockFirings(t.when, Math.max(from - 1, t.when.type === 'once' ? from - 1 : now), to, MAX_TASK_OCCURRENCES + 1)
+        const runs = (s.runs.get(t.id) ?? []).filter((r) => Date.parse(r.at) >= from && Date.parse(r.at) < to)
+        if (!all.length && !runs.length) continue
+        items.push({
+          taskId: t.id,
+          occurrences: all.slice(0, MAX_TASK_OCCURRENCES),
+          truncated: all.length > MAX_TASK_OCCURRENCES,
+          runs,
+        })
+      }
+      return delay({ from: new Date(from).toISOString(), to: new Date(to).toISOString(), items } satisfies ScheduleOccurrences)
+    },
+
     async createSchedule(body: ScheduleCreateBody) {
       const me = await h.whoami()
       if (me.access === 'viewer') return fail(403, 'denied', 'members and admins create scheduled tasks')
@@ -449,6 +553,8 @@ export function createMockSchedulesApi(h: MockSchedulesHelpers): SchedulesApi {
         manual: true,
         ...(t.sessionId ? { sessionId: t.sessionId } : {}),
       }
+      const runs = stateOf(db).runs
+      runs.set(t.id, [...(runs.get(t.id) ?? []), mark(t.lastRun.at, 'queued', { manual: true })])
       if (t.when.type === 'once') {
         t.done = true
         t.enabled = false

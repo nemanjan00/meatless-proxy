@@ -690,8 +690,13 @@ is a router resolver that delivers the firing to the task's session (trusted, ex
 fresh fork after the task and the day. `src/schedules/index.ts` is the API: `GET /api/schedules` (a private
 session's tasks only for its members), `GET /api/schedules/preview` (the schedule in words and the next five
 firings), `POST /api/schedules` (members; the caller is the requester), `PATCH` / `DELETE /api/schedules/:id` and
-`POST /api/schedules/:id/run` (admins and the requester: the guard's `ownSchedule`). `scheduled_task` records are
-hidden from the generic records API.
+`POST /api/schedules/:id/run` (admins and the requester: the guard's `ownSchedule`). `GET
+/api/schedules/occurrences?from=&to=&employeeId=&taskId=` is the calendar: for each visible task, the times it is still
+to fire in the range (`taskOccurrences`, the scheduler's own cron math in the task's time zone, at most 2000 per task
+with `truncated`), and its firings in the range with their outcome: one query for the `scheduled_task.fired` events
+received in the range (at most 5000), one per 200 of them for the runs they started (`cause.eventId`), the task's
+last run for a firing that went to a run's inbox, and a one-off missed while the harness was down. The range is at
+most 62 days (400 otherwise). `scheduled_task` records are hidden from the generic records API.
 
 ## Employees and guided setup
 

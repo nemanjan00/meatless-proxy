@@ -333,6 +333,41 @@ export function nextTaskRun(d: ScheduledTaskData, now: number): string | null {
   }
 }
 
+/** The most occurrences `taskOccurrences` lists for one task in a range. */
+export const MAX_TASK_OCCURRENCES = 2000
+
+/**
+ * The times a task is still to fire in `[from, to)` (epoch ms), oldest first, at most `limit`, for a
+ * calendar. A recurring task is expanded from its cron in its time zone with the scheduler's own math
+ * (`nextFirings`: a wall-clock time skipped by a daylight-saving change fires at the first valid moment
+ * after it, one that happens twice fires once), from after `now` and the last slot it handled. A paused
+ * task lists the slots it would fire at if resumed now (the caller shows them as paused); a finished
+ * one-off lists nothing, and a pending one-off its time even if that is a moment ago (still in its grace).
+ */
+export function taskOccurrences(
+  d: Pick<ScheduledTaskData, 'when' | 'timezone' | 'done' | 'enabled' | 'lastScheduledAt'>,
+  from: number,
+  to: number,
+  now: number,
+  limit = MAX_TASK_OCCURRENCES,
+): { at: string[]; truncated: boolean } {
+  const none = { at: [], truncated: false }
+  if (d.done || !(to > from)) return none
+  if (d.when.type === 'once') {
+    const at = Date.parse(d.when.at)
+    return at >= from && at < to ? { at: [new Date(at).toISOString()], truncated: false } : none
+  }
+  const handled = d.enabled ? Date.parse(d.lastScheduledAt) || 0 : 0
+  // `nextFirings` starts after `start`: one millisecond before `from` makes `from` itself count.
+  const start = Math.max(from - 1, now, handled)
+  try {
+    const firings = nextFirings({ cron: d.when.cron, timezone: d.timezone }, start, to - 1, limit + 1)
+    return { at: firings.slice(0, limit).map((x) => x.toISOString()), truncated: firings.length > limit }
+  } catch {
+    return none // stored without validation: it never fires
+  }
+}
+
 /**
  * The schedule in words, with its time zone: `every weekday 09:00 Europe/Belgrade`, or
  * `once, Fri 2026-10-02 16:00 Europe/Belgrade`.

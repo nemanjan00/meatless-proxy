@@ -4225,7 +4225,21 @@ it easy to see what is happening, and why:
   result, linked to its session. Admins and the person who asked can run one
   now, pause and resume it, edit (and rename) it and delete it. People create
   tasks there too: an optional name, an instruction, the employee, and when (once, with a date and time; or recurring, from presets or cron, with a
-  preview of the next firings).
+  preview of the next firings). Filters: the employee switcher, kind, enabled
+  or not, and a search by name. A **calendar** view (List | Calendar, in the
+  URL) shows a week (default) or a month, stepped back and forth: every time
+  each task is still to fire in it (expanded from its cron in its time zone
+  by the scheduler's own math, so daylight-saving changes match; at most 2000
+  per task, said when cut), and its firings there with what became of them
+  (done, failed, skipped, still running), as distinct marks. Each shows the
+  task's name and the employee's colour, in the viewer's time zone, with the
+  task's own time when its zone differs. A task that fires more than six
+  times a day (hourly) is one "every hour" row per day. On a phone it's an
+  agenda, day by day. Clicking a time (or a name in the list) opens the
+  task: its next times and recent runs, with run now, pause and edit. The
+  data is `GET /api/schedules/occurrences?from=&to=` (at most 62 days): one
+  query for the firings' events in the range and one per 200 of them for
+  their runs.
 - **History timeline.** A session's history drawn as its entry tree, with
   rewinds, summaries, offloads and pointers shown as branches.
 - **Links graph.** For a contact, project, procedure or memory, a graph of what

@@ -1,11 +1,13 @@
 import type { ScheduledTask, ScheduleKind, SchedulePreview, ScheduleWhenInput } from '@mp/api'
-import { CalendarClock, Pause, Pencil, Play, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react'
+import { CalendarClock, CalendarDays, List, Pause, Pencil, Play, Plus, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
+import { ScheduleCalendar } from '@/components/schedule-calendar.tsx'
+import { ScheduleDetailDialog } from '@/components/schedule-detail.tsx'
 import { selectClass } from '@/components/start-form.tsx'
 import { StatusIcon } from '@/components/status-icon.tsx'
 import { Button } from '@/components/ui/button.tsx'
@@ -16,6 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useApi, useLiveReload, useLoad } from '@/lib/api.tsx'
 import { Can } from '@/lib/auth.tsx'
 import { useEmployees } from '@/lib/employees.tsx'
+import { type CalendarMode, dayKey, parseDay } from '@/lib/calendar.ts'
 import { timeAgo } from '@/lib/format.ts'
 import {
   GROUP_TITLES,
@@ -39,6 +42,15 @@ type Filter = 'all' | ScheduleKind
 
 /** The longest name the server takes. */
 const NAME_MAX = 80
+
+type StatusFilter = 'all' | 'enabled' | 'disabled'
+type View = 'list' | 'calendar'
+
+const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
+  { value: 'all', label: 'Any state' },
+  { value: 'enabled', label: 'Enabled' },
+  { value: 'disabled', label: 'Paused or done' },
+]
 
 const FILTERS: { value: Filter; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -112,6 +124,7 @@ function LastRun({ task, now }: { task: ScheduledTask; now: number }) {
 function ScheduleRow({
   task,
   now,
+  onOpen,
   onRun,
   onToggle,
   onEdit,
@@ -120,6 +133,7 @@ function ScheduleRow({
 }: {
   task: ScheduledTask
   now: number
+  onOpen(): void
   onRun(): void
   onToggle(): void
   onEdit(): void
@@ -133,9 +147,14 @@ function ScheduleRow({
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <KindIcon task={task} />
-        <span className="min-w-0 truncate font-medium text-fg-secondary" data-testid="schedule-name">
+        <button
+          type="button"
+          onClick={onOpen}
+          className="min-w-0 truncate text-left font-medium text-fg-secondary hover:text-foreground hover:underline"
+          data-testid="schedule-name"
+        >
           {task.name}
-        </span>
+        </button>
         <span className="min-w-0 flex-1 truncate text-fg-quaternary max-sm:hidden" title={task.instruction}>
           {task.instruction}
         </span>
@@ -599,9 +618,44 @@ function ConfirmDelete({ task, onClose, onDone }: { task: ScheduledTask | null; 
   )
 }
 
+/** List or Calendar, in the filter bar. */
+function ViewSwitch({ view, onChange }: { view: View; onChange(v: View): void }) {
+  return (
+    <div className="flex items-center gap-1" role="tablist" aria-label="Schedules view">
+      {(
+        [
+          ['list', 'List', List],
+          ['calendar', 'Calendar', CalendarDays],
+        ] as const
+      ).map(([v, label, Icon]) => (
+        <button
+          key={v}
+          type="button"
+          role="tab"
+          aria-selected={v === view}
+          onClick={() => onChange(v)}
+          className={cn(
+            'flex h-7 items-center gap-1.5 rounded-md border border-transparent px-2 text-mini text-fg-tertiary hover:text-foreground',
+            v === view && 'border-border bg-secondary text-foreground',
+          )}
+        >
+          <Icon className="size-3.5" strokeWidth={1.75} />
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Schedules: every scheduled task and pending follow-up, as a list (grouped upcoming, paused, finished) or a
+ * calendar (`?view=calendar`, a week or `&cal=month`, around `&date=`). Filters: kind, state (`&state=`) and
+ * name (`&q=`). `&task=` opens a task's detail.
+ */
 export function SchedulesPage() {
   const api = useApi()
   const { currentId } = useEmployees()
+  const [params, setParams] = useSearchParams()
   const [filter, setFilter] = useState<Filter>('all')
   const list = useLoad((a) => a.schedules(currentId ? { employeeId: currentId } : {}), [currentId])
   useLiveReload(['records:scheduled_task'], list.reload, undefined, 500)
@@ -610,12 +664,41 @@ export function SchedulesPage() {
   const [busy, setBusy] = useState<string | null>(null)
   const now = Date.now()
 
-  const shown = useMemo(() => (list.data?.items ?? []).filter((t) => filter === 'all' || t.kind === filter), [list.data, filter])
+  const view: View = params.get('view') === 'calendar' ? 'calendar' : 'list'
+  const mode: CalendarMode = params.get('cal') === 'month' ? 'month' : 'week'
+  const anchorKey = params.get('date')
+  const anchor = useMemo(() => parseDay(anchorKey) ?? parseDay(dayKey(new Date()))!, [anchorKey])
+  const stateParam = params.get('state')
+  const status: StatusFilter = stateParam === 'enabled' || stateParam === 'disabled' ? stateParam : 'all'
+  const query = params.get('q') ?? ''
+  const openId = params.get('task')
+
+  const setParam = (changes: Record<string, string | null>) => {
+    const n = new URLSearchParams(params)
+    for (const [k, v] of Object.entries(changes)) {
+      if (v === null || v === '') n.delete(k)
+      else n.set(k, v)
+    }
+    setParams(n, { replace: true })
+  }
+  const open = (id: string | null) => setParam({ task: id })
+
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return (list.data?.items ?? []).filter(
+      (t) =>
+        (filter === 'all' || t.kind === filter) &&
+        (status === 'all' || (status === 'enabled' ? t.enabled : !t.enabled)) &&
+        (!q || t.name.toLowerCase().includes(q)),
+    )
+  }, [list.data, filter, status, query])
   const groups = useMemo(() => {
     const out: Record<ScheduleGroup, ScheduledTask[]> = { upcoming: [], paused: [], finished: [] }
     for (const t of shown) out[groupOf(t)].push(t)
     return out
   }, [shown])
+  const total = list.data?.items.length ?? 0
+  const opened = openId ? (list.data?.items.find((t) => t.id === openId) ?? null) : null
 
   const act = async (t: ScheduledTask, what: () => Promise<unknown>, done: string) => {
     setBusy(t.id)
@@ -629,6 +712,9 @@ export function SchedulesPage() {
       setBusy(null)
     }
   }
+  const run = (t: ScheduledTask) => act(t, () => api.runSchedule(t.id), 'Started')
+  const toggle = (t: ScheduledTask) =>
+    act(t, () => api.updateSchedule(t.id, { enabled: !t.enabled }), t.enabled ? 'Paused' : 'Resumed')
 
   const newButton = (variant: 'default' | 'secondary' = 'secondary') => (
     <Can>
@@ -638,6 +724,7 @@ export function SchedulesPage() {
       </Button>
     </Can>
   )
+  const narrowed = total > 0 && (!!query.trim() || status !== 'all')
 
   return (
     <Page
@@ -663,23 +750,63 @@ export function SchedulesPage() {
               </button>
             ))}
           </div>
+          <select
+            aria-label="State"
+            className={cn(selectClass, 'h-7 w-auto text-mini')}
+            value={status}
+            onChange={(e) => setParam({ state: e.target.value === 'all' ? null : e.target.value })}
+          >
+            {STATUS_FILTERS.map((f) => (
+              <option key={f.value} value={f.value}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+          <span className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-2 size-3.5 text-fg-quaternary" strokeWidth={1.75} />
+            <Input
+              type="search"
+              aria-label="Search by name"
+              placeholder="Search by name"
+              value={query}
+              onChange={(e) => setParam({ q: e.target.value })}
+              className="h-7 w-40 pl-7 text-mini sm:w-48"
+            />
+          </span>
           <span className="ml-auto text-micro text-fg-tertiary">{list.data ? shown.length : ''}</span>
+          <ViewSwitch view={view} onChange={(v) => setParam({ view: v === 'list' ? null : v })} />
         </>
       }
     >
-      <p className="border-b px-4 py-3 text-mini text-fg-tertiary md:px-6">
-        Work the employees do later: tasks at a time or on a schedule, and follow-ups they left for themselves. Admins and the
-        person who asked can run, pause, edit and delete them.
-      </p>
+      {view === 'list' && (
+        <p className="border-b px-4 py-3 text-mini text-fg-tertiary md:px-6">
+          Work the employees do later: tasks at a time or on a schedule, and follow-ups they left for themselves. Admins and the
+          person who asked can run, pause, edit and delete them.
+        </p>
+      )}
       {list.error && !list.data ? (
         <ErrorState error={list.error} retry={list.reload} />
       ) : !list.data ? (
         <LoadingRows />
-      ) : shown.length === 0 ? (
-        <EmptyState
-          text={filter === 'follow_up' ? 'No follow-ups pending.' : 'Nothing scheduled yet.'}
-          action={filter === 'follow_up' ? undefined : newButton('default')}
+      ) : view === 'calendar' ? (
+        <ScheduleCalendar
+          tasks={shown}
+          employeeId={currentId}
+          mode={mode}
+          anchor={anchor}
+          version={list.data}
+          onNavigate={(m, d) => setParam({ cal: m === 'week' ? null : m, date: d ? dayKey(d) : null })}
+          onOpen={open}
         />
+      ) : shown.length === 0 ? (
+        narrowed ? (
+          <EmptyState text="Nothing matches these filters." />
+        ) : (
+          <EmptyState
+            text={filter === 'follow_up' ? 'No follow-ups pending.' : 'Nothing scheduled yet.'}
+            action={filter === 'follow_up' ? undefined : newButton('default')}
+          />
+        )
       ) : (
         <div className="pb-6">
           {(['upcoming', 'paused', 'finished'] as const).map((g) =>
@@ -694,10 +821,9 @@ export function SchedulesPage() {
                     task={t}
                     now={now}
                     busy={busy === t.id}
-                    onRun={() => act(t, () => api.runSchedule(t.id), 'Started')}
-                    onToggle={() =>
-                      act(t, () => api.updateSchedule(t.id, { enabled: !t.enabled }), t.enabled ? 'Paused' : 'Resumed')
-                    }
+                    onOpen={() => open(t.id)}
+                    onRun={() => run(t)}
+                    onToggle={() => toggle(t)}
                     onEdit={() => setDialog({ task: t })}
                     onDelete={() => setDeleting(t)}
                   />
@@ -707,6 +833,15 @@ export function SchedulesPage() {
           )}
         </div>
       )}
+      <ScheduleDetailDialog
+        task={dialog ? null : opened}
+        version={opened}
+        busy={!!opened && busy === opened.id}
+        onClose={() => open(null)}
+        onRun={run}
+        onToggle={toggle}
+        onEdit={(t) => setDialog({ task: t })}
+      />
       <ScheduleDialog
         open={!!dialog}
         onOpenChange={(o) => !o && setDialog(null)}

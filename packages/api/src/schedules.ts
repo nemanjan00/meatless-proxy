@@ -118,11 +118,67 @@ export interface SchedulePreview {
   next: string[]
 }
 
+/** `GET /api/schedules/occurrences`: a range of the calendar. */
+export interface ScheduleOccurrencesQuery {
+  /** ISO, inclusive. */
+  from: string
+  /** ISO, exclusive. At most `MAX_OCCURRENCE_RANGE_DAYS` after `from`. */
+  to: string
+  employeeId?: string
+  /** Only this task (its detail: next occurrences and recent runs). */
+  taskId?: string
+}
+
+/** The longest range `GET /api/schedules/occurrences` takes, in days (a month view is six weeks). */
+export const MAX_OCCURRENCE_RANGE_DAYS = 62
+
+/** What became of a firing, for a calendar: finished, failed, skipped (cancelled, missed, nobody took it), or going. */
+export type ScheduleRunOutcome = 'done' | 'failed' | 'skipped' | 'running'
+
+/** The outcome of a run state. */
+export function runOutcome(state: ScheduleRunState): ScheduleRunOutcome {
+  if (state === 'completed') return 'done'
+  if (state === 'failed') return 'failed'
+  if (state === 'cancelled' || state === 'missed') return 'skipped'
+  return 'running'
+}
+
+/** A firing in the range and what became of it. */
+export interface ScheduleRunMark {
+  /** The slot it fired for (a run now: when it was asked for), ISO. */
+  at: string
+  state: ScheduleRunState
+  outcome: ScheduleRunOutcome
+  runId?: string
+  sessionId?: string
+  /** Run now, not on schedule. */
+  manual?: boolean
+}
+
+/** One task's times in the range. */
+export interface ScheduleTaskOccurrences {
+  taskId: string
+  /** When it is still to fire (ISO, oldest first): from its cron in its time zone, or a one-off's time. */
+  occurrences: string[]
+  /** More occurrences than the cap: only the first ones are listed. */
+  truncated: boolean
+  /** Its firings in the range, oldest first. */
+  runs: ScheduleRunMark[]
+}
+
+export interface ScheduleOccurrences {
+  from: string
+  to: string
+  /** Every visible task with an occurrence or a run in the range. */
+  items: ScheduleTaskOccurrences[]
+}
+
 /** The routes of this section (merged into `ROUTES`). */
 export const SCHEDULE_ROUTES = {
   schedules: ['GET', '/api/schedules'],
   createSchedule: ['POST', '/api/schedules'],
   previewSchedule: ['GET', '/api/schedules/preview'],
+  scheduleOccurrences: ['GET', '/api/schedules/occurrences'],
   updateSchedule: ['PATCH', '/api/schedules/:id'],
   deleteSchedule: ['DELETE', '/api/schedules/:id'],
   runSchedule: ['POST', '/api/schedules/:id/run'],
@@ -136,6 +192,11 @@ export interface SchedulesApi {
   createSchedule(body: ScheduleCreateBody): Promise<ScheduledTask>
   /** `GET /api/schedules/preview?at=|in=|every=|cron=&timezone=` → the schedule in words and its next firings (400 when it's invalid). */
   previewSchedule(when: ScheduleWhenInput & { timezone?: string }): Promise<SchedulePreview>
+  /**
+   * `GET /api/schedules/occurrences?from=&to=&employeeId=&taskId=` → for a calendar: when each task is still to
+   * fire in the range (capped per task), and its firings there with their outcome. 400 for a bad or too long range.
+   */
+  scheduleOccurrences(query: ScheduleOccurrencesQuery): Promise<ScheduleOccurrences>
   /** `PATCH /api/schedules/:id` → changes it: name, instruction, when, time zone, report, pause (`enabled: false`) and resume. */
   updateSchedule(id: string, patch: SchedulePatchBody): Promise<ScheduledTask>
   /** `DELETE /api/schedules/:id` → deletes it (a task's session is marked done). 204. */
@@ -157,6 +218,7 @@ export function schedulesMethods(call: Call): SchedulesApi {
     schedules: (q = {}) => call('schedules', undefined, { ...q }),
     createSchedule: (body) => call('createSchedule', undefined, undefined, body),
     previewSchedule: (w) => call('previewSchedule', undefined, { ...w }),
+    scheduleOccurrences: (q) => call('scheduleOccurrences', undefined, { ...q }),
     updateSchedule: (id, patch) => call('updateSchedule', { id }, undefined, patch),
     deleteSchedule: (id) => call('deleteSchedule', { id }),
     runSchedule: (id) => call('runSchedule', { id }, undefined, {}),

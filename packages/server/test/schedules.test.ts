@@ -475,6 +475,121 @@ describe('schedules API', () => {
   })
 })
 
+describe('the calendar', () => {
+  const occurrences = async (t: TestApp, query: string, headers?: Record<string, string>) =>
+    t.req('GET', `/api/schedules/occurrences?${query}`, undefined, headers)
+  const RANGE = 'from=2026-09-28T00:00:00.000Z&to=2026-10-05T00:00:00.000Z'
+
+  it('lists when each task fires next in the range, and its firings there with their outcome', async () => {
+    let n = 0
+    const { t, s, employee, ana, fire } = await setup(() => {
+      n++
+      if (n === 2) throw new Error('the model is down')
+      return `Summary #${n}`
+    })
+    // 09:00 in Belgrade, summer time: 07:00Z.
+    const daily = await s.schedules!.create(
+      {
+        employeeId: employee.id,
+        name: 'Daily summary',
+        instruction: 'Write the daily summary',
+        when: { type: 'cron', cron: '0 9 * * *' },
+        timezone: 'Europe/Belgrade',
+        requesterId: ana.id,
+      },
+      SYSTEM,
+    )
+    const missed = await s.schedules!.create(
+      {
+        employeeId: employee.id,
+        instruction: 'x',
+        when: { type: 'once', at: '2026-09-29T10:00:00.000Z' },
+        timezone: 'UTC',
+        graceSeconds: 600,
+      },
+      SYSTEM,
+    )
+    await fire(Date.parse('2026-09-29T10:30:00Z'))
+    await fire(Date.parse('2026-09-30T07:00:10Z'))
+    await fire(Date.parse('2026-10-01T07:00:10Z'))
+    // Made after the firings: every minute, more than the cap in a week.
+    const dense = await s.schedules!.create(
+      { employeeId: employee.id, instruction: 'Poll the queue', when: { type: 'cron', cron: '* * * * *' }, timezone: 'UTC' },
+      SYSTEM,
+    )
+    const paused = await s.schedules!.create(
+      { employeeId: employee.id, instruction: 'Weekly numbers', when: { type: 'cron', cron: '0 16 * * 5' }, timezone: 'UTC' },
+      SYSTEM,
+    )
+    await s.scheduledTasks.update(paused.id, { enabled: false })
+
+    const r = await occurrences(t, RANGE)
+    expect(r.status).toBe(200)
+    expect(r.body).toMatchObject({ from: '2026-09-28T00:00:00.000Z', to: '2026-10-05T00:00:00.000Z' })
+    const of = (id: string) => r.body.items.find((x: { taskId: string }) => x.taskId === id)
+    const runs = await s.sessions.runs({ sessionId: daily.data.sessionId! })
+    expect(of(daily.id)).toEqual({
+      taskId: daily.id,
+      occurrences: ['2026-10-02T07:00:00.000Z', '2026-10-03T07:00:00.000Z', '2026-10-04T07:00:00.000Z'],
+      truncated: false,
+      runs: [
+        {
+          at: '2026-09-30T07:00:00.000Z',
+          state: 'completed',
+          outcome: 'done',
+          runId: runs[0]!.id,
+          sessionId: daily.data.sessionId,
+        },
+        expect.objectContaining({ at: '2026-10-01T07:00:00.000Z', state: 'failed', outcome: 'failed' }),
+      ],
+    })
+    expect(of(missed.id)).toEqual({
+      taskId: missed.id,
+      occurrences: [],
+      truncated: false,
+      runs: [{ at: '2026-09-29T10:00:00.000Z', state: 'missed', outcome: 'skipped' }],
+    })
+    expect(of(dense.id).occurrences).toHaveLength(2000)
+    expect(of(dense.id).occurrences[0]).toBe('2026-10-01T07:01:00.000Z')
+    expect(of(dense.id).truncated).toBe(true)
+    // Paused: the slot it would fire at if resumed.
+    expect(of(paused.id).occurrences).toEqual(['2026-10-02T16:00:00.000Z'])
+
+    // One task: its detail.
+    const one = await occurrences(t, `${RANGE}&taskId=${daily.id}`)
+    expect(one.body.items.map((x: { taskId: string }) => x.taskId)).toEqual([daily.id])
+    // Another employee's: nothing. A range with nothing in it: nothing.
+    expect((await occurrences(t, `${RANGE}&employeeId=emp_00000000000000000000000000`)).body.items).toEqual([])
+    const past = await occurrences(t, 'from=2026-09-01T00:00:00.000Z&to=2026-09-08T00:00:00.000Z')
+    expect(past.body.items).toEqual([])
+    expect(errorsIn(t.logs).filter((l) => !/model is down/.test(JSON.stringify(l)))).toEqual([])
+  })
+
+  it('refuses a bad or too long range, and shows a viewer only what they may see', async () => {
+    const { t, s, employee } = await setup()
+    expect((await occurrences(t, 'to=2026-10-05T00:00:00.000Z')).status).toBe(400)
+    expect((await occurrences(t, 'from=yesterday&to=2026-10-05T00:00:00.000Z')).status).toBe(400)
+    expect((await occurrences(t, 'from=2026-10-05T00:00:00.000Z&to=2026-10-01T00:00:00.000Z')).status).toBe(400)
+    expect((await occurrences(t, 'from=2026-09-01T00:00:00.000Z&to=2026-12-01T00:00:00.000Z')).status).toBe(400)
+
+    const vi = await s.directory.contacts.create({ name: 'Vi Viewer', kind: 'person' })
+    const asVi = await t.as(vi.id, { access: 'viewer' })
+    await s.schedules!.create(
+      {
+        employeeId: employee.id,
+        instruction: 'Post the weekly numbers',
+        when: { type: 'cron', cron: '0 16 * * 5' },
+        timezone: 'UTC',
+      },
+      SYSTEM,
+    )
+    const seen = await occurrences(t, RANGE, asVi)
+    expect(seen.status).toBe(200)
+    expect(seen.body.items).toHaveLength(1)
+    expect((await occurrences(t, RANGE, { authorization: '' })).status).toBe(401)
+  })
+})
+
 describe('task names', () => {
   const NAMING = 'You name scheduled tasks'
   const naming = (req: ModelRequest) => req.messages.some((m) => m.role === 'system' && String(m.content).includes(NAMING))
