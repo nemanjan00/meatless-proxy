@@ -40,7 +40,33 @@ describe('employee page', () => {
     expect((await card('slack')).querySelector('[data-state]')?.getAttribute('data-state')).toBe('connected')
     expect((await card('gitlab')).querySelector('[data-state]')?.getAttribute('data-state')).toBe('needs_attention')
     expect((await card('linear')).querySelector('[data-state]')?.getAttribute('data-state')).toBe('not_set_up')
+    // Telegram is connected: privacy mode on is optional to change.
+    expect((await card('telegram')).querySelector('[data-state]')?.getAttribute('data-state')).toBe('connected')
     expect(screen.getByText('How integrations work')).toBeInTheDocument()
+  })
+
+  it('walks through Telegram: the bot token checked, the webhook registered, privacy mode explained', async () => {
+    const user = userEvent.setup()
+    renderAt(`/employees/${EMP.support}?setup=telegram`)
+    const panel = await screen.findByTestId('setup-panel')
+    expect(within(panel).getByText('Telegram for Support Bot')).toBeInTheDocument()
+    expect(within(panel).getByRole('link', { name: /Open BotFather/ })).toHaveAttribute('href', 'https://t.me/BotFather')
+    const input = within(panelStep('bot')).getByLabelText(/Bot token/)
+    expect(input).toHaveAttribute('type', 'password')
+    await user.type(input, '123456:bad')
+    await user.click(within(panelStep('bot')).getByRole('button', { name: 'Save and check' }))
+    expect(await within(panelStep('bot')).findByRole('alert')).toHaveTextContent('Telegram rejected the bot token')
+    await user.clear(input)
+    await user.type(input, '123456:TESTfine')
+    await user.click(within(panelStep('bot')).getByRole('button', { name: 'Save and check' }))
+    await waitFor(() => expect(panelStep('bot').dataset.status).toBe('done'))
+    expect(within(panelStep('bot')).queryByDisplayValue('123456:TESTfine')).toBeNull()
+    expect(within(panelStep('webhook')).getByText(/\/webhooks\/telegram\//)).toBeInTheDocument()
+    await user.click(within(panelStep('webhook')).getByRole('button', { name: 'Register webhook' }))
+    await waitFor(() => expect(panelStep('webhook').dataset.status).toBe('done'))
+    expect(within(panelStep('groups')).getAllByText(/setprivacy/).length).toBeGreaterThan(0)
+    await user.click(within(panelStep('routing')).getByRole('button', { name: 'Add recommended trigger' }))
+    await waitFor(() => expect(panelStep('routing').dataset.status).toBe('done'))
   })
 
   it('walks through GitLab: checked steps, the SSH key added for you', async () => {

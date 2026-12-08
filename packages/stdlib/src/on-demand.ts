@@ -169,6 +169,12 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
     list: 'mcp.slack.ask/upload_file/get_file/post_blocks/read_channel/search/list_channels/lookup_user/open_dm/update_message/unreact',
   },
   {
+    name: 'telegram',
+    about: 'messages, files and chats in Telegram',
+    tools: ['mcp.telegram.*'],
+    list: 'mcp.telegram.send_message/reply/react/read_messages/get_file/upload_file/edit_message/get_chat/unreact',
+  },
+  {
     name: 'gitlab',
     about: 'merge request reviews, issues, pipelines, job logs',
     tools: ['mcp.gitlab.*'],

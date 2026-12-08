@@ -388,7 +388,7 @@ export const configSchema = z.object({
   ALERT_UNAVAILABLE_MINUTES: z.coerce.number().min(0.01).default(10),
   /** First-party integrations to enable (src/integrations): comma-separated, or `none`. Default all. */
   INTEGRATIONS: optStr.transform((v) => {
-    if (v === undefined) return ['slack', 'linear', 'gitlab', 'github']
+    if (v === undefined) return ['slack', 'linear', 'gitlab', 'github', 'telegram']
     if (v === 'none') return []
     return v
       .split(',')
@@ -399,6 +399,8 @@ export const configSchema = z.object({
   GITLAB_BASE_URL: url(['http:', 'https:']),
   /** GitHub Enterprise Server's URL; a `GITHUB_BASE_URL` secret overrides it per employee. Default https://github.com. */
   GITHUB_BASE_URL: url(['http:', 'https:']),
+  /** A self-hosted Telegram Bot API server (telegram-bot-api) to use instead of https://api.telegram.org. */
+  TELEGRAM_API_URL: url(['http:', 'https:']),
   /** Webhook requests per minute per client address. */
   WEBHOOK_RATE_LIMIT: z.coerce.number().int().min(1).default(300),
   // ── Sign-in (src/auth) ──

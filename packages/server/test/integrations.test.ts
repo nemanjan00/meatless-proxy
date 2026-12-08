@@ -1,7 +1,7 @@
 /**
  * The first-party integrations through the composition root: per-employee
  * instances and secrets, tools, webhooks in, actor mapping, and the
- * integration policies. The Slack, Linear, GitLab and GitHub APIs are faked with a
+ * integration policies. The Slack, Linear, GitLab, GitHub and Telegram APIs are faked with a
  * `fetch` stub that records every call (and the token it carried).
  */
 import { createHmac } from 'node:crypto'
@@ -11,14 +11,16 @@ import { callTools, type ModelRequest, reply, type ScriptResult } from '@mp/mode
 import type { ToolContext } from '@mp/tools'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createRateLimiter } from '../src/http/webhooks.ts'
+import { slackChat, telegramChat } from '../src/integrations/chat.ts'
 import { closingReason, mergeRequestSubject, needsExternalReply, pullRequestSubject } from '../src/integrations/index.ts'
+import { dmFollowSubject } from '../src/integrations/policies.ts'
 import { type TestApp, testApp, until } from './helpers.ts'
 import { type Backend, memoryBackend, quiet, realBackend } from './scenarios.ts'
 
 // ─── Fake APIs ────────────────────────────────────────────────────────────────
 
 interface ApiCall {
-  system: 'slack' | 'linear' | 'gitlab' | 'github'
+  system: 'slack' | 'linear' | 'gitlab' | 'github' | 'telegram'
   method: string
   path: string
   /** The credential the call carried: Slack's bearer token, Linear's key, GitLab's PRIVATE-TOKEN, GitHub's bearer token. */
@@ -30,6 +32,11 @@ const SLACK_API = 'https://slack.test/api'
 const LINEAR_API = 'https://linear.test/graphql'
 const GITLAB_URL = 'https://gitlab.test'
 const GITHUB_URL = 'https://github.test'
+const TELEGRAM_API = 'https://telegram.test'
+/** Meatless's Telegram bot: its token (the bot id before the colon) and a group it's in. */
+const TG_TOKEN = '777001:TESTmeatless'
+const TG_BOT_ID = 777001
+const TG_GROUP = -1000000000001
 
 function fakeApis() {
   const calls: ApiCall[] = []
@@ -45,6 +52,9 @@ function fakeApis() {
   const slackApp: { noFilesWrite?: boolean; uploadUrl?: string } = {}
   let ts = 1_700_000_100
   let uploadId = 1
+  /** Files Telegram serves, by file id; and the next message id it hands out. */
+  const telegramFiles: Record<string, { path: string; bytes: Uint8Array }> = {}
+  let tgMessage = 500
 
   const fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
@@ -133,6 +143,54 @@ function fakeApis() {
           return json({ ok: false, error: 'unknown_method' })
       }
     }
+    if (url.origin === TELEGRAM_API) {
+      const file = /^\/file\/bot([^/]+)\/(.+)$/.exec(url.pathname)
+      if (file) {
+        calls.push({ system: 'telegram', method, path: 'download', token: file[1]!, body: { path: file[2] } })
+        const f = Object.values(telegramFiles).find((x) => x.path === file[2])
+        return f ? new Response(Buffer.from(f.bytes), { status: 200 }) : new Response('Not Found', { status: 404 })
+      }
+      const [, token, name] = /^\/bot([^/]+)\/(\w+)$/.exec(url.pathname) ?? []
+      let tgBody: Record<string, any> = body
+      if (init.body instanceof FormData) {
+        tgBody = {}
+        for (const [k, v] of init.body.entries()) tgBody[k] = typeof v === 'string' ? v : { file: (v as File).name, size: v.size }
+      }
+      calls.push({ system: 'telegram', method, path: name ?? url.pathname, token: token ?? null, body: tgBody })
+      const ok = (result: unknown) => json({ ok: true, result })
+      const chat = (id: unknown) =>
+        Number(id) > 0
+          ? { id: Number(id), type: 'private', first_name: 'Ana' }
+          : { id: Number(id), type: 'supergroup', title: 'Ops' }
+      switch (name) {
+        case 'getMe':
+          return ok({ id: TG_BOT_ID, is_bot: true, first_name: 'Meatless', username: 'meatless_bot' })
+        case 'sendMessage':
+        case 'sendPhoto':
+        case 'sendDocument':
+          return ok({
+            message_id: tgMessage++,
+            chat: chat(tgBody.chat_id),
+            from: { id: TG_BOT_ID, is_bot: true, first_name: 'Meatless' },
+            text: tgBody.text,
+          })
+        case 'setMessageReaction':
+          return ok(true)
+        case 'getFile': {
+          const f = telegramFiles[tgBody.file_id]
+          return f
+            ? ok({
+                file_id: tgBody.file_id,
+                file_unique_id: `U${tgBody.file_id}`,
+                file_size: f.bytes.byteLength,
+                file_path: f.path,
+              })
+            : json({ ok: false, error_code: 400, description: 'Bad Request: invalid file_id' }, 400)
+        }
+        default:
+          return json({ ok: false, error_code: 400, description: 'Bad Request: chat not found' }, 400)
+      }
+    }
     if (url.origin === new URL(LINEAR_API).origin) {
       calls.push({ system: 'linear', method, path: url.pathname, token: headers.get('authorization'), body })
       const q = String(body.query ?? '')
@@ -208,7 +266,18 @@ function fakeApis() {
     throw new Error(`unexpected fetch ${url.href}`)
   }) as typeof globalThis.fetch
 
-  return { fetch, calls, slackUsers, gitlabUsers, githubUsers, slackFiles, slackUploads, slackApp, reset: () => calls.splice(0) }
+  return {
+    fetch,
+    calls,
+    slackUsers,
+    gitlabUsers,
+    githubUsers,
+    slackFiles,
+    slackUploads,
+    slackApp,
+    telegramFiles,
+    reset: () => calls.splice(0),
+  }
 }
 
 // ─── Webhook helpers ─────────────────────────────────────────────────────────
@@ -217,6 +286,38 @@ const SLACK_SECRET_A = 'slack-signing-secret-a'
 const LINEAR_SECRET = 'linear-webhook-secret'
 const GITLAB_SECRET = 'gitlab-webhook-secret'
 const GITHUB_SECRET = 'github-webhook-secret'
+const TELEGRAM_SECRET = 'telegram-webhook-secret'
+
+/** A Telegram update as the Bot API posts it to the webhook, with its secret token. */
+function telegramRequest(update: unknown, secret = TELEGRAM_SECRET) {
+  return {
+    body: JSON.stringify(update),
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret },
+  }
+}
+
+const TG_ANA = { id: 1001, is_bot: false, first_name: 'Ana', username: 'ana_tg' }
+let tgUpdate = 9000
+const tgMessage = (text: string, o: { chat?: Record<string, unknown>; message_id?: number; reply_to?: number } = {}) => ({
+  update_id: tgUpdate++,
+  message: {
+    message_id: o.message_id ?? 10,
+    date: 1_700_000_000,
+    chat: o.chat ?? { id: TG_GROUP, type: 'supergroup', title: 'Ops' },
+    from: TG_ANA,
+    text,
+    ...(o.reply_to !== undefined
+      ? {
+          reply_to_message: {
+            message_id: o.reply_to,
+            chat: o.chat ?? { id: TG_GROUP, type: 'supergroup' },
+            from: TG_ANA,
+            text: 'earlier',
+          },
+        }
+      : {}),
+  },
+})
 
 function slackRequest(secret: string, envelope: unknown, badSignature = false) {
   const body = JSON.stringify(envelope)
@@ -372,7 +473,7 @@ const script = async (req: ModelRequest): Promise<ScriptResult> => {
   if (tool === 'mcp.linear.viewer') return reply('Took PAY-1.')
   if (tool === 'mcp.gitlab.create_merge_request') return reply('Opened the MR.')
   if (tool === 'mcp.github.create_pull_request') return reply('Opened the PR.')
-  if (tool === 'mcp.slack.upload_file') return reply('Here is the chart.')
+  if (tool === 'mcp.slack.upload_file' || tool === 'mcp.telegram.upload_file') return reply('Here is the chart.')
   if (tool) return reply('done')
   const text = lastUser(req)
   if (text.includes('merge request merged') || text.includes('pull request merged') || text.includes('moved to Done'))
@@ -387,6 +488,12 @@ const script = async (req: ModelRequest): Promise<ScriptResult> => {
       { name: 'mcp.slack.upload_file', args: { path: '/charts/q3.png', channel: 'C1', thread_ts: '1700000003.000100' } },
     ])
   if (text.includes('integration:slack')) return reply('NO_REPLY')
+  if (text.includes('integration:telegram') && text.includes('share the chart'))
+    return callTools([
+      { name: 'mcp.telegram.upload_file', args: { path: '/charts/q3.png', chat_id: TG_GROUP, reply_to_message_id: 12 } },
+    ])
+  if (text.includes('integration:telegram') && text.includes('hello')) return reply('Hi Ana, **on it**.')
+  if (text.includes('integration:telegram')) return reply('NO_REPLY')
   if (text.includes('integration:linear')) return callTools([{ name: 'mcp.linear.viewer', args: {} }])
   if (text.includes('integration:github'))
     return callTools([
@@ -447,14 +554,24 @@ function integrationSuite(backend: Backend) {
       overrides: {
         integrations: {
           fetch: api.fetch,
-          baseUrls: { slack: SLACK_API, linear: LINEAR_API, gitlab: GITLAB_URL, github: GITHUB_URL },
+          baseUrls: { slack: SLACK_API, linear: LINEAR_API, gitlab: GITLAB_URL, github: GITHUB_URL, telegram: TELEGRAM_API },
         },
       },
     })
     const s = t.a.services
     meatless = (await s.directory.employees.byHandle('meatless'))!.id
     kai = (await s.directory.employees.create({ name: 'Kai', toolAllow: ['**'] })).id
-    ana = (await s.directory.contacts.create({ name: 'Ana', kind: 'person', handles: [{ system: 'slack', id: 'U_ANA' }] })).id
+    // Ana's Telegram handle is her username, as an admin would type it: her numeric id is learned from her first message.
+    ana = (
+      await s.directory.contacts.create({
+        name: 'Ana',
+        kind: 'person',
+        handles: [
+          { system: 'slack', id: 'U_ANA' },
+          { system: 'telegram', id: 'ana_tg' },
+        ],
+      })
+    ).id
     const emp = (id: string) => ({ type: 'employee' as const, id })
     await s.secrets.set('SLACK_BOT_TOKEN', 'xoxb-meatless', emp(meatless))
     await s.secrets.set('SLACK_SIGNING_SECRET', SLACK_SECRET_A, emp(meatless))
@@ -467,11 +584,22 @@ function integrationSuite(backend: Backend) {
     // GitHub: Meatless's token, the webhook secret deployment-wide (an organization hook).
     await s.secrets.set('GITHUB_TOKEN', 'ghp-meatless', emp(meatless))
     await s.secrets.set('GITHUB_WEBHOOK_SECRET', GITHUB_SECRET, { type: 'global' })
+    // Telegram: Meatless's own bot.
+    await s.secrets.set('TELEGRAM_BOT_TOKEN', TG_TOKEN, emp(meatless))
+    await s.secrets.set('TELEGRAM_WEBHOOK_SECRET', TELEGRAM_SECRET, emp(meatless))
 
     await s.events.triggers.create({
       name: 'Slack: mentions and DMs',
       employeeId: meatless,
       match: { source: 'integration:slack', filter: { type: { $in: ['message.mentioned', 'message.direct'] } } },
+      target: { type: 'router' },
+      fork: true,
+      mode: 'continuing',
+    })
+    await s.events.triggers.create({
+      name: 'Telegram: mentions and DMs',
+      employeeId: meatless,
+      match: { source: 'integration:telegram', filter: { type: { $in: ['message.mentioned', 'message.direct'] } } },
       target: { type: 'router' },
       fork: true,
       mode: 'continuing',
@@ -534,7 +662,7 @@ function integrationSuite(backend: Backend) {
     const deny = async (id: string) => [...(await s.toolListsFor(id)).deny, ...(await s.integrations!.hiddenToolsFor(id))]
     // Meatless has every token; Kai only GitLab's.
     expect((await deny(meatless)).filter((p) => p.startsWith('mcp.'))).toEqual([])
-    expect(await deny(kai)).toEqual(expect.arrayContaining(['mcp.slack.*', 'mcp.linear.*', 'mcp.github.*']))
+    expect(await deny(kai)).toEqual(expect.arrayContaining(['mcp.slack.*', 'mcp.linear.*', 'mcp.github.*', 'mcp.telegram.*']))
     expect(await deny(kai)).not.toContain('mcp.gitlab.*')
     const lists = { ...(await s.toolListsFor(kai)), deny: await deny(kai) }
     expect(s.tools.isAllowed('mcp.slack.post_message', lists)).toBe(false)
@@ -998,6 +1126,127 @@ function integrationSuite(backend: Backend) {
     expect(c1.data.subject.channelName).toBe('general')
   })
 
+  it('telegram end to end: a DM reaches the router, gets 👀 at once, and the answer goes back to the DM as the employee’s bot', async () => {
+    const s = t.a.services
+    api.reset()
+    const r = await post(
+      '/webhooks/telegram/meatless',
+      telegramRequest(tgMessage('hello there', { chat: { id: 1001, type: 'private' } })),
+    )
+    expect(r.status).toBe(200)
+    await settle()
+    const event = (await s.rawEvents.query({ source: 'integration:telegram' })).at(-1)!
+    expect(event.data).toMatchObject({
+      type: 'message.direct',
+      employeeId: meatless,
+      actorContactId: ana,
+      subject: { system: 'telegram', id: '1001/10' },
+      payload: { chat_id: 1001, message_id: 10, dm: true },
+    })
+    // Matched by her username (an alias), and her numeric id is now on the contact.
+    const contact = await s.directory.contacts.require(ana)
+    expect(contact.data.handles).toEqual(expect.arrayContaining([{ system: 'telegram', id: '1001' }]))
+    const calls = api.calls.filter((c) => c.system === 'telegram')
+    expect(calls.every((c) => c.token === TG_TOKEN)).toBe(true)
+    const react = calls.find((c) => c.path === 'setMessageReaction')
+    expect(react?.body).toEqual({ chat_id: 1001, message_id: 10, reaction: [{ type: 'emoji', emoji: '👀' }] })
+    // The final text, at the DM's top level (not as a reply), converted from Markdown.
+    const sent = await until(() => api.calls.find((c) => c.path === 'sendMessage'), 'the answer')
+    expect(sent.body).toEqual({ chat_id: 1001, text: 'Hi Ana, <b>on it</b>.', parse_mode: 'HTML' })
+    expect(api.calls.indexOf(react!)).toBeLessThan(api.calls.indexOf(sent))
+    // The session follows the DM, so the person's next message there reaches it.
+    const run = (await s.sessions.runs({ state: ['completed'] })).find((x) => x.data.cause.eventId === event.id)!
+    const dmSubs = await s.events.subscriptions.forSubject({ system: 'telegram', id: '1001' })
+    expect(dmSubs.map((x) => x.data.sessionId)).toEqual([run.data.sessionId])
+  })
+
+  it('telegram: a mention in a group is answered as a reply in that conversation; plain group chatter starts nothing', async () => {
+    const s = t.a.services
+    api.reset()
+    await post('/webhooks/telegram/meatless', telegramRequest(tgMessage('lunch anyone?', { message_id: 30 })))
+    await settle()
+    expect(api.calls.filter((c) => c.system === 'telegram' && c.path !== 'getMe')).toEqual([])
+
+    await post('/webhooks/telegram/meatless', telegramRequest(tgMessage('@meatless_bot hello team', { message_id: 11 })))
+    await settle()
+    const sent = await until(() => api.calls.find((c) => c.path === 'sendMessage'), 'the reply')
+    expect(sent.body).toMatchObject({
+      chat_id: TG_GROUP,
+      parse_mode: 'HTML',
+      reply_parameters: { message_id: 11, allow_sending_without_reply: true },
+    })
+    const event = (await s.rawEvents.query({ source: 'integration:telegram', type: 'message.mentioned' })).at(-1)!
+    const run = (await s.sessions.runs({ state: ['completed'] })).find((x) => x.data.cause.eventId === event.id)!
+    const subs = await s.events.subscriptions.forSubject({ system: 'telegram', id: `${TG_GROUP}/11` })
+    expect(subs.map((x) => x.data.sessionId)).toContain(run.data.sessionId)
+  })
+
+  it('telegram upload_file: the server sends the file from the employee’s files, and the final text isn’t posted too', async () => {
+    const s = t.a.services
+    const png = encodeContent(solidPng(2, 2, [255, 0, 255, 255]))
+    await s.files.write(meatless, '/charts/q3.png', png.content, { encoding: png.encoding })
+    api.reset()
+    await post('/webhooks/telegram/meatless', telegramRequest(tgMessage('@meatless_bot share the chart', { message_id: 12 })))
+    await settle()
+    const photo = await until(() => api.calls.find((c) => c.path === 'sendPhoto'), 'the photo')
+    expect(photo.body).toMatchObject({
+      chat_id: String(TG_GROUP),
+      photo: { file: 'q3.png' },
+    })
+    expect(JSON.parse(photo.body.reply_parameters)).toEqual({ message_id: 12, allow_sending_without_reply: true })
+    expect(api.calls.filter((c) => c.path === 'sendMessage')).toEqual([])
+  })
+
+  it('telegram get_file and read_messages: files land in the employee’s files, messages come from the stored events', async () => {
+    const s = t.a.services
+    api.reset()
+    api.telegramFiles.BQ1 = { path: 'documents/file_1.csv', bytes: new TextEncoder().encode('a,b\n1,2\n') }
+    const got = await s.tools.execute('mcp.telegram.get_file', { file_id: 'BQ1', name: 'q3 report.csv' }, toolCtx(meatless))
+    expect(got.output).toEqual({
+      path: '/telegram/UBQ1-q3_report.csv',
+      name: 'q3 report.csv',
+      mime: 'text/csv',
+      size: 8,
+      text: 'a,b\n1,2\n',
+    })
+    expect((await s.files.read(meatless, '/telegram/UBQ1-q3_report.csv')).content).toBe('a,b\n1,2\n')
+    const missing = await s.tools.execute('mcp.telegram.get_file', { file_id: 'nope' }, toolCtx(meatless))
+    expect(missing).toMatchObject({ isError: true, output: { error: 'telegram_400' } })
+
+    const read = await s.tools.execute('mcp.telegram.read_messages', { chat_id: TG_GROUP }, toolCtx(meatless))
+    const messages = (read.output as any).messages as { message_id: number; text: string }[]
+    expect(messages.map((m) => m.text)).toEqual(expect.arrayContaining(['lunch anyone?', '@meatless_bot hello team']))
+    // Kai has no Telegram bot: its calls say how to set it up, and it can't read Meatless's chats.
+    const none = await s.tools.execute('mcp.telegram.read_messages', { chat_id: TG_GROUP }, toolCtx(kai))
+    expect(none).toMatchObject({
+      isError: true,
+      output: { error: "Telegram isn't set up for this employee: set the TELEGRAM_BOT_TOKEN secret" },
+    })
+  })
+
+  it('telegram webhooks: a wrong or missing secret token is 401 and nothing is stored; a resent update is stored once', async () => {
+    const s = t.a.services
+    const before = (await s.rawEvents.query({ source: 'integration:telegram' })).length
+    const dm = { chat: { id: 1001, type: 'private' } }
+    expect((await post('/webhooks/telegram/meatless', telegramRequest(tgMessage('hi', dm), 'wrong'))).status).toBe(401)
+    const missing = await post('/webhooks/telegram/meatless', {
+      body: JSON.stringify(tgMessage('hi', dm)),
+      headers: { 'content-type': 'application/json' },
+    })
+    expect(missing.status).toBe(401)
+    expect((await post(`/webhooks/telegram/${kai}`, telegramRequest(tgMessage('hi')))).status).toBe(404)
+    expect((await s.rawEvents.query({ source: 'integration:telegram' })).length).toBe(before)
+    // Telegram resends an update it isn't sure arrived: the same update_id is stored once.
+    const again = tgMessage('once only', { message_id: 77 })
+    await post('/webhooks/telegram/meatless', telegramRequest(again))
+    await post('/webhooks/telegram/meatless', telegramRequest(again))
+    await settle()
+    const stored = (await s.rawEvents.query({ source: 'integration:telegram' })).filter(
+      (e) => (e.data.payload as any)?.message_id === 77,
+    )
+    expect(stored).toHaveLength(1)
+  })
+
   it('a push to a GitLab repository subscribes the session to its branch; a local one does not', async () => {
     const s = t.a.services
     const { afterToolCall } = await import('@mp/runner')
@@ -1333,6 +1582,42 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)('integrations (postgres+bullmq)', (
 // ─── Units ───────────────────────────────────────────────────────────────────
 
 describe('integration helpers', () => {
+  it('chat policies: where Slack and Telegram answers go, the 👀, and which DMs a session follows', () => {
+    const tgDm = { chat_id: 1001, message_id: 10, dm: true, is_reply: false }
+    expect(telegramChat.answer({ system: 'telegram', id: '1001/10' }, tgDm, 'hi')).toEqual({
+      tool: 'send_message',
+      args: { chat_id: 1001, text: 'hi' },
+    })
+    const tgTopic = { chat_id: -1000000000001, message_id: 40, message_thread_id: 7 }
+    expect(telegramChat.answer({ system: 'telegram', id: '-1000000000001/t7' }, tgTopic, 'hi')).toEqual({
+      tool: 'reply',
+      args: { chat_id: -1000000000001, message_id: 40, message_thread_id: 7, text: 'hi' },
+    })
+    expect(telegramChat.answer({ system: 'telegram', id: 'x' }, {}, 'hi')).toBeNull()
+    expect(telegramChat.ack(tgDm)).toEqual({ tool: 'react', args: { chat_id: 1001, message_id: 10, emoji: '👀' } })
+    expect(telegramChat.ack({ chat_id: 1001 })).toBeNull()
+    expect(telegramChat.posted.send_message!({ chat_id: 1001, subject: 'telegram:1001/12' })).toEqual({
+      subject: { system: 'telegram', id: '1001/12' },
+      dm: { system: 'telegram', id: '1001' },
+    })
+    expect(telegramChat.posted.reply!({ chat_id: -5, subject: 'slack:C1/1' })).toEqual({ subject: null, dm: null })
+    expect(slackChat.answer({ system: 'slack', id: 'D1/1.2' }, {}, 'hi')).toEqual({
+      tool: 'post_message',
+      args: { channel: 'D1', text: 'hi' },
+    })
+    expect(slackChat.answer({ system: 'slack', id: 'C1/1.2' }, {}, 'hi')).toEqual({
+      tool: 'reply',
+      args: { channel: 'C1', thread_ts: '1.2', text: 'hi' },
+    })
+    const ev = (source: string, payload: Json, type = 'message.direct') => ({ source, type, payload })
+    expect(dmFollowSubject(ev('integration:telegram', tgDm))).toEqual({ system: 'telegram', id: '1001' })
+    expect(dmFollowSubject(ev('integration:telegram', { ...tgDm, is_reply: true }))).toBeNull()
+    expect(dmFollowSubject(ev('integration:telegram', { chat_id: -5, dm: true }))).toBeNull()
+    expect(dmFollowSubject(ev('integration:slack', { channel: 'D1' }))).toEqual({ system: 'slack', id: 'D1' })
+    expect(dmFollowSubject(ev('integration:slack', { channel: 'D1' }, 'message.posted'))).toBeNull()
+    expect(dmFollowSubject(ev('integration:gitlab', { channel: 'D1' }))).toBeNull()
+  })
+
   it('closingReason: merged and closed MRs, removed and finished Linear issues', () => {
     const subject = { system: 'x', id: '1' }
     const ev = (source: string, type: string, payload: Json = {}) => ({ source, type, payload, subject })

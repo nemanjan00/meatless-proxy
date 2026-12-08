@@ -5,8 +5,12 @@ import { LOCAL_GIT_SYSTEM } from '@mp/git'
 import { afterRun, afterToolCall } from '@mp/runner'
 import type { AssistantContent, Run, Session, Sessions, ToolResultContent } from '@mp/sessions'
 import type { Entry } from '@mp/store'
+import { type ChatPolicy, isSlackDm, objectOf, slackChat, slackDmSubject, telegramChat } from './chat.ts'
 import type { IntegrationInstance } from './instances.ts'
 import type { IntegrationSpec } from './specs.ts'
+
+/** The chat integrations' policies, by integration name (./chat.ts). */
+export const CHAT_POLICIES: Record<string, ChatPolicy> = { slack: slackChat, telegram: telegramChat }
 
 /** The project path of a GitLab repository URL (ssh or https), or null for anything else (local: repositories). */
 export function gitlabProjectPath(url: string): string | null {
@@ -160,24 +164,33 @@ export async function subscribeOnce(events: Events, session: Session, subject: S
   return true
 }
 
-/** How long after it posted a Slack DM's new messages go to the session that last posted there (any time while it works). */
+/** How long after it posted a chat DM's (Slack, Telegram) new messages go to the session that last posted there (any time while it works). */
 export const DM_FOLLOW_MS = 10 * 60_000
 
-/** A Slack DM channel (`D…`), as opposed to a channel or a group DM. */
-export const isSlackDm = (channel: unknown): channel is string => typeof channel === 'string' && /^D[A-Z0-9]+$/.test(channel)
-
-/** The subject of a whole Slack DM (not one thread in it): the session that last posted there follows it. */
-export const slackDmSubject = (channel: string): Subject => ({ system: 'slack', id: channel })
+export { isSlackDm, slackDmSubject }
 
 /**
- * A session posted in a Slack DM: it follows the DM now, and any other session that did stops. Its
- * subscription is renewed (ended and started again), so its `updatedAt` says when it last posted.
+ * A session posted in a DM (`dm`, the whole DM's subject): it follows the DM now, and any other session that did
+ * stops. Its subscription is renewed (ended and started again), so its `updatedAt` says when it last posted.
  */
-export async function followSlackDm(events: Events, session: Session, channel: string): Promise<void> {
-  if (session.data.meta?.role === 'router' || !isSlackDm(channel)) return
-  const subject = slackDmSubject(channel)
-  await events.subscriptions.endForSubject(subject, `${session.id} posted in the DM`)
-  await events.subscriptions.subscribe(session.id, subject, { primary: true })
+export async function followDm(events: Events, session: Session, dm: Subject | null): Promise<void> {
+  if (session.data.meta?.role === 'router' || !dm) return
+  await events.subscriptions.endForSubject(dm, `${session.id} posted in the DM`)
+  await events.subscriptions.subscribe(session.id, dm, { primary: true })
+}
+
+/** A Slack DM (kept for callers of the Slack-only name). */
+export const followSlackDm = (events: Events, session: Session, channel: string) =>
+  followDm(events, session, isSlackDm(channel) ? slackDmSubject(channel) : null)
+
+/**
+ * The whole DM a new top-level direct message belongs to (Slack's `D…` channel, Telegram's private chat), so
+ * the session that last posted there can hear it. Null for anything else.
+ */
+export function dmFollowSubject(event: Pick<MpEvent['data'], 'source' | 'type' | 'payload'>): Subject | null {
+  const name = event.source.startsWith('integration:') ? event.source.slice('integration:'.length) : ''
+  const chat = CHAT_POLICIES[name]
+  return chat ? chat.dmOfEvent(event.type, objectOf(event.payload)) : null
 }
 
 export interface IntegrationPolicyDeps {
@@ -189,7 +202,7 @@ export interface IntegrationPolicyDeps {
   /** The instance an employee's calls go through. */
   instanceFor(spec: IntegrationSpec, employeeId: string): Promise<IntegrationInstance>
   specs: Record<string, IntegrationSpec>
-  /** Whether an employee reacts 👀 to a Slack message that sets it to work (its `ackReaction`, on unless false). */
+  /** Whether an employee reacts 👀 to a chat message that sets it to work (its `ackReaction`, on unless false). */
   acknowledges?(employeeId: string): Promise<boolean>
 }
 
@@ -199,10 +212,14 @@ export interface IntegrationPolicyDeps {
  * - subscription hygiene (bus `event.routed`): a merged or closed MR, a
  *   finished or removed Linear issue, or a merged or deleted local branch,
  *   ends the subscriptions to its subject after the event itself was delivered.
- * - replies go back out (`afterRun`): a run caused by a Slack event it was
+ * - the instant 👀 (bus `event.routed`): a chat message (Slack, Telegram) that
+ *   sets the employee to work gets its bot's 👀 reaction at once.
+ * - replies go back out (`afterRun`): a run caused by a chat event it was
  *   expected to act on, which ends with a final answer without posting in
- *   Slack, has that answer posted in the event's thread with the employee's
- *   Slack bot, and the session is subscribed to the thread.
+ *   the chat, has that answer posted where it was asked with the employee's
+ *   bot, and the session is subscribed to the conversation.
+ * - following conversations (`afterToolCall`): a session that posts in a chat
+ *   follows that conversation, and the DM it is in.
  * - MR subscriptions (`afterToolCall`): a successful
  *   `mcp.gitlab.create_merge_request` subscribes the session to the MR as
  *   its primary subscriber, so pipelines and reviews come back to it, and
@@ -230,13 +247,16 @@ export function registerIntegrationPolicies(deps: IntegrationPolicyDeps): () => 
     }),
   )
 
-  const slack = deps.specs.slack
-  if (slack)
+  // The chat integrations (Slack, Telegram): what differs between them is in their `ChatPolicy` (./chat.ts).
+  const chats = Object.values(deps.specs).filter((spec) => !!spec.chat)
+  const chatOf = (source: string) => chats.find((spec) => source === `integration:${spec.name}`)
+
+  if (chats.length)
     offs.push(
-      // An instant "on it": as soon as a Slack message sets someone to work (a run started or woken), or
-      // reaches a run already at work that should act on it, the employee's bot reacts :eyes: to it, without
+      // An instant "on it": as soon as a chat message sets someone to work (a run started or woken), or
+      // reaches a run already at work that should act on it, the employee's bot reacts 👀 to it, without
       // waiting for a model call. Live, a model asked to react to a message that came in during its work
-      // didn't have that message's ts, and reacted to its own reply instead.
+      // didn't have that message's id, and reacted to its own reply instead.
       deps.bus.subscribe<{
         eventId: string
         deliveries?: { outcome?: string; runId?: string; reason?: string; expectedToAct?: boolean }[]
@@ -248,79 +268,88 @@ export function registerIntegrationPolicies(deps: IntegrationPolicyDeps): () => 
             d.reason !== 'watch',
         )
         if (!working) return
+        let name = 'chat'
         try {
           const event = await events.get(m.payload.eventId)
-          if (event?.data.source !== `integration:${slack.name}` || !event.data.employeeId) return
+          const spec = event ? chatOf(event.data.source) : undefined
+          if (!event || !spec?.chat || !event.data.employeeId) return
+          name = spec.name
           if (!/^message\./.test(event.data.type)) return
           if (deps.acknowledges && !(await deps.acknowledges(event.data.employeeId))) return
-          const p = (event.data.payload ?? {}) as { channel?: unknown; ts?: unknown }
-          if (typeof p.channel !== 'string' || typeof p.ts !== 'string') return
-          const instance = await deps.instanceFor(slack, event.data.employeeId)
+          const call = spec.chat.ack(objectOf(event.data.payload))
+          if (!call) return
+          const instance = await deps.instanceFor(spec, event.data.employeeId)
           if (!instance.hasToken) return
-          const r = await instance.callTool('react', { channel: p.channel, ts: p.ts, name: 'eyes' })
-          if (r.isError) logger.debug('slack: could not react to acknowledge', { eventId: event.id, output: r.output })
+          const r = await instance.callTool(call.tool, call.args)
+          if (r.isError) logger.debug(`${name}: could not react to acknowledge`, { eventId: event.id, output: r.output })
         } catch (err) {
-          logger.debug('slack: could not react to acknowledge', { eventId: m.payload.eventId, err: errorMessage(err) })
+          logger.debug(`${name}: could not react to acknowledge`, { eventId: m.payload.eventId, err: errorMessage(err) })
         }
       }),
     )
-  if (slack)
+  if (chats.length)
     offs.push(
+      // Answers go back where they were asked: a run caused by a chat message it was expected to act on, which
+      // ends with a final answer without posting itself, has that answer posted there with the employee's bot.
       deps.hooks.on(afterRun, async ({ run, session, result }) => {
         if (result.status !== 'completed') return undefined
         const eventId = run.data.cause.eventId
         if (!eventId) return undefined
+        let name = 'chat'
         try {
           const event = await events.get(eventId)
-          const source = `integration:${slack.name}`
-          if (event?.data.source !== source || event.data.subject?.system !== 'slack') return undefined
+          const spec = event ? chatOf(event.data.source) : undefined
+          const chat = spec?.chat
+          if (!event || !spec || !chat || event.data.subject?.system !== chat.system) return undefined
+          name = spec.name
+          const source = `integration:${spec.name}`
           const entries = await runEntries(deps.sessions, run)
           const output = result.output ?? lastAssistantText(entries)
           // A router's decision log ("Logged.", "… → NO_REPLY (…)") isn't an answer: live, both were posted.
           if (isRouter(session) && output && ROUTER_LOG_RE.test(output)) return undefined
-          const answerTools = (slack.answerTools ?? []).map((t) => `mcp.${slack.name}.${t}`)
+          const answerTools = (spec.answerTools ?? []).map((t) => `mcp.${spec.name}.${t}`)
           if (!needsExternalReply(entries, output, source, answerTools)) return undefined
-          const [channel, threadTs] = event.data.subject.id.split('/')
-          if (!channel || !threadTs) return undefined
-          const instance = await deps.instanceFor(slack, run.data.employeeId)
+          const call = chat.answer(event.data.subject, objectOf(event.data.payload), output!)
+          if (!call) return undefined
+          const instance = await deps.instanceFor(spec, run.data.employeeId)
           if (!instance.hasToken) {
-            logger.warn('slack reply not posted: Slack is not set up for this employee', { runId: run.id })
+            logger.warn(`${name} reply not posted: ${spec.label} is not set up for this employee`, { runId: run.id })
             return undefined
           }
-          // In a DM, a message written at the top level is answered there: a thread under each message hides the answer.
-          const topLevel = isSlackDm(channel) && (event.data.payload as { is_reply?: unknown } | undefined)?.is_reply !== true
-          const r = topLevel
-            ? await instance.callTool('post_message', { channel, text: output! })
-            : await instance.callTool('reply', { channel, thread_ts: threadTs, text: output! })
+          const r = await instance.callTool(call.tool, call.args)
           if (r.isError) {
-            logger.warn('slack reply failed', { runId: run.id, output: r.output })
+            logger.warn(`${name} reply failed`, { runId: run.id, output: r.output })
             return undefined
           }
           await subscribeOnce(events, session, event.data.subject, false)
-          await followSlackDm(events, session, channel)
+          // The answer may start a conversation of its own (a DM's top-level answer): replies to it come here too.
+          const posted = chat.posted[call.tool]?.(objectOf(r.output))
+          if (posted?.subject) await subscribeOnce(events, session, posted.subject, false)
+          await followDm(events, session, posted?.dm ?? null)
         } catch (err) {
-          logger.warn('slack reply: could not post the answer', { runId: run.id, err: errorMessage(err) })
+          logger.warn(`${name} reply: could not post the answer`, { runId: run.id, err: errorMessage(err) })
         }
         return undefined
       }),
     )
 
-  if (slack) {
-    // A session that posts in Slack hears the answers: replies in that thread come to it, and in a DM, the
-    // person's next messages there too (for DM_FOLLOW_MS). Live, a "ping me when done" in a DM was
+  for (const spec of chats) {
+    // A session that posts in a chat hears the answers: replies in that conversation come to it, and in a DM,
+    // the person's next messages there too (for DM_FOLLOW_MS). Live, a "ping me when done" in a DM was
     // answered there, and the person's follow-up in the DM started a new session through the router.
-    const posting = new Set([`mcp.${slack.name}.post_message`, `mcp.${slack.name}.reply`])
+    const posted = spec.chat!.posted
+    const prefix = `mcp.${spec.name}.`
     offs.push(
       deps.hooks.onTransform(afterToolCall, async (p) => {
-        if (!posting.has(p.tool.name) || p.result.isError) return p
-        const out = (p.result.output ?? {}) as { channel?: unknown; ts?: unknown; thread_ts?: unknown }
-        if (typeof out.channel !== 'string') return p
-        const root = typeof out.thread_ts === 'string' ? out.thread_ts : typeof out.ts === 'string' ? out.ts : undefined
+        if (!p.tool.name.startsWith(prefix) || p.result.isError) return p
+        const of = posted[p.tool.name.slice(prefix.length)]
+        if (!of) return p
         try {
-          if (root) await subscribeOnce(events, p.session, { system: 'slack', id: `${out.channel}/${root}` }, false)
-          await followSlackDm(events, p.session, out.channel)
+          const { subject, dm } = of(objectOf(p.result.output))
+          if (subject) await subscribeOnce(events, p.session, subject, false)
+          await followDm(events, p.session, dm)
         } catch (err) {
-          logger.warn('could not follow the Slack conversation', { sessionId: p.session.id, err: errorMessage(err) })
+          logger.warn(`could not follow the ${spec.label} conversation`, { sessionId: p.session.id, err: errorMessage(err) })
         }
         return p
       }),

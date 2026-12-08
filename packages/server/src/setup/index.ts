@@ -23,6 +23,7 @@ import {
 } from './gitlab-listing.ts'
 import { linearSetup } from './linear.ts'
 import { manifestFor, slackSetup } from './slack.ts'
+import { telegramSetup } from './telegram.ts'
 
 export { createWebhookActivity, type WebhookActivity } from './activity.ts'
 export { slackManifest } from './slack.ts'
@@ -31,7 +32,7 @@ export { slackManifest } from './slack.ts'
 export const SETUP_CACHE_MS = 30_000
 
 /** The guided setups, in the order the page shows them. */
-export const SETUP_MODULES: IntegrationSetupModule[] = [slackSetup, gitlabSetup, githubSetup, linearSetup]
+export const SETUP_MODULES: IntegrationSetupModule[] = [slackSetup, telegramSetup, gitlabSetup, githubSetup, linearSetup]
 
 export interface SetupOptions {
   /** The integrations' options: their `fetch` and base URLs are used for the checks too. */
@@ -85,6 +86,7 @@ export function createSetup(s: Services, opts: SetupOptions = {}): Setup {
     baseUrls: {
       ...(s.config.GITLAB_BASE_URL ? { gitlab: s.config.GITLAB_BASE_URL } : {}),
       ...(s.config.GITHUB_BASE_URL ? { github: s.config.GITHUB_BASE_URL } : {}),
+      ...(s.config.TELEGRAM_API_URL ? { telegram: s.config.TELEGRAM_API_URL } : {}),
       ...(opts.integrations?.baseUrls ?? {}),
     },
     provisioning: opts.provisioning ?? (() => null),

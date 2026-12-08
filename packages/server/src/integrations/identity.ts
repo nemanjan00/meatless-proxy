@@ -293,6 +293,20 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
         ...(user.outside ? { outside: user.outside } : {}),
       }
 
+      // 0. A contact with one of the user's other ids in the system (a Telegram username an admin typed in for a
+      // user whose handle is their numeric id): the same person, and the id is recorded with it.
+      for (const alias of user.aliases ?? []) {
+        const a = alias.trim().replace(/^@/, '')
+        if (!a || a === handle.id) continue
+        const byAlias =
+          (await directory.contacts.byHandle(system, a)) ??
+          (a.toLowerCase() !== a ? await directory.contacts.byHandle(system, a.toLowerCase()) : null)
+        if (!byAlias) continue
+        await addHandles(byAlias, handles, system, user, !!lookup?.avatars)
+        await note(handle, { status: 'linked', contactId: byAlias.id, ...info })
+        logger.info('contact matched by another id in the system: linked', { contactId: byAlias.id, system })
+        return { contactId: byAlias.id, name: cleanName(byAlias.data.name) ?? name }
+      }
       // 1. The same email: the same person.
       const byEmail = user.email ? await directory.contacts.byEmail(user.email) : null
       if (byEmail) {

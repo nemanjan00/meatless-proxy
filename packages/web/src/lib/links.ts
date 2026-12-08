@@ -5,7 +5,7 @@ import { shortId } from '@/lib/format.ts'
  * Where the things the harness talks about live: a subject (`<system>:<id>`, what an event or
  * subscription is about), a person's handle in another system, a project's repository. Each becomes
  * a short label and, when there is one, a link: in-app routes for the harness's own records,
- * web pages on Slack, GitLab and GitHub for theirs. Anything unknown stays plain text.
+ * web pages on Slack, GitLab, GitHub and Telegram for theirs. Anything unknown stays plain text.
  */
 
 export const DEFAULT_GITLAB_URL = 'https://gitlab.com'
@@ -44,6 +44,15 @@ export function parseSubjectKey(key: string): EventSubject {
 /** `https://slack.com/app_redirect?channel=<id>`: opens a channel, or a DM with a user id. */
 export const slackRedirect = (id: string) => `https://slack.com/app_redirect?channel=${encodeURIComponent(id)}`
 
+/**
+ * A message in a Telegram supergroup or channel: `https://t.me/c/<id without -100>/<message>` (a forum topic's
+ * first message opens the topic). Only members can open it; private chats and old basic groups have no links.
+ */
+export function telegramMessageUrl(chatId: string, message: string): string | undefined {
+  const m = /^-100(\d+)$/.exec(chatId)
+  return m && /^\d+$/.test(message) ? `https://t.me/c/${m[1]}/${message}` : undefined
+}
+
 /** A GitLab project path in a URL: each segment encoded, the slashes kept. */
 const gitlabPath = (path: string) => path.split('/').map(encodeURIComponent).join('/')
 
@@ -72,6 +81,16 @@ export function subjectView(subject: EventSubject, ctx: LinkContext = {}): LinkV
       const where = subject.channelName ? `#${subject.channelName}` : channel.startsWith('D') ? 'a DM' : channel
       if (!ts) return { label: title ?? `Slack channel ${where}`, raw, href: slackRedirect(channel) }
       return { label: title ?? `Slack thread in ${where}`, raw, href: slackRedirect(channel), slack: { channel, ts } }
+    }
+    case 'telegram': {
+      const [chat = '', root] = ref.split('/', 2)
+      if (!/^-?\d+$/.test(chat)) return plain(title ?? raw)
+      const where = chat.startsWith('-') ? 'a group' : 'a DM'
+      if (!root) return plain(title ?? `Telegram ${where}`)
+      const topic = /^t(\d+)$/.exec(root)
+      const href = telegramMessageUrl(chat, topic ? topic[1]! : root)
+      const label = title ?? (topic ? `Telegram topic in ${where}` : `Telegram conversation in ${where}`)
+      return href ? { label, raw, href } : plain(label)
     }
     case 'gitlab': {
       const base = trimBase(subject.baseUrl ?? ctx.gitlabBaseUrl ?? DEFAULT_GITLAB_URL)
@@ -134,7 +153,7 @@ export function subjectView(subject: EventSubject, ctx: LinkContext = {}): LinkV
   }
 }
 
-/** A person's handle: a Slack user opens a DM with them, a GitLab or GitHub user their profile. */
+/** A person's handle: a Slack user opens a DM with them, a GitLab or GitHub user their profile, a Telegram username theirs. */
 export function handleView(handle: { system: string; id: string }, ctx: LinkContext = {}): LinkView {
   const raw = `${handle.system}:${handle.id}`
   if (handle.system === 'slack' && /^[UW][A-Z0-9]+$/.test(handle.id))
@@ -151,6 +170,9 @@ export function handleView(handle: { system: string; id: string }, ctx: LinkCont
       raw,
       href: `${trimBase(ctx.githubBaseUrl ?? DEFAULT_GITHUB_URL)}/${encodeURIComponent(handle.id)}`,
     }
+  // Telegram: a username opens the person's profile; a numeric user id has no link.
+  if (handle.system === 'telegram' && /^[A-Za-z]\w{3,31}$/.test(handle.id))
+    return { label: `@${handle.id}`, raw, href: `https://t.me/${encodeURIComponent(handle.id)}` }
   return { label: handle.id, raw }
 }
 

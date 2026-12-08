@@ -10,6 +10,7 @@ export const DEFAULT_SUBSCRIPTION_TYPES: Record<string, string[]> = {
   // Harness chat threads.
   mp: ['message.replied', 'message.edited', 'message.deleted', 'reaction.added'],
   slack: ['message.replied', 'message.edited', 'message.deleted', 'message.mentioned', 'reaction.added'],
+  telegram: ['message.replied', 'message.edited', 'message.mentioned', 'message.direct', 'message.posted', 'reaction.added'],
   linear: ['comment.*', 'issue.state_changed', 'issue.assigned', 'issue.unassigned', 'issue.removed', 'issue.updated'],
   gitlab: ['comment.created', 'pipeline.*', 'job.failed', 'merge_request.*', 'issue.*'],
   github: ['comment.created', 'pipeline.*', 'job.failed', 'pull_request.*', 'issue.*'],
