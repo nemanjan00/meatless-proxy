@@ -201,7 +201,7 @@ describe('Settings → Pricing', () => {
   })
 
   it('the usage page links a missing price to the editor', async () => {
-    await renderAt('/usage', (d) => {
+    await renderAt('/usage?view=tokens', (d) => {
       d.api.db.usage = d.api.db.usage.map((u) => ({ ...u, cost: 0 }))
     })
     // The usage page renders charts first; slow CI machines need more than the default second.

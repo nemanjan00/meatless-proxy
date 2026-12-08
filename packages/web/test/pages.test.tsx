@@ -113,7 +113,7 @@ describe('pages against the mock API', () => {
   })
 
   it('Usage shows totals and the breakdown table', async () => {
-    renderAt('/usage')
+    renderAt('/usage?view=tokens')
     const totals = await screen.findByTestId('usage-totals')
     expect(within(totals).getByText('Tokens')).toBeInTheDocument()
     expect(await screen.findByRole('columnheader', { name: /Total/ })).toBeInTheDocument()

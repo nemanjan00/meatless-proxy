@@ -43,7 +43,7 @@ type View = 'tokens' | 'activity'
 function ViewSwitch({ view, onChange }: { view: View; onChange(v: View): void }) {
   return (
     <div className="flex items-center gap-1" role="tablist" aria-label="Usage view">
-      {(['tokens', 'activity'] as const).map((v) => (
+      {(['activity', 'tokens'] as const).map((v) => (
         <button
           key={v}
           type="button"
@@ -69,10 +69,11 @@ function ViewSwitch({ view, onChange }: { view: View; onChange(v: View): void })
 export function UsagePage() {
   const [params, setParams] = useSearchParams()
   const admin = useAuth().can('admin')
-  const view: View = admin && params.get('view') === 'activity' ? 'activity' : 'tokens'
+  // Admins land on Activity (who uses the employees, and how much); ?view=tokens is the token breakdown.
+  const view: View = admin && params.get('view') !== 'tokens' ? 'activity' : 'tokens'
   const setView = (v: View) => {
     const n = new URLSearchParams(params)
-    if (v === 'tokens') n.delete('view')
+    if (v === 'activity') n.delete('view')
     else n.set('view', v)
     setParams(n, { replace: true })
   }

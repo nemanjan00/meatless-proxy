@@ -4225,7 +4225,8 @@ All of these update live over the WebSocket.
   Pricing for admins.
 - Usage can be broken down to find what's expensive: which sessions, tools or
   steps used the most tokens.
-- **Activity** (Usage → Activity, admins): how the harness is used over the
+- **Activity** (Usage → Activity, admins; the view admins open Usage on, with the
+  token breakdown at `?view=tokens`): how the harness is used over the
   last 24 hours, 7, 30 or 90 days, for the whole deployment:
   - **People**: who asks the employees for work the most: runs they
     requested, sessions, employees that worked for them, events from them

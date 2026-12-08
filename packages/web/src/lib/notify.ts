@@ -9,7 +9,7 @@ export function inboxHref(i: InboxItem): string {
   if (i.type === 'housekeeping' && i.employee) return `/employees/${i.employee.id}#housekeeping`
   if (i.channelId && i.threadId) return `/chat/${i.channelId}/${i.threadId}`
   if (i.sessionId) return `/sessions/${i.sessionId}`
-  return '/usage'
+  return '/usage?view=tokens'
 }
 
 /** Whether the page at `pathname` already shows the item: its channel, its thread or its session. */
