@@ -42,7 +42,7 @@ describe('pages against the mock API', () => {
     const rows = screen.getAllByTestId('session-row')
     expect(rows.length).toBeGreaterThan(15)
     expect(screen.getByRole('heading', { name: /Running/ })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Contexts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ongoing' }))
     await waitFor(() => expect(screen.getAllByTestId('session-row').length).toBeLessThan(rows.length))
   })
 
@@ -150,7 +150,7 @@ describe('pages against the mock API', () => {
           .textContent!.replace(/,/g, ''),
       )
     const week = runs()
-    fireEvent.click(screen.getByRole('button', { name: '90 days' }))
+    fireEvent.click(screen.getByRole('button', { name: '90d' }))
     await waitFor(() => expect(runs()).toBeGreaterThan(week))
     fireEvent.click(screen.getByRole('tab', { name: 'tokens' }))
     expect(await screen.findByTestId('usage-totals')).toBeInTheDocument()

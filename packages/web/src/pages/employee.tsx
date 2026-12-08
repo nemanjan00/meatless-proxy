@@ -12,14 +12,15 @@ import { HandleLink } from '@/components/links.tsx'
 import { McpServers } from '@/components/mcp-servers.tsx'
 import { Webhooks } from '@/components/webhooks.tsx'
 import { NetworkSetting } from '@/components/network-setting.tsx'
-import { NewEmployeeButton } from '@/components/new-employee-dialog.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
+import { TermLabel } from '@/components/term.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
 import { useApi, useLoad } from '@/lib/api.tsx'
 import { useAuth } from '@/lib/auth.tsx'
 import { agoPhrase, formatDateTime } from '@/lib/format.ts'
+import { systemLabel } from '@/lib/glossary.ts'
 
 function Section({ title, actions, children, id }: { title: string; actions?: ReactNode; children: ReactNode; id: string }) {
   return (
@@ -32,7 +33,7 @@ function Section({ title, actions, children, id }: { title: string; actions?: Re
   )
 }
 
-function Property({ label, children }: { label: string; children: ReactNode }) {
+function Property({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <div className="contents">
       <dt className="text-fg-tertiary">{label}</dt>
@@ -41,7 +42,7 @@ function Property({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/** The employee's profile: identity, role, model, router context. */
+/** The employee's profile: identity, role, model, its intake (the router context). */
 function Profile({
   employee,
   contact,
@@ -78,13 +79,13 @@ function Profile({
         <Property label="Model">
           <span className="font-mono text-micro">{d.model || 'deployment default'}</span>
         </Property>
-        <Property label="Router context">
+        <Property label={<TermLabel concept="intake" />}>
           {d.routerSessionId ? (
             <NavLink to={`/sessions/${d.routerSessionId}`} className="text-[#828fff] hover:underline">
-              Open router session
+              See what came in and what it decided
             </NavLink>
           ) : (
-            <span className="text-fg-quaternary">none yet</span>
+            <span className="text-fg-quaternary">not set up yet</span>
           )}
         </Property>
         <Property label="Tools">
@@ -99,7 +100,7 @@ function Profile({
             <span className="flex flex-wrap gap-1">
               {handles.map((h) => (
                 <span key={`${h.system}:${h.id}`} className="rounded bg-level-3 px-1.5 py-px text-micro">
-                  {h.system}: <HandleLink handle={h} />
+                  {systemLabel(h.system)}: <HandleLink handle={h} />
                 </span>
               ))}
             </span>
@@ -228,18 +229,14 @@ export function EmployeePage() {
       title={e?.data.name ?? 'Employee'}
       icon={<EmployeeAvatar name={e?.data.name ?? '?'} className="size-4" />}
       actions={
-        admin && (
-          <>
-            {e && (
-              <Button asChild size="sm" variant="ghost" className="text-fg-tertiary">
-                <NavLink to={`/settings/employees?employee=${e.id}`}>
-                  <Pencil />
-                  Edit
-                </NavLink>
-              </Button>
-            )}
-            <NewEmployeeButton />
-          </>
+        admin &&
+        e && (
+          <Button asChild size="sm" variant="outline">
+            <NavLink to={`/settings/employees?employee=${e.id}`}>
+              <Pencil />
+              Edit
+            </NavLink>
+          </Button>
         )
       }
     >
@@ -257,7 +254,7 @@ export function EmployeePage() {
               <div className="min-w-0 flex-1">
                 <p className="font-medium text-foreground">{e.data.name} is ready.</p>
                 <p className="text-fg-tertiary">
-                  It has a router session, its own requests channel and an SSH key. Next, connect the systems it works in below.
+                  It has its intake, its own requests channel and an SSH key. Next, connect the systems it works in below.
                 </p>
               </div>
               <Button

@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { EmptyState, LoadingRows } from '@/components/empty.tsx'
 import { SectionTitle } from '@/components/page.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
+import { EventName, SourceName, TermLabel } from '@/components/term.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
@@ -15,6 +16,7 @@ import { useAuth } from '@/lib/auth.tsx'
 import { formatDateTime, formatNumber, timeAgo } from '@/lib/format.ts'
 import { eventTitle } from '@/lib/routing.ts'
 import { bucketLabel, describeFilters, RANGES } from '@/lib/trigger-explore.ts'
+import { useEmployees } from '@/lib/employees.tsx'
 import { cn } from '@/lib/utils.ts'
 
 /** Recent matched events shown per page in the panel. */
@@ -60,6 +62,8 @@ export function TriggerDetail({
     [t.id, since, page],
   )
   const filters = describeFilters(d.filters)
+  const { employees } = useEmployees()
+  const intake = !!stat.context && employees.some((e) => e.data.routerSessionId === stat.context!.id)
   const rangeLabel = RANGES.find((r) => r.key === flow?.range)?.label ?? ''
   const points = (flow?.buckets ?? []).map((b, i) => ({ t: b, fires: perf?.series[i] ?? 0 }))
   const total = events.data?.total ?? 0
@@ -105,8 +109,7 @@ export function TriggerDetail({
         <SectionTitle className="mb-1">Rule</SectionTitle>
         <div className="mb-4" data-testid="trigger-rule">
           <Fact label="When">
-            <span className="font-mono text-micro">{d.source}</span> <span className="text-fg-tertiary">·</span>{' '}
-            <span className="font-mono text-micro">{d.type}</span>
+            <SourceName source={d.source} /> <span className="text-fg-tertiary">·</span> <EventName type={d.type} />
           </Fact>
           <Fact label="Only if">
             {filters.length ? (
@@ -122,18 +125,21 @@ export function TriggerDetail({
             )}
           </Fact>
           <Fact label="Then">
-            {d.fork ? (
-              <span className="inline-flex items-center gap-1">
-                <GitFork className="size-3.5 text-fg-tertiary" /> forks the context for each event
-              </span>
+            {intake ? (
+              <TermLabel concept="intake">
+                <Workflow className="size-3.5 text-fg-tertiary" /> the employee decides (its intake)
+              </TermLabel>
+            ) : d.fork ? (
+              <TermLabel concept="fork">
+                <GitFork className="size-3.5 text-fg-tertiary" /> a separate session for each event
+              </TermLabel>
             ) : (
-              <span className="inline-flex items-center gap-1">
-                <Workflow className="size-3.5 text-fg-tertiary" /> runs in the context
-              </span>
+              <TermLabel concept="ongoing">
+                <Workflow className="size-3.5 text-fg-tertiary" /> runs in one ongoing session
+              </TermLabel>
             )}
-            {d.mode && <span className="text-fg-quaternary"> · {d.mode}</span>}
           </Fact>
-          <Fact label="Context">
+          <Fact label={d.fork ? 'Starts from' : 'Session'}>
             {stat.context ? (
               <Link to={`/sessions/${stat.context.id}`} className="inline-flex max-w-full items-center gap-1 hover:underline">
                 <span className="truncate">{stat.context.title}</span>

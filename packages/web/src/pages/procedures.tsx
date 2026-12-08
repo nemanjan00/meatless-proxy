@@ -40,11 +40,14 @@ import {
   PickedChip,
   approvalsOf,
 } from '@/components/new-procedure-dialog.tsx'
+import { FilterBar } from '@/components/filter-bar.tsx'
+import { ANY, BarSelect } from '@/components/knowledge-ui.tsx'
+import { FormSelect } from '@/components/form-select.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { RecordPicker } from '@/components/record-picker.tsx'
 import { SplitView } from '@/components/split-view.tsx'
-import { StartForm, StartIcon, selectClass } from '@/components/start-form.tsx'
+import { StartForm, StartIcon } from '@/components/start-form.tsx'
 import { StatusIcon } from '@/components/status-icon.tsx'
 import { stripTitle } from '@/components/doc-editor.tsx'
 import { StepsEditor } from '@/components/steps-editor.tsx'
@@ -259,41 +262,44 @@ export function ProceduresPage() {
       icon={<BookOpen />}
       actions={newButton('outline')}
       filters={
-        <>
-          <div className="relative w-full min-w-0 sm:w-64">
-            <Search className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
-            <Input
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Search procedures"
-              aria-label="Search procedures"
-              className="h-7 pl-7 text-mini"
-            />
-          </div>
-          <select
-            aria-label="Owner"
-            value={ownerId}
-            onChange={(e) => setOwnerId(e.target.value)}
-            className={cn(selectClass, 'h-7 w-auto max-w-48 text-mini')}
-          >
-            <option value="">Any owner</option>
-            {owners.map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
+        <FilterBar
+          search={
+            <div className="relative w-full min-w-0 sm:w-64">
+              <Search className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
+              <Input
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="Search procedures"
+                aria-label="Search procedures"
+                className="h-7 pl-7 text-mini"
+              />
+            </div>
+          }
+          active={(ownerId ? 1 : 0) + (archived ? 1 : 0)}
+          searching={!!text}
+          onClear={() => {
+            setText('')
+            setOwnerId('')
+            setArchived(false)
+          }}
+          end={<span className="text-micro text-fg-tertiary">{list.data ? shown.length : ''}</span>}
+        >
+          <BarSelect
+            label="Owner"
+            value={ownerId || ANY}
+            onChange={(v) => setOwnerId(v === ANY ? '' : v)}
+            options={[{ value: ANY, label: 'Any owner' }, ...owners.map(([id, name]) => ({ value: id, label: name }))]}
+          />
           <span className="flex items-center gap-1.5 text-micro text-fg-tertiary">
             <Switch id="show-archived" checked={archived} onCheckedChange={setArchived} />
             <label htmlFor="show-archived">Archived</label>
           </span>
-          <span className="ml-auto text-micro text-fg-tertiary">{list.data ? shown.length : ''}</span>
-        </>
+        </FilterBar>
       }
     >
       <p className="border-b px-4 py-3 text-mini text-fg-tertiary sm:px-6" data-testid="procedures-explainer">
-        A procedure is a written, repeatable way of doing a task. The employee follows it in a fork of the procedure's context, so
-        each run starts with the procedure already read.
+        A procedure is a written, repeatable way of doing a task. Each run is a separate session that starts from the procedure's
+        own session, so it begins with the procedure already read.
       </p>
       {list.error && !list.data ? (
         <ErrorState error={list.error} retry={list.reload} />
@@ -873,18 +879,13 @@ function ContextPanel({ detail, onChanged }: { detail: ProcedureDetail; onChange
       <Can>
         <div className="mt-3 flex flex-col gap-2">
           {c.state === 'missing' && employees.length > 1 && (
-            <select
-              aria-label="Run by"
-              value={employeeId || employees[0]?.id}
-              onChange={(e) => setEmployeeId(e.target.value)}
-              className={cn(selectClass, 'h-7 text-mini')}
-            >
-              {employees.map((e) => (
-                <option key={e.id} value={e.id}>
-                  Run by {e.data.name}
-                </option>
-              ))}
-            </select>
+            <FormSelect
+              label="Run by"
+              size="sm"
+              value={employeeId || employees[0]?.id || ''}
+              onChange={setEmployeeId}
+              options={employees.map((e) => ({ value: e.id, label: `Run by ${e.data.name}` }))}
+            />
           )}
           <Button
             size="sm"
@@ -1054,7 +1055,7 @@ function RunNowDialog({
         <DialogHeader>
           <DialogTitle className="text-title1">Run {detail.procedure.data.name}</DialogTitle>
           <DialogDescription className="text-mini text-fg-tertiary">
-            Starts a fork of the procedure's context, like a trigger would, with what you write here as its task.
+            Starts a separate session from the procedure's own, like a trigger would, with what you write here as its task.
           </DialogDescription>
         </DialogHeader>
         {started ? (
@@ -1089,18 +1090,12 @@ function RunNowDialog({
               }}
             />
             {missing && (
-              <select
-                aria-label="Run by"
-                value={employeeId || employees[0]?.id}
-                onChange={(e) => setEmployeeId(e.target.value)}
-                className={selectClass}
-              >
-                {employees.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    Run by {e.data.name} (builds its context first)
-                  </option>
-                ))}
-              </select>
+              <FormSelect
+                label="Run by"
+                value={employeeId || employees[0]?.id || ''}
+                onChange={setEmployeeId}
+                options={employees.map((e) => ({ value: e.id, label: `Run by ${e.data.name} (builds its context first)` }))}
+              />
             )}
             {detail.context.state === 'stale' && (
               <p className="text-micro text-[var(--orange)]">

@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-table'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { type ReactNode, useMemo } from 'react'
+import { useIsMobile } from '@/hooks/use-mobile.ts'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table.tsx'
 import { cn } from '@/lib/utils.ts'
 
@@ -37,6 +38,7 @@ export function DataTable<T extends object>({
   selectedKey,
   rowTestId,
   className,
+  card,
 }: {
   rows: T[]
   columns: DataColumn<T>[]
@@ -48,7 +50,13 @@ export function DataTable<T extends object>({
   /** A `data-testid` for every row. */
   rowTestId?: string
   className?: string
+  /**
+   * The row as a card on phones (docs/stylebook.md#phone-patterns), instead of a table that scrolls sideways.
+   * Rows keep the table's sort.
+   */
+  card?: (row: T) => ReactNode
 }) {
+  const mobile = useIsMobile()
   const helper = useMemo(() => createColumnHelper<typeof features, T>(), [])
   const defs = useMemo(
     () =>
@@ -77,6 +85,22 @@ export function DataTable<T extends object>({
     initialState: { sorting: initialSort ?? [] },
   })
   const byId = new Map(columns.map((c) => [c.id, c]))
+  if (mobile && card)
+    return (
+      <div className="flex flex-col gap-2 py-2" data-testid="card-list">
+        {table.getRowModel().rows.map((row) => (
+          // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the card's title is the keyboard target
+          <div
+            key={row.id}
+            onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+            {...(selectedKey !== undefined ? { 'aria-selected': row.id === selectedKey } : {})}
+            {...(rowTestId ? { 'data-testid': rowTestId } : {})}
+          >
+            {card(row.original)}
+          </div>
+        ))}
+      </div>
+    )
   return (
     <Table className={cn('text-mini', className)}>
       <TableHeader>

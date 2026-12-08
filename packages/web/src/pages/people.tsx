@@ -32,6 +32,7 @@ import { ANY, BarSelect, ConfirmDialog, DetailSection, Field, SidePanel, Tag, er
 import { HandleLink } from '@/components/links.tsx'
 import { PickedChip } from '@/components/new-procedure-dialog.tsx'
 import { HandlesEditor, NewPersonDialog, SignInLinkBox, cleanHandles } from '@/components/new-person-dialog.tsx'
+import { FilterBar } from '@/components/filter-bar.tsx'
 import { Page } from '@/components/page.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { RecordPicker } from '@/components/record-picker.tsx'
@@ -270,49 +271,54 @@ export function PeoplePage() {
               </button>
             ))}
           </div>
-          <div className="relative w-full min-w-0 sm:w-56">
-            <Search className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
-            <Input
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Name, email, team or handle"
-              aria-label="Search people"
-              className="h-7 pl-7 text-mini"
+          <FilterBar
+            search={
+              <div className="relative w-full min-w-0 sm:w-56">
+                <Search className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
+                <Input
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  placeholder="Name, email, team or handle"
+                  aria-label="Search people"
+                  className="h-7 pl-7 text-mini"
+                />
+              </div>
+            }
+            active={FILTER_PARAMS.filter((k) => k !== 'q' && k !== 'type' && params.has(k)).length}
+            onClear={clear}
+            searching={!!text}
+            end={
+              <span className="text-micro text-fg-quaternary tabular-nums" data-testid="people-count">
+                {list.data ? pluralize(shown.length, 'entry', 'entries') : ''}
+              </span>
+            }
+          >
+            <BarSelect
+              label="Access"
+              value={access}
+              onChange={(v) => update({ access: v })}
+              options={[
+                { value: ANY, label: 'Any access' },
+                ...ACCESS_ORDER.map((a) => ({ value: a, label: ACCESS_INFO[a].label })),
+              ]}
             />
-          </div>
-          <BarSelect
-            label="Access"
-            value={access}
-            onChange={(v) => update({ access: v })}
-            options={[
-              { value: ANY, label: 'Any access' },
-              ...ACCESS_ORDER.map((a) => ({ value: a, label: ACCESS_INFO[a].label })),
-            ]}
-          />
-          <BarSelect
-            label="Team"
-            value={team}
-            onChange={(v) => update({ team: v })}
-            options={[{ value: ANY, label: 'Any team' }, ...teams.map((t) => ({ value: t, label: t }))]}
-          />
-          {deactivatedCount > 0 && (
-            <label htmlFor="people-deactivated" className="flex h-7 items-center gap-1.5 text-micro text-fg-tertiary">
-              <Checkbox
-                id="people-deactivated"
-                checked={showDeactivated}
-                onCheckedChange={(v) => update({ deactivated: v === true ? '1' : null })}
-              />
-              Deactivated ({deactivatedCount})
-            </label>
-          )}
-          {filtersSet && (
-            <button type="button" onClick={clear} className="h-7 px-1 text-micro text-[#828fff] hover:underline">
-              Clear filters
-            </button>
-          )}
-          <span className="ml-auto text-micro text-fg-quaternary tabular-nums" data-testid="people-count">
-            {list.data ? pluralize(shown.length, 'entry', 'entries') : ''}
-          </span>
+            <BarSelect
+              label="Team"
+              value={team}
+              onChange={(v) => update({ team: v })}
+              options={[{ value: ANY, label: 'Any team' }, ...teams.map((t) => ({ value: t, label: t }))]}
+            />
+            {deactivatedCount > 0 && (
+              <label htmlFor="people-deactivated" className="flex h-7 items-center gap-1.5 text-micro text-fg-tertiary">
+                <Checkbox
+                  id="people-deactivated"
+                  checked={showDeactivated}
+                  onCheckedChange={(v) => update({ deactivated: v === true ? '1' : null })}
+                />
+                Deactivated ({deactivatedCount})
+              </label>
+            )}
+          </FilterBar>
         </div>
       }
     >

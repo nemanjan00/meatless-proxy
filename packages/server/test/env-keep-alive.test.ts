@@ -256,11 +256,11 @@ describe('mounts on the Environment page', () => {
     const v = (res.body.items as any[]).find((e) => e.envId === out.envId)
     expect(v.secretNames).toEqual(['NPM_TOKEN'])
     const files = v.mounts.find((m: any) => m.target === '/files')
-    expect(files).toMatchObject({ kind: 'files', mode: 'rw', persists: true, browse: `/files?employee=${employeeId}&path=/` })
+    expect(files).toMatchObject({ kind: 'files', mode: 'rw', persists: true, browse: `/files/${employeeId}/` })
     if (ownerId) {
       const shared = v.mounts.find((m: any) => m.kind === 'shared')
       expect(shared).toMatchObject({ target: `/shared/${ownerId}/reports`, mode: 'ro', owner: { id: ownerId } })
-      expect(shared.browse).toContain(encodeURIComponent(`/shared/${ownerId}/reports`))
+      expect(shared.browse).toBe(`/files/${ownerId}/reports/`)
       // The container really gets it, read-only, from the owner's directory.
       const spec = rt.envs().find((e) => e.info.id === out.envId)!.spec
       expect(spec.mounts).toContainEqual({

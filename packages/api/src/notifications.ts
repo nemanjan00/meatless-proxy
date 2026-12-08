@@ -94,6 +94,7 @@ export interface PushPayload {
 
 /** Where an inbox item opens. */
 export function inboxHref(i: InboxItem): string {
+  if (i.type === 'setup') return '/now#setup'
   if (i.proposalId) return `/proposals/${i.proposalId}`
   if (i.type === 'housekeeping' && i.employee?.id === SHARED_MEMORIES) return '/memory?employee=shared#housekeeping'
   if (i.type === 'housekeeping' && i.employee) return `/employees/${i.employee.id}#housekeeping`
@@ -108,6 +109,7 @@ export function placeOf(i: InboxItem): string {
   if (i.channel)
     return i.threadId && i.type !== 'mention' && i.type !== 'alert' ? `#${i.channel.name} › thread` : `#${i.channel.name}`
   if (i.type === 'housekeeping') return 'Housekeeping'
+  if (i.type === 'setup') return 'Setup'
   if (i.type === 'paused_run' || i.type === 'limit' || i.type === 'waiting') return 'Session'
   if (i.proposalId) return 'Proposal'
   return 'Inbox'

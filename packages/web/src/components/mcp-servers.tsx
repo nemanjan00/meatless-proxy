@@ -159,7 +159,7 @@ function McpServersSection({ employeeId, heading = true, openUrl }: McpServersPr
       )}
       {!heading && (
         <div className="mt-3">
-          <Button size="sm" variant="secondary" onClick={() => setEditing('new')}>
+          <Button size="sm" variant="outline" onClick={() => setEditing('new')}>
             <Plus /> Add server
           </Button>
         </div>

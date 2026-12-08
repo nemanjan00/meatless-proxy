@@ -64,7 +64,7 @@ import {
 } from '@/components/ui/sidebar.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useIsMobile } from '@/hooks/use-mobile.ts'
-import { useApi, useData, useLiveStatus } from '@/lib/api.tsx'
+import { useApi, useData, useLiveStatus, useLoad } from '@/lib/api.tsx'
 import { AssistantProvider, useAssistant } from '@/lib/assistant.tsx'
 import { FeaturesProvider } from '@/lib/features.tsx'
 import { useAuth } from '@/lib/auth.tsx'
@@ -81,6 +81,8 @@ interface NavItem {
   label: string
   icon: ReactNode
   badge?: number
+  /** A `data-testid` for the badge (default `badge-<label>`). */
+  badgeId?: string
 }
 
 function shortcutFor(to: string) {
@@ -125,7 +127,10 @@ function NavGroup({ label, items }: { label?: string; items: NavItem[] }) {
                   )}
                 </Tooltip>
                 {item.badge ? (
-                  <SidebarMenuBadge className="text-tiny text-fg-tertiary" data-testid={`badge-${item.label.toLowerCase()}`}>
+                  <SidebarMenuBadge
+                    className="text-tiny text-fg-tertiary"
+                    data-testid={item.badgeId ?? `badge-${item.label.toLowerCase()}`}
+                  >
                     {item.badge > 99 ? '99+' : item.badge}
                   </SidebarMenuBadge>
                 ) : null}
@@ -276,8 +281,22 @@ function UserMenu() {
   )
 }
 
+/** Proposals waiting for an admin's decision, reloaded when the inbox changes (a new proposal is an inbox item). */
+function usePendingProposals(enabled: boolean, unread: number): number {
+  const pending = useLoad(
+    (a) => (enabled ? a.proposals({ state: 'pending' }) : Promise.resolve(null)),
+    // The inbox count is the signal to look again.
+    [enabled, unread],
+  )
+  return pending.data?.items.length ?? 0
+}
+
 export function AppSidebar({ onSearch }: { onSearch: () => void }) {
   const { unread } = useNotifications()
+  const { can } = useAuth()
+  const admin = can('admin')
+  const { employees } = useEmployees()
+  const proposals = usePendingProposals(admin, unread)
   return (
     <Sidebar collapsible="offcanvas">
       <SidebarHeader className="gap-1 p-2">
@@ -310,7 +329,20 @@ export function AppSidebar({ onSearch }: { onSearch: () => void }) {
           ]}
         />
         <NavGroup
-          label="Routing"
+          label="Employees"
+          items={[
+            ...employees.map((e) => ({
+              to: `/employees/${e.id}`,
+              label: e.data.name,
+              icon: <EmployeeAvatar name={e.data.name} className="size-4" />,
+            })),
+            ...(admin
+              ? [{ to: '/proposals', label: 'Proposals', icon: <Stamp />, badge: proposals, badgeId: 'badge-proposals' }]
+              : []),
+          ]}
+        />
+        <NavGroup
+          label="Automation"
           items={[
             { to: '/triggers', label: 'Triggers', icon: <Zap /> },
             { to: '/schedules', label: 'Schedules', icon: <CalendarClock /> },

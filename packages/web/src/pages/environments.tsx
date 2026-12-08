@@ -1,6 +1,6 @@
 import type { Environment } from '@mp/api'
 import { Container, ExternalLink, Hammer, Monitor, ScrollText, Square, TimerOff } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { DesktopThumbnail, DesktopViewer } from '@/components/desktop-viewer.tsx'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
@@ -16,13 +16,16 @@ import {
   useEnvironmentsLive,
   useNow,
 } from '@/components/environment.tsx'
+import { CardRow } from '@/components/card-row.tsx'
 import { Page } from '@/components/page.tsx'
+import { type RowAction as RowActionItem, RowActions } from '@/components/row-actions.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
 import { StatusIcon } from '@/components/status-icon.tsx'
 import { Checkbox } from '@/components/ui/checkbox.tsx'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { Button } from '@/components/ui/button.tsx'
+import { useIsMobile } from '@/hooks/use-mobile.ts'
 import { useLoad } from '@/lib/api.tsx'
 import { useAuth } from '@/lib/auth.tsx'
 import { useEmployees } from '@/lib/employees.tsx'
@@ -38,38 +41,6 @@ function envStatus(env: Environment): StatusKey {
   if (env.status !== 'running') return 'cancelled'
   if (!env.session) return 'idle'
   return sessionStatusKey(env.session.status, env.session.runState)
-}
-
-/** A small icon button with a tooltip, for row actions. */
-function RowAction({
-  label,
-  onClick,
-  children,
-  danger,
-}: {
-  label: string
-  onClick(): void
-  children: ReactNode
-  danger?: boolean
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          onClick={onClick}
-          aria-label={label}
-          className={cn(
-            'inline-flex size-7 items-center justify-center rounded-md text-fg-tertiary transition-quick hover:bg-level-3 hover:text-foreground [&_svg]:size-4',
-            danger && 'hover:text-[var(--red)]',
-          )}
-        >
-          {children}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  )
 }
 
 export interface EnvActions {
@@ -152,7 +123,7 @@ function EnvState({ env, now, className }: { env: Environment; now: number; clas
 }
 
 function EnvironmentRow({ env, now, actions }: { env: Environment; now: number; actions: EnvActions }) {
-  const preview = env.ports.length ? previewHref(env) : null
+  const _preview = env.ports.length ? previewHref(env) : null
   const started = env.startedAt ?? env.createdAt
   return (
     <div
@@ -185,8 +156,8 @@ function EnvironmentRow({ env, now, actions }: { env: Environment; now: number; 
           <TooltipContent>Desktop (Xvfb and VNC)</TooltipContent>
         </Tooltip>
       )}
-      {env.keepAlive && <KeptAliveBadge className="hidden sm:inline-flex" />}
-      <ExecLine exec={env.exec} now={now} className="hidden max-w-72 sm:inline-flex" />
+      {env.keepAlive && <KeptAliveBadge className="hidden xl:inline-flex" />}
+      <ExecLine exec={env.exec} now={now} className="hidden max-w-72 2xl:inline-flex" />
       <span className="ml-auto flex shrink-0 items-center gap-3 sm:gap-4">
         {env.ports.length > 0 && (
           <span className="hidden font-mono text-micro text-fg-tertiary 2xl:inline">
@@ -216,37 +187,58 @@ function EnvironmentRow({ env, now, actions }: { env: Environment; now: number; 
             <TooltipContent>{env.employee.name}</TooltipContent>
           </Tooltip>
         )}
-        <span className="flex shrink-0 items-center justify-end sm:w-28" data-testid="env-actions">
-          <RowAction label="Logs and details" onClick={() => actions.logs(env)}>
-            <ScrollText />
-          </RowAction>
-          {preview && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Link
-                  to={preview}
-                  aria-label="Open preview"
-                  className="inline-flex size-7 items-center justify-center rounded-md text-fg-tertiary transition-quick hover:bg-level-3 hover:text-foreground [&_svg]:size-4"
-                >
-                  <ExternalLink />
-                </Link>
-              </TooltipTrigger>
-              <TooltipContent>Open preview</TooltipContent>
-            </Tooltip>
-          )}
-          {env.desktop && (
-            <RowAction label="Open desktop" onClick={() => actions.desktop(env)}>
-              <Monitor />
-            </RowAction>
-          )}
-          {env.canStop && (
-            <RowAction label="Stop environment" onClick={() => actions.stop(env)} danger>
-              <Square />
-            </RowAction>
-          )}
+        <span className="flex shrink-0 items-center justify-end sm:w-36" data-testid="env-actions">
+          <RowActions label={`Actions for ${env.session?.title ?? env.name}`} actions={envActions(env, actions)} />
         </span>
       </span>
     </div>
+  )
+}
+
+/** An environment's row actions: logs, preview and desktop as icons, and Stop in words (for those who may use it). */
+function envActions(env: Environment, actions: EnvActions): RowActionItem[] {
+  const preview = env.ports.length ? previewHref(env) : null
+  return [
+    { label: 'Logs and details', icon: <ScrollText />, onSelect: () => actions.logs(env), iconOnly: true },
+    ...(preview ? [{ label: 'Open preview', icon: <ExternalLink />, to: preview, iconOnly: true }] : []),
+    ...(env.desktop ? [{ label: 'Open desktop', icon: <Monitor />, onSelect: () => actions.desktop(env), iconOnly: true }] : []),
+    ...(env.canStop ? [{ label: 'Stop', icon: <Square />, onSelect: () => actions.stop(env), destructive: true }] : []),
+  ]
+}
+
+/** On a phone, an environment is a card: its session, image, state and uptime, and the ⋯ menu. */
+function EnvironmentCard({ env, now, actions }: { env: Environment; now: number; actions: EnvActions }) {
+  const started = env.startedAt ?? env.createdAt
+  return (
+    <CardRow
+      testId="env-row"
+      icon={<StatusIcon status={envStatus(env)} />}
+      title={
+        env.session ? (
+          <Link to={`/sessions/${env.session.id}`} className="hover:text-foreground" data-testid="env-title">
+            {env.session.title}
+          </Link>
+        ) : (
+          <span className="font-mono text-micro" data-testid="env-title">
+            {env.name}
+          </span>
+        )
+      }
+      trailing={<RowActions label={`Actions for ${env.session?.title ?? env.name}`} actions={envActions(env, actions)} />}
+      meta={[
+        <span key="img" className="font-mono">
+          {env.profile ? `${env.profile} · ` : ''}
+          {shortImage(env.image)}
+        </span>,
+        <span key="st" className="flex flex-wrap items-center gap-x-2">
+          <EnvState env={env} now={now} />
+          <span>up {duration(started, undefined, now)}</span>
+          {env.employee && <span>{env.employee.name}</span>}
+          {env.desktop && <span>desktop</span>}
+        </span>,
+        env.exec ? <ExecLine key="ex" exec={env.exec} now={now} /> : null,
+      ]}
+    />
   )
 }
 
@@ -289,6 +281,7 @@ export function EnvironmentsPage() {
   const [stopOf, setStopOf] = useState<string | null>(null)
   const [stopIdle, setStopIdle] = useState(false)
   const admin = useAuth().can('admin')
+  const mobile = useIsMobile()
   const items = list.data?.items ?? []
   const byId = (id: string | null) => (id ? (items.find((e) => e.envId === id) ?? null) : null)
 
@@ -434,12 +427,18 @@ export function EnvironmentsPage() {
                   <span className="w-14 text-right">Up</span>
                   {/* Space for the employee avatar and the actions. */}
                   <span className="w-4" />
-                  <span className="w-28" />
+                  <span className="w-36" />
                 </span>
               </h2>
-              {g.rows.map((e) => (
-                <EnvironmentRow key={e.envId} env={e} now={now} actions={actions} />
-              ))}
+              {mobile ? (
+                <div className="flex flex-col gap-2 p-3">
+                  {g.rows.map((e) => (
+                    <EnvironmentCard key={e.envId} env={e} now={now} actions={actions} />
+                  ))}
+                </div>
+              ) : (
+                g.rows.map((e) => <EnvironmentRow key={e.envId} env={e} now={now} actions={actions} />)
+              )}
             </section>
           ))}
         </div>

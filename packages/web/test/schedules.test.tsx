@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/app.tsx'
+import { choose } from './choose.ts'
 import { DENSE_PER_DAY, dayKey, entriesByDay, rangeOf, rangeTitle, shift } from '../src/lib/calendar.ts'
 import { cronOf, formOfCron, untilPhrase } from '../src/lib/schedules.ts'
 import { CON, SES, createMockDataLayer, mockId } from '../src/mock/index.ts'
@@ -114,7 +115,7 @@ describe('Schedules page', () => {
     const dialog = await screen.findByTestId('schedule-dialog')
     await userEvent.type(within(dialog).getByLabelText(/Instruction/), 'Summarise yesterday’s refunds')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Recurring' }))
-    await userEvent.selectOptions(within(dialog).getByLabelText('Repeat'), 'day')
+    await choose(within(dialog).getByLabelText('Repeat'), 'Every day')
     const time = within(dialog).getByLabelText('Time')
     await userEvent.clear(time)
     await userEvent.type(time, '08:15')
@@ -134,7 +135,7 @@ describe('Schedules page', () => {
     await userEvent.click(screen.getByRole('button', { name: /New scheduled task/ }))
     const dialog = await screen.findByTestId('schedule-dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Recurring' }))
-    await userEvent.selectOptions(within(dialog).getByLabelText('Repeat'), 'cron')
+    await choose(within(dialog).getByLabelText('Repeat'), 'Custom (cron)')
     await userEvent.type(within(dialog).getByLabelText(/Cron/), 'every tuesday')
     await waitFor(() => expect(within(dialog).getByTestId('schedule-preview')).toHaveTextContent(/can't read/))
     // Without an instruction it isn't sent.
@@ -229,13 +230,13 @@ describe('Schedules page', () => {
       'Monthly invoice export',
       'Vendor call reminder',
     ])
-    await userEvent.selectOptions(screen.getByLabelText('State'), 'all')
+    await choose(screen.getByRole('combobox', { name: 'State' }), 'Any state')
     await waitFor(() => expect(rows().length).toBe(7))
     await userEvent.type(screen.getByLabelText('Search by name'), 'INVOICE')
     await waitFor(() => expect(rows().length).toBe(2))
     await userEvent.type(screen.getByLabelText('Search by name'), ' nothing like it')
     expect(await screen.findByText('No scheduled task matches these filters.')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await userEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0]!)
     await waitFor(() => expect(rows().length).toBe(7))
   })
 })

@@ -9,6 +9,7 @@ import { type Proposal, Proposals } from './proposals/index.ts'
 import type { ChatVisibility } from './auth/visibility.ts'
 import type { Views } from './http/views.ts'
 import type { Services } from './services.ts'
+import { SetupChecklist } from './setup-checklist.ts'
 
 /** How many read item ids a person's inbox state keeps (older ones are covered by `clearedAt` in practice). */
 const READ_KEEP = 1000
@@ -96,6 +97,7 @@ export function runItemType(run: Run, viewer: InboxViewer): Api.InboxItem['type'
 export class PersonInbox {
   private proposals: Proposals
   private housekeeping: Housekeeping
+  private setup: SetupChecklist
 
   constructor(
     private s: Services,
@@ -104,6 +106,7 @@ export class PersonInbox {
     if (!s.records.kinds.has('inbox_state')) s.records.kinds.define(inboxStateSchema)
     this.proposals = new Proposals(s)
     this.housekeeping = new Housekeeping(s)
+    this.setup = new SetupChecklist(s)
   }
 
   private state(contactId: string) {
@@ -144,6 +147,11 @@ export class PersonInbox {
     if (viewer.admin) for (const i of await this.proposals.inboxItems(v)) push(i)
     // Admins: housekeeping reviews that suggest changes (src/housekeeping).
     if (viewer.admin) for (const i of await this.housekeeping.inboxItems(v)) push(i)
+    // Admins: the first-run checklist while it isn't done or dismissed (src/setup-checklist.ts).
+    if (viewer.admin) {
+      const i = await this.setup.inboxItem(contactId)
+      if (i) push(i)
+    }
 
     const dms = await this.vis.dmChannels(contactId)
     const hidden = [...dms.hidden]

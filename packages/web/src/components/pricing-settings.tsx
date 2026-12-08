@@ -1,4 +1,7 @@
 import type { ModelPriceView, PricingInfo } from '@mp/api'
+import { cn } from '@/lib/utils.ts'
+import { CardRow } from '@/components/card-row.tsx'
+import { useIsMobile } from '@/hooks/use-mobile.ts'
 import { Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
@@ -66,6 +69,7 @@ const usd = (n: number | undefined) => (n === undefined ? '—' : `$${n}`)
 /** Settings → Pricing: USD per million tokens per model, over the built-in table and `PRICING`. Admins only. */
 export function PricingSettings() {
   const api = useApi()
+  const mobile = useIsMobile()
   const data = useLoad((a) => a.pricing(), [])
   const [rows, setRows] = useState<Row[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -114,30 +118,68 @@ export function PricingSettings() {
 
       <section className="flex flex-col gap-2">
         <SectionTitle>Models in use</SectionTitle>
-        <div className="rounded-xl border" data-testid="pricing-models">
+        <div className={cn(mobile ? 'flex flex-col gap-2' : 'rounded-xl border')} data-testid="pricing-models">
           {info.models.length === 0 && <div className="px-3 py-2 text-fg-tertiary">No model calls in the last 30 days.</div>}
-          {info.models.map((m) => (
-            <div key={m.model} className="flex min-h-9 flex-wrap items-center gap-3 border-b px-3 py-1.5 last:border-0">
-              <span className="min-w-0 flex-1 truncate font-mono text-micro text-fg-secondary">{m.model}</span>
-              {m.price ? (
-                <span className="text-micro text-fg-tertiary tabular-nums">
-                  {usd(m.price.inputPerM)} in · {usd(m.price.cachedInputPerM ?? m.price.inputPerM)} cached ·{' '}
-                  {usd(m.price.outputPerM)} out
-                </span>
-              ) : (
-                <span className="text-micro text-[var(--orange)]">{NO_PRICING}</span>
-              )}
-              {m.source ? (
-                <Badge variant="outline" className="text-fg-tertiary">
-                  {SOURCE_LABEL[m.source]}
-                </Badge>
-              ) : (
-                <Button size="xs" variant="outline" onClick={() => addRow({ model: m.model, input: '', cached: '', output: '' })}>
-                  Set a price
-                </Button>
-              )}
-            </div>
-          ))}
+          {info.models.map((m) =>
+            mobile ? (
+              <CardRow
+                key={m.model}
+                title={<span className="font-mono text-micro">{m.model}</span>}
+                trailing={
+                  m.source ? (
+                    <Badge variant="outline" className="text-fg-tertiary">
+                      {SOURCE_LABEL[m.source]}
+                    </Badge>
+                  ) : (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => addRow({ model: m.model, input: '', cached: '', output: '' })}
+                    >
+                      Set a price
+                    </Button>
+                  )
+                }
+                meta={[
+                  m.price ? (
+                    <span key="p" className="tabular-nums">
+                      {usd(m.price.inputPerM)} in · {usd(m.price.cachedInputPerM ?? m.price.inputPerM)} cached ·{' '}
+                      {usd(m.price.outputPerM)} out
+                    </span>
+                  ) : (
+                    <span key="p" className="text-[var(--orange)]">
+                      {NO_PRICING}
+                    </span>
+                  ),
+                ]}
+              />
+            ) : (
+              <div key={m.model} className="flex min-h-9 flex-wrap items-center gap-3 border-b px-3 py-1.5 last:border-0">
+                <span className="min-w-0 flex-1 truncate font-mono text-micro text-fg-secondary">{m.model}</span>
+                {m.price ? (
+                  <span className="text-micro text-fg-tertiary tabular-nums">
+                    {usd(m.price.inputPerM)} in · {usd(m.price.cachedInputPerM ?? m.price.inputPerM)} cached ·{' '}
+                    {usd(m.price.outputPerM)} out
+                  </span>
+                ) : (
+                  <span className="text-micro text-[var(--orange)]">{NO_PRICING}</span>
+                )}
+                {m.source ? (
+                  <Badge variant="outline" className="text-fg-tertiary">
+                    {SOURCE_LABEL[m.source]}
+                  </Badge>
+                ) : (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => addRow({ model: m.model, input: '', cached: '', output: '' })}
+                  >
+                    Set a price
+                  </Button>
+                )}
+              </div>
+            ),
+          )}
         </div>
       </section>
 
@@ -151,7 +193,7 @@ export function PricingSettings() {
         >
           Prices set here
         </SectionTitle>
-        <div className="rounded-xl border" data-testid="pricing-editor">
+        <div className={cn('rounded-xl border', mobile && '[&>div]:py-2.5')} data-testid="pricing-editor">
           <div className="hidden grid-cols-[1fr_110px_110px_110px_28px] gap-2 border-b px-3 py-1.5 text-micro text-fg-tertiary sm:grid">
             <span>Model</span>
             <span>Input</span>

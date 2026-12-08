@@ -6,6 +6,7 @@ import {
   CirclePause,
   Gauge,
   Inbox,
+  ListChecks,
   MessageCircle,
   MessageSquareReply,
   ShieldCheck,
@@ -35,6 +36,7 @@ const TYPE: Record<InboxItem['type'], { icon: typeof Inbox; label: string; color
   review: { icon: ShieldCheck, label: 'Review', color: 'var(--indigo)' },
   limit: { icon: Gauge, label: 'Limit', color: 'var(--orange)' },
   housekeeping: { icon: Sparkles, label: 'Housekeeping', color: 'var(--indigo)' },
+  setup: { icon: ListChecks, label: 'Setup', color: 'var(--blue)' },
 }
 
 export { inboxHref }

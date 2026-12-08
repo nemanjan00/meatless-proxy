@@ -18,6 +18,7 @@ import { webhookRoutes } from './http/webhooks.ts'
 import { customWebhookRoutes } from './http/custom-webhooks.ts'
 import { mcpServerRoutes } from './http/mcp-servers.ts'
 import { limitRoutes } from './http/limits.ts'
+import { setupChecklistRoutes } from './setup-checklist.ts'
 import { usageActivityRoutes } from './http/usage-activity.ts'
 import { responseTimesRoutes } from './http/response-times.ts'
 import { feedbackRoutes } from './feedback/routes.ts'
@@ -278,6 +279,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', assistant.routes)
   app.route('/', featureRoutes(services, { version: VERSION, migrationsReady })) // Settings → Features, /api/health/deep
   app.route('/', limitRoutes(services)) // Settings → Limits and Pricing (src/http/limits.ts)
+  app.route('/', setupChecklistRoutes(services)) // the first-run checklist on Now (src/setup-checklist.ts)
   app.route('/', usageActivityRoutes(services)) // Usage → Activity (src/http/usage-activity.ts)
   app.route('/', responseTimesRoutes(services)) // Usage → Activity, response times (src/http/response-times.ts)
   app.route('/', feedbackRoutes(services)) // 👍, 👎 and notes on employees' replies (src/feedback)

@@ -177,7 +177,7 @@ describe('new employee dialog', () => {
 
   it('refuses a taken handle and keeps the dialog open', async () => {
     const user = userEvent.setup()
-    renderAt(`/employees/${EMP.billing}`)
+    renderAt('/settings/employees')
     await user.click(await screen.findByRole('button', { name: 'New employee' }))
     const dialog = await screen.findByTestId('new-employee-dialog')
     await user.type(within(dialog).getByLabelText(/^Name/), 'Another')

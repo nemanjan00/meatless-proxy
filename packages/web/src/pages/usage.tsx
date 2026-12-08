@@ -13,6 +13,7 @@ import { formatCostOf, formatNumber, formatTokens, NO_PRICING, unpriced } from '
 import { fillSeries } from '@/lib/usage-series.ts'
 import { cn } from '@/lib/utils.ts'
 import { ACTIVITY_RANGES, ActivityView } from '@/pages/usage-activity.tsx'
+import { RangePicker } from '@/components/range-picker.tsx'
 
 const RANGES = [
   { key: '24h', label: '24 hours', hours: 24, interval: 'hour' as const },
@@ -94,11 +95,7 @@ function ActivityPage({ switcher }: { switcher: React.ReactNode }) {
       title="Usage"
       icon={<ChartBar />}
       actions={switcher}
-      filters={ACTIVITY_RANGES.map((r) => (
-        <Pill key={r.key} active={r.key === range.key} onClick={() => setRange(r.key)}>
-          {r.label}
-        </Pill>
-      ))}
+      filters={<RangePicker ranges={ACTIVITY_RANGES} value={range.key} onChange={setRange} />}
     >
       <ActivityView range={range} />
     </Page>
@@ -208,11 +205,7 @@ function TokensView({ switcher }: { switcher: React.ReactNode }) {
       actions={switcher}
       filters={
         <>
-          {RANGES.map((r) => (
-            <Pill key={r.key} active={r.key === range.key} onClick={() => set('range', r.key)}>
-              {r.label}
-            </Pill>
-          ))}
+          <RangePicker ranges={RANGES} value={range.key} onChange={(k) => set('range', k)} />
           <span className="mx-2 h-4 w-px bg-border" />
           <span className="text-micro text-fg-tertiary">Split by</span>
           {SPLITS.map((s) => (

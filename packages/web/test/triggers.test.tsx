@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from '../src/app.tsx'
 import { parseFilterLines } from '../src/components/new-trigger-dialog.tsx'
 import { createMockDataLayer, mockId } from '../src/mock/index.ts'
+import { buildMatch, choiceFor, matchesEvent, seenScopes, sourceChoice, suggestName } from '../src/lib/trigger-catalogue.ts'
 import { TRAFFIC_TRIGGERS } from '../src/mock/traffic.ts'
 import {
   DEFAULT_VIEW,
@@ -238,7 +239,7 @@ describe('Triggers page', () => {
     await screen.findByTestId('trigger-detail')
     // The filters, the tabs and the rows each fill in from their own query: wait for each.
     expect(await screen.findByRole('button', { name: '30d' })).toHaveAttribute('aria-pressed', 'true')
-    await waitFor(() => expect((screen.getByLabelText('Source') as HTMLSelectElement).value).toBe('mcp:gitlab'))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Source' })).toHaveTextContent('GitLab'))
     expect(await screen.findByRole('tab', { name: /Matched a rule/ })).toHaveAttribute('aria-selected', 'true')
     await waitFor(() => expect(screen.getAllByTestId('trigger-row')).toHaveLength(1))
 
@@ -248,9 +249,7 @@ describe('Triggers page', () => {
     expect(params().get('source')).toBeNull()
     await waitFor(() => expect(screen.getAllByTestId('trigger-row').length).toBeGreaterThan(8))
     // A source node filters by its source and type. The flow reloads without the filters: wait for its busiest source.
-    await waitFor(() =>
-      expect(within(screen.getByTestId('flow-sources')).getAllByRole('button')[0]).toHaveTextContent('mcp:slack'),
-    )
+    await waitFor(() => expect(within(screen.getByTestId('flow-sources')).getAllByRole('button')[0]).toHaveTextContent('Slack'))
     fireEvent.click(within(screen.getByTestId('flow-sources')).getAllByRole('button')[0]!)
     expect(params().get('source')).toBe('mcp:slack')
     expect(params().get('type')).toBe('message.posted')
@@ -265,7 +264,9 @@ describe('Triggers page', () => {
     const dialog = await screen.findByTestId('new-trigger-dialog')
     expect((within(dialog).getByLabelText(/^Source/) as HTMLInputElement).value).toBe('webhook')
     expect((within(dialog).getByLabelText(/^Event type/) as HTMLInputElement).value).toBe('build.finished')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Advanced' }))
     fireEvent.change(within(dialog).getByLabelText(/Filters/), { target: { value: 'payload.branch = main' } })
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Builds on main' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add trigger' }))
     await waitFor(() => expect(screen.queryByTestId('new-trigger-dialog')).toBeNull())
     const all = await data.api.triggers()
@@ -278,5 +279,66 @@ describe('Triggers page', () => {
     renderAt('/triggers?sq=nothing-like-this&q=nothing-like-this')
     expect(await screen.findByText('No trigger matches these filters.')).toBeInTheDocument()
     expect(await screen.findByText('No subscriptions match these filters.')).toBeInTheDocument()
+  })
+})
+
+describe('the trigger builder', () => {
+  it('turns choices in words into a match, and reads a draft back', () => {
+    expect(buildMatch('integration:slack', 'message.posted', { kind: 'slack-channel', value: 'C0TEST0002' })).toEqual({
+      source: 'integration:slack',
+      type: 'message.posted',
+      where: { 'payload.channel': 'C0TEST0002' },
+    })
+    expect(buildMatch('integration:slack', 'message.posted', { kind: 'slack-channel', value: '#deploys' }).where).toEqual({
+      'payload.channel_name': 'deploys',
+    })
+    expect(buildMatch('integration:gitlab', 'issue.*', { kind: 'person', value: '@ana' })).toMatchObject({
+      filter: { 'payload.assignees': 'ana' },
+    })
+    expect(
+      buildMatch('integration:linear', 'issue.created', { kind: 'linear-team', value: 'pay' }, { 'payload.priority': 1 }).where,
+    ).toEqual({ 'payload.team': 'PAY', 'payload.priority': 1 })
+    // An empty optional scope adds nothing.
+    expect(buildMatch('chat', 'message.posted', { kind: 'chat-channel', value: ' ' })).toEqual({
+      source: 'chat',
+      type: 'message.posted',
+    })
+    expect(choiceFor('mcp:gitlab', 'pipeline.failed')).toEqual({ source: 'gitlab', event: 'pipeline' })
+    expect(choiceFor('webhook', 'build.finished')).toBeNull()
+    expect(suggestName(sourceChoice('slack'), sourceChoice('slack')!.events[0], { value: 'C1', label: '#deploys' })).toBe(
+      'Slack: a message is posted in #deploys',
+    )
+    expect(suggestName(sourceChoice('gitlab'), sourceChoice('gitlab')!.events[4], null)).toBe('GitLab: a pipeline fails')
+  })
+
+  it('replays a match on past events: globs, where and an assignee among several', () => {
+    const ev = (source: string, type: string, payload: Record<string, unknown>) =>
+      ({ id: 'evt_x', data: { source, type, payload, receivedAt: '' } }) as never
+    const m = buildMatch('integration:gitlab', 'issue.*', { kind: 'person', value: 'ana' })
+    expect(matchesEvent(m, ev('integration:gitlab', 'issue.opened', { assignees: ['bo', 'ana'] }))).toBe(true)
+    expect(matchesEvent(m, ev('integration:gitlab', 'issue.opened', { assignees: ['bo'] }))).toBe(false)
+    expect(matchesEvent(m, ev('integration:gitlab', 'merge_request.opened', { assignees: ['ana'] }))).toBe(false)
+    const ch = buildMatch('mcp:slack', 'message.posted', { kind: 'slack-channel', value: 'C0TEST0002' })
+    expect(matchesEvent(ch, ev('mcp:slack', 'message.posted', { channel: 'C0TEST0002' }))).toBe(true)
+    expect(matchesEvent(ch, ev('mcp:slack', 'message.posted', { channel: 'C0TEST0003' }))).toBe(false)
+    expect(seenScopes('slack-channel', [ev('mcp:slack', 'message.posted', { channel: 'C1', channel_name: 'deploys' })])).toEqual([
+      { value: 'C1', label: '#deploys' },
+    ])
+  })
+
+  it('builds a trigger from pickers in words, previews the last week, and keeps the raw match under Advanced', async () => {
+    renderAt('/triggers')
+    await screen.findByTestId('trigger-table')
+    fireEvent.click(screen.getAllByRole('button', { name: /New trigger/ })[0]!)
+    const dialog = await screen.findByTestId('new-trigger-dialog')
+    expect(within(dialog).getByRole('combobox', { name: 'Where from' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('combobox', { name: 'What happens' })).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Source')).toBeNull()
+    expect(await within(dialog).findByTestId('trigger-preview')).toHaveTextContent(/last 7 days/)
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'A separate session each time' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add trigger' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Pick the/)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Advanced' }))
+    expect(within(dialog).getByTestId('trigger-raw-match')).toHaveTextContent(/source .* · type /)
   })
 })

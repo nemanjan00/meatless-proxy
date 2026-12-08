@@ -3,7 +3,9 @@ import { GitFork, ListChecks, Repeat, Search, Workflow, X } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
+import { FilterBar } from '@/components/filter-bar.tsx'
 import { Page } from '@/components/page.tsx'
+import { TermHint } from '@/components/term.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { RecordPicker } from '@/components/record-picker.tsx'
 import { StatusIcon } from '@/components/status-icon.tsx'
@@ -23,7 +25,7 @@ export { groupSessions } from '@/lib/session-list.ts'
 const FILTERS: { key: string; label: string; statuses?: StatusKey[] }[] = [
   { key: 'all', label: 'All' },
   { key: 'live', label: 'Live', statuses: ['running', 'suspended', 'waiting', 'paused', 'queued'] },
-  { key: 'contexts', label: 'Contexts' },
+  { key: 'contexts', label: 'Ongoing' },
   { key: 'done', label: 'Done', statuses: ['completed', 'failed', 'cancelled'] },
 ]
 
@@ -344,16 +346,6 @@ export function SessionsPage() {
                 </button>
               ))}
             </div>
-            <div className="relative w-full sm:ml-2 sm:w-56">
-              <Search className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
-              <Input
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="Filter by title, slug or text"
-                aria-label="Search sessions"
-                className="h-7 pl-7 text-mini"
-              />
-            </div>
             <div className="flex items-center gap-3 sm:ml-auto">
               <div className="flex items-center gap-1.5 text-micro text-fg-tertiary">
                 Sort
@@ -383,7 +375,29 @@ export function SessionsPage() {
               </div>
             </div>
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="session-filters">
+          <FilterBar
+            testId="session-filters"
+            search={
+              <div className="relative w-full sm:w-56">
+                <Search className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
+                <Input
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  placeholder="Filter by title, slug or text"
+                  aria-label="Search sessions"
+                  className="h-7 pl-7 text-mini"
+                />
+              </div>
+            }
+            active={FILTER_PARAMS.filter((k) => k !== 'q' && params.has(k)).length}
+            onClear={clearFilters}
+            searching={!!text}
+            end={
+              <span className="text-micro text-fg-quaternary tabular-nums" data-testid="session-count">
+                {list.data ? pluralize(count, 'session') : ''}
+              </span>
+            }
+          >
             <BarSelect
               label="Employee"
               value={employeeValue}
@@ -419,19 +433,12 @@ export function SessionsPage() {
                 id="sessions-hide-retired"
                 checked={!showRetired}
                 onCheckedChange={(v) => update({ retired: v === true ? null : '1' })}
-                aria-label="Hide finished router contexts"
+                aria-label="Hide old intakes"
               />
-              Hide finished routers
+              Hide old intakes
+              <TermHint concept="intake" />
             </label>
-            {filtersSet && (
-              <button type="button" onClick={clearFilters} className="h-7 px-1 text-micro text-[#828fff] hover:underline">
-                Clear filters
-              </button>
-            )}
-            <span className="ml-auto text-micro text-fg-quaternary tabular-nums" data-testid="session-count">
-              {list.data ? pluralize(count, 'session') : ''}
-            </span>
-          </div>
+          </FilterBar>
         </div>
       }
     >

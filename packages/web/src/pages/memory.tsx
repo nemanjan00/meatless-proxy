@@ -23,6 +23,7 @@ import { HousekeepingSection } from '@/components/housekeeping.tsx'
 import { ANY, BarSelect, ConfirmDialog, RefChip, Tag, errorText } from '@/components/knowledge-ui.tsx'
 import { Markdown } from '@/components/markdown.tsx'
 import { type MemoryDraft, MemoryForm, NewMemoryDialog, scopeOf } from '@/components/new-memory-dialog.tsx'
+import { FilterBar } from '@/components/filter-bar.tsx'
 import { Page } from '@/components/page.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { Button } from '@/components/ui/button.tsx'
@@ -613,17 +614,32 @@ export function MemoryPage() {
       icon={<Brain />}
       actions={addButton('outline')}
       filters={
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-2" data-testid="memory-filters">
-          <div className="relative w-full min-w-0 sm:w-56">
-            <Search className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
-            <Input
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Search what they remember"
-              aria-label="Search memories"
-              className="h-7 pl-7 text-mini"
-            />
-          </div>
+        <FilterBar
+          testId="memory-filters"
+          search={
+            <div className="relative w-full min-w-0 sm:w-56">
+              <Search className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
+              <Input
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="Search what they remember"
+                aria-label="Search memories"
+                className="h-7 pl-7 text-mini"
+              />
+            </div>
+          }
+          active={FILTER_PARAMS.filter((k) => k !== 'q' && k !== 'sort' && params.has(k)).length}
+          onClear={clear}
+          searching={!!text}
+          view={
+            <BarSelect label="Sort" value={sort} onChange={(v) => update({ sort: v === 'learned' ? null : v })} options={SORTS} />
+          }
+          end={
+            <span className="text-micro text-fg-quaternary tabular-nums" data-testid="memory-count">
+              {list.data ? pluralize(list.data.total, 'memory', 'memories') : ''}
+            </span>
+          }
+        >
           <BarSelect
             label="Employee"
             value={employee}
@@ -697,18 +713,7 @@ export function MemoryPage() {
               About me
             </label>
           )}
-          {filtersSet && (
-            <button type="button" onClick={clear} className="h-7 px-1 text-micro text-[#828fff] hover:underline">
-              Clear filters
-            </button>
-          )}
-          <span className="flex items-center gap-1.5 text-micro text-fg-tertiary sm:ml-auto">
-            <BarSelect label="Sort" value={sort} onChange={(v) => update({ sort: v === 'learned' ? null : v })} options={SORTS} />
-            <span className="text-fg-quaternary tabular-nums" data-testid="memory-count">
-              {list.data ? pluralize(list.data.total, 'memory', 'memories') : ''}
-            </span>
-          </span>
-        </div>
+        </FilterBar>
       }
     >
       <p className="border-b px-4 py-3 text-mini text-fg-tertiary sm:px-6" data-testid="memory-explainer">

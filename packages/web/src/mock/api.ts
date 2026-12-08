@@ -899,7 +899,21 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
       for (const r of all<RunData>('run')) counts[r.data.state]++
       return delay({ items, paused: db.control.paused, counts })
     },
-    inbox: () => delay([...db.inbox].sort((a, b) => b.at.localeCompare(a.at))),
+    inbox: async () => {
+      // Admins also get the first-run checklist while it isn't done or dismissed (as the server does).
+      const setup = (me.access ?? 'admin') === 'admin' ? await api.setupChecklist() : null
+      const items = [...db.inbox]
+      if (setup && !setup.complete && !setup.dismissed && !items.some((i) => i.id === 'setup:checklist'))
+        items.push({
+          id: 'setup:checklist',
+          type: 'setup',
+          title: 'Finish setting up',
+          detail: `${setup.done} of ${setup.total} done. Next: ${setup.steps.find((x) => !x.done)!.title.toLowerCase()}.`,
+          at: all('employee')[0]?.createdAt ?? new Date(0).toISOString(),
+          read: false,
+        })
+      return delay(items.sort((a, b) => b.at.localeCompare(a.at)))
+    },
     markInboxRead: (q) => {
       if (q.clear) db.inbox = []
       else for (const i of db.inbox) if (q.ids?.includes(i.id)) i.read = true

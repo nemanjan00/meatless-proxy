@@ -105,6 +105,8 @@ describe('nobody is trusted on their word', () => {
           'previewCatalogSkill',
           // Every share of a port, with public shares' keys (src/previews/share-routes.ts): admins.
           'allShares',
+          // The first-run checklist (src/setup-checklist.ts): what is set up, for the admins who set it up.
+          'setupChecklist',
         ].includes(name)
       )
         expect(['guest', 'viewer', 'public'], name).toContain(need)

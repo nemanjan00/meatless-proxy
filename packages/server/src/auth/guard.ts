@@ -229,6 +229,8 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'POST', path: '/api/events', need: 'admin' },
   // Integration setup and webhook provisioning status (src/integrations/status.ts).
   { method: 'GET', path: '/api/integrations/status', need: 'admin' },
+  // The first-run checklist on Now (src/setup-checklist.ts): what is set up, and dismissing it, per admin.
+  { method: '*', path: '/api/setup/checklist', need: 'admin' },
   // Integration users and the contacts they are (src/integrations/identity-routes.ts): names and emails, so admins.
   { method: '*', path: '/api/identity/*', need: 'admin' },
   // MCP servers (src/mcp-servers), reading included: their URLs and secret names are for admins.

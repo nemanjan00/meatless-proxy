@@ -9,13 +9,15 @@ import { ModelPicker } from '@/components/model-picker.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
 import { ScheduleCalendar } from '@/components/schedule-calendar.tsx'
 import { ScheduleDetailDialog } from '@/components/schedule-detail.tsx'
-import { selectClass } from '@/components/start-form.tsx'
+import { FilterBar } from '@/components/filter-bar.tsx'
+import { FormSelect } from '@/components/form-select.tsx'
+import { BarSelect } from '@/components/knowledge-ui.tsx'
+import { RowActions } from '@/components/row-actions.tsx'
 import { StatusIcon } from '@/components/status-icon.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Textarea } from '@/components/ui/textarea.tsx'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useApi, useLiveReload, useLoad } from '@/lib/api.tsx'
 import { Can } from '@/lib/auth.tsx'
 import { useEmployees } from '@/lib/employees.tsx'
@@ -58,36 +60,6 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: 'task', label: 'Tasks' },
   { value: 'follow_up', label: 'Follow-ups' },
 ]
-
-function IconAction({
-  label,
-  onClick,
-  children,
-  disabled,
-}: {
-  label: string
-  onClick(): void
-  children: ReactNode
-  disabled?: boolean
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={label}
-          onClick={onClick}
-          disabled={disabled}
-          className="text-fg-tertiary"
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  )
-}
 
 function KindIcon({ task }: { task: ScheduledTask }) {
   const Icon = task.kind === 'follow_up' ? Undo2 : CalendarClock
@@ -174,35 +146,45 @@ function ScheduleRow({
           <LastRun task={task} now={now} />
         </span>
         {task.report ? (
-          <span className="whitespace-nowrap text-fg-quaternary lg:hidden xl:block xl:w-28 xl:truncate" title={task.report.label}>
+          <span
+            className="whitespace-nowrap text-fg-quaternary lg:hidden 2xl:block 2xl:w-28 2xl:truncate"
+            title={task.report.label}
+          >
             → {task.report.label}
           </span>
         ) : (
-          <span className="hidden xl:block xl:w-28" />
+          <span className="hidden 2xl:block 2xl:w-28" />
         )}
-        <span className="flex items-center gap-1 whitespace-nowrap lg:w-28">
-          <EmployeeAvatar name={task.employee.name} id={task.employee.id} className="size-3.5" />
-          {task.employee.name}
+        <span className="flex min-w-0 items-center gap-1 whitespace-nowrap lg:w-28 lg:shrink-0">
+          <EmployeeAvatar name={task.employee.name} id={task.employee.id} className="size-3.5 shrink-0" />
+          <span className="truncate">{task.employee.name}</span>
         </span>
-        {task.canManage && (
-          <span className="-my-1 ml-auto flex items-center lg:ml-0 lg:w-28 lg:justify-end" data-testid="schedule-actions">
-            {task.kind === 'task' && (
-              <IconAction label="Run now" onClick={onRun} disabled={busy}>
-                <Play />
-              </IconAction>
-            )}
-            {task.done ? null : (
-              <IconAction label={task.enabled ? 'Pause' : 'Resume'} onClick={onToggle} disabled={busy}>
-                {task.enabled ? <Pause /> : <RotateCcw />}
-              </IconAction>
-            )}
-            <IconAction label="Edit" onClick={onEdit} disabled={busy}>
-              <Pencil />
-            </IconAction>
-            <IconAction label="Delete" onClick={onDelete} disabled={busy}>
-              <Trash2 />
-            </IconAction>
+        {task.canManage ? (
+          <span
+            className="-my-1 ml-auto flex items-center lg:ml-0 lg:w-[17.5rem] lg:shrink-0 lg:justify-end"
+            data-testid="schedule-actions"
+          >
+            <RowActions
+              label={`Actions for ${task.name}`}
+              actions={[
+                ...(task.kind === 'task' ? [{ label: 'Run now', icon: <Play />, onSelect: onRun, disabled: busy }] : []),
+                ...(task.done
+                  ? []
+                  : [
+                      {
+                        label: task.enabled ? 'Pause' : 'Resume',
+                        icon: task.enabled ? <Pause /> : <RotateCcw />,
+                        onSelect: onToggle,
+                        disabled: busy,
+                      },
+                    ]),
+                { label: 'Edit', icon: <Pencil />, onSelect: onEdit, disabled: busy },
+                { label: 'Delete', icon: <Trash2 />, onSelect: onDelete, disabled: busy, destructive: true },
+              ]}
+            />
           </span>
+        ) : (
+          <span className="hidden lg:block lg:w-[17.5rem] lg:shrink-0" />
         )}
       </div>
     </div>
@@ -395,18 +377,12 @@ export function ScheduleDialog({
         <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
           {!task && (
             <Row id="sched-employee" label="Employee">
-              <select
+              <FormSelect
                 id="sched-employee"
-                className={selectClass}
                 value={form.employeeId}
-                onChange={(e) => set('employeeId', e.target.value)}
-              >
-                {employees.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.data.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => set('employeeId', v)}
+                options={employees.map((e) => ({ value: e.id, label: e.data.name }))}
+              />
             </Row>
           )}
           <Row id="sched-name" label="Name" hint={task ? 'a few words, shown in lists' : 'optional: made from the instruction'}>
@@ -456,18 +432,12 @@ export function ScheduleDialog({
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Row id="sched-preset" label="Repeat">
-                <select
+                <FormSelect
                   id="sched-preset"
-                  className={selectClass}
                   value={form.recurring.preset}
-                  onChange={(e) => setRec('preset', e.target.value as RecurringPreset)}
-                >
-                  {PRESETS.map((p) => (
-                    <option key={p.value} value={p.value}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => setRec('preset', v as RecurringPreset)}
+                  options={PRESETS.map((p) => ({ value: p.value, label: p.label }))}
+                />
               </Row>
               {form.recurring.preset === 'cron' ? (
                 <Row id="sched-cron" label="Cron" hint="minute hour day month weekday">
@@ -491,18 +461,12 @@ export function ScheduleDialog({
               )}
               {form.recurring.preset === 'week' && (
                 <Row id="sched-weekday" label="Day">
-                  <select
+                  <FormSelect
                     id="sched-weekday"
-                    className={selectClass}
                     value={form.recurring.weekday}
-                    onChange={(e) => setRec('weekday', Number(e.target.value))}
-                  >
-                    {WEEKDAY_NAMES.map((d, i) => (
-                      <option key={d} value={i}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(v) => setRec('weekday', Number(v))}
+                    options={WEEKDAY_NAMES.map((d, i) => ({ value: i, label: d }))}
+                  />
                 </Row>
               )}
               {form.recurring.preset === 'month' && (
@@ -549,19 +513,15 @@ export function ScheduleDialog({
           </div>
           {!task && (
             <Row id="sched-report" label="Report in" hint="optional">
-              <select
+              <FormSelect
                 id="sched-report"
-                className={selectClass}
                 value={form.channelId}
-                onChange={(e) => set('channelId', e.target.value)}
-              >
-                <option value="">Nowhere: keep the result on the task</option>
-                {channelItems.map((c) => (
-                  <option key={c.channel.id} value={c.channel.id}>
-                    #{c.channel.data.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => set('channelId', v)}
+                options={[
+                  { value: '', label: 'Nowhere: keep the result on the task' },
+                  ...channelItems.map((c) => ({ value: c.channel.id, label: `#${c.channel.data.name}` })),
+                ]}
+              />
             </Row>
           )}
           {!followUp && (
@@ -577,21 +537,23 @@ export function ScheduleDialog({
                       : undefined
                 }
               >
-                <select
+                <FormSelect
                   id="sched-session"
-                  className={selectClass}
                   value={form.session}
-                  onChange={(e) => set('session', e.target.value as FormState['session'])}
-                >
-                  {!task && (
-                    <option value="auto">
-                      Automatic ({form.mode === 'recurring' && preview && firesMoreThanDaily(preview.next) ? 'fresh' : 'continue'}
-                      )
-                    </option>
-                  )}
-                  <option value="continue">Continue one session</option>
-                  <option value="fresh">Fresh session per run</option>
-                </select>
+                  onChange={(v) => set('session', v as FormState['session'])}
+                  options={[
+                    ...(task
+                      ? []
+                      : [
+                          {
+                            value: 'auto' as const,
+                            label: `Automatic (${form.mode === 'recurring' && preview && firesMoreThanDaily(preview.next) ? 'fresh' : 'continue'})`,
+                          },
+                        ]),
+                    { value: 'continue' as const, label: 'Continue one session' },
+                    { value: 'fresh' as const, label: 'Fresh session per run' },
+                  ]}
+                />
               </Row>
               <Row id="sched-model" label="Model" hint="cheaper ones suit simple jobs">
                 <ModelPicker
@@ -688,7 +650,7 @@ function ViewSwitch({ view, onChange }: { view: View; onChange(v: View): void })
           )}
         >
           <Icon className="size-3.5" strokeWidth={1.75} />
-          {label}
+          <span className="max-sm:sr-only">{label}</span>
         </button>
       ))}
     </div>
@@ -764,7 +726,7 @@ export function SchedulesPage() {
   const toggle = (t: ScheduledTask) =>
     act(t, () => api.updateSchedule(t.id, { enabled: !t.enabled }), t.enabled ? 'Paused' : 'Resumed')
 
-  const newButton = (variant: 'default' | 'secondary' = 'secondary') => (
+  const newButton = (variant: 'default' | 'outline' = 'outline') => (
     <Can>
       <Button size="sm" variant={variant} aria-label="New scheduled task" onClick={() => setDialog({ task: null })}>
         <Plus />
@@ -780,7 +742,33 @@ export function SchedulesPage() {
       icon={<CalendarClock />}
       actions={newButton()}
       filters={
-        <>
+        <FilterBar
+          search={
+            <span className="relative flex w-full items-center sm:w-48">
+              <Search className="pointer-events-none absolute left-2 size-3.5 text-fg-quaternary" strokeWidth={1.75} />
+              <Input
+                type="search"
+                aria-label="Search by name"
+                placeholder="Search by name"
+                value={query}
+                onChange={(e) => setParam({ q: e.target.value })}
+                className="h-7 w-full pl-7 text-mini"
+              />
+            </span>
+          }
+          active={(filter !== 'all' ? 1 : 0) + (status !== 'all' ? 1 : 0)}
+          searching={!!query.trim()}
+          onClear={() => {
+            setFilter('all')
+            setParam({ q: null, state: null })
+          }}
+          end={
+            <>
+              <span className="text-micro text-fg-tertiary">{list.data ? shown.length : ''}</span>
+              <ViewSwitch view={view} onChange={(v) => setParam({ view: v === 'list' ? null : v })} />
+            </>
+          }
+        >
           <div className="flex gap-1" role="tablist" aria-label="Show">
             {FILTERS.map((f) => (
               <button
@@ -798,32 +786,13 @@ export function SchedulesPage() {
               </button>
             ))}
           </div>
-          <select
-            aria-label="State"
-            className={cn(selectClass, 'h-7 w-auto text-mini')}
+          <BarSelect
+            label="State"
             value={status}
-            onChange={(e) => setParam({ state: e.target.value === 'all' ? null : e.target.value })}
-          >
-            {STATUS_FILTERS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-          <span className="relative flex items-center">
-            <Search className="pointer-events-none absolute left-2 size-3.5 text-fg-quaternary" strokeWidth={1.75} />
-            <Input
-              type="search"
-              aria-label="Search by name"
-              placeholder="Search by name"
-              value={query}
-              onChange={(e) => setParam({ q: e.target.value })}
-              className="h-7 w-40 pl-7 text-mini sm:w-48"
-            />
-          </span>
-          <span className="ml-auto text-micro text-fg-tertiary">{list.data ? shown.length : ''}</span>
-          <ViewSwitch view={view} onChange={(v) => setParam({ view: v === 'list' ? null : v })} />
-        </>
+            onChange={(v) => setParam({ state: v === 'all' ? null : v })}
+            options={STATUS_FILTERS.map((f) => ({ value: f.value, label: f.label }))}
+          />
+        </FilterBar>
       }
     >
       {view === 'list' && (

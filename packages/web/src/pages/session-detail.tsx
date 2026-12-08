@@ -39,6 +39,7 @@ import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { SessionTreeGraph, TreeOutline, treeStats } from '@/components/session-tree.tsx'
 import { StatusIcon, StatusLabel } from '@/components/status-icon.tsx'
 import { UsageBars } from '@/components/usage-charts.tsx'
+import { TermLabel } from '@/components/term.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Checkbox } from '@/components/ui/checkbox.tsx'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible.tsx'
@@ -64,6 +65,7 @@ import {
 } from '@/lib/format.ts'
 import { fillRows, intervalFor } from '@/lib/usage-series.ts'
 import { sessionStatusKey } from '@/lib/status.ts'
+import { subscriptionRole, systemLabel } from '@/lib/glossary.ts'
 import { cn } from '@/lib/utils.ts'
 
 const TABS = ['history', 'preview', 'branches', 'tree', 'runs', 'checklist', 'threads', 'usage'] as const
@@ -72,7 +74,7 @@ type Tab = (typeof TABS)[number]
 /** Where a session's model comes from (`SessionDetail.model.source`). */
 const MODEL_SOURCE_LABEL: Record<SessionModelSource, string> = {
   session: 'pinned on this session',
-  router: 'router model',
+  router: 'intake model',
   assistant: 'assistant model',
   employee: "employee's model",
   default: 'deployment default',
@@ -728,7 +730,7 @@ export function SessionDetailPage() {
                       </span>
                     </TooltipTrigger>
                     <TooltipContent className="max-w-72 text-micro">
-                      The model this session's runs call now. Precedence: the session's own pin (a scheduled task's), the router
+                      The model this session's runs call now. Precedence: the session's own pin (a scheduled task's), the intake
                       or assistant model, the employee's model, the deployment default.
                     </TooltipContent>
                   </Tooltip>
@@ -800,9 +802,11 @@ export function SessionDetailPage() {
               })
             )}
 
-            <SectionTitle className="mt-5 mb-1">Subscriptions</SectionTitle>
+            <SectionTitle className="mt-5 mb-1">
+              <TermLabel concept="subscription">Follows</TermLabel>
+            </SectionTitle>
             {(subs.data ?? []).length === 0 ? (
-              <p className="text-fg-quaternary">Not subscribed to anything.</p>
+              <p className="text-fg-quaternary">Doesn’t follow any thread or issue.</p>
             ) : (
               subs.data!.map((sub) => (
                 <div key={sub.id} className="flex h-7 items-center gap-2 px-1 text-mini">
@@ -810,8 +814,12 @@ export function SessionDetailPage() {
                     className={cn('size-1.5 rounded-full', sub.data.active ? 'bg-[var(--green)]' : 'bg-[var(--fg-quaternary)]')}
                   />
                   <SubjectLink subject={threadSubject(sub.data.subject, d.threads)} sessionId={id} />
-                  <span className="ml-auto shrink-0 font-mono text-tiny text-fg-quaternary">{sub.data.subject.system}</span>
-                  {sub.data.primary && <span className="shrink-0 text-tiny text-fg-tertiary">primary</span>}
+                  <span className="ml-auto shrink-0 text-tiny text-fg-quaternary" title={sub.data.subject.system}>
+                    {systemLabel(sub.data.subject.system)}
+                  </span>
+                  <span className="shrink-0 text-tiny text-fg-tertiary" title={subscriptionRole(sub.data.primary).explain}>
+                    {subscriptionRole(sub.data.primary).label}
+                  </span>
                 </div>
               ))
             )}

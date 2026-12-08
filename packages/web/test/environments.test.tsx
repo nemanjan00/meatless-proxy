@@ -1,5 +1,5 @@
 import type { Me } from '@mp/api'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
@@ -285,12 +285,27 @@ describe('Environments page', () => {
     expect(within(sheet).getByTestId('container-metrics')).toHaveTextContent('main')
   }, 10_000)
 
+  it('on a phone: cards, and the row actions in a ⋯ menu with Stop named', async () => {
+    const width = window.innerWidth
+    window.innerWidth = 375
+    try {
+      renderAt('/environments')
+      await waitFor(() => expect(rows()).toHaveLength(4))
+      const card = rowOf('PAY-123: refund a double charge')
+      fireEvent.pointerDown(within(card).getByTestId('row-actions-menu'), { button: 0, pointerType: 'mouse' })
+      expect(await screen.findByRole('menuitem', { name: 'Stop' })).toBeInTheDocument()
+      expect(screen.getByRole('menuitem', { name: 'Logs and details' })).toBeInTheDocument()
+    } finally {
+      window.innerWidth = width
+    }
+  })
+
   it('shows Stop only where allowed, and stops after a confirmation', async () => {
     const { data } = renderAt('/environments')
     await waitFor(() => expect(rows()).toHaveLength(4))
-    expect(within(rowOf('INC-42: staging disk full')).queryByRole('button', { name: 'Stop environment' })).toBeNull()
+    expect(within(rowOf('INC-42: staging disk full')).queryByRole('button', { name: 'Stop' })).toBeNull()
     const stop = vi.spyOn(data.api, 'stopEnvironment')
-    await userEvent.click(within(rowOf('PAY-123: refund a double charge')).getByRole('button', { name: 'Stop environment' }))
+    await userEvent.click(within(rowOf('PAY-123: refund a double charge')).getByRole('button', { name: 'Stop' }))
     const dialog = await screen.findByRole('dialog')
     expect(stop).not.toHaveBeenCalled()
     await userEvent.click(within(dialog).getByRole('button', { name: /Stop environment/ }))

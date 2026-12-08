@@ -24,6 +24,7 @@ import { SERIES_COLORS } from '@/components/usage-charts.tsx'
 import { eventOutcome } from '@/lib/event-explore.ts'
 import { formatNumber } from '@/lib/format.ts'
 import { bucketLabel } from '@/lib/trigger-explore.ts'
+import { sourceLabel } from '@/lib/glossary.ts'
 import { cn } from '@/lib/utils.ts'
 
 /** Building blocks of the Events page: a source's icon, an outcome's icon and words, who sent it, the volume chart. */
@@ -42,8 +43,8 @@ const SOURCE_ICONS: [RegExp, LucideIcon][] = [
   [/^run$/, Workflow],
 ]
 
-/** A source in words: `mcp:slack` → `slack`. */
-export const sourceLabel = (source: string) => source.replace(/^mcp:/, '')
+/** A source in words (`mcp:slack` → Slack), from the shared glossary. */
+export { sourceLabel }
 
 export function SourceIcon({ source, className }: { source: string; className?: string }) {
   const Icon = SOURCE_ICONS.find(([re]) => re.test(source))?.[1] ?? Radio
@@ -66,7 +67,7 @@ export function OutcomeIcon({ outcome, className }: { outcome: EventOutcome; cla
     case 'trigger':
       return <Zap className={cn(cls, 'text-[var(--yellow)]')} aria-label="Fired a trigger" />
     case 'unmatched':
-      return <AlertTriangle className={cn(cls, 'text-[var(--orange)]')} aria-label="Went to a router" />
+      return <AlertTriangle className={cn(cls, 'text-[var(--orange)]')} aria-label="Went to intake" />
     case 'nowhere':
       return <CircleOff className={cn(cls, 'text-fg-quaternary')} aria-label="Delivered to nobody" />
     default:
@@ -94,7 +95,7 @@ export function OutcomeCell({ e, className }: { e: ApiEvent; className?: string 
       <OutcomeIcon outcome={outcome} />
       {first?.employee && <EmployeeAvatar name={first.employee.name} id={first.employee.id} className="size-4" />}
       <span className="truncate">
-        {outcome === 'unmatched' ? 'router' : (first?.title ?? (outcome === 'trigger' ? 'trigger' : 'session'))}
+        {outcome === 'unmatched' ? 'intake' : (first?.title ?? (outcome === 'trigger' ? 'trigger' : 'session'))}
       </span>
       {more > 0 && <span className="shrink-0 text-fg-quaternary">+{more}</span>}
     </span>

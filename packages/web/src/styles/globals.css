@@ -52,7 +52,8 @@
   --bg-level-2: #f4f4f4;
   --bg-level-3: #f0f0f0;
   --accent-tint: #f1f1ff;
-  --status-running: #f0bf00;
+  /* Linear's yellow is 1.7:1 on white: light mode darkens it to 3.5:1 (WCAG's 3:1 for icons). */
+  --status-running: #a87f00;
   --status-waiting: #4ea7fc;
   --status-paused: #fc7840;
   --status-completed: #5e6ad2;
@@ -74,6 +75,7 @@
 }
 
 .dark {
+  --status-running: #f0bf00;
   --background: #08090a;
   --foreground: #f7f8f8;
   --card: #0f1011;
