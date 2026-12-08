@@ -189,6 +189,16 @@ Exactly the routes of `@mp/api` (`ROUTES`), plus:
   `…/archive`, `POST /api/procedures/:id/triggers`, `PATCH|DELETE /api/procedures/:id/triggers/:triggerId`.
 - Memory, skills and people (`@mp/api` `KNOWLEDGE_ROUTES`, served by `src/knowledge`, see [Memory, skills and
   people](#memory-skills-and-people)): `/api/memories`, `/api/skills`, `/api/people` and their `:id` routes.
+- vegan as an OAuth authorization server for its own MCP servers (`src/oauth`, docs/spec.md "Signing in apps with
+  OAuth"): `GET /.well-known/oauth-protected-resource[/mcp|/mcp/admin]`, `GET /.well-known/oauth-authorization-server`,
+  `POST /oauth/register` (public clients), `GET /oauth/authorize` (code + PKCE S256 + `resource`; the consent screen is
+  the web UI's `/oauth/consent`), `POST /oauth/token` (code exchange, rotating refresh tokens with reuse detection),
+  `POST /oauth/revoke`; the consent API `GET /api/oauth/requests/:id`, `POST /api/oauth/requests/:id/approve|deny`
+  (web sign-in and the request's CSRF value), and connected apps `GET /api/oauth/apps?all=`, `DELETE /api/oauth/apps/:id`.
+  `/mcp` and `/mcp/admin` take these access tokens (each only its own resource) alongside API tokens
+  (`contactForBearer`), and answer 401 with `WWW-Authenticate: Bearer resource_metadata=…`. Records: `oauth_client`,
+  `oauth_request`, `oauth_code`, `oauth_grant`, `oauth_token`, `oauth_audit` (secrets as their sha256 keys; hidden
+  from the records API).
 - `GET /oauth/mcp/callback`: the end of an MCP server's OAuth sign-in (`src/http/mcp-servers.ts`); it checks the
   signed-in admin against the state itself and redirects back to the UI with `mcp_oauth=connected|error`.
 - `GET /metrics`: Prometheus metrics (see [Metrics](#metrics)).

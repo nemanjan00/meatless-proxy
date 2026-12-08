@@ -5,6 +5,7 @@ import type { StoredRecord } from '@mp/store'
 import { type Context, Hono } from 'hono'
 import { ACCESS_LEVELS, type Access, type AuthSessionData, type Level, defineAuthKinds } from '../auth/access.ts'
 import { listApiTokens, revokeApiToken } from '../auth/api-tokens.ts'
+import { revokeGrantsOf } from '../oauth/index.ts'
 import { principalOf } from '../auth/guard.ts'
 import { LOGIN_LINK_TTL_MS, contactByEmail, createLoginLink } from '../auth/sessions.ts'
 import type { ChatVisibility } from '../auth/visibility.ts'
@@ -526,6 +527,7 @@ export function peopleRoutes(s: Services, vis: ChatVisibility): Hono {
       if (a.data.contactId === contact.id && !a.data.endedAt)
         await s.records.update('auth_session', a.id, { endedAt: now, expiresAt: now }).catch(() => {})
     for (const t of await listApiTokens(s, contact.id)) if (!t.revoked) await revokeApiToken(s, t.id)
+    await revokeGrantsOf(s, contact.id, by)
     s.logger.info('person deactivated', { contactId: contact.id, by })
     return c.json(await detail(c, contact.id))
   })

@@ -8,7 +8,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { z } from 'zod'
 import { NO_REPLY_RE } from '@mp/stdlib'
 import type { Services } from './services.ts'
-import { contactForToken } from './tokens.ts'
+import { contactForBearer, wwwAuthenticate } from './oauth/index.ts'
 import { accessOf, atLeast } from './auth/access.ts'
 import { AgentChat, type AgentChatOptions, type AgentMessage } from './mcp-agents/agents.ts'
 import { searchChat } from './mcp-agents/search.ts'
@@ -113,13 +113,19 @@ export class HarnessMcpServer {
   async handle(req: Request): Promise<Response> {
     const auth = req.headers.get('authorization') ?? ''
     const m = /^Bearer\s+(.+)$/i.exec(auth)
-    const tokenContact = m ? await contactForToken(this.s.records, m[1]!.trim()) : null
+    // An API token, or an OAuth access token for this resource (src/oauth): a token for /mcp/admin doesn't open /mcp.
+    const tokenContact = m ? await contactForBearer(this.s, m[1]!.trim(), 'mcp') : null
     // Same rule as /api: AI employees and people who left can't sign in, whatever token they hold.
     const contactId = tokenContact && accessOf(await this.s.directory.contacts.get(tokenContact)) ? tokenContact : null
     if (!contactId) {
+      // Where an MCP client learns how to sign in with OAuth (RFC 9728): the protected resource metadata.
       return Response.json(
-        { jsonrpc: '2.0', error: { code: -32001, message: 'unauthorized: send Authorization: Bearer <token>' }, id: null },
-        { status: 401, headers: { 'www-authenticate': 'Bearer' } },
+        {
+          jsonrpc: '2.0',
+          error: { code: -32001, message: 'unauthorized: sign in with OAuth, or send Authorization: Bearer <token>' },
+          id: null,
+        },
+        { status: 401, headers: { 'www-authenticate': wwwAuthenticate(this.s.config, req.url, 'mcp', !!m) } },
       )
     }
     const sid = req.headers.get('mcp-session-id')

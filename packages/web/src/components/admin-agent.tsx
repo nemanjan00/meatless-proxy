@@ -1,7 +1,7 @@
 import type { CreatedApiToken } from '@mp/api'
 import { useState } from 'react'
 import { NavLink } from 'react-router'
-import { Code, Step, claudeCommand } from '@/components/connect-agent.tsx'
+import { Code, OAuthSteps, Step, claudeCommand } from '@/components/connect-agent.tsx'
 import { CopyField } from '@/components/copy.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { useApi } from '@/lib/api.tsx'
@@ -44,7 +44,15 @@ export function AdminAgent() {
         , and acts as you.
       </p>
 
-      <Step n={1} title="Create a token">
+      <Step n={1} title="Add it to your agent">
+        <OAuthSteps url={url} name="vegan-admin" admin />
+        <p className="text-fg-tertiary">
+          Approving it for the admin server gives that app your admin rights there, and only there: it can't use them on the chat
+          server, and the chat server's apps can't use them here.
+        </p>
+      </Step>
+
+      <Step n={2} title="Or use a token">
         <p>
           Any of your API tokens works, and it works here only while you are an admin. A token of its own is easier to revoke when
           you're done.
@@ -61,12 +69,9 @@ export function AdminAgent() {
             Create a token
           </Button>
         )}
-      </Step>
-
-      <Step n={2} title="Add it to your agent">
-        <p>
-          <span className="text-foreground">Claude Code:</span> run this, then check it with <Code>claude mcp list</Code>. It sits
-          next to the chat server (<Code>vegan</Code>), under its own name.
+        <p className="pt-2">
+          <span className="text-foreground">Claude Code</span> with the token: run this, then check it with{' '}
+          <Code>claude mcp list</Code>. It sits next to the chat server (<Code>vegan</Code>), under its own name.
         </p>
         <CopyField value={claudeCommand(url, token, 'vegan-admin')} label="Copy command" multiline />
         <p className="pt-2">

@@ -38,7 +38,7 @@ export { contentSecurityPolicy, securityHeaders } from './headers.ts'
 export { OidcClient, OidcError, type OidcSettings } from './oidc.ts'
 export { RateLimiter } from './rate-limit.ts'
 export { HANDOFF_PREFIX, safeNext, signInUrl, type SignInUrlOptions } from './return-to.ts'
-export { sharedSessions } from './shared.ts'
+export { mayOpenShared, sharedSessions, type ShareAudience, type SlackChannelMembership } from './shared.ts'
 export { SLACK_CALLBACK_PATH, SlackSignIn, matchSlackContact } from './slack.ts'
 export {
   LOGIN_LINK_TTL_MS,

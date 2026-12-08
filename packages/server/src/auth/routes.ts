@@ -44,6 +44,17 @@ export interface AuthRoutesOptions {
   loginLimit?: number
 }
 
+/** Whether a `Referer` is Slack (`slack.com` or a workspace's `<name>.slack.com`): the person came from a link there. */
+export function fromSlack(referer: string | undefined): boolean {
+  if (!referer) return false
+  try {
+    const u = new URL(referer)
+    return u.protocol === 'https:' && (u.hostname === 'slack.com' || u.hostname.endsWith('.slack.com'))
+  } catch {
+    return false
+  }
+}
+
 const loginError = (c: Context, code: string) => c.redirect(`/login?error=${encodeURIComponent(code)}`, 303)
 
 /**
@@ -218,12 +229,16 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
   /**
    * Signs someone in (if they aren't) and sends them on to `next`: the entry point for links from elsewhere,
    * e.g. a live preview's bounce page for a visitor without a sign-in (`signInUrl` in src/auth/return-to.ts).
-   * `provider=slack` goes straight to Slack when it's set up; otherwise the sign-in page offers every way.
+   * One click for people who live in Slack: when Sign in with Slack is set up, it goes straight to Slack with
+   * `provider=slack`, when Slack is the only provider (no OIDC), or when the link was opened from Slack (its
+   * `Referer`). `provider=login` always shows the sign-in page, which offers every way.
    */
   app.get('/auth/signin', async (c) => {
     const to = next(c.req.query('next'))
     if (await signedIn(c, s).catch(() => null)) return c.redirect(to, 303)
-    if (c.req.query('provider') === 'slack' && slack) return c.redirect(`/auth/slack/start?next=${encodeURIComponent(to)}`, 303)
+    const provider = c.req.query('provider')
+    if (slack && provider !== 'login' && (provider === 'slack' || !oidc || fromSlack(c.req.header('referer'))))
+      return c.redirect(`/auth/slack/start?next=${encodeURIComponent(to)}`, 303)
     return c.redirect(`/login?next=${encodeURIComponent(to)}`, 303)
   })
 

@@ -411,16 +411,46 @@ describe('/auth/signin', () => {
   it('sends someone without a sign-in to sign in, and someone signed in straight on', async () => {
     const go = async (q: string, headers: Record<string, string> = {}) =>
       (await t.a.app.request(`/auth/signin?${q}`, { headers })).headers.get('location')
-    expect(await go('next=%2Fauth%2Fhandoff%2Fpreview%3Ft%3D1')).toBe('/login?next=%2Fauth%2Fhandoff%2Fpreview%3Ft%3D1')
+    // Slack is the only provider here (no OIDC): one click, straight to Slack; `provider=login` shows the page.
+    expect(await go('next=%2Fauth%2Fhandoff%2Fpreview%3Ft%3D1')).toBe(
+      '/auth/slack/start?next=%2Fauth%2Fhandoff%2Fpreview%3Ft%3D1',
+    )
+    expect(await go('provider=login&next=%2Fauth%2Fhandoff%2Fpreview%3Ft%3D1')).toBe(
+      '/login?next=%2Fauth%2Fhandoff%2Fpreview%3Ft%3D1',
+    )
     expect(await go('provider=slack&next=%2Fsessions%2Fses_1')).toBe('/auth/slack/start?next=%2Fsessions%2Fses_1')
-    expect(await go('next=https%3A%2F%2Fevil.example.com')).toBe('/login?next=%2F')
+    expect(await go('provider=login&next=https%3A%2F%2Fevil.example.com')).toBe('/login?next=%2F')
+    expect(await go('next=https%3A%2F%2Fevil.example.com')).toBe('/auth/slack/start?next=%2F')
     const id = await contact({ slackId: 'U0TEST0I01', access: 'viewer' })
     slack.next = { userId: 'U0TEST0I01' }
     const { cookies } = await flow('/')
     const cookie = `mp_session=${cookies.mp_session}`
     expect(await go('next=%2Fauth%2Fhandoff%2Fartifact%3Fa%3D1', { cookie })).toBe('/auth/handoff/artifact?a=1')
     expect(await go('next=%2F%2Fevil.example.com', { cookie })).toBe('/')
-    expect(await go('next=%2Fsessions', { cookie: 'mp_session=mps_nope' })).toBe('/login?next=%2Fsessions')
+    expect(await go('next=%2Fsessions', { cookie: 'mp_session=mps_nope' })).toBe('/auth/slack/start?next=%2Fsessions')
     expect(id).toBeTruthy()
+  })
+
+  it('with another provider too, goes straight to Slack only when asked to or when the link came from Slack', async () => {
+    const both = await testApp({
+      workers: false,
+      env: {
+        ...env(),
+        OIDC_ISSUER: 'https://idp.example.com',
+        OIDC_CLIENT_ID: 'oidc-test',
+        OIDC_CLIENT_SECRET: 'sk-test-oidc',
+        OIDC_REDIRECT_URL: 'http://mp.local/auth/oidc/callback',
+      },
+    })
+    try {
+      const go = async (q: string, headers: Record<string, string> = {}) =>
+        (await both.a.app.request(`/auth/signin?${q}`, { headers })).headers.get('location')
+      expect(await go('next=%2Fsessions')).toBe('/login?next=%2Fsessions')
+      expect(await go('provider=slack&next=%2Fsessions')).toBe('/auth/slack/start?next=%2Fsessions')
+      expect(await go('next=%2Fsessions', { referer: 'https://acme-test.slack.com/' })).toBe('/auth/slack/start?next=%2Fsessions')
+      expect(await go('next=%2Fsessions', { referer: 'https://slack.com.evil.example/' })).toBe('/login?next=%2Fsessions')
+    } finally {
+      await both.close()
+    }
   })
 })

@@ -62,6 +62,7 @@ import { createMockIdentityApi } from './identity.ts'
 import { createMockActivityApi } from './activity.ts'
 import { createMockResponseTimesApi } from './response-times.ts'
 import { createMockFeedbackApi } from './feedback.ts'
+import { createMockOAuthApi } from './oauth.ts'
 import { createMockArtifactsApi } from './artifacts.ts'
 import { createMockTriggersApi, firedTriggers, mockOutcome as routedOutcome } from './triggers.ts'
 import { createMockLimitsApi } from './limits.ts'
@@ -1376,6 +1377,8 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
     ...createMockResponseTimesApi({ delay, get, whoami: () => api.me() }),
     // Feedback on employees' messages: chat actions, the session's list, Activity's satisfaction (./feedback.ts).
     ...createMockFeedbackApi({ delay, get, iso, me, react }),
+    // Apps signed in with OAuth: the consent screen and Connected apps (./oauth.ts).
+    ...createMockOAuthApi({ delay, iso, me }),
     // Artifacts: a gallery, the viewer (a made-up page), sharing (./artifacts.ts).
     ...createMockArtifactsApi({
       delay,

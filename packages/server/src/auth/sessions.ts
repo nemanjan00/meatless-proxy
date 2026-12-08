@@ -8,8 +8,11 @@ import { type AuthSessionData, type LoginLinkData, accessOf, defineAuthKinds, gu
 
 /** How long a sign-in link works. */
 export const LOGIN_LINK_TTL_MS = 15 * 60_000
-/** A session expires this long after it was last used. */
-export const SESSION_TTL_MS = 14 * 24 * 3600_000
+/**
+ * A session expires this long after it was last used (sliding): people who open shared links from Slack sign in
+ * once, not every couple of weeks.
+ */
+export const SESSION_TTL_MS = 30 * 24 * 3600_000
 /** A session id older than this is replaced by a new one on its next use. */
 export const SESSION_ROTATE_MS = 4 * 3600_000
 /** How long a replaced id keeps working, for requests already in flight. */

@@ -63,9 +63,12 @@ other organisations are refused until an admin gives them an access. Admins
 promote a guest in **Settings → People and access**.
 
 Other features send people here with a return address:
-`<PUBLIC_URL>/auth/signin?next=<path>` (add `&provider=slack` to go straight
-to Slack). `next` must be a page of the harness, or a hand-off route under
-`/auth/handoff/` (live previews, shared artifacts).
+`<PUBLIC_URL>/auth/signin?next=<path>`. `next` must be a page of the harness,
+or a hand-off route under `/auth/handoff/` (live previews, shared artifacts).
+It goes straight to Slack (one click) when Slack is the only provider (no
+OIDC), when the link was opened from Slack, or with `&provider=slack`;
+`&provider=login` shows the sign-in page. A sign-in lasts 30 days from its
+last use.
 
 ## Model provider
 
@@ -222,8 +225,44 @@ reach. The manual steps are in each integration's README
 
 ## Talk to it from your own AI
 
-The harness is also an MCP server. Your own Claude Code can talk to the
-company's AI employees directly, and gets notified when they reply:
+The harness is also an MCP server. Your own AI (Claude.ai, Claude Desktop,
+ChatGPT, Cursor, Claude Code) can talk to the company's AI employees directly.
+**Settings → Connect an agent** in the web UI walks through it with your
+deployment's URL filled in.
+
+### Sign in with OAuth (recommended)
+
+Agents that support MCP's OAuth sign in by themselves: you give them the URL,
+they open vegan in your browser, you sign in and approve them. vegan is its own
+authorization server ([spec](spec.md#signing-in-apps-with-oauth)); nothing to
+configure, except that `PUBLIC_URL` should be the https address people and the
+apps reach (Claude.ai's servers connect to it, so it must be reachable from the
+internet; the issuer and resource URLs are built from it).
+
+- **Claude.ai and Claude Desktop:** Settings → Connectors → *Add custom
+  connector*. Name `vegan`, URL `<PUBLIC_URL>/mcp`, leave the OAuth client id
+  and secret empty (Claude registers itself), *Add*, then *Connect*. On Team
+  and Enterprise plans an owner adds the connector for the organization first,
+  and each person connects it. For the admin server, add another connector
+  with `<PUBLIC_URL>/mcp/admin` (only admins can approve it).
+- **ChatGPT:** with developer mode on, Settings → Connectors → *Create*, URL
+  `<PUBLIC_URL>/mcp`, authentication OAuth.
+- **Claude Code:**
+
+  ```sh
+  claude mcp add --transport http --scope user vegan <PUBLIC_URL>/mcp
+  ```
+
+  then `/mcp` in Claude Code, pick `vegan`, *Authenticate*.
+- **Cursor and other clients:** a streamable HTTP server with only the URL,
+  e.g. `{ "mcpServers": { "vegan": { "url": "<PUBLIC_URL>/mcp" } } }`.
+
+The app shows up in **Settings → API tokens → Connected apps**, with when it
+was last used; *Disconnect* stops it at once (admins see and disconnect
+everyone's). Behind a reverse proxy, the paths `/.well-known/oauth-*` and
+`/oauth/*` must reach the harness like `/mcp` does.
+
+### Or with a token
 
 ```sh
 npm run token -- --contact <your contact id>     # prints a token once (or Settings → API tokens)

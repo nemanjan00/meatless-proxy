@@ -11,7 +11,7 @@ import { KNOWLEDGE_GUARD_RULES } from '../knowledge/guard-rules.ts'
 import { mergeGuard } from '../local-projects/access.ts'
 import { ownSchedule } from '../schedules/index.ts'
 import { RateLimiter } from './rate-limit.ts'
-import { resolveAuthSession } from './sessions.ts'
+import { SESSION_TTL_MS, resolveAuthSession } from './sessions.ts'
 import { ChatVisibility, type PrivateMark, type Viewer, markOf } from './visibility.ts'
 
 /** The session cookie: httpOnly, SameSite=Lax, Path=/, Secure over https. */
@@ -155,6 +155,7 @@ const all =
  */
 export const GUARD_RULES: GuardRule[] = [
   // Public: health, sign-in, webhooks (their signature is the auth), MCP (own bearer auth), metrics (own check).
+  // The OAuth endpoints (/oauth/*, /.well-known/*: src/oauth) are outside /api, so public too: they check their own.
   { method: 'GET', path: '/healthz', need: 'public' },
   { method: 'GET', path: '/readyz', need: 'public' },
   // The deep health check a deploy guard polls (src/http/features.ts): counts only, no details.
@@ -182,6 +183,13 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'POST', path: '/api/auth/tokens', need: 'viewer' },
   { method: 'DELETE', path: '/api/auth/tokens/:id', need: 'viewer' },
   { method: 'POST', path: '/api/mcp/tokens', need: 'viewer' },
+  // Apps signed in with OAuth (src/oauth): the consent screen and your connected apps (others': admins, by the handler).
+  // Approving needs a web sign-in (the handler), so a token can't approve an app for its person.
+  { method: 'GET', path: '/api/oauth/requests/:id', need: 'viewer' },
+  { method: 'POST', path: '/api/oauth/requests/:id/approve', need: 'viewer' },
+  { method: 'POST', path: '/api/oauth/requests/:id/deny', need: 'viewer' },
+  { method: 'GET', path: '/api/oauth/apps', need: 'viewer' },
+  { method: 'DELETE', path: '/api/oauth/apps/:id', need: 'viewer' },
   // The provider's models, for the model pickers (src/http/models.ts).
   { method: 'GET', path: '/api/models', need: 'viewer' },
   // The dashboard assistant (src/assistant): your own conversation; writing to it is for members, as in chat.
@@ -496,7 +504,7 @@ export async function authenticate(c: Context, s: Services): Promise<Principal |
   const session = await resolveAuthSession(s, cookie)
   if (!session) return null
   const p = await principalFor(s, session.contactId, 'session', session.guest === true)
-  if (p && session.rotated) setSessionCookies(c, s, session.rotated, 14 * 24 * 3600)
+  if (p && session.rotated) setSessionCookies(c, s, session.rotated, Math.floor(SESSION_TTL_MS / 1000))
   return p
 }
 

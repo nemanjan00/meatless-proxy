@@ -40,3 +40,41 @@ export async function sharedSessions(
   }
   return out
 }
+
+/** Who something was shared with: named people, harness chat channels, Slack channels, or the whole company. */
+export interface ShareAudience {
+  contacts?: string[]
+  channels?: string[]
+  /** Slack channel ids (e.g. `C0TEST0001`): everyone in the channel, guests included. */
+  slackChannels?: string[]
+  company?: boolean
+}
+
+/**
+ * Whether a Slack channel's member is this contact. The Slack integration provides it (it knows the channel's
+ * members); without it, a share to a Slack channel opens for nobody but admins and the people named.
+ */
+export type SlackChannelMembership = (contactId: string, slackChannelId: string) => Promise<boolean>
+
+/**
+ * Whether a signed-in person (a guest too: docs/spec.md "Guests") may open something shared with `audience`:
+ * admins always; everyone signed in for a company share ("everyone in the company" includes guests); the people
+ * named; members of a harness channel it was shared to; and members of a Slack channel it was shared to, through
+ * `slackChannelMember` (the Slack integration's `mayOpenAsSlackChannelMember`).
+ */
+export async function mayOpenShared(
+  s: Pick<Services, 'records' | 'chat' | 'store' | 'sessions' | 'directory'>,
+  p: Pick<Principal, 'contactId' | 'access'>,
+  audience: ShareAudience,
+  opts: { slackChannelMember?: SlackChannelMembership } = {},
+): Promise<boolean> {
+  if (p.access === 'admin' || audience.company) return true
+  if (audience.contacts?.includes(p.contactId)) return true
+  if (audience.channels?.length) {
+    const vis = new ChatVisibility(s)
+    for (const ch of audience.channels) if (await vis.canSeeChannel(p.contactId, ch).catch(() => false)) return true
+  }
+  if (audience.slackChannels?.length && opts.slackChannelMember)
+    for (const ch of audience.slackChannels) if (await opts.slackChannelMember(p.contactId, ch).catch(() => false)) return true
+  return false
+}

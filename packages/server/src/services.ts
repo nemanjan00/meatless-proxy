@@ -76,6 +76,7 @@ import { wireOutsiderDms } from './integrations/outsiders.ts'
 import { DM_FOLLOW_MS, dmFollowSubject } from './integrations/policies.ts'
 import { defineAuthKinds } from './auth/access.ts'
 import type { AuthOptions } from './auth/index.ts'
+import type { OAuthRoutesOptions } from './oauth/index.ts'
 import { selfContainer } from './previews/self.ts'
 import { McpServers } from './mcp-servers/index.ts'
 import { privateEvents, privateSessions, watchDmLinks } from './private-work.ts'
@@ -130,6 +131,8 @@ export interface AppOverrides {
   integrations?: IntegrationsOptions
   /** Sign-in options (an OIDC `fetch` for tests, rate limits). */
   auth?: AuthOptions
+  /** OAuth for MCP clients: rate limits, for tests (src/oauth). */
+  oauth?: OAuthRoutesOptions
   /** How public skill sources are read. Default: GitHub (tests pass `fakeSkillSource`). */
   skillFetcher?: SkillSourceFetcher
   /** Runs after the services are wired and before bootstrap: register extra tools or hooks. */

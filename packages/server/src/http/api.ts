@@ -14,6 +14,7 @@ import { matches as matchesAll, normalizeWhere, type Condition, type StoredRecor
 import type { UsageData } from '@mp/usage'
 import { Hono, type Context } from 'hono'
 import { AUTH_KINDS } from '../auth/access.ts'
+import { OAUTH_KINDS } from '../oauth/index.ts'
 import { ARTIFACT_RECORD_KINDS } from '@mp/artifacts'
 import { PersonInbox } from '../inbox.ts'
 import { principalOf, viewerOf } from '../auth/guard.ts'
@@ -46,6 +47,8 @@ import { assertLocalReposUnchanged, assertMayGrantRole } from '../local-projects
 const HIDDEN_KINDS = new Set<string>([
   'secret',
   ...AUTH_KINDS,
+  // Registered apps, their grants, codes and tokens (src/oauth): credentials, with their own API.
+  ...OAUTH_KINDS,
   'mcp_server',
   'mcp_oauth_state',
   'inbox_state',

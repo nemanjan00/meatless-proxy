@@ -135,7 +135,7 @@ describe('sign-in links and sessions', () => {
     expect(session).toMatch(/HttpOnly/)
     expect(session).toMatch(/SameSite=Lax/)
     expect(session).toMatch(/Path=\//)
-    expect(session).toMatch(/Max-Age=1209600/)
+    expect(session).toMatch(/Max-Age=2592000/) // 30 days, sliding
     expect(session).not.toMatch(/Secure/)
     expect(setCookie.find((c) => c.startsWith('mp_csrf='))).not.toMatch(/HttpOnly/)
     expect(JSON.stringify((await t.a.services.records.query('auth_session', {})).items)).not.toContain(cookies.mp_session)
