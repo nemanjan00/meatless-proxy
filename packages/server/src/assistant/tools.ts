@@ -307,6 +307,8 @@ export function registerAssistantTools(s: Services, d: AssistantToolDeps): void 
       effect: 'non_idempotent',
       source: 'stdlib',
       tags: ['assistant'],
+      // It waits up to ASK_WAIT_MAX_S for the answer: more than the default per-call limit leaves.
+      timeoutMs: (ASK_WAIT_MAX_S + 60) * 1000,
     },
     async (args: { employee: string; question: string; new_topic?: boolean; thread_id?: string; wait_seconds?: number }, ctx) => {
       const person = await personOf(ctx)
