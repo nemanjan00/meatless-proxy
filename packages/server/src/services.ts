@@ -409,6 +409,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     capturingEvents(createEvents({ records, clock, bus }), capturedSecrets, {
       records,
       logger: logger.child({ component: 'captured-secrets' }),
+      // Settings → Features "Catch keys pasted in chat" (`features` is made below; read only per message).
+      enabled: () => features.enabled('secrets.capture'),
     }),
     privacy,
   )
@@ -536,6 +538,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     // A key pasted into a harness chat message is saved for the person who sent it, for any employee working for them.
     async screenText(text, { author, channelId }) {
       if (author.kind !== 'contact') return text
+      if (!(await features.enabled('secrets.capture'))) return text
       try {
         const dm = (await records.get<{ dm?: boolean }>('channel', channelId))?.data.dm === true
         return (await capturedSecrets.screen(text, { contactId: author.id, source: 'chat', shared: !dm })).value

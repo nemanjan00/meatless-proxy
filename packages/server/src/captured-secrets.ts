@@ -480,6 +480,8 @@ export function capturedNote(names: string[], shared: boolean): string {
 export interface CapturingEventsDeps {
   records: Records
   logger: Logger
+  /** The `secrets.capture` feature flag: when it says no, messages pass through unscreened. Default on. */
+  enabled?: () => Promise<boolean>
 }
 
 /**
@@ -521,6 +523,7 @@ export function capturingEvents(inner: Events, captured: CapturedSecrets, deps: 
     ...inner,
     async ingest(input) {
       if (!input || typeof input.source !== 'string' || !screensSource(input.source)) return inner.ingest(input)
+      if (deps.enabled && !(await deps.enabled())) return inner.ingest(input)
       let screened: IngestInput
       try {
         screened = await screenEvent(input)

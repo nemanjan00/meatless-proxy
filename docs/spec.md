@@ -4768,6 +4768,7 @@ UI hides what is off); only admins change them.
 | `integrations.telegram` | Telegram webhooks answer 404; employees don't see its tools, and a call is refused. |
 | `skills.publicSources` | The catalog, search, preview, installs and updates are refused; installed skills keep working, with their last known status. |
 | `schedules.modelNames` | No naming call: a task made without a name takes the start of its instruction. |
+| `secrets.capture` | Messages aren't screened for pasted keys: they reach the employee, the history and the logs as written. Keys caught earlier stay saved, usable by name and masked. |
 
 A feature that is off says so: its API refuses with "… is turned off
 (Settings → Features)", and its page shows the same.

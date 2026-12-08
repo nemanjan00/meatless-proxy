@@ -40,6 +40,7 @@ describe('feature flags', () => {
         'housekeeping.review',
         'integrations.telegram',
         'schedules.modelNames',
+        'secrets.capture',
         'skills.publicSources',
       ].sort(),
     )

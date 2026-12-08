@@ -145,6 +145,25 @@ describe('keys pasted into a Slack DM', () => {
     }
   }
 
+  it('with "Catch keys pasted in chat" off, a message passes as written; on again, it is screened', async () => {
+    const s = t.a.services
+    const key = fakeKey('sk-proj-', 48, 77)
+    expect((await t.req('PUT', '/api/features/secrets.capture', { enabled: false })).status).toBe(200)
+    try {
+      const res = await t.a.app.request(
+        '/webhooks/slack/meatless',
+        slackRequest(dm('Ev0TEST0OFF', `new key ${key}`, '1700000000.000900')),
+      )
+      expect(res.status).toBe(200)
+      await s.integrations!.idle()
+      const events = await s.rawEvents.query({ source: 'integration:slack' })
+      expect(events.some((e) => (e.data.text ?? '').includes(key))).toBe(true)
+      expect(await s.capturedSecrets.list()).toHaveLength(3)
+    } finally {
+      expect((await t.req('PUT', '/api/features/secrets.capture', { enabled: true })).status).toBe(200)
+    }
+  })
+
   it('saves each key as a pending secret of the sender for the employee, named from the message', async () => {
     const s = t.a.services
     const list = await s.capturedSecrets.list()

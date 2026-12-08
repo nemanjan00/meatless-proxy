@@ -44,6 +44,13 @@ export const MOCK_FEATURES: FeatureInfo[] = [
     description: 'A short model call names a scheduled task or follow-up made without a name.',
     whenOff: 'New tasks take the start of their instruction as their name.',
   },
+  {
+    name: 'secrets.capture',
+    label: 'Catch keys pasted in chat',
+    description:
+      'API keys and passwords people paste in messages are saved as secrets and replaced by their name before an employee, the history or the logs see them. Employees use them by name.',
+    whenOff: 'Pasted keys reach the employee and the history as written. Keys caught earlier stay saved and masked.',
+  },
 ]
 
 /** Feature flags over an in-memory map of overrides. */
