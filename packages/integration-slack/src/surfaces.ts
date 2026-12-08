@@ -153,7 +153,7 @@ export function howToAsk(name: string, command?: string): string[] {
           `• *Type \`${command} <what you need>\`* anywhere in Slack: I start a DM with you about it. \`${command} status\` lists what you asked me.`,
         ]
       : []),
-    `• When I need a choice or a few details I ask with buttons; links I share open in the browser (sign in with Slack the first time).`,
+    `• When I need a choice or a few details I ask with buttons; links I share open in the browser (sign in once with your company account the first time).`,
   ]
 }
 

@@ -437,7 +437,7 @@ export function registerAppTools(kit: Kit, apps: Apps) {
     {
       name: 'apps.share',
       description:
-        "Open an app you maintain to more people, or fewer (unshare: true). with: people (contact ids, @handles, emails), harness channels (#name), Slack channels (slack_channel:C…: their members, checked when they open it), 'company' (everyone signed in) or 'public' (anyone with the address, without signing in: needs the deployment to allow it and an admin's approval). Share only with people who may see what's in it.",
+        "Open an app you maintain to more people, or fewer (unshare: true). with: people (contact ids, @handles, emails), harness channels (#name), Slack channels (slack_channel:C…: their members, checked when they open it), 'company' (everyone signed in) or 'public' (anyone with the address, without signing in: needs the deployment to allow it and an admin's approval). Share only with people who may see what's in it. People sign in once with their company account (don't name a provider such as Slack or Google: the sign-in page shows which).",
       effect: 'idempotent',
       params: {
         properties: {
