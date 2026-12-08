@@ -364,14 +364,9 @@ export function ArtifactFrame({
     if (greeted.current) post({ event: 'theme', theme })
   }, [theme, post])
 
-  // A newer version while showing the latest: keep the page's state, reload at a quiet moment, hand the state over.
-  const prevLatest = useRef(latest)
-  useEffect(() => {
-    const prev = prevLatest.current
-    prevLatest.current = latest
-    if (version !== undefined || latest === undefined || prev === undefined || latest <= prev) return
-    let live = true
-    ;(async () => {
+  /** Reloads the page keeping its state: asks it for a snapshot, waits for a quiet moment, hands the snapshot over. */
+  const reloadKeeping = useCallback(
+    async (alive: () => boolean) => {
       let data: unknown
       if (greeted.current) {
         const id = `hot-${Math.random().toString(36).slice(2, 10)}`
@@ -386,16 +381,53 @@ export function ArtifactFrame({
         snapshots.current.delete(id)
       }
       const until = Date.now() + 30_000
-      while (live && Date.now() - lastTraffic.current < 2000 && Date.now() < until) await new Promise((r) => setTimeout(r, 250))
-      if (!live) return
+      while (alive() && Date.now() - lastTraffic.current < 2000 && Date.now() < until)
+        await new Promise((r) => setTimeout(r, 250))
+      if (!alive()) return false
       hotData.current = data === undefined ? null : { data }
       await load()
-      toast(`Updated to v${latest}`)
-    })()
+      return true
+    },
+    [load, post],
+  )
+
+  // A newer version while showing the latest: keep the page's state, reload at a quiet moment, hand the state over.
+  const prevLatest = useRef(latest)
+  useEffect(() => {
+    const prev = prevLatest.current
+    prevLatest.current = latest
+    if (version !== undefined || latest === undefined || prev === undefined || latest <= prev) return
+    let live = true
+    reloadKeeping(() => live).then((done) => {
+      if (done) toast(`Updated to v${latest}`)
+    })
     return () => {
       live = false
     }
-  }, [latest, version, load, post])
+  }, [latest, version, reloadKeeping])
+
+  // The frame's path lives 30 minutes: open it again (keeping the page's state) before it runs out, checked every
+  // minute and whenever the window gets focus.
+  useEffect(() => {
+    const exp = open?.pathExpiresAt ? Date.parse(open.pathExpiresAt) : Number.NaN
+    if (Number.isNaN(exp)) return
+    let live = true
+    let busy = false
+    const check = () => {
+      if (busy || !live || Date.now() < exp - 5 * 60_000) return
+      busy = true
+      reloadKeeping(() => live).finally(() => {
+        busy = false
+      })
+    }
+    const timer = setInterval(check, 60_000)
+    window.addEventListener('focus', check)
+    return () => {
+      live = false
+      clearInterval(timer)
+      window.removeEventListener('focus', check)
+    }
+  }, [open, reloadKeeping])
 
   if (!artifact.viewable)
     return <EmptyState text="Artifacts can't be opened here: the preview listener is off (PREVIEW_PORT is 0)." />
@@ -416,22 +448,15 @@ export function ArtifactFrame({
   )
 }
 
-/** Opens a version in a new tab, or downloads its page, with a fresh link each time. */
+/** The hand-off that opens an artifact in a tab of its own: the server binds that browser to it, never a raw token. */
+export const artifactTabHref = (id: string, version?: number) =>
+  `/a/${encodeURIComponent(id)}?open=1${version ? `&v=${version}` : ''}`
+
+/** Opens a version in a new tab (through the hand-off), or downloads its page, with a fresh link each time. */
 export function useArtifactActions(id: string, version?: number) {
   const api = useApi()
-  const openTab = async () => {
-    // Opened first, so the browser doesn't block it as a popup; pointed at the link once it's here.
-    const tab = window.open('', '_blank')
-    try {
-      const o = await api.openArtifact(id, version ? { version } : {})
-      if (tab) {
-        tab.opener = null
-        tab.location.href = o.url
-      } else window.open(o.url, '_blank', 'noopener,noreferrer')
-    } catch (e) {
-      tab?.close()
-      toast.error(`Couldn't open it: ${e instanceof Error ? e.message : String(e)}`)
-    }
+  const openTab = () => {
+    window.open(artifactTabHref(id, version), '_blank', 'noopener,noreferrer')
   }
   const download = async () => {
     try {

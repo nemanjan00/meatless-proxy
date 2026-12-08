@@ -19,6 +19,9 @@ export const RUNTIME_RATE = {
 
 const WRITES = new Set(['db.set', 'db.update', 'db.delete', 'viewer.set', 'viewer.delete', 'files.upload', 'ask.create'])
 
+/** Whether a runtime call changes something (a page opened without the browser's cookie may only read). */
+export const isWriteOp = (op: string) => WRITES.has(op)
+
 /** A sliding-window counter per key (in memory: per instance). */
 export class RateWindow {
   private hits = new Map<string, number[]>()

@@ -110,7 +110,8 @@
         method: 'POST',
         headers: { 'content-type': 'text/plain;charset=UTF-8' },
         body: JSON.stringify({ op, args: args ?? {} }),
-        credentials: 'omit',
+        // The artifact's cookie: a tab the harness handed it to may write; a copied link only reads.
+        credentials: 'include',
         cache: 'no-store',
       })
       .then((res) =>

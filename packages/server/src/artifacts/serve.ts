@@ -18,7 +18,7 @@ import { errorMessage, isMpError, type Logger, type MpError } from '@mp/core'
 import { downloadMime, isImageMime } from '@mp/files'
 import type { PreviewMode } from '../previews/origins.ts'
 import { splitHost } from '../previews/origins.ts'
-import type { ArtifactSigner } from './tokens.ts'
+import { type ArtifactSigner, artifactCookieName } from './tokens.ts'
 
 /** Where artifacts live on the preview origin: under the listener's reserved prefix, never proxied to an app. */
 export const ARTIFACT_PREFIX = '/__mp_preview/artifacts/'
@@ -108,8 +108,31 @@ export function artifactCsp(opts: {
   ].join('; ')
 }
 
-/** Who a runtime call on the artifact origin comes from: the viewer of a signed path, or someone with a public link. */
-export type OriginCaller = { kind: 'viewer'; contactId: string } | { kind: 'public'; id: string }
+/**
+ * Who a runtime call on the artifact origin comes from: the viewer of a signed path (`bound` when the browser holds
+ * the artifact's cookie: only then may it write), or someone with a public link.
+ */
+export type OriginCaller = { kind: 'viewer'; contactId: string; bound: boolean } | { kind: 'public'; id: string }
+
+/**
+ * Whether a request is a top-level page load: `Sec-Fetch-Dest: document`, or no fetch metadata at all (a client that
+ * doesn't say is treated as a tab). The harness's frame loads with `iframe`; a page's own files with their own kinds.
+ */
+export const isNavigation = (req: IncomingMessage) => {
+  const d = req.headers['sec-fetch-dest']
+  return d === undefined || d === 'document'
+}
+
+/** The cookies of a request. */
+export function cookiesOf(req: IncomingMessage): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const part of String(req.headers.cookie ?? '').split(';')) {
+    const i = part.indexOf('=')
+    if (i < 1) continue
+    out[part.slice(0, i).trim()] = part.slice(i + 1).trim()
+  }
+  return out
+}
 
 export interface ArtifactServeDeps {
   artifacts: Artifacts
@@ -163,7 +186,8 @@ const STATUS: Record<string, number> = {
  * - `GET /__mp_preview/artifacts/p/<public token>/<file>` serves the current version of an artifact an admin made
  *   public, while the deployment allows public links (its runtime takes only what a collection opens to the public).
  *
- * Nothing here reads or sets a cookie. Returns false for paths that aren't artifacts'.
+ * A path opened as a page (not in the harness's frame) needs the artifact's browser cookie, set when the harness
+ * hands the artifact to a tab; so do a standalone page's writes. Returns false for paths that aren't artifacts'.
  */
 export function createArtifactHandler(deps: ArtifactServeDeps) {
   const log = deps.logger
@@ -184,9 +208,49 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
     res.end(req.method === 'HEAD' ? undefined : `${message}\n`)
   }
 
-  const redirect = (req: IncomingMessage, res: ServerResponse, location: string) => {
-    res.writeHead(302, { ...baseHeaders(req), location })
+  const redirect = (req: IncomingMessage, res: ServerResponse, location: string, extra: OutgoingHttpHeaders = {}) => {
+    res.writeHead(302, { ...baseHeaders(req), location, ...extra })
     res.end()
+  }
+
+  // ── The browser binding (docs/spec.md#artifacts) ─────────────────────────
+
+  /**
+   * The artifact's cookie for this viewer, when the browser has a valid one (and of this binding, when the path has
+   * one): the binding of a page opened in a tab of its own. Returns the cookie's binding, or null.
+   */
+  const boundBy = (req: IncomingMessage, artifactId: string, contactId: string, binding?: string): string | null => {
+    const jar = cookiesOf(req)
+    for (const name of [artifactCookieName(artifactId), `${artifactCookieName(artifactId)}_x`]) {
+      const v = jar[name]
+      if (!v) continue
+      const r = deps.signer.checkCookie(decodeURIComponent(v))
+      if (!r.ok || r.grant.artifactId !== artifactId || r.grant.contactId !== contactId) continue
+      if (binding && r.grant.binding !== binding) continue
+      return r.grant.binding!
+    }
+    return null
+  }
+
+  /**
+   * Set-Cookie for a viewer's browser binding: `SameSite=Lax` for page loads, and over https a `SameSite=None` twin,
+   * which the page's own runtime calls carry (a sandboxed page is an opaque origin: its requests are cross-site).
+   */
+  const bindCookies = (req: IncomingMessage, artifactId: string, contactId: string, binding: string): string[] => {
+    const { value, maxAgeS } = deps.signer.cookie({ artifactId, contactId, binding })
+    const name = artifactCookieName(artifactId)
+    const secure = deps.secure(req)
+    const base = `${encodeURIComponent(value)}; Path=/; Max-Age=${maxAgeS}; HttpOnly`
+    return [
+      `${name}=${base}; SameSite=Lax${secure ? '; Secure' : ''}`,
+      ...(secure ? [`${name}_x=${base}; SameSite=None; Secure`] : []),
+    ]
+  }
+
+  /** Where a tab without the cookie goes: the harness's hand-off, which signs in, checks access and binds anew. */
+  const handoff = (req: IncomingMessage, artifactId: string, version?: number) => {
+    const h = deps.harnessOrigin(deps.hostOf(req))
+    return h ? `${h}/a/${encodeURIComponent(artifactId)}?open=1${version ? `&v=${version}` : ''}` : null
   }
 
   async function exchange(req: IncomingMessage, res: ServerResponse, url: URL) {
@@ -202,8 +266,22 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
     if (!deps.signer.redeemToken(token).ok) return plain(req, res, 401, 'this artifact link was already used')
     const version = await deps.artifacts.version(a.id, r.grant.version).catch(() => null)
     if (!version) return plain(req, res, 404, 'this version of the artifact is gone')
-    const path = deps.signer.path({ artifactId: a.id, version: version.data.version, contactId: r.grant.contactId })
-    redirect(req, res, `${ARTIFACT_PREFIX}v/${path}/${encodePath(version.data.entry)}${r.grant.download ? '?download=1' : ''}`)
+    // Opened in a tab (the hand-off, a download): the browser gets the artifact's cookie, and the path its binding. In
+    // the harness's frame, the path alone.
+    const nav = isNavigation(req)
+    const binding = nav ? r.grant.nonce : undefined
+    const path = deps.signer.path({
+      artifactId: a.id,
+      version: version.data.version,
+      contactId: r.grant.contactId,
+      ...(binding ? { binding } : {}),
+    })
+    redirect(
+      req,
+      res,
+      `${ARTIFACT_PREFIX}v/${path}/${encodePath(version.data.entry)}${r.grant.download ? '?download=1' : ''}`,
+      binding ? { 'set-cookie': bindCookies(req, a.id, r.grant.contactId, binding) } : {},
+    )
   }
 
   /** A file of the design kit, the same under every version's path. */
@@ -238,6 +316,7 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
     version: ArtifactVersion,
     base: string,
     rest: string,
+    setCookie?: string[],
   ) {
     if (rest === '') return redirect(req, res, `${new URL(base).pathname}${encodePath(version.data.entry)}`)
     let path: string
@@ -264,6 +343,7 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
       // A page fetching its own data runs as an opaque origin: its requests come from `null`.
       'access-control-allow-origin': '*',
       'cross-origin-resource-policy': 'cross-origin',
+      ...(setCookie?.length ? { 'set-cookie': setCookie } : {}),
     }
     const send = (type: string, body: Uint8Array | string, csp: string, extra: OutgoingHttpHeaders = {}) => {
       const buf = typeof body === 'string' ? Buffer.from(body) : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -335,12 +415,18 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
 
   const json = (req: IncomingMessage, res: ServerResponse, status: number, body: unknown) => {
     const buf = Buffer.from(JSON.stringify(body))
+    const origin = req.headers.origin
     res.writeHead(status, {
       ...baseHeaders(req),
       'content-type': 'application/json; charset=utf-8',
       'content-length': buf.length,
-      // The page is an opaque origin: its requests come from `null`. Nothing here uses cookies.
-      'access-control-allow-origin': '*',
+      // The page is an opaque origin: its requests come from `null`. They carry the artifact's cookie (the browser
+      // binding a write needs), so the origin is named rather than `*`.
+      ...(origin
+        ? { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true', vary: 'origin' }
+        : {
+            'access-control-allow-origin': '*',
+          }),
     })
     res.end(buf)
   }
@@ -383,7 +469,10 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
 
   const preflight = (req: IncomingMessage, res: ServerResponse) => {
     res.writeHead(204, {
-      'access-control-allow-origin': '*',
+      'referrer-policy': 'no-referrer',
+      'access-control-allow-origin': req.headers.origin ?? '*',
+      'access-control-allow-credentials': 'true',
+      vary: 'origin',
       'access-control-allow-methods': 'POST',
       'access-control-allow-headers': 'content-type',
       'access-control-max-age': '600',
@@ -441,35 +530,60 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
         else await serveFile(req, res, url, a, await deps.artifacts.version(a.id), base, rest)
         return true
       }
-      const r = deps.signer.checkPath(token!)
-      if (!r.ok) {
-        plain(
-          req,
-          res,
-          401,
-          r.reason === 'expired' ? 'this artifact link has expired: open it again from the harness' : 'not a valid artifact link',
-        )
+      const r = deps.signer.checkPath(token!, { allowExpired: true })
+      const grant = r.grant
+      if (!grant) {
+        plain(req, res, 401, 'not a valid artifact link')
         return true
       }
-      const a = await deps.artifacts.get(r.grant.artifactId)
-      if (!a || !(await deps.mayView(a, r.grant.contactId))) {
+      const a = await deps.artifacts.get(grant.artifactId)
+      if (!a || !(await deps.mayView(a, grant.contactId))) {
         plain(req, res, 404, 'this artifact is gone, or not shared with you')
         return true
       }
+      // A page load in a tab needs this browser's cookie: a link copied out of the harness, or into another browser,
+      // goes back to the harness, which signs in, checks access and binds that browser instead.
+      const nav = isNavigation(req) && !isRpc
+      const bound = boundBy(req, a.id, grant.contactId, grant.binding)
+      if (nav && !bound) {
+        const to = handoff(req, a.id, grant.version)
+        if (to) redirect(req, res, to)
+        else plain(req, res, 401, 'open this artifact from the harness')
+        return true
+      }
+      if (!r.ok) {
+        // An expired path: a tab that still holds the cookie gets a fresh one; anything else opens it again.
+        if (nav && bound) {
+          const fresh = deps.signer.path({ artifactId: a.id, version: grant.version, contactId: grant.contactId, binding: bound })
+          redirect(req, res, `${ARTIFACT_PREFIX}v/${fresh}/${rest}${url.search}`, {
+            'set-cookie': bindCookies(req, a.id, grant.contactId, bound),
+          })
+        } else plain(req, res, 401, 'this artifact link has expired: open it again from the harness')
+        return true
+      }
       if (rest === ARTIFACT_RPC_PATH) {
-        await runtimeCall(req, res, a, { kind: 'viewer', contactId: r.grant.contactId })
+        await runtimeCall(req, res, a, { kind: 'viewer', contactId: grant.contactId, bound: !!bound })
         return true
       }
       if (isRpc) {
         plain(req, res, 404, 'not found')
         return true
       }
-      const version = await deps.artifacts.version(a.id, r.grant.version).catch(() => null)
+      const version = await deps.artifacts.version(a.id, grant.version).catch(() => null)
       if (!version) {
         plain(req, res, 404, 'this version of the artifact is gone')
         return true
       }
-      await serveFile(req, res, url, a, version, base, rest)
+      await serveFile(
+        req,
+        res,
+        url,
+        a,
+        version,
+        base,
+        rest,
+        nav && bound ? bindCookies(req, a.id, grant.contactId, bound) : undefined,
+      )
     } catch (e) {
       log.error('artifact request failed', { err: errorMessage(e) })
       if (!res.headersSent) plain(req, res, 500, 'internal error')

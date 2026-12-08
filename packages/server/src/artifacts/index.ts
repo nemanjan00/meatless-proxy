@@ -8,7 +8,7 @@ import { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { accessOf, guestable } from '../auth/access.ts'
 import { signInUrl } from '../auth/return-to.ts'
-import { SESSION_COOKIE, principalOf, type Principal } from '../auth/guard.ts'
+import { SESSION_COOKIE, principalOf, signedIn, type Principal } from '../auth/guard.ts'
 import { ChatVisibility } from '../auth/visibility.ts'
 import { BadRequestError, jsonBody } from '../http/util.ts'
 import { mayOpenAsSlackChannelMember } from '../integrations/slack-members.ts'
@@ -16,7 +16,7 @@ import { previewOrigin } from '../previews/origins.ts'
 import type { Previews } from '../previews/index.ts'
 import type { Services } from '../services.ts'
 import { ARTIFACT_OPEN_PATH, ARTIFACT_PREFIX, ARTIFACT_SANDBOX, artifactsHost, createArtifactHandler } from './serve.ts'
-import { createRuntimeGlue } from './runtime.ts'
+import { createRuntimeGlue, isWriteOp } from './runtime.ts'
 import { ArtifactSigner } from './tokens.ts'
 
 export * from './runtime.ts'
@@ -125,6 +125,9 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
               : { kind: 'contact', id: caller.contactId, name: (await contactName(caller.contactId)) ?? 'Someone' }
           if (who.kind === 'public' && !['hello', 'db.set'].includes(call.op))
             throw new DeniedError('someone with the public link can only answer it: open it from vegan for the rest')
+          // Only the browser the harness handed the artifact to writes: someone holding a copied link only reads.
+          if (caller.kind === 'viewer' && !caller.bound && isWriteOp(call.op))
+            throw new DeniedError('open this artifact from vegan to change anything here')
           return glue.call(a, who, call)
         },
         authorName: async (id) => (await s.directory.employees.get(id))?.data.name,
@@ -336,6 +339,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
       url: `${o}${ARTIFACT_OPEN_PATH}?token=${encodeURIComponent(token)}`,
       origin: o,
       expiresAt: new Date(expiresAt).toISOString(),
+      pathExpiresAt: new Date(s.clock.now() + signer.pathTtlMs).toISOString(),
       sandbox: ARTIFACT_SANDBOX,
     } satisfies Api.ArtifactOpen)
   })
@@ -455,6 +459,22 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
   // The link people get (`<PUBLIC_URL>/a/<id>`) is a page of the web UI. Someone not signed in, following the link of
   // an artifact an admin made public, goes straight to its public address; everyone else gets the UI (and signs in).
   routes.get('/a/:id', async (c, next) => {
+    // `?open=1`: the hand-off to a tab of its own (Open in new tab, a tab that lost its cookie). Signed in and allowed:
+    // a fresh token for this browser, exchanged on the artifact origin for its cookie and a path.
+    if (c.req.query('open') === '1') {
+      const id = c.req.param('id')
+      const v = Number(c.req.query('v'))
+      const back = `/a/${encodeURIComponent(id)}?open=1${Number.isInteger(v) && v > 0 ? `&v=${v}` : ''}`
+      const p = await signedIn(c, s)
+      if (!p) return c.redirect(signInUrl(back, { provider: 'slack' }), 302)
+      const a = await visible(id, await viewerOfPrincipal(p))
+      if (!viewable) throw new UnavailableError('artifacts are served on the preview listener, which is off (PREVIEW_PORT is 0)')
+      const version = Number.isInteger(v) && v > 0 ? v : a.data.version
+      await arts.version(a.id, version)
+      const { token } = signer.token({ artifactId: a.id, version, contactId: p.contactId })
+      c.header('cache-control', 'no-store')
+      return c.redirect(`${origin(hostOf(c))}${ARTIFACT_OPEN_PATH}?token=${encodeURIComponent(token)}`, 302)
+    }
     if (getCookie(c, SESSION_COOKIE) || c.req.header('authorization')) return next()
     const a = viewable ? await arts.get(c.req.param('id')) : null
     if (a && arts.isPublic(a)) return c.redirect(`${origin(hostOf(c))}${ARTIFACT_PREFIX}p/${a.data.public!.token}/`, 302)

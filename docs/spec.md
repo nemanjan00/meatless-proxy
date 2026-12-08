@@ -3543,16 +3543,36 @@ the artifact in a sandboxed frame.
   live previews are off (no container runtime); `PREVIEW_PORT=0` turns both
   off, and artifacts then can't be opened. The harness never serves artifact
   bytes, and refuses requests from or to that origin like any preview's.
-- **Access by token, then by path, never by cookie.** The UI asks
+- **Access by token, then by path; a tab also by its browser.** The UI asks
   `POST /api/artifacts/:id/open` for a short-lived (5 minutes), single-use
   token, signed with a key derived from `SECRETS_KEY` and scoped to one
   version and one viewer who may see the artifact. The artifact origin
   exchanges it for a path, `/__mp_preview/artifacts/v/<signed path>/…`, valid
-  4 hours for that version and viewer, and redirects to the entry file there.
-  Every request under it checks the signature and the viewer's access again
-  (cached 30 s, dropped when the sharing changes). Relative links resolve
-  under the path, so pages, images, scripts and data need no cookie; nothing
-  on the artifact origin reads or sets one.
+  30 minutes for that version and viewer (the harness's frame opens it again,
+  keeping the page's state, before it runs out), and redirects to the entry
+  file there. Every request under it checks the signature and the viewer's
+  access again (cached 30 s, dropped when the sharing changes). Relative links
+  resolve under the path, so the frame's pages, images, scripts and data need
+  no cookie.
+- **A copied link is no use in another browser.** A path opened as a page
+  (`Sec-Fetch-Dest: document`, or no fetch metadata at all), rather than in
+  the harness's frame or as one of a page's files, needs the artifact's
+  **browser cookie** (`mpa_<artifact id>`: HttpOnly, `SameSite=Lax`, `Secure`
+  over https, 8 hours, renewed while used; signed with a key of its own, it
+  names the artifact, the viewer and a binding id the tab's paths carry).
+  Without it the tab goes to the harness's **hand-off**,
+  `<PUBLIC_URL>/a/<id>?open=1` (`&v=<n>` for a version): signed in (else
+  sign-in first, and back) and allowed, it mints a token for that browser,
+  which the artifact origin exchanges for the cookie and a bound path. An
+  expired path in a tab that has the cookie is minted anew; anything else
+  opens through the hand-off again. **Open in new tab** and downloads go
+  through the hand-off too, never a raw token. A page's runtime calls in a
+  tab of its own (`_mp/rpc`) read with the path alone, but writes (database
+  writes, viewer stores, uploads, questions) need the cookie (over https a
+  `SameSite=None` twin, as an opaque origin's requests are cross-site), so
+  someone holding a copied link only reads; through the harness's frame they
+  go by the signed-in session as before. Every response of the artifact
+  origin carries `Referrer-Policy: no-referrer`.
 - **A strict CSP on every response.** `default-src 'none'`; an HTML page may
   load scripts, styles, images, fonts and media only from its own version's
   path and the origins in `ARTIFACT_CDNS` (none by default), and may fetch

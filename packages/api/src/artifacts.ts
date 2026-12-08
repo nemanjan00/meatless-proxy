@@ -296,6 +296,8 @@ export interface ArtifactOpen {
   url: string
   origin: string
   expiresAt: string
+  /** When the path it opens stops working (the frame opens it again before then). */
+  pathExpiresAt?: string
   /** The `sandbox` to frame it with (never `allow-same-origin`). */
   sandbox: string
 }

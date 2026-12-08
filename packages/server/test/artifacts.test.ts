@@ -68,10 +68,12 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
     const tok = await api(headers, 'POST', `/api/artifacts/${id}/open`, body)
     expect(tok.status).toBe(200)
     const u = new URL(tok.body.url)
-    const res = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host })
+    const res = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host, 'sec-fetch-dest': 'iframe' })
     return { tok: tok.body, res }
   }
-  const get = (path: string, headers: Record<string, string> = {}) => rawRequest(pp, path, { host: previewHost(), ...headers })
+  /** A request from the harness's frame (`Sec-Fetch-Dest: iframe`, the default) or of the kind given. */
+  const get = (path: string, headers: Record<string, string> = {}) =>
+    rawRequest(pp, path, { host: previewHost(), 'sec-fetch-dest': 'iframe', ...headers })
 
   beforeAll(async () => {
     pp = await freePort()
@@ -192,8 +194,8 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
   it('a token works once, only on the artifact origin; a forged or foreign path is refused', async () => {
     const tok = await api(ana.headers, 'POST', `/api/artifacts/${reportId}/open`, {})
     const u = new URL(tok.body.url)
-    expect((await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host })).status).toBe(302)
-    const again = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host })
+    expect((await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host, 'sec-fetch-dest': 'iframe' })).status).toBe(302)
+    const again = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host, 'sec-fetch-dest': 'iframe' })
     expect(again.status).toBe(401)
     expect(again.body).toContain('already used')
     expect((await get('/__mp_preview/artifacts/open?token=mpa_nope.nope')).status).toBe(401)
@@ -201,6 +203,70 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
     expect((await get('/__mp_preview/artifacts/open?token=x', {})).headers['set-cookie']).toBeUndefined()
     // Not a method that changes anything.
     expect((await rawRequest(pp, '/__mp_preview/artifacts/open', { host: previewHost() }, { method: 'POST' })).status).toBe(405)
+  })
+
+  it('binds a tab to its browser: a copied link goes back to the harness, the hand-off sets the cookie', async () => {
+    const harness = (path: string, headers: Record<string, string> = {}) =>
+      t.a.app.request(`http://${harnessHost()}${path}`, { headers: { host: harnessHost(), ...headers } })
+    const { res } = await open(ana.headers, reportId)
+    const loc = res.headers.location!
+    // The frame's path, copied and opened as a page in a browser without the cookie: back to the harness's hand-off.
+    const copied = await get(loc, { 'sec-fetch-dest': 'document' })
+    expect(copied.status).toBe(302)
+    expect(copied.headers.location).toMatch(new RegExp(`^http://${harnessHost()}/a/${reportId}\\?open=1&v=\\d+$`))
+    expect(copied.headers['referrer-policy']).toBe('no-referrer')
+    // No fetch metadata at all counts as a page.
+    expect((await rawRequest(pp, loc, { host: previewHost() })).status).toBe(302)
+    // The page's files, requested from the frame, need the path only.
+    expect((await get(loc.replace('index.html', 'app.js'), { 'sec-fetch-dest': 'script' })).status).toBe(200)
+
+    // The hand-off: signed in and allowed, a token for this browser, exchanged for the cookie and a bound path.
+    const hand = await harness(`/a/${reportId}?open=1`, ana.headers)
+    expect(hand.status).toBe(302)
+    const u = new URL(hand.headers.get('location')!)
+    expect(u.pathname).toBe('/__mp_preview/artifacts/open')
+    const ex = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host, 'sec-fetch-dest': 'document' })
+    expect(ex.status).toBe(302)
+    const set = [ex.headers['set-cookie']].flat() as string[]
+    // Over plain http only the Lax cookie (a SameSite=None twin needs https).
+    expect(set).toHaveLength(1)
+    expect(set[0]).toMatch(new RegExp(`^mpa_${reportId}=[^;]+; Path=/; Max-Age=28800; HttpOnly; SameSite=Lax$`))
+    const jar = set.map((c) => c.split(';')[0]).join('; ')
+    const page = await get(ex.headers.location!, { 'sec-fetch-dest': 'document', cookie: jar })
+    expect(page.status).toBe(200)
+    expect(page.body).toContain('<h1>Q3</h1>')
+    expect(page.headers['referrer-policy']).toBe('no-referrer')
+    expect([page.headers['set-cookie']].flat()[0]).toMatch(new RegExp(`^mpa_${reportId}=`))
+    // Another browser with only the URL, or another viewer's cookie: back to the harness.
+    expect((await get(ex.headers.location!, { 'sec-fetch-dest': 'document' })).status).toBe(302)
+    expect(
+      (await get(ex.headers.location!, { 'sec-fetch-dest': 'document', cookie: jar.replace(/=.{8}/, '=AAAAAAAA') })).status,
+    ).toBe(302)
+
+    // An expired path in the bound tab is minted anew for it; without the cookie it opens through the harness again.
+    const signer = t.a.artifacts.signer as unknown as { pathTtlMs: number }
+    const ttl = signer.pathTtlMs
+    signer.pathTtlMs = -1000
+    const bound = t.a.artifacts.signer.checkPath(ex.headers.location!.split('/')[4]!)
+    expect(bound.ok && bound.grant.binding).toBeTruthy()
+    const expired = `/__mp_preview/artifacts/v/${t.a.artifacts.signer.path({
+      artifactId: reportId,
+      version: 1,
+      contactId: ana.id,
+      binding: bound.ok ? bound.grant.binding! : '',
+    })}/index.html`
+    signer.pathTtlMs = ttl
+    const again = await get(expired, { 'sec-fetch-dest': 'document', cookie: jar })
+    expect(again.status).toBe(302)
+    expect(again.headers.location).toMatch(/^\/__mp_preview\/artifacts\/v\/[^/]+\/index\.html$/)
+    expect((await get(again.headers.location!, { 'sec-fetch-dest': 'document', cookie: jar })).status).toBe(200)
+    expect((await get(expired, { 'sec-fetch-dest': 'script' })).status).toBe(401)
+    expect((await get(expired, { 'sec-fetch-dest': 'document' })).status).toBe(302)
+
+    // Not signed in: the hand-off signs in first and comes back; someone it isn't shared with gets 404.
+    const anon = await harness(`/a/${reportId}?open=1`)
+    expect(anon.headers.get('location')).toBe(`/auth/signin?next=${encodeURIComponent(`/a/${reportId}?open=1`)}&provider=slack`)
+    expect((await harness(`/a/${reportId}?open=1`, cy.headers)).status).toBe(404)
   })
 
   it('the harness never serves artifacts, and refuses the artifact origin', async () => {
@@ -448,9 +514,9 @@ describe('artifacts in domain mode', () => {
       const u = new URL(tok.url)
       // On a preview's host, the artifact routes don't exist.
       expect((await rawRequest(pp, `${u.pathname}${u.search}`, { host: 'env1-5173.preview.test' })).status).toBe(404)
-      const ok = await rawRequest(pp, `${u.pathname}${u.search}`, { host: 'artifacts.preview.test' })
+      const ok = await rawRequest(pp, `${u.pathname}${u.search}`, { host: 'artifacts.preview.test', 'sec-fetch-dest': 'iframe' })
       expect(ok.status).toBe(302)
-      const page = await rawRequest(pp, ok.headers.location!, { host: 'artifacts.preview.test' })
+      const page = await rawRequest(pp, ok.headers.location!, { host: 'artifacts.preview.test', 'sec-fetch-dest': 'iframe' })
       expect(page.status).toBe(200)
       expect(page.headers['content-security-policy']).toContain('frame-ancestors http://mp.test')
       // The harness refuses the artifacts host like any preview host.
