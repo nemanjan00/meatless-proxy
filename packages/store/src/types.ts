@@ -154,6 +154,13 @@ export interface RecordStore {
   revisions<T = Record<string, unknown>>(kind: string, id: string): Promise<Revision<T>[]>
   /** Distinct kinds that have at least one record. */
   kinds(): Promise<string[]>
+  /**
+   * Rewrites a record's data, and the data of every one of its revisions, in place with `fn`: no new
+   * version, no revision, no change notification. Only for taking out what must never have been stored
+   * (a secret someone pasted); everything else goes through `update`. Returns how many rows changed
+   * (the record and its revisions), 0 when there is no such record.
+   */
+  scrub<T = Record<string, unknown>>(kind: string, id: string, fn: (data: T) => T): Promise<number>
 }
 
 export interface Link<T = Record<string, unknown>> {
@@ -227,6 +234,12 @@ export interface EntryStore {
    * (e.g. `{ sessionId: 'ses_…' }` or `{ employeeId: 'emp_…' }`).
    */
   search<C = Json>(q: EntrySearch): Promise<{ items: Entry<C>[]; total: number }>
+  /**
+   * Replaces an entry's content (its id, parent, kind and meta stay; its hash follows the new content), and
+   * drops the old content when no other entry has it. The one exception to "never modified": only for taking
+   * out what must never have been stored (a secret someone pasted). `NotFoundError` for a missing entry.
+   */
+  scrub<C extends Json>(id: string, content: C): Promise<Entry<C>>
 }
 
 export interface EntrySearch {

@@ -475,7 +475,12 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       if (a.secrets !== undefined && (!Array.isArray(a.secrets) || a.secrets.some((x: unknown) => typeof x !== 'string')))
         return fail('secrets must be a list of secret names, e.g. ["NPM_TOKEN"]')
       const askedSecrets = a.secrets === undefined ? null : [...new Set((a.secrets as string[]).map((x) => x.trim()))]
-      const allowedSecrets = (await kit.employee(ctx.employeeId)).data.envSecrets ?? []
+      // Allowed: the names an admin allowed for the employee, and the keys the requester gave it themselves.
+      const ownSecrets =
+        ctx.requesterId && kit.deps.ownSecrets
+          ? await kit.deps.ownSecrets({ employeeId: ctx.employeeId, requesterId: ctx.requesterId })
+          : []
+      const allowedSecrets = [...new Set([...((await kit.employee(ctx.employeeId)).data.envSecrets ?? []), ...ownSecrets])]
       let secretNames = (askedSecrets ?? sessionSecretsOf(session)).filter((n) => askedSecrets || allowedSecrets.includes(n))
       const badName = secretNames.find((n) => !SECRET_NAME.test(n))
       if (badName) return fail(`not a secret name: ${JSON.stringify(badName)}`)
@@ -496,6 +501,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
         ? await kit.deps.envSecrets!(secretNames, {
             employeeId: ctx.employeeId,
             ...(secretProject ? { projectId: secretProject } : {}),
+            ...(ctx.requesterId ? { requesterId: ctx.requesterId } : {}),
           })
         : {}
       const unset = secretNames.filter((n) => secretValues[n] === undefined)

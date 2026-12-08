@@ -1352,6 +1352,24 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
       db.secrets = db.secrets.filter((s) => !(s.name === name && s.scope.type === scope.type && s.scope.id === scope.id))
       return delay(undefined)
     },
+    capturedSecrets: () => delay(db.capturedSecrets),
+    keepCapturedSecret: (id, body = {}) => {
+      const c = db.capturedSecrets.find((x) => x.id === id)
+      if (!c) return fail(new ApiRequestError(404, 'not_found', `captured_secret ${id} not found`))
+      if (c.status !== 'pending') return fail(new ApiRequestError(409, 'conflict', `${c.name} is ${c.status} already`))
+      const employeeId = c.employeeId ?? body.employeeId
+      if (!employeeId) return fail(new ApiRequestError(422, 'validation', 'say which employee keeps it'))
+      const name = body.name ?? c.name
+      Object.assign(c, { status: 'kept', keptAs: name, keptFor: employeeId, decidedAt: iso() })
+      db.secrets.push({ name, scope: { type: 'employee', id: employeeId }, createdAt: iso(), updatedAt: iso(), uses: 0 })
+      return delay({ ...c })
+    },
+    deleteCapturedSecret: (id) => {
+      const c = db.capturedSecrets.find((x) => x.id === id)
+      if (!c) return fail(new ApiRequestError(404, 'not_found', `captured_secret ${id} not found`))
+      Object.assign(c, { status: 'deleted', decidedAt: iso() })
+      return delay({ ...c })
+    },
 
     control: () => delay(db.control),
     pauseAll: () => {

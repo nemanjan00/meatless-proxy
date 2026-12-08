@@ -195,6 +195,19 @@ served by the same preview listener as live previews, on origins of their own.
 - **Disks** are Docker volumes named `<DOCKER_NAME_PREFIX>vol-app-<id>`, kept
   until the app is deleted.
 
+### Keys pasted before the harness took them out
+
+Messages are screened for keys as they arrive (docs/spec.md "Keys pasted into
+messages"). For history stored before that, report and then replace them:
+
+```sh
+docker compose exec app npm run secrets:scrub -- --since 2026-11-01 --dry-run
+docker compose exec app npm run secrets:scrub -- --since 2026-11-01   # asks, then replaces
+```
+
+It prints counts per session and kind, never the values. Rotate every key it
+finds: it was stored in plain text.
+
 ### Backing up apps
 
 Each app's state is on its disk, SQLite by default. Copy them all, consistently,
