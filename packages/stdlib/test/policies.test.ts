@@ -1,5 +1,7 @@
+import { callTools, scriptedModel, type ModelRequest, type ScriptResult } from '@mp/model'
+import { memoryQueue } from '@mp/queue'
 import { beforeDeliver, type Delivery } from '@mp/router'
-import { afterModelCall, afterRun, afterToolCall, beforeFinish, beforeModelCall, beforeToolCall } from '@mp/runner'
+import { afterModelCall, afterRun, afterToolCall, beforeFinish, beforeModelCall, beforeToolCall, createRunner } from '@mp/runner'
 import { describe, expect, it } from 'vitest'
 import {
   ROUTER_LOG_CHUNK,
@@ -12,6 +14,9 @@ import {
   registerPolicies,
   registerRouterPolicies,
   registerUsagePolicies,
+  TELL_OUTCOME_MARK,
+  heardFromRun,
+  isAcknowledgement,
 } from '../src/index.ts'
 import { checkoutPath, REPO, type Stack, stack } from './helpers.ts'
 
@@ -593,5 +598,228 @@ describe('progress reminders', () => {
     const t = await stack()
     registerPolicies(t.hooks, t.deps, { progressEvery: 0 })
     for (let i = 0; i < PROGRESS_EVERY * 2; i++) expect((await call(t, {}, 'mcp.crm.query')).result.output).toEqual({ ok: true })
+  })
+})
+
+describe('tell the person how it ended', () => {
+  /** A run started by a message in #lunch, from `actor` (Ana, a person, by default). */
+  async function asked(t: Stack, o: { actor?: string; role?: string } = {}) {
+    const channel =
+      (await t.chat.channelByName('lunch')) ??
+      (await t.chat.createChannel({ name: 'lunch', createdBy: { kind: 'contact', id: t.ana.id } }))
+    const session = await t.newSession('Deck')
+    if (o.role) await t.sessions.update(session.id, { meta: { role: o.role } })
+    const msg = await t.chat.post({ channelId: channel.id, author: { kind: 'contact', id: t.ana.id }, text: 'build me a deck' })
+    const { event } = await t.events.ingest({
+      source: 'chat',
+      type: 'message.posted',
+      dedupeKey: `m-${Math.random()}`,
+      ...(o.actor !== '' ? { actorContactId: o.actor ?? t.ana.id } : {}),
+      text: 'build me a deck',
+      payload: { channelId: channel.id, messageId: msg.id, threadId: null, text: 'build me a deck' },
+    })
+    const run = await t.sessions.createRun({
+      sessionId: session.id,
+      cause: { type: 'event', eventId: event.id, source: 'chat' },
+      requesterId: t.ana.id,
+      input: [
+        {
+          kind: 'event',
+          content: { eventId: event.id, source: 'chat', type: 'message.posted', text: 'build me a deck', expectedToAct: true },
+        },
+      ],
+    })
+    return { run, session, msg }
+  }
+  /** A call of the run with its arguments and result, like the runner records them. */
+  const said = async (t: Stack, runId: string, name: string, args: Record<string, unknown>, isError = false) => {
+    const id = `call_${Math.random().toString(36).slice(2)}`
+    await t.sessions.append(runId, {
+      kind: 'assistant',
+      content: { text: null, toolCalls: [{ id, name, arguments: JSON.stringify(args) }] },
+    })
+    await t.sessions.append(runId, {
+      kind: 'tool_result',
+      content: { toolCallId: id, name, output: isError ? { error: 'no' } : { ok: true }, ...(isError ? { isError: true } : {}) },
+    })
+  }
+  const ending = async (t: Stack, runId: string, status: 'completed' | 'failed', output?: string) => {
+    const run = await t.sessions.requireRun(runId)
+    return t.hooks.decide(beforeFinish, {
+      run,
+      session: await t.sessions.require(run.data.sessionId),
+      status,
+      ...(output !== undefined ? { output } : {}),
+    })
+  }
+  const policies = (t: Stack, extra = {}) =>
+    registerPolicies(t.hooks, t.deps, { docsMaintenance: false, checklistGate: false, ...extra })
+
+  it('blocks once a failed run whose person heard only "On it…", and asks to tell them what happened', async () => {
+    const t = await stack()
+    policies(t)
+    const { run, msg } = await asked(t)
+    await said(t, run.id, 'chat.reply', { threadId: msg.id, text: 'On it…' })
+    await said(t, run.id, 'fs.read', { path: '/notes.md' })
+    const d = await ending(t, run.id, 'failed', 'The image service kept timing out, so the deck has no pictures.')
+    expect(d?.block).toContain('this run is ending as failed')
+    expect(d?.block).toContain('heard only "On it…"')
+    expect(d?.block).toContain(TELL_OUTCOME_MARK)
+    expect(d?.block).toContain('what they can do next')
+    // The runner adds the block as a policy note; the next try goes through, whatever the run did meanwhile.
+    await t.sessions.append(run.id, {
+      kind: 'user',
+      content: { text: `[harness] Not finished yet: ${d!.block}` },
+      meta: { policy: true },
+    })
+    expect(await ending(t, run.id, 'failed', 'The image service kept timing out.')).toBeUndefined()
+  })
+
+  it('blocks a done run whose answer is not posted because it only acknowledged, and one that said nothing and failed', async () => {
+    const t = await stack()
+    policies(t)
+    const a = await asked(t)
+    await said(t, a.run.id, 'chat.reply', { threadId: a.msg.id, text: "Sure, I'll put a deck together." })
+    expect((await ending(t, a.run.id, 'completed', 'Built the deck at /decks/why.html.'))?.block).toContain(
+      `heard only "Sure, I'll put a deck together."`,
+    )
+    const b = await asked(t)
+    expect((await ending(t, b.run.id, 'failed', 'The image service kept timing out.'))?.block).toContain('heard nothing')
+    // A reaction is an acknowledgement too.
+    const c = await asked(t)
+    await said(t, c.run.id, 'chat.react', { messageId: c.msg.id, emoji: 'eyes' })
+    expect((await ending(t, c.run.id, 'failed', 'The image service kept timing out.'))?.block).toContain('heard only a reaction')
+    // A failed acknowledgement reached nobody.
+    const d = await asked(t)
+    await said(t, d.run.id, 'chat.reply', { threadId: d.msg.id, text: 'The deck is ready: https://example.com/deck' }, true)
+    expect(await ending(t, d.run.id, 'failed', 'Could not post the deck link.')).toBeDefined()
+  })
+
+  it('lets a run finish when the person heard how it went, or will', async () => {
+    const t = await stack()
+    policies(t)
+    // Reported properly in the thread, after the acknowledgement.
+    const a = await asked(t)
+    await said(t, a.run.id, 'chat.reply', { threadId: a.msg.id, text: 'On it…' })
+    await said(t, a.run.id, 'chat.reply', {
+      threadId: a.msg.id,
+      text: "I couldn't finish the deck: the image service kept timing out. I can make a text-only version now, or try again tonight.",
+    })
+    expect(await ending(t, a.run.id, 'failed', 'Image service timed out; told Ana the options.')).toBeUndefined()
+    expect(await ending(t, a.run.id, 'completed', 'Done.')).toBeUndefined()
+    // A file is more than an acknowledgement.
+    const b = await asked(t)
+    await said(t, b.run.id, 'chat.reply', { threadId: b.msg.id, text: 'Here you go', attachments: ['/decks/why.pdf'] })
+    expect(await ending(t, b.run.id, 'completed', 'Sent the deck.')).toBeUndefined()
+    // Said nothing itself: its final answer is posted for it.
+    const c = await asked(t)
+    expect(await ending(t, c.run.id, 'completed', 'Here is the deck: /decks/why.html')).toBeUndefined()
+    // Stayed out after a reaction: a decision.
+    const d = await asked(t)
+    await said(t, d.run.id, 'chat.react', { messageId: d.msg.id, emoji: 'thumbsup' })
+    expect(await ending(t, d.run.id, 'completed', 'NO_REPLY: just a thanks')).toBeUndefined()
+    // Handed the work to another session, which answers.
+    const e = await asked(t)
+    await said(t, e.run.id, 'chat.reply', { threadId: e.msg.id, text: 'On it…' })
+    await said(t, e.run.id, 'sessions.create', { title: 'Deck' })
+    expect(await ending(t, e.run.id, 'failed', 'Handed to the deck session.')).toBeUndefined()
+  })
+
+  it('leaves alone runs no person asked for, routers, and deployments that turn it off', async () => {
+    const t = await stack()
+    policies(t)
+    const bot = await t.directory.contacts.create({ name: 'Helper', kind: 'ai' })
+    const a = await asked(t, { actor: bot.id })
+    expect(await ending(t, a.run.id, 'failed', 'The image service kept timing out.')).toBeUndefined()
+    const b = await asked(t, { actor: '' })
+    expect(await ending(t, b.run.id, 'failed', 'The image service kept timing out.')).toBeUndefined()
+    const c = await asked(t, { role: 'router' })
+    expect(await ending(t, c.run.id, 'failed', 'The image service kept timing out.')).toBeUndefined()
+    const off = await stack()
+    policies(off, { tellOutcome: false })
+    const d = await asked(off)
+    expect(await ending(off, d.run.id, 'failed', 'The image service kept timing out.')).toBeUndefined()
+  })
+
+  it('in a run: refuses a placeholder finish, then blocks once until the person is told', async () => {
+    const t = await stack()
+    policies(t)
+    const { run, session, msg } = await asked(t)
+    await t.sessions.update(session.id, { toolset: [...new Set([...session.data.toolset, 'chat.reply', 'sessions.finish'])] })
+    const requests: ModelRequest[] = []
+    const report = "I couldn't finish the deck: the image service kept timing out. I can send a text-only version now."
+    const steps: ScriptResult[] = [
+      callTools([{ id: 'c1', name: 'chat__reply', args: { threadId: msg.id, text: 'On it…' } }]),
+      callTools([{ id: 'c2', name: 'sessions__finish', args: { output: 'placeholder', status: 'failed' } }]),
+      callTools([{ id: 'c3', name: 'sessions__finish', args: { output: 'Image service timed out.', status: 'failed' } }]),
+      callTools([{ id: 'c4', name: 'chat__reply', args: { threadId: msg.id, text: report } }]),
+      callTools([
+        { id: 'c5', name: 'sessions__finish', args: { output: 'Image service timed out; told Ana.', status: 'failed' } },
+      ]),
+    ]
+    const runner = createRunner({
+      sessions: t.sessions,
+      tools: t.tools,
+      model: scriptedModel((req) => {
+        requests.push(req)
+        return steps[requests.length - 1] ?? new Error('no more steps')
+      }),
+      queue: memoryQueue({ bus: t.bus }),
+      hooks: t.hooks,
+      bus: t.bus,
+      clock: t.clock,
+      toolListsFor: async (id) => {
+        const e = await t.directory.employees.get(id)
+        return { allow: e?.data.toolAllow ?? [], deny: e?.data.toolDeny ?? [] }
+      },
+    })
+    await runner.execute(run.id)
+    const done = await t.sessions.requireRun(run.id)
+    expect(done.data.state, JSON.stringify(done.data.result)).toBe('failed')
+    expect(done.data.result).toMatchObject({ status: 'failed', output: 'Image service timed out; told Ana.' })
+    const seen = JSON.stringify(requests.at(-1)!.messages)
+    expect(seen).toContain('is a placeholder')
+    expect(seen).toContain(TELL_OUTCOME_MARK)
+    const thread = await t.chat.thread(msg.id)
+    expect(thread.map((m) => m.data.text)).toEqual(['build me a deck', 'On it…', report])
+  })
+})
+
+describe('acknowledgements', () => {
+  it('are short messages that say work is starting, not how it went', () => {
+    for (const t of [
+      'On it…',
+      'Looking into it',
+      'Sure, give me a minute',
+      "I'll put a deck together.",
+      'ok! checking',
+      '👍',
+      '',
+    ])
+      expect(isAcknowledgement(t), t).toBe(true)
+    for (const t of [
+      'Done: the deck is at /decks/why.html',
+      "On it, but I couldn't reach the image service.",
+      'Here is what people liked most: quick answers and the charts.',
+      'Lunch at noon works for me.',
+      `I'll ${'explain at length '.repeat(20)}`,
+    ])
+      expect(isAcknowledgement(t), t).toBe(false)
+  })
+
+  it('heardFromRun reads what the run sent from its calls', () => {
+    const call = (id: string, name: string, args: unknown) => [
+      { kind: 'assistant', content: { text: null, toolCalls: [{ id, name, arguments: JSON.stringify(args) }] } },
+      { kind: 'tool_result', content: { toolCallId: id, name, output: {} } },
+    ]
+    const entries = [
+      ...call('a', 'mcp.slack.reply', { text: 'On it…' }),
+      ...call('b', 'mcp.slack.react', { name: 'eyes' }),
+      ...call('c', 'fs.read', { path: '/x' }),
+    ] as never
+    expect(heardFromRun(entries)).toEqual({ acks: ['On it…', '(a reaction)'], more: false })
+    expect(
+      heardFromRun([...(entries as never[]), ...call('d', 'mcp.slack.upload_file', { path: '/deck.pdf' })] as never).more,
+    ).toBe(true)
   })
 })

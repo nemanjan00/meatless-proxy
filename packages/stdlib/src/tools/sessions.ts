@@ -1441,6 +1441,8 @@ export function registerSessionTools(kit: Kit): void {
       const status = a.status ?? 'completed'
       if (status !== 'completed' && status !== 'failed') return fail('status must be completed or failed')
       const result = a.result as Json | undefined
+      const empty = finishOutputProblem(typeof a.output === 'string' ? a.output : '', status, result !== undefined)
+      if (empty) return fail(empty)
       if (result !== undefined && JSON.stringify(result).length > RESULT_MAX)
         return fail(
           `result is too big (over ${RESULT_MAX.toLocaleString('en-US')} characters): keep the data in a file and return its path`,
@@ -1451,6 +1453,36 @@ export function registerSessionTools(kit: Kit): void {
       }
     },
   )
+}
+
+/**
+ * An output that stands for nothing: a placeholder word ("placeholder", "TODO", "tbd", "n/a", "…") or a marker
+ * around one ("<output>", "[placeholder text]").
+ */
+export const PLACEHOLDER_OUTPUT =
+  /^\s*[[<({"'`*_]*\s*(?:placeholder(?:\s+\w+)?|todo|tbd|tba|n\/?a|none|null|nil|undefined|xxx+|lorem ipsum[\s\S]*|output|result|text|tmp|temp|test|\.{2,}|…+|-+|\?+)\s*[\]>)}"'`*_.!:]*\s*$/i
+/** A failed run's output shorter than this says nothing about what failed. */
+export const FAILED_OUTPUT_MIN = 15
+
+/**
+ * Why a `sessions.finish` output can't be the outcome, or undefined. Live, an employee finished a person's request
+ * with `{ output: "placeholder", status: "failed" }`: the person had heard only "On it…" and never learned it failed.
+ * Any status: empty or a placeholder. Failed: also anything under FAILED_OUTPUT_MIN characters, unless a structured
+ * `result` carries the outcome. `NO_REPLY` (a decision to stay out) is an outcome.
+ */
+export function finishOutputProblem(output: string, status: 'completed' | 'failed', hasResult: boolean): string | undefined {
+  const t = output.trim()
+  if (/^\[?no[_ -]?reply\b/i.test(t)) return undefined
+  const ask =
+    status === 'failed'
+      ? 'give the real outcome: what you tried, what failed and why, and what the person who asked can do next'
+      : 'give the real outcome: what you did and what came of it'
+  if (!t) return `output is empty: ${ask}`
+  if (PLACEHOLDER_OUTPUT.test(t) || (/\bplaceholder\b/i.test(t) && t.length < 60))
+    return `output "${clip(t, 60)}" is a placeholder: ${ask}. It is what the run's record, a parent session and the person who asked see`
+  if (status === 'failed' && !hasResult && t.length < FAILED_OUTPUT_MIN)
+    return `output "${t}" is too short to say what failed: ${ask}`
+  return undefined
 }
 
 /** Used by the checklist review: the readable text of entries. */

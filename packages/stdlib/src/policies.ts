@@ -6,7 +6,7 @@ import { afterModelCall, afterRun, afterToolCall, beforeFinish, beforeModelCall,
 import type { AssistantContent, Run, Session, ToolResultContent } from '@mp/sessions'
 import type { Entry } from '@mp/store'
 import { worktreesOf } from './kit.ts'
-import { finishedResponse, markReplied, responseStarter } from './response-times.ts'
+import { finishedResponse, markReplied, responseStart, responseStarter } from './response-times.ts'
 import { chatReportOf } from './schedules.ts'
 import { authorFor, trailersFor, worktreeFor } from './tools/git.ts'
 import type { PolicyConfig, StdlibDeps } from './types.ts'
@@ -116,6 +116,66 @@ export const wroteDocs = (entries: Entry[]) =>
     if (r.name === 'git.commit') return Array.isArray(o.files) && o.files.some((f) => typeof f === 'string' && DOCS_PATH.test(f))
     return false
   })
+
+/**
+ * A message that only says work is starting, not how it went: "On it…", "Looking into it", "Sure, give me a
+ * minute", "I'll put a deck together". Checked on the first words of a short message without a link or a report.
+ */
+const ACK_START =
+  /^[\s\W]*(?:(?:ok(?:ay)?|sure|yes|yep|yeah|got it|will do|noted|great|cool|hi|hey|hello)\b[\s,.!:—–-]*)*(?:on it|looking|checking|working on|will do|got it|on my way|give me|one (?:moment|sec|minute)|just a (?:moment|sec|minute)|let me|i'?ll|i will|i'?m (?:on|looking|checking|working|starting|building|putting|pulling|going|digging|preparing|making)|starting|getting (?:started|on)|sure|ok(?:ay)?|noted)\b/i
+/** Words of a message that reports something: a link, a result, a failure. */
+const REPORTS =
+  /https?:\/\/|\bhere(?:'s| is| are)\b|\b(?:done|finished|ready|attached|couldn'?t|could not|can'?t|cannot|failed|unable|error|sorry|found)\b/i
+
+/** Whether a message to a person is only an acknowledgement (see ACK_START). */
+export function isAcknowledgement(text: string | undefined): boolean {
+  const t = (text ?? '').trim()
+  if (t.length <= 3) return true
+  if (t.length > 200 || REPORTS.test(t)) return false
+  return ACK_START.test(t)
+}
+
+/** The text a call that reaches people sent, from its arguments. */
+const sentText = (args: Record<string, unknown>): string | undefined => {
+  for (const k of ['text', 'message', 'body', 'content', 'markdown', 'comment'])
+    if (typeof args[k] === 'string' && args[k]) return args[k] as string
+  return undefined
+}
+
+/**
+ * What reached people in a run's own entries (the successful calls of REACHES_PEOPLE tools): the acknowledgements,
+ * and whether anything else did (a message with more than that, a file, a comment). Reactions count as
+ * acknowledgements.
+ */
+export function heardFromRun(entries: Entry[]): { acks: string[]; more: boolean } {
+  const calls = new Map<string, { name: string; arguments: string }>()
+  for (const e of entries)
+    if (e.kind === 'assistant') for (const c of (e.content as unknown as AssistantContent).toolCalls ?? []) calls.set(c.id, c)
+  const acks: string[] = []
+  let more = false
+  for (const e of entries) {
+    if (e.kind !== 'tool_result') continue
+    const r = e.content as unknown as ToolResultContent
+    if (r.isError || !REACHES_PEOPLE.has(r.name)) continue
+    if (/(?:^|\.)react$/.test(r.name)) {
+      acks.push('(a reaction)')
+      continue
+    }
+    let args: Record<string, unknown> = {}
+    try {
+      const parsed = JSON.parse(calls.get(r.toolCallId)?.arguments ?? '{}')
+      if (parsed && typeof parsed === 'object') args = parsed
+    } catch {}
+    const text = sentText(args)
+    const files = /upload_file$/.test(r.name) || (Array.isArray(args.attachments) && args.attachments.length > 0)
+    if (!files && isAcknowledgement(text)) acks.push(text ?? '')
+    else more = true
+  }
+  return { acks, more }
+}
+
+/** In the block of the "tell the person how it ended" gate, and how the gate knows it already blocked a run. */
+export const TELL_OUTCOME_MARK = 'tell the person who asked how it ended'
 
 /**
  * Whether a run should have its final text posted where it was asked: it was
@@ -269,6 +329,42 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
         return {
           block:
             'this run committed code but updated no docs. Update the project docs (docs.write_chapter, or docs/ or *.md files in the checkout, then commit), or say "no docs update needed: <reason>" in your final message.',
+        }
+      }),
+    )
+
+  // Tell the person how it ended: live, an employee answered "On it…", worked ten steps, then ended failed with the
+  // output "placeholder", and the person never heard that it failed. A run a person asked for that ends, failed or
+  // done, while they heard nothing but an acknowledgement, is blocked once to tell them.
+  if (config.tellOutcome !== false)
+    offs.push(
+      hooks.on(beforeFinish, async ({ run, session, status, output }) => {
+        const role = session.data.meta?.role
+        if (role === 'router' || role === 'router-retired' || run.data.mode === 'ephemeral') return undefined
+        if (!run.data.cause?.eventId) return undefined
+        const entries = await runEntries(deps, run)
+        // Once per run.
+        const told = entries.some(
+          (e) =>
+            e.kind === 'user' &&
+            e.meta.policy === true &&
+            String((e.content as { text?: unknown }).text ?? '').includes(TELL_OUTCOME_MARK),
+        )
+        if (told) return undefined
+        if (results(entries).some((r) => !r.isError && HANDOFF_TOOLS.includes(r.name))) return undefined
+        const heard = heardFromRun(entries)
+        if (heard.more) return undefined
+        const texts = heard.acks.filter((a) => a !== '(a reaction)')
+        if (status === 'completed') {
+          // Staying out after at most a reaction is a decision; a done run's answer is posted for it when it said nothing itself.
+          if (output && NO_REPLY_RE.test(output) && !texts.length) return undefined
+          if (!texts.length && output?.trim() && !NO_REPLY_RE.test(output)) return undefined
+        }
+        // Only a person's request: not another employee's, a local agent's or a schedule's.
+        if (!(await responseStart(deps, run).catch(() => null))) return undefined
+        const said = texts.length ? `only "${oneLine(texts[0]!, 80)}"` : heard.acks.length ? 'only a reaction' : 'nothing'
+        return {
+          block: `this run is ending${status === 'failed' ? ' as failed' : ''}, and the person who asked has heard ${said} from you since their request${status === 'failed' ? " (a failed run's output is not posted to them)" : ''}. Before you finish, ${TELL_OUTCOME_MARK}, in their thread (chat.reply, or the Slack reply tool): what you did, what didn't work and why, and what they can do next. Then finish.`,
         }
       }),
     )

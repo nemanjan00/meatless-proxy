@@ -1,4 +1,4 @@
-import { searchTerms } from '../src/tools/sessions.ts'
+import { finishOutputProblem, searchTerms } from '../src/tools/sessions.ts'
 import type { Json } from '@mp/core'
 import { describe, expect, it } from 'vitest'
 import { stack } from './helpers.ts'
@@ -501,9 +501,34 @@ describe('run control', () => {
     expect((await t.call('sessions.finish', { output: 'Done.' })).control).toEqual([
       { type: 'end', status: 'completed', output: 'Done.' },
     ])
-    expect((await t.call('sessions.finish', { output: 'no', status: 'failed' })).control).toEqual([
-      { type: 'end', status: 'failed', output: 'no' },
+    const failed = 'Could not reach the billing API: it answered 503 three times. Try again after 14:00.'
+    expect((await t.call('sessions.finish', { output: failed, status: 'failed' })).control).toEqual([
+      { type: 'end', status: 'failed', output: failed },
     ])
+  })
+
+  it('finish refuses an empty or placeholder output, and a failure that says nothing about what failed', async () => {
+    const t = await stack()
+    // Live: a run for a person ended with this, and the person never heard it failed.
+    const live = await t.call('sessions.finish', { output: 'placeholder', status: 'failed' })
+    expect(live.isError).toBe(true)
+    expect(JSON.stringify(live.output)).toContain('what failed and why, and what the person who asked can do next')
+    expect(live.control).toBeUndefined()
+    for (const output of ['', '  ', 'TODO', 'tbd', 'n/a', 'N/A', '...', '…', '<output>', '[placeholder text]', 'Placeholder.'])
+      for (const status of ['completed', 'failed'])
+        expect((await t.call('sessions.finish', { output, status })).isError, `${status} ${JSON.stringify(output)}`).toBe(true)
+    // A failure needs a few words; a short completion is fine (a child reporting back), and so is a structured result.
+    expect((await t.call('sessions.finish', { output: 'no', status: 'failed' })).isError).toBe(true)
+    expect((await t.call('sessions.finish', { output: 'failed', status: 'failed' })).isError).toBe(true)
+    expect((await t.call('sessions.finish', { output: 'no', status: 'failed', result: { reason: 'quota' } })).isError).toBeFalsy()
+    expect((await t.call('sessions.finish', { output: 'Done.' })).isError).toBeFalsy()
+    // Staying out is an outcome; so is a sentence that mentions a placeholder.
+    expect(finishOutputProblem('NO_REPLY', 'completed', false)).toBeUndefined()
+    expect(finishOutputProblem('NO_REPLY: just a thanks', 'failed', false)).toBeUndefined()
+    expect(
+      finishOutputProblem('Replaced the placeholder logo on the landing page with the new one from Bo.', 'completed', false),
+    ).toBeUndefined()
+    expect(finishOutputProblem('Todo list app deployed', 'completed', false)).toBeUndefined()
   })
 
   it('offload and rewind take a tool call id; rewind keeps the whole turn', async () => {
