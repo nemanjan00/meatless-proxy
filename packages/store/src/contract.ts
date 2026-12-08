@@ -362,6 +362,34 @@ export function storeContract(name: string, make: (ctx: ContractContext) => Prom
           ['update', 2],
         ])
       })
+
+      it('scrubs a record and its revisions in place, without a new version', async () => {
+        const r = await store.records.create('message', { text: 'key LEAKED-VALUE-1', n: 1 })
+        await store.records.update('message', r.id, { text: 'still LEAKED-VALUE-1', n: 2 })
+        await store.records.update('message', r.id, { n: 3 })
+        await bus.idle()
+        const before = events.length
+        const fn = (d: any) => ({ ...d, text: String(d.text).replaceAll('LEAKED-VALUE-1', '[removed]') })
+        expect(await store.records.scrub('message', r.id, fn)).toBe(4)
+        const now = await store.records.get<any>('message', r.id)
+        expect(now?.version).toBe(3)
+        expect(now?.data).toEqual({ text: 'still [removed]', n: 3 })
+        const revs = await store.records.revisions('message', r.id)
+        expect(revs.map((x: any) => x.data.text)).toEqual(['key [removed]', 'still [removed]', 'still [removed]'])
+        expect(JSON.stringify(revs)).not.toContain('LEAKED')
+        // Nothing left to change; a missing record or the wrong kind changes nothing.
+        expect(await store.records.scrub('message', r.id, fn)).toBe(0)
+        expect(await store.records.scrub('event', r.id, fn)).toBe(0)
+        expect(await store.records.scrub('message', 'msg_missing', fn)).toBe(0)
+        await bus.idle()
+        expect(events.length).toBe(before)
+      })
+
+      it('scrubs the revisions of a deleted record', async () => {
+        const r = await store.records.create('message', { text: 'LEAKED-VALUE-2' })
+        await store.records.delete('message', r.id)
+        expect(await store.records.scrub('message', r.id, (d: any) => ({ ...d, text: 'x' }))).toBe(0)
+      })
     })
 
     describe('links', () => {
@@ -510,6 +538,26 @@ export function storeContract(name: string, make: (ctx: ContractContext) => Prom
         await expect(store.entries.append({ parent: 'ent_nope', kind: 'user', content: 'x' })).rejects.toBeInstanceOf(
           NotFoundError,
         )
+      })
+
+      it('scrubs an entry: same id, parent, kind and meta, new content and hash', async () => {
+        const root = await store.entries.append({ parent: null, kind: 'system', content: 'root' })
+        const leaked = { text: 'my key LEAKED-VALUE-3' }
+        const a = await store.entries.append({ parent: root.id, kind: 'user', content: leaked, meta: { sessionId: 's1' } })
+        const twin = await store.entries.append({ parent: null, kind: 'user', content: leaked })
+        const child = await store.entries.append({ parent: a.id, kind: 'assistant', content: 'ok' })
+        const clean = { text: 'my key [removed]' }
+        const scrubbed = await store.entries.scrub(a.id, clean)
+        expect(scrubbed).toMatchObject({ id: a.id, parent: root.id, kind: 'user', meta: { sessionId: 's1' }, content: clean })
+        expect(scrubbed.hash).not.toBe(a.hash)
+        expect((await store.entries.get(a.id))?.content).toEqual(clean)
+        expect((await store.entries.path(child.id)).map((e) => e.content)).toEqual(['root', clean, 'ok'])
+        // Another entry still has the old content: it's kept until that one is scrubbed too.
+        expect(await store.entries.blob(a.hash)).toEqual(leaked)
+        await store.entries.scrub(twin.id, clean)
+        expect(await store.entries.blob(a.hash)).toBeNull()
+        expect((await store.entries.search({ text: 'LEAKED-VALUE-3' })).total).toBe(0)
+        await expect(store.entries.scrub('ent_missing', 'x')).rejects.toBeInstanceOf(NotFoundError)
       })
 
       it('publishes entry.appended', async () => {

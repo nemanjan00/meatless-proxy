@@ -518,6 +518,30 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
               (r) => r.kind,
             ),
           ),
+
+        scrub: (kind, id, fn) =>
+          x.write(async (db) => {
+            const row = await getRecord(db, kind, id, true)
+            if (!row) return 0
+            let changed = 0
+            const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+            const next = fn(plain(row.data) as any)
+            if (!same(next, row.data)) {
+              await db.query(`update ${T.records} set data = $2::jsonb where id = $1`, [id, JSON.stringify(next)])
+              changed++
+            }
+            const revs = await db.query<{ id: string; data: any }>(
+              `select id, data from ${T.revisions} where record_id = $1 and kind = $2 and data is not null order by id`,
+              [id, kind],
+            )
+            for (const r of revs.rows) {
+              const data = fn(plain(r.data) as any)
+              if (same(data, r.data)) continue
+              await db.query(`update ${T.revisions} set data = $2::jsonb where id = $1`, [r.id, JSON.stringify(data)])
+              changed++
+            }
+            return changed
+          }),
       },
 
       links: {
@@ -723,6 +747,25 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
           x.read(async (db) => {
             const row = (await db.query<{ content: any }>(`select content from ${T.blobs} where hash = $1`, [hash])).rows[0]
             return row === undefined ? null : row.content
+          }),
+
+        scrub: (id, content) =>
+          x.write(async (db) => {
+            const row = (await db.query<{ hash: string }>(`select hash from ${T.entries} where id = $1 for update`, [id])).rows[0]
+            if (!row) throw new NotFoundError('entry', id)
+            const hash = contentHash(content)
+            await db.query(`insert into ${T.blobs} (hash, content) values ($1, $2::jsonb) on conflict (hash) do nothing`, [
+              hash,
+              JSON.stringify(content === undefined ? null : content),
+            ])
+            await db.query(`update ${T.entries} set hash = $2 where id = $1`, [id, hash])
+            if (row.hash !== hash)
+              await db.query(
+                `delete from ${T.blobs} b where b.hash = $1 and not exists (select 1 from ${T.entries} e where e.hash = $1)`,
+                [row.hash],
+              )
+            const out = (await db.query<EntryRow>(`${selectEntries} where e.id = $1`, [id])).rows[0]!
+            return toEntry(out) as any
           }),
       },
 
