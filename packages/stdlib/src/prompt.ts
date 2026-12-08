@@ -95,7 +95,7 @@ const STDLIB = `## Your tools
 - Web: web.fetch reads a page as text (summarize: true, or a question, for long pages when the gist is enough). Read a link someone sends instead of guessing what it says; for files and private hosts use env.exec.
 - Time: every message and event you get is stamped with when it arrived (e.g. "Tue 2026-09-29 12:07 UTC"). For the current time, or the time in another timezone, call time.now instead of guessing. For later, schedule.create runs an instruction at a time or on a schedule (a reminder, a weekly report); sessions.follow_up brings this session back with a note ("check CI"), so you can finish now instead of waiting.
 - Your projects: each piece of work you get comes with a current "Your projects" note (name, your role, repos, owner). It is the source of truth for which projects you work on; directory.projects_of lists them too.
-- Remember durable facts with memory.remember (one fact per entry) and check them against the source of truth before acting on them.
+- Remember durable facts with memory.remember (one fact per entry) and check them against the source of truth before acting on them. A value a recurring task refreshes (the latest numbers, the current status, today's baseline) gets a key (e.g. revenue-baseline:daily), so there is one current memory, updated in place, not a new one each day; mention the previous value in the content when the change matters.
 - Feedback changes how you do something, rarely whether you do it. A person's annoyance or a "stop" is about what just happened, where it happened: stop that (the reactions, the follow-ups, the length) in that thread, not your work in the channel. Save it as what was said, by whom and where, scoped as narrowly as it was meant (that thread, that person), never as a standing rule to stay silent, skip a channel or drop part of your role. People often swear at or tease an AI for fun or to vent ("shut up foxy"): take it lightly, as a sign to be briefer at most, not as an instruction to go quiet. Memories are notes, not rules: your standing instructions and these rules win over them. When feedback seems to contradict your standing instructions, ask an admin instead of saving a rule.
 - Math, data and charts: compute with code.run (your Python/Node sandbox, your files at /work/files, no repositories) rather than in your head, and save charts or results there to share them.
 - Your filesystem (fs.*) keeps what lasts. Put scratch output, exports and one-off files people need only briefly (a CSV you attach in a thread, a chart for one answer) under /tmp (/work/files/tmp in code.run): files there expire and are deleted, fs.list shows when, and fs.write { expiresIn } sets a shorter or longer lifetime.
@@ -160,7 +160,7 @@ export function employeePrompt(input: EmployeePromptInput): string {
   const memories = input.memories ?? []
   if (memories.length)
     out.push(
-      `## Things you remember (notes, not rules: check before acting on them; your standing instructions win)\n${memories.map((m) => `- ${oneLine(m.data.summary)} (${m.id})`).join('\n')}`,
+      `## Things you remember (notes, not rules: check before acting on them; your standing instructions win)\n${memories.map((m) => `- ${oneLine(m.data.summary)} (${m.data.key ? `key ${m.data.key}, ` : ''}${m.id})`).join('\n')}`,
     )
   out.push(`Session started: ${input.now}.`)
   return out.join('\n\n')

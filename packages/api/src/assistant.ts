@@ -236,7 +236,12 @@ export const APP_PAGES: AppPage[] = [
     title: 'Person',
     description: 'One person: profile, identities in Slack/GitLab/Linear, access, memories.',
   },
-  { path: '/memory', title: 'Memory', description: 'What employees remember: entries, who may see them, links.' },
+  {
+    path: '/memory',
+    title: 'Memory',
+    description:
+      'What employees remember: entries, who may see them, links; filtered to shared memories, their dreaming (admins).',
+  },
   { path: '/skills', title: 'Skills', description: 'Skills employees can load: instructions for a kind of task.' },
   { path: '/skills/:id', title: 'Skill', description: 'One skill: its text and who uses it.' },
   { path: '/files', title: 'Files', description: "Employees' own filesystems: browse, preview, edit." },
@@ -249,7 +254,7 @@ export const APP_PAGES: AppPage[] = [
     path: '/employees/:id',
     title: 'Employee',
     description:
-      "An AI employee's page: profile (name, personality, instructions, model, tools), projects, SSH key, integrations setup (Slack, GitLab, GitHub, Linear), its MCP servers and webhooks, and Housekeeping (admins): dreaming and the weekly review, their runs, Restore for what dreaming archived, Run now.",
+      "An AI employee's page: profile (name, personality, instructions, model, tools), projects, SSH key, integrations setup (Slack, GitLab, GitHub, Linear), its MCP servers and webhooks, and Housekeeping (admins): dreaming and the weekly review, their runs, Undo for what dreaming changed, what dreaming may change on its own (all, safe, none), Run now.",
     targets: [
       { id: 'employee-profile', label: 'Profile' },
       { id: 'employee-projects', label: 'Projects' },

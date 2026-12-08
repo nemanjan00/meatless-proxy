@@ -51,7 +51,9 @@ export interface MemoryRecordData extends Record<string, unknown> {
   kind: MemoryKind
   content?: string
   scope: MemoryScope
-  source?: { sessionId?: string; contactId?: string }
+  /** A stable slug (e.g. `revenue-baseline:daily`): one memory per key, updated in place by recurring tasks. */
+  key?: string
+  source?: { sessionId?: string; contactId?: string; scheduledTaskId?: string }
   /** When it was last confirmed to still be true. */
   verified?: string
   /** The employee workspace it belongs to; unset means every employee shares it. */

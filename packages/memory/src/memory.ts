@@ -20,6 +20,12 @@ export const memorySchema: KindSchema = {
     { name: 'kind', type: 'enum', values: [...MEMORY_KINDS], required: true },
     { name: 'content', type: 'text', description: 'Markdown. Link records with [[kind:id]].' },
     {
+      name: 'key',
+      type: 'string',
+      description:
+        'A short stable slug (e.g. `revenue-baseline:daily`) naming what it is the current value of: remembering the same key in the same scope and workspace updates it in place.',
+    },
+    {
       name: 'scope',
       type: 'object',
       required: true,
@@ -36,6 +42,7 @@ export const memorySchema: KindSchema = {
       fields: [
         { name: 'sessionId', type: 'ref', ref: 'session' },
         { name: 'contactId', type: 'ref', ref: 'contact' },
+        { name: 'scheduledTaskId', type: 'ref', ref: 'scheduled_task', description: 'The scheduled task whose run wrote it.' },
       ],
     },
     { name: 'verified', type: 'timestamp', description: 'When it was last confirmed to still be true.' },
@@ -70,7 +77,9 @@ export interface MemoryData extends Record<string, unknown> {
   kind: MemoryKind
   content?: string
   scope: MemoryScope
-  source?: { sessionId?: string; contactId?: string }
+  /** A stable slug: one memory per key, scope and workspace, updated in place. */
+  key?: string
+  source?: { sessionId?: string; contactId?: string; scheduledTaskId?: string }
   verified?: string
   employeeId?: string
   /** Set while it is archived: hidden from recall, restorable. */
@@ -98,6 +107,11 @@ export interface RememberInput {
   content?: string
   /** Default: the whole company. */
   scope?: MemoryScope
+  /**
+   * A stable slug for a fact a recurring task refreshes ("the current value of X"): the memory with this key
+   * in the same scope and workspace is updated in place (restored if archived) instead of a new one created.
+   */
+  key?: string
   source?: MemoryData['source']
   employeeId?: string
   /** Records it's about (contacts, projects, sessions, memories), linked with role `about`. */
@@ -137,9 +151,19 @@ export interface Recalled {
   matchedRefs: Ref[]
 }
 
+/** What `remember` did. `previous`: the summary and content it replaced, when it updated a memory. */
+export interface Remembered {
+  memory: Memory
+  created: boolean
+  previous?: { summary: string; content?: string; updatedAt: string }
+}
+
 export interface MemoryService {
-  /** Creates a memory, or updates the one with the same normalized summary in the same scope and workspace. */
-  remember(input: RememberInput): Promise<{ memory: Memory; created: boolean }>
+  /**
+   * Creates a memory, or updates the one with the same key (when `key` is given) or else the same normalized
+   * summary, in the same scope and workspace.
+   */
+  remember(input: RememberInput): Promise<Remembered>
   get(id: string): Promise<Memory | null>
   require(id: string): Promise<Memory>
   update(id: string, patch: Partial<MemoryData>, opts?: { actor?: Actor; expectedVersion?: number }): Promise<Memory>
@@ -200,10 +224,28 @@ export function memoryKeywords(text: string): string[] {
 const MAX_WORDS = 8
 const SCOPE_KIND: Record<MemoryScopeType, string | null> = { company: null, project: 'project', contact: 'contact' }
 
-/** The record key that makes one fact one memory: the same normalized summary, scope and workspace. */
-export function memoryKey(d: Pick<MemoryData, 'summary' | 'scope' | 'employeeId'>): string {
+const KEY_RE = /^[a-z0-9][a-z0-9._:/-]{0,79}$/
+
+/** `" Revenue-Baseline:Daily "` -> `revenue-baseline:daily`. Throws on anything that isn't a short slug. */
+export function normalizeMemoryKey(key: string): string {
+  const k = key.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '-')
+  if (!KEY_RE.test(k))
+    throw new ValidationError('key must be a short slug: letters, digits and . _ : / - (at most 80), e.g. revenue-baseline:daily')
+  return k
+}
+
+/** The part of a key before its first `:` (`revenue-baseline:daily` -> `revenue-baseline`): what a family of keys is about. */
+export const keyPrefix = (key: string): string => key.split(':')[0]!
+
+/**
+ * The record key that makes one fact one memory, in one scope and workspace: its `key` when it has one, else
+ * its normalized summary.
+ */
+export function memoryKey(d: Pick<MemoryData, 'summary' | 'scope' | 'employeeId' | 'key'>): string {
+  const where = `${d.employeeId ?? '*'}|${d.scope.type}|${d.scope.id ?? ''}`
+  if (d.key) return `${where}|k:${d.key}`
   const h = createHash('sha256').update(normalizeSummary(d.summary)).digest('hex').slice(0, 32)
-  return `${d.employeeId ?? '*'}|${d.scope.type}|${d.scope.id ?? ''}|${h}`
+  return `${where}|${h}`
 }
 
 function checkScope(scope: MemoryScope) {
@@ -250,33 +292,51 @@ export function createMemory({ records, clock = systemClock }: MemoryDeps): Memo
       }
       for (const [k, v] of Object.entries(data)) if (v === undefined) delete (data as any)[k]
       if (!data.summary) throw new ValidationError('summary is required')
+      if (data.key !== undefined) data.key = normalizeMemoryKey(data.key)
+      if (!data.key) delete data.key
       checkScope(data.scope)
-      const key = memoryKey(data)
       const o = actor ? { actor } : {}
 
-      // Remembering an archived fact again brings it back: it is current once more.
-      const updateExisting = async (existing: Memory) => {
-        const m = await records.update<MemoryData>('memory', existing.id, { ...data, archived: undefined }, { ...o, key })
+      const previousOf = (m: Memory): Remembered['previous'] => ({
+        summary: m.data.summary,
+        ...(m.data.content ? { content: m.data.content } : {}),
+        updatedAt: m.updatedAt,
+      })
+      // Remembering an archived fact again brings it back: it is current once more. Two runs updating one
+      // memory at once both land, one after the other (each a version in its history); the last one wins.
+      const updateExisting = async (existing: Memory): Promise<Remembered> => {
+        const key = memoryKey({ ...existing.data, ...data })
+        const m = await records.update<MemoryData>(
+          'memory',
+          existing.id,
+          { ...data, archived: undefined },
+          { ...o, ...(key !== existing.key ? { key } : {}) },
+        )
         await linkAbout(m, about, actor)
-        return { memory: m, created: false }
+        return { memory: m, created: false, previous: previousOf(existing) }
       }
 
-      if (id) {
-        const existing = await records.get<MemoryData>('memory', id)
-        if (existing) return updateExisting(existing)
-        const m = await records.create<MemoryData>('memory', data, { ...o, key, id })
-        await linkAbout(m, about, actor)
-        return { memory: m, created: true }
-      }
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const existing = await records.getByKey<MemoryData>('memory', key)
-        if (existing) return updateExisting(existing)
+      for (let attempt = 0; attempt < 5; attempt++) {
         try {
-          const m = await records.create<MemoryData>('memory', data, { ...o, key })
+          if (id) {
+            const existing = await records.get<MemoryData>('memory', id)
+            if (existing) return await updateExisting(existing)
+            const m = await records.create<MemoryData>('memory', data, { ...o, key: memoryKey(data), id })
+            await linkAbout(m, about, actor)
+            return { memory: m, created: true }
+          }
+          const existing = await records.getByKey<MemoryData>('memory', memoryKey(data))
+          if (existing) return await updateExisting(existing)
+          if (data.key) {
+            // The same fact remembered before keys existed (same summary, no key): it takes the key.
+            const unkeyed = await records.getByKey<MemoryData>('memory', memoryKey({ ...data, key: undefined }))
+            if (unkeyed && !unkeyed.data.key) return await updateExisting(unkeyed)
+          }
+          const m = await records.create<MemoryData>('memory', data, { ...o, key: memoryKey(data) })
           await linkAbout(m, about, actor)
           return { memory: m, created: true }
         } catch (e) {
-          // Someone else remembered the same fact at the same time: update theirs.
+          // Someone else remembered the same fact (or key) at the same time: update theirs.
           if (!(e instanceof ConflictError)) throw e
         }
       }
@@ -290,8 +350,10 @@ export function createMemory({ records, clock = systemClock }: MemoryDeps): Memo
       const current = await service.require(id)
       const next = { ...current.data, ...patch } as MemoryData
       if (patch.scope) checkScope(patch.scope)
+      if (patch.key) next.key = normalizeMemoryKey(patch.key)
+      const data = patch.key ? { ...patch, key: next.key } : patch
       const key = memoryKey(next)
-      const m = await records.update<MemoryData>('memory', id, patch, {
+      const m = await records.update<MemoryData>('memory', id, data, {
         ...(opts.actor ? { actor: opts.actor } : {}),
         ...(opts.expectedVersion !== undefined ? { expectedVersion: opts.expectedVersion } : {}),
         ...(key !== current.key ? { key } : {}),

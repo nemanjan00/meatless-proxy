@@ -218,6 +218,30 @@ describe('memory', () => {
   })
 })
 
+describe('keyed memories', () => {
+  it('a key keeps one current memory, says what it replaced, and records the scheduled task that wrote it', async () => {
+    const t = await stack()
+    await t.sessions.update(t.session.id, { meta: { scheduledTaskId: 'tsk_test1' } })
+    const first = await t.out('memory.remember', {
+      summary: 'Signups baseline for 2026-09-01: 40',
+      key: 'signups-baseline:daily',
+    })
+    expect(first).toMatchObject({ created: true, key: 'signups-baseline:daily' })
+    expect(first.previous).toBeUndefined()
+    const next = await t.out('memory.remember', {
+      summary: 'Signups baseline for 2026-09-02: 44',
+      key: 'signups-baseline:daily',
+    })
+    expect(next).toMatchObject({ id: first.id, created: false, previous: { summary: 'Signups baseline for 2026-09-01: 40' } })
+    const stored = await t.memory.require(first.id)
+    expect(stored.data.source).toMatchObject({ sessionId: t.session.id, scheduledTaskId: 'tsk_test1' })
+    expect((await t.out('memory.recall', { text: 'signups baseline' })).memories.map((x: any) => [x.id, x.key])).toEqual([
+      [first.id, 'signups-baseline:daily'],
+    ])
+    expect((await t.call('memory.remember', { summary: 'x', key: 'not a slug!' })).isError).toBe(true)
+  })
+})
+
 describe('skills', () => {
   it('lists company and project skills and loads one, recording its version', async () => {
     const t = await stack()

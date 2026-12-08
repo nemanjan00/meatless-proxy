@@ -304,7 +304,7 @@ export async function proposeTools(s: Services, employee: Employee, tools: strin
   const toolAllow = [...new Set([...(employee.data.toolAllow ?? []), ...fresh])]
   const p = await draftSystemProposal(s, {
     system: 'housekeeping',
-    employee,
+    owner: { id: employee.id, contactId: employee.data.contactId },
     type: EMPLOYEE_CHANGE,
     key: `housekeeping:${runId}:tools`,
     title: `Give ${employee.data.name} ${fresh.join(', ')}`,

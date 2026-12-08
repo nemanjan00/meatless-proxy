@@ -1,10 +1,13 @@
 import {
   type ApiRecord,
   ApiRequestError,
+  type DreamingApply,
   type HousekeepingApi,
   type HousekeepingRun,
   type HousekeepingType,
   type ReviewSignals,
+  SHARED_MEMORIES,
+  SHARED_MEMORIES_NAME,
 } from '@mp/api'
 import { CON, EMP, type MockDb, mockId, RUN, SES } from './data.ts'
 import { MOCK_MEM } from './data.ts'
@@ -19,6 +22,7 @@ export const MOCK_HK_RUN = {
   dreaming: mockId('hkr', 1),
   infraDreaming: mockId('hkr', 2),
   review: mockId('hkr', 3),
+  shared: mockId('hkr', 4),
 }
 /** The pending cleanup proposal (mock/proposals.ts `PRP.cleanup`). */
 const CLEANUP_PROPOSAL = mockId('prp', 4)
@@ -74,7 +78,8 @@ function seed(db: MockDb): HousekeepingRun[] {
       createdAt: at(9),
       startedAt: at(9),
       finishedAt: at(9),
-      stats: stats(14, 2, 9800),
+      stats: { ...stats(14, 2, 9800), coverage: { reviewed: 14, total: 14 } },
+      apply: 'all',
       applied: [
         {
           action: 'archive',
@@ -99,9 +104,38 @@ function seed(db: MockDb): HousekeepingRun[] {
       createdAt: at(9),
       startedAt: at(9),
       finishedAt: at(9),
-      stats: stats(9, 1, 5200),
+      stats: { ...stats(9, 1, 5200), capped: true, coverage: { reviewed: 9, total: 21 } },
+      apply: 'safe',
       applied: [],
       proposalIds: [CLEANUP_PROPOSAL],
+      decisions: { proposed: 1, approved: 0, leftOut: 0, pending: 1 },
+    },
+    {
+      id: MOCK_HK_RUN.shared,
+      type: 'dreaming',
+      employeeId: SHARED_MEMORIES,
+      trigger: 'schedule',
+      slot: slot(9),
+      state: 'done',
+      createdAt: at(9),
+      startedAt: at(9),
+      finishedAt: at(9),
+      stats: { ...stats(6, 1, 3100), coverage: { reviewed: 6, total: 6 } },
+      apply: 'all',
+      applied: [
+        {
+          action: 'update',
+          finding: 'conflict',
+          memoryId: mockId('mem', 13),
+          reason: 'Conflicts with another memory: rewritten. The office hours changed in spring.',
+          at: at(9),
+          summary: 'The office closes at 7 (it closed at 6 until spring).',
+          previous: { summary: 'The office closes at 6.' },
+          version: 3,
+          archived: false,
+        },
+      ],
+      proposalIds: [],
     },
     {
       id: MOCK_HK_RUN.review,
@@ -145,13 +179,14 @@ const fail = (status: number, code: 'not_found' | 'validation', message: string)
 
 export function createMockHousekeepingApi(h: MockHousekeepingHelpers): HousekeepingApi {
   const runs = seed(h.db)
+  const review = runs.find((r) => r.id === MOCK_HK_RUN.review)!
   // The review that suggests changes waits in the admin's inbox.
   h.db.inbox.push({
     id: `housekeeping:${MOCK_HK_RUN.review}`,
     type: 'housekeeping',
     title: 'Review: Billing Bot',
-    detail: `${runs[2]!.report!.suggestions[0]!.text} (+4 more)`,
-    at: runs[2]!.finishedAt!,
+    detail: `${review.report!.suggestions[0]!.text} (+4 more)`,
+    at: review.finishedAt!,
     read: false,
     employee: { id: EMP.billing, name: 'Billing Bot' },
     housekeepingRunId: MOCK_HK_RUN.review,
@@ -161,9 +196,28 @@ export function createMockHousekeepingApi(h: MockHousekeepingHelpers): Housekeep
     ...structuredClone(r),
     applied: r.applied.map((a) => {
       const m = h.get<{ archived?: unknown }>('memory', a.memoryId)
-      return { ...a, archived: m ? !!m.data.archived : null }
+      return { ...a, archived: a.action === 'update' ? false : m ? !!m.data.archived : null }
     }),
   })
+  const overrides = new Map<string, DreamingApply>()
+  const overview = (employeeId: string) => {
+    const mine = runs.filter((r) => r.employeeId === employeeId).map(view)
+    const override = overrides.get(employeeId) ?? null
+    const latest = mine.find((r) => r.type === 'dreaming' && r.stats.coverage)
+    return {
+      employeeId,
+      name:
+        employeeId === SHARED_MEMORIES
+          ? SHARED_MEMORIES_NAME
+          : (h.get<{ name: string }>('employee', employeeId)?.data.name ?? employeeId),
+      types: (employeeId === SHARED_MEMORIES ? ['dreaming'] : ['dreaming', 'review']) as HousekeepingType[],
+      schedules: { dreaming: schedule('0 3 * * *', 15), review: schedule('0 4 * * 1', 112) },
+      dreamingApply: { mode: override ?? ('all' as const), default: 'all' as const, override },
+      coverage: latest?.stats.coverage ?? null,
+      approval: { since: new Date(h.db.now() - 7 * 24 * HOUR).toISOString(), proposed: 8, approved: 6, leftOut: 2 },
+      runs: mine,
+    }
+  }
   const schedule = (cron: string, nextHours: number) => ({
     enabled: true,
     cron,
@@ -171,14 +225,25 @@ export function createMockHousekeepingApi(h: MockHousekeepingHelpers): Housekeep
     nextAt: new Date(h.db.now() + nextHours * HOUR).toISOString(),
   })
   return {
-    housekeeping: (employeeId) =>
-      h.delay({
-        employeeId,
-        schedules: { dreaming: schedule('0 3 * * *', 15), review: schedule('0 4 * * 1', 112) },
-        runs: runs.filter((r) => r.employeeId === employeeId).map(view),
-      }),
+    housekeeping: (employeeId) => h.delay(overview(employeeId)),
+    setHousekeeping(employeeId, body) {
+      if (body.dreamingApply === null) overrides.delete(employeeId)
+      else overrides.set(employeeId, body.dreamingApply)
+      return h.delay(overview(employeeId))
+    },
+    undoHousekeepingAction(runId, memoryId) {
+      const r = runs.find((x) => x.id === runId)
+      const a = r?.applied.find((x) => x.memoryId === memoryId)
+      if (!r || !a) return fail(404, 'not_found', 'not found')
+      a.undoneAt = h.iso()
+      const m = h.get<{ archived?: unknown }>('memory', memoryId)
+      if (m) delete m.data.archived
+      return h.delay(view(r))
+    },
     async runHousekeeping(employeeId, type: HousekeepingType) {
       if (type !== 'dreaming' && type !== 'review') return fail(422, 'validation', 'type must be dreaming or review')
+      if (employeeId === SHARED_MEMORIES && type !== 'dreaming')
+        return fail(422, 'validation', 'the shared memories only have dreaming')
       const busy = runs.find(
         (r) => r.employeeId === employeeId && r.type === type && (r.state === 'queued' || r.state === 'running'),
       )
