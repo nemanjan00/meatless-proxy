@@ -1,5 +1,5 @@
-import type { EmployeeSetup, ProposalSchedule, ProposalState, ProposalSummary } from '@mp/api'
-import { CircleCheck, CircleX, Loader, Plus, Stamp, Trash2 } from 'lucide-react'
+import type { EmployeeSetup, ProposalSchedule, ProposalState, ProposalSummary, SkillInstallProposal } from '@mp/api'
+import { CircleCheck, CircleX, ExternalLink, Loader, Plus, Stamp, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -7,6 +7,7 @@ import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { MemoryCleanupProposal } from '@/components/memory-cleanup.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
+import { ExternalNote, SkillPreviewDialog } from '@/components/skill-catalog.tsx'
 import { selectClass } from '@/components/start-form.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
@@ -44,8 +45,51 @@ const TYPE_LABELS: Record<string, string> = {
   'employee.new': 'New employee',
   'employee.change': 'Change to an employee',
   'memory.cleanup': 'Memory cleanup',
+  'skill.install': 'Install a public skill',
 }
 const typeLabel = (t: string) => TYPE_LABELS[t] ?? t
+
+/** A `skill.install` proposal: the public skill, where it would apply, and why; a preview before approving. */
+function SkillProposalSection({ skill }: { skill: SkillInstallProposal }) {
+  const [preview, setPreview] = useState<string | null>(null)
+  return (
+    <section className="flex flex-col gap-3" data-testid="proposal-skill">
+      <SectionTitle>The skill</SectionTitle>
+      <div className="flex flex-col gap-1 rounded-lg border px-3 py-2">
+        <span className="font-mono text-mini font-medium">{skill.name}</span>
+        <span className="text-mini text-fg-secondary">{skill.description}</span>
+        <a
+          href={skill.url}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="inline-flex w-fit items-center gap-1 font-mono text-micro text-[#828fff] hover:underline"
+        >
+          {skill.repo}
+          {skill.path ? `/${skill.path}` : ''}
+          {skill.ref ? `@${skill.ref}` : ''} <ExternalLink className="size-3" />
+        </a>
+        <span className="text-micro text-fg-tertiary">Applies {skill.project ? `to ${skill.project.name}` : 'company-wide'}</span>
+      </div>
+      {skill.reason && (
+        <p className="text-mini text-fg-secondary">
+          <span className="text-fg-tertiary">Why: </span>
+          {skill.reason}
+        </p>
+      )}
+      <ExternalNote />
+      {skill.installedSkillId ? (
+        <Link to={`/skills/${skill.installedSkillId}`} className="text-mini text-[#828fff] hover:underline">
+          Open the installed skill
+        </Link>
+      ) : (
+        <Button size="sm" variant="outline" className="w-fit" onClick={() => setPreview(skill.id)}>
+          Preview it
+        </Button>
+      )}
+      <SkillPreviewDialog refId={preview} onOpenChange={(o) => !o && setPreview(null)} install={false} />
+    </section>
+  )
+}
 
 /**
  * `/proposals`: what employees drafted for people (new employees, changes), for admins to approve.
@@ -261,6 +305,7 @@ export function ProposalPage() {
   // Only an admin edits and decides; the member who asked follows it, read-only.
   const pending = p.state === 'pending' && admin
   const isNew = p.type === 'employee.new'
+  const isSkill = p.type === 'skill.install'
   const set = <K extends keyof EmployeeSetup>(k: K, v: EmployeeSetup[K] | undefined) => setDraft((d) => ({ ...d!, [k]: v }))
   const shown = (k: keyof EmployeeSetup) => isNew || k in draft || (p.current && k in p.current)
   const nameOf = (x: string) => p.names[x] ?? x
@@ -270,12 +315,18 @@ export function ProposalPage() {
     setBusy(true)
     setError(null)
     try {
-      const r = await api.approveProposal(p.id, { payload: cleanSetup(draft) })
+      const r = await api.approveProposal(p.id, isSkill ? {} : { payload: cleanSetup(draft) })
       const employeeId = r.proposal.result?.employeeId
+      const skillId = r.proposal.result?.skillId
       toast(r.applied ? 'Approved' : 'Already approved', {
-        description: isNew ? `${draft.name ?? 'The employee'} is set up. Next: its integrations.` : 'The change is applied.',
+        description: isSkill
+          ? `${p.skill?.name ?? 'The skill'} is installed.`
+          : isNew
+            ? `${draft.name ?? 'The employee'} is set up. Next: its integrations.`
+            : 'The change is applied.',
       })
       if (isNew && typeof employeeId === 'string') navigate(`/employees/${employeeId}?new=1`)
+      else if (isSkill && typeof skillId === 'string') navigate(`/skills/${skillId}`)
       else loaded.reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -377,7 +428,7 @@ export function ProposalPage() {
                 Reject
               </Button>
               <Button size="sm" onClick={approve} disabled={busy} data-testid="approve-proposal">
-                {busy ? 'Setting up…' : isNew ? 'Approve and create' : 'Approve change'}
+                {busy ? 'Setting up…' : isSkill ? 'Approve and install' : isNew ? 'Approve and create' : 'Approve change'}
               </Button>
             </>
           )}
@@ -397,6 +448,11 @@ export function ProposalPage() {
           {p.state === 'approved' && (
             <div className="rounded-lg border px-3 py-2 text-mini" data-testid="proposal-outcome">
               Approved by {p.decidedBy?.name ?? 'an admin'} {timeAgo(p.decidedAt)}.{' '}
+              {typeof p.result?.skillId === 'string' && (
+                <Link to={`/skills/${p.result.skillId}`} className="text-[#828fff] hover:underline">
+                  Open the skill
+                </Link>
+              )}
               {typeof p.result?.employeeId === 'string' && (
                 <Link to={`/employees/${p.result.employeeId}`} className="text-[#828fff] hover:underline">
                   Open the employee
@@ -453,99 +509,103 @@ export function ProposalPage() {
             </section>
           )}
 
-          <section className="flex flex-col gap-3" data-testid="proposal-setup">
-            <SectionTitle>{isNew ? 'The new employee' : `The change to ${p.target?.name ?? 'the employee'}`}</SectionTitle>
-            {text('name')}
-            {text('handle')}
-            {text('role')}
-            {long('description', 2)}
-            {long('personality', 2)}
-            {long('instructions', 6)}
-            {text('model', 'The deployment default')}
-            {list('toolAllow', 'one name or pattern per line')}
-            {list('toolDeny', 'one per line')}
-            {chips('projects')}
-            {chips('channels')}
-            {!!draft.watch?.length && (
-              <Field id="pp-watch" label={SETUP_LABELS.watch}>
-                <ul id="pp-watch" className="text-mini">
-                  {draft.watch.map((w) => (
-                    <li key={`${w.source}:${w.channel}`}>
-                      {w.source} {w.channel}
-                      {w.when ? ` (${w.when})` : ''}
-                    </li>
-                  ))}
-                </ul>
-              </Field>
-            )}
-            {(isNew || !!draft.schedules?.length) && (
-              <div className="flex flex-col gap-1.5">
-                <SectionTitle
-                  actions={
-                    pending && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() =>
-                          set('schedules', [...(draft.schedules ?? []), { instruction: '', every: 'monday at 09:00' }])
-                        }
-                      >
-                        <Plus />
-                        Add
-                      </Button>
-                    )
-                  }
-                >
-                  {SETUP_LABELS.schedules}
-                </SectionTitle>
-                {!draft.schedules?.length && <p className="text-micro text-fg-quaternary">None.</p>}
-                {(draft.schedules ?? []).map((s, i) => (
-                  <ScheduleEditor
-                    // biome-ignore lint/suspicious/noArrayIndexKey: schedules have no ids until they are created
-                    key={i}
-                    s={s}
-                    index={i}
-                    disabled={!pending}
-                    onChange={(n) =>
-                      set(
-                        'schedules',
-                        draft.schedules!.map((x, j) => (j === i ? n : x)),
+          {p.skill ? (
+            <SkillProposalSection skill={p.skill} />
+          ) : (
+            <section className="flex flex-col gap-3" data-testid="proposal-setup">
+              <SectionTitle>{isNew ? 'The new employee' : `The change to ${p.target?.name ?? 'the employee'}`}</SectionTitle>
+              {text('name')}
+              {text('handle')}
+              {text('role')}
+              {long('description', 2)}
+              {long('personality', 2)}
+              {long('instructions', 6)}
+              {text('model', 'The deployment default')}
+              {list('toolAllow', 'one name or pattern per line')}
+              {list('toolDeny', 'one per line')}
+              {chips('projects')}
+              {chips('channels')}
+              {!!draft.watch?.length && (
+                <Field id="pp-watch" label={SETUP_LABELS.watch}>
+                  <ul id="pp-watch" className="text-mini">
+                    {draft.watch.map((w) => (
+                      <li key={`${w.source}:${w.channel}`}>
+                        {w.source} {w.channel}
+                        {w.when ? ` (${w.when})` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </Field>
+              )}
+              {(isNew || !!draft.schedules?.length) && (
+                <div className="flex flex-col gap-1.5">
+                  <SectionTitle
+                    actions={
+                      pending && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            set('schedules', [...(draft.schedules ?? []), { instruction: '', every: 'monday at 09:00' }])
+                          }
+                        >
+                          <Plus />
+                          Add
+                        </Button>
                       )
                     }
-                    onRemove={() =>
-                      set(
-                        'schedules',
-                        draft.schedules!.filter((_, j) => j !== i),
-                      )
-                    }
-                  />
-                ))}
-              </div>
-            )}
-            {(isNew || draft.limits) && (
-              <div className="grid grid-cols-2 gap-3">
-                {(['maxTokensPerDay', 'maxCostUsdPerDay'] as const).map((k) => (
-                  <Field key={k} id={`pp-${k}`} label={k === 'maxTokensPerDay' ? 'Tokens a day' : 'Dollars a day'}>
-                    <Input
-                      id={`pp-${k}`}
-                      type="number"
-                      min={0}
-                      value={draft.limits?.[k] ?? ''}
-                      placeholder="Deployment default"
+                  >
+                    {SETUP_LABELS.schedules}
+                  </SectionTitle>
+                  {!draft.schedules?.length && <p className="text-micro text-fg-quaternary">None.</p>}
+                  {(draft.schedules ?? []).map((s, i) => (
+                    <ScheduleEditor
+                      // biome-ignore lint/suspicious/noArrayIndexKey: schedules have no ids until they are created
+                      key={i}
+                      s={s}
+                      index={i}
                       disabled={!pending}
-                      onChange={(e) => {
-                        const n = e.target.value === '' ? undefined : Number(e.target.value)
-                        const { [k]: _old, ...rest } = draft.limits ?? {}
-                        const next = n && n > 0 ? { ...rest, [k]: n } : rest
-                        set('limits', Object.keys(next).length ? next : undefined)
-                      }}
+                      onChange={(n) =>
+                        set(
+                          'schedules',
+                          draft.schedules!.map((x, j) => (j === i ? n : x)),
+                        )
+                      }
+                      onRemove={() =>
+                        set(
+                          'schedules',
+                          draft.schedules!.filter((_, j) => j !== i),
+                        )
+                      }
                     />
-                  </Field>
-                ))}
-              </div>
-            )}
-            {list('integrations', 'an admin connects these after approval, on the employee’s page')}
-          </section>
+                  ))}
+                </div>
+              )}
+              {(isNew || draft.limits) && (
+                <div className="grid grid-cols-2 gap-3">
+                  {(['maxTokensPerDay', 'maxCostUsdPerDay'] as const).map((k) => (
+                    <Field key={k} id={`pp-${k}`} label={k === 'maxTokensPerDay' ? 'Tokens a day' : 'Dollars a day'}>
+                      <Input
+                        id={`pp-${k}`}
+                        type="number"
+                        min={0}
+                        value={draft.limits?.[k] ?? ''}
+                        placeholder="Deployment default"
+                        disabled={!pending}
+                        onChange={(e) => {
+                          const n = e.target.value === '' ? undefined : Number(e.target.value)
+                          const { [k]: _old, ...rest } = draft.limits ?? {}
+                          const next = n && n > 0 ? { ...rest, [k]: n } : rest
+                          set('limits', Object.keys(next).length ? next : undefined)
+                        }}
+                      />
+                    </Field>
+                  ))}
+                </div>
+              )}
+              {list('integrations', 'an admin connects these after approval, on the employee’s page')}
+            </section>
+          )}
         </div>
 
         <aside

@@ -11,6 +11,7 @@ import {
   PROPOSAL_EVENT_SOURCE,
   PROPOSAL_KIND,
   PROPOSAL_REJECTED,
+  SKILL_INSTALL,
   parseEmployeeSetup,
   proposalSchema,
   type EmployeeSetup,
@@ -24,10 +25,11 @@ import { actorOf, type Views } from '../http/views.ts'
 import { cleanupView, memoryCleanupHandler } from '../housekeeping/cleanup.ts'
 import { createEmployee, provisionEmployee } from '../provision.ts'
 import type { Services } from '../services.ts'
+import { skillProposalHandlers, skillProposalView } from './skills.ts'
 
 /**
  * Proposals (docs/spec.md#proposals): changes an employee drafted for a person, e.g. a new employee
- * (`employee.new`) or a change to one (`employee.change`). The stdlib's tools create them; admins
+ * (`employee.new`), a change to one (`employee.change`), or a public skill to install (`skill.install`). The stdlib's tools create them; admins
  * review, edit, approve or reject them here. Approving runs the type's handler once (a double click,
  * a retry or a second admin changes nothing), and the proposing session hears the decision as an
  * event on the proposal's subject.
@@ -267,7 +269,11 @@ export class Proposals {
     handlers?: Record<string, ProposalHandler>,
   ) {
     if (!s.records.kinds.has(PROPOSAL_KIND)) s.records.kinds.define(proposalSchema)
-    this.handlers = handlers ?? { ...employeeHandlers(s), [MEMORY_CLEANUP]: memoryCleanupHandler(s) }
+    this.handlers = handlers ?? {
+      ...employeeHandlers(s),
+      ...skillProposalHandlers(s),
+      [MEMORY_CLEANUP]: memoryCleanupHandler(s),
+    }
   }
 
   get(id: string) {
@@ -489,6 +495,7 @@ export class Proposals {
       names,
       ...(current ? { current } : {}),
       ...(p.data.type === MEMORY_CLEANUP ? { memoryCleanup: await cleanupView(this.s, p.data.payload) } : {}),
+      ...(p.data.type === SKILL_INSTALL ? { skill: await skillProposalView(this.s, p) } : {}),
     }
   }
 

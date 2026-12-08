@@ -11,7 +11,7 @@ import type { Access, ApiActor, ApiRecord, ApiToken, EmployeeSummary, Page, Sess
 //   only that person and admins see it. Every other memory is seen by everyone signed in.
 //   Members add memories and edit the ones they see; anyone may correct or forget a memory about
 //   themselves, even a viewer. The generic records API serves memories to admins only.
-// - Skills: everyone reads, members write.
+// - Skills: everyone reads, members write. Public skill sources: everyone browses, admins install and update.
 // - People: everyone reads the directory; admins add people, change access, send sign-in links
 //   and deactivate. Last sign-in and API tokens are shown to admins and to the person themselves.
 
@@ -204,6 +204,40 @@ export interface SkillRecordData extends Record<string, unknown> {
   files?: { path: string; content: string }[]
   /** False: switched off, no employee sees it. Default true. */
   enabled?: boolean
+  /** Installed from a public source: where from. Its content is external (marked so for employees). */
+  source?: SkillSourceInfo
+}
+
+/** Where an installed skill came from (`@mp/skills` `SkillSource`). */
+export interface SkillSourceInfo {
+  /** `owner/repo`. */
+  repo: string
+  /** Its folder in the repository ('' for the root). */
+  path: string
+  /** The branch, tag or commit it follows. */
+  ref: string
+  commitSha: string
+  treeSha: string
+  url: string
+  installedAt: string
+  updatedAt?: string
+  contentHash: string
+  ignoredTreeSha?: string
+}
+
+/** How an installed skill compares with its source. */
+export interface SkillUpstream {
+  /** What the source has now; missing until it was read. */
+  latest?: { commitSha: string; treeSha: string; checkedAt: string }
+  updateAvailable: boolean
+  /** The latest change was ignored by an admin. */
+  ignored: boolean
+  /** Edited here since it was installed or last updated: updating replaces those edits. */
+  modifiedLocally: boolean
+  /** The source no longer has it. */
+  missing: boolean
+  /** The source couldn't be read. */
+  error?: string
 }
 
 /** An employee that loaded a skill recently. */
@@ -225,6 +259,8 @@ export interface SkillListItem {
   usedBy: SkillUse[]
   /** Who saved the current version. */
   updatedBy: { type: ApiActor['type']; id: string; name: string } | null
+  /** For a skill installed from a public source: how it compares, as last read (null otherwise). */
+  upstream: SkillUpstream | null
 }
 
 /** One version of a skill, for its history. */
@@ -265,6 +301,118 @@ export interface UpdateSkillBody {
   enabled?: boolean
   /** The version the edit is based on: 409 when it has changed since. */
   version?: number
+}
+
+// ─── Public skill sources ───────────────────────────────────────────────────
+//
+// Served by packages/server/src/knowledge/skill-sources.ts. Public GitHub repositories with skills
+// (folders with a SKILL.md), as `npx skills add owner/repo` reads them. Everyone signed in browses;
+// admins change the sources, install and update. Installed skills are external content.
+
+/** A file of a public skill that isn't installed, and why (a symlink, a binary, too large…). */
+export interface SkippedSkillFile {
+  path: string
+  reason: string
+}
+
+/** A skill a source offers. */
+export interface CatalogSkill {
+  /** `owner/repo@ref/path`: what preview and install take. */
+  id: string
+  source: string
+  repo: string
+  ref: string
+  commitSha: string
+  path: string
+  treeSha: string
+  name: string
+  description: string
+  whenToUse?: string
+  files: { path: string; size: number }[]
+  skipped: SkippedSkillFile[]
+  url: string
+  /** Its SKILL.md couldn't be read. */
+  error?: string
+}
+
+/** Where a catalog skill is installed here already. */
+export interface CatalogInstall {
+  skillId: string
+  name: string
+  project: { id: string; name: string } | null
+  updateAvailable: boolean
+}
+
+/** A catalog row: the skill and where it's installed. */
+export interface CatalogItem extends CatalogSkill {
+  installed: CatalogInstall[]
+}
+
+/** A configured source and how reading it went. */
+export interface CatalogSourceInfo {
+  source: string
+  repo: string
+  ref?: string
+  path?: string
+  commitSha?: string
+  fetchedAt?: string
+  count: number
+  error?: string
+  truncated?: boolean
+}
+
+/** `GET /api/skill-catalog`. */
+export interface SkillCatalog {
+  sources: CatalogSourceInfo[]
+  skills: CatalogItem[]
+}
+
+/** `GET /api/skill-catalog/preview`: a skill with its instructions and the files it would install. */
+export interface SkillPreview extends CatalogItem {
+  body: string
+  /** Text files, with their content (what installing stores). */
+  content: { path: string; content: string }[]
+}
+
+/** `GET /api/skill-sources`. */
+export interface SkillSourcesSettings {
+  /** `owner/repo[@ref][/path]`, as configured (or the deployment default). */
+  sources: string[]
+  /** The deployment default (`SKILL_SOURCES`). */
+  defaults: string[]
+  /** Whether a GitHub token raises the rate limit (the value is never shown). */
+  token: boolean
+}
+
+/** `POST /api/skill-catalog/install` body. */
+export interface InstallSkillBody {
+  /** A catalog id, `owner/repo[@ref]/path` or a GitHub folder URL. */
+  ref: string
+  /** Default: company. */
+  scope?: SkillScope
+  /** Another name, when the source's is taken here. */
+  name?: string
+}
+
+/** One changed part of a skill: a field or a file. */
+export interface SkillChange {
+  /** `description`, `whenToUse`, `body`, or `file:<path>`. */
+  field: string
+  kind: 'changed' | 'added' | 'removed'
+  lines: { op: ' ' | '-' | '+'; text: string }[]
+}
+
+/** `GET /api/skills/:id/upstream`: how it compares with its source, read now, and what updating changes. */
+export interface SkillUpdateView {
+  upstream: SkillUpstream
+  /** Present when an update is available or ignored. */
+  diff?: {
+    commitSha: string
+    treeSha: string
+    url: string
+    changes: SkillChange[]
+    skipped: SkippedSkillFile[]
+  }
 }
 
 /** The body a new skill starts from. */
@@ -549,6 +697,16 @@ export const KNOWLEDGE_ROUTES = {
   updateSkill: ['PATCH', '/api/skills/:id'],
   restoreSkill: ['POST', '/api/skills/:id/restore'],
   deleteSkill: ['DELETE', '/api/skills/:id'],
+  skillUpstream: ['GET', '/api/skills/:id/upstream'],
+  updateSkillFromSource: ['POST', '/api/skills/:id/upstream/update'],
+  ignoreSkillUpdate: ['POST', '/api/skills/:id/upstream/ignore'],
+  skillSources: ['GET', '/api/skill-sources'],
+  setSkillSources: ['PUT', '/api/skill-sources'],
+  skillCatalog: ['GET', '/api/skill-catalog'],
+  refreshSkillCatalog: ['POST', '/api/skill-catalog/refresh'],
+  inspectSkillSource: ['GET', '/api/skill-catalog/inspect'],
+  previewCatalogSkill: ['GET', '/api/skill-catalog/preview'],
+  installCatalogSkill: ['POST', '/api/skill-catalog/install'],
   listPeople: ['GET', '/api/people'],
   personAvatars: ['GET', '/api/people/avatars'],
   getPerson: ['GET', '/api/people/:id'],
@@ -590,6 +748,26 @@ export interface KnowledgeApi {
   restoreSkill(id: string, version: number): Promise<SkillDetail>
   /** `DELETE /api/skills/:id` → 204 (members). */
   deleteSkill(id: string): Promise<void>
+  /** `GET /api/skills/:id/upstream` → how an installed skill compares with its source now, with the diff of an update. */
+  skillUpstream(id: string): Promise<SkillUpdateView>
+  /** `POST /api/skills/:id/upstream/update` body `{ confirm? }` → the skill, updated as a new version (admins). 409 when modified here and not confirmed. */
+  updateSkillFromSource(id: string, opts?: { confirm?: boolean }): Promise<SkillDetail>
+  /** `POST /api/skills/:id/upstream/ignore` → the skill; the source's current change isn't offered any more (admins). */
+  ignoreSkillUpdate(id: string): Promise<SkillDetail>
+  /** `GET /api/skill-sources` → the public skill sources. */
+  skillSources(): Promise<SkillSourcesSettings>
+  /** `PUT /api/skill-sources` body `{ sources }` → the sources (admins). An empty list turns the catalog off. */
+  setSkillSources(sources: string[]): Promise<SkillSourcesSettings>
+  /** `GET /api/skill-catalog?text=&source=` → the skills the sources offer (read at most hourly). */
+  skillCatalog(q?: { text?: string; source?: string }): Promise<SkillCatalog>
+  /** `POST /api/skill-catalog/refresh` → the catalog read again now (admins). */
+  refreshSkillCatalog(): Promise<SkillCatalog>
+  /** `GET /api/skill-catalog/inspect?ref=` → the skills at any `owner/repo[@ref][/path]` or GitHub URL. */
+  inspectSkillSource(ref: string): Promise<CatalogItem[]>
+  /** `GET /api/skill-catalog/preview?ref=` → one skill with its instructions and files. */
+  previewCatalogSkill(ref: string): Promise<SkillPreview>
+  /** `POST /api/skill-catalog/install` → 201 with the installed skill (admins). 409 when the name is taken in that scope. */
+  installCatalogSkill(body: InstallSkillBody): Promise<SkillDetail>
 
   /** `GET /api/people?text=&type=&access=&team=&deactivated=` → people, AI employees and agents, by name. */
   people(q?: PeopleQuery): Promise<PersonItem[]>
@@ -636,6 +814,16 @@ export function knowledgeMethods(call: Call): KnowledgeApi {
     updateSkill: (id, body) => call('updateSkill', { id }, undefined, body),
     restoreSkill: (id, version) => call('restoreSkill', { id }, undefined, { version }),
     deleteSkill: (id) => call('deleteSkill', { id }),
+    skillUpstream: (id) => call('skillUpstream', { id }),
+    updateSkillFromSource: (id, opts = {}) => call('updateSkillFromSource', { id }, undefined, opts),
+    ignoreSkillUpdate: (id) => call('ignoreSkillUpdate', { id }, undefined, {}),
+    skillSources: () => call('skillSources'),
+    setSkillSources: (sources) => call('setSkillSources', undefined, undefined, { sources }),
+    skillCatalog: (q = {}) => call('skillCatalog', undefined, { ...q }),
+    refreshSkillCatalog: () => call('refreshSkillCatalog', undefined, undefined, {}),
+    inspectSkillSource: (ref) => call('inspectSkillSource', undefined, { ref }),
+    previewCatalogSkill: (ref) => call('previewCatalogSkill', undefined, { ref }),
+    installCatalogSkill: (body) => call('installCatalogSkill', undefined, undefined, body),
     people: (q = {}) => call('listPeople', undefined, { ...q }),
     personAvatars: () => call('personAvatars'),
     person: (id) => call('getPerson', { id }),

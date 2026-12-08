@@ -14,7 +14,7 @@ import type { MemoryService } from '@mp/memory'
 import type { Docs, Records } from '@mp/records'
 import type { Sandbox } from '@mp/sandbox'
 import type { Sessions } from '@mp/sessions'
-import type { SkillsService } from '@mp/skills'
+import type { SkillSources, SkillsService } from '@mp/skills'
 import type { Actor } from '@mp/store'
 import type { UsageService } from '@mp/usage'
 
@@ -55,6 +55,8 @@ export interface StdlibDeps {
   directory: Directory
   memory: MemoryService
   skills: SkillsService
+  /** Public skill sources: searching them, and proposing an install (absent: those tools say it isn't set up). */
+  skillSources?: SkillSources
   files: FilesService
   checklists: Checklists
   usage: UsageService

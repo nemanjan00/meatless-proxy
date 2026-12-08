@@ -145,7 +145,7 @@ describe('skills page', () => {
       /load the full instructions when a task calls for them/,
     )
     const groups = await screen.findAllByTestId('skill-group')
-    expect(groups.map((g) => g.querySelector('h2')?.textContent)).toEqual(['Company-wide4', 'Infra Platform1', 'Payments API2'])
+    expect(groups.map((g) => g.querySelector('h2')?.textContent)).toEqual(['Company-wide5', 'Infra Platform1', 'Payments API2'])
     const triage = await rowWith('skill-row', 'triage-customer-bug')
     expect(within(triage).getAllByText(/A support ticket or chat message/).length).toBeGreaterThan(0)
     expect(within(triage).getAllByTestId('skill-used-by').length).toBeGreaterThan(0)

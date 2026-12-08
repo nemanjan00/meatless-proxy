@@ -14,6 +14,7 @@ import { registerKnowledgeTools } from './tools/knowledge.ts'
 import { registerProjectTools } from './tools/projects.ts'
 import { registerScheduleTools } from './tools/schedule.ts'
 import { registerSessionTools } from './tools/sessions.ts'
+import { registerSkillSourceTools } from './tools/skill-sources.ts'
 import { registerTimeTools } from './tools/time.ts'
 import { registerToolTools } from './tools/tools.ts'
 import { registerWebTools } from './tools/web.ts'
@@ -40,6 +41,7 @@ export function registerStdlib(registry: ToolRegistry, deps: StdlibDeps): string
   registerImageTools(kit)
   registerWebTools(kit)
   registerProposalTools(kit)
+  registerSkillSourceTools(kit)
   if (deps.config.toolsOnDemand !== false) registerToolTools(kit)
   if (deps.localProjects) registerProjectTools(kit, deps.localProjects)
   if (deps.git) registerGitTools(kit, deps.git, deps.worktreeFs ?? nodeWorktreeFs())

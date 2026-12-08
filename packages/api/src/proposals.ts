@@ -52,7 +52,7 @@ export interface ProposalHeldItem {
 /** A proposal in the list. */
 export interface ProposalSummary {
   id: string
-  /** `employee.new` or `employee.change`. */
+  /** `employee.new`, `employee.change` or `skill.install`. */
   type: string
   state: ProposalState
   title: string
@@ -91,6 +91,8 @@ export interface ProposalDetail extends ProposalSummary {
   current?: EmployeeSetup
   /** For `memory.cleanup`: the edits, with each memory as it is now. */
   memoryCleanup?: MemoryCleanupView
+  /** For `skill.install`: the public skill to install, and where. */
+  skill?: SkillInstallProposal
 }
 
 /** One edit a `memory.cleanup` proposal makes to a memory. */
@@ -125,6 +127,24 @@ export interface MemoryCleanupPayload {
 export interface MemoryCleanupView {
   edits: MemoryCleanupEdit[]
   memories: Record<string, { summary: string; content?: string; kind: string; archived: boolean; updatedAt: string } | null>
+}
+
+/** A `skill.install` proposal: an employee suggests installing a public skill; approving installs it. */
+export interface SkillInstallProposal {
+  /** `owner/repo@ref/path`. */
+  id: string
+  repo: string
+  path: string
+  ref?: string
+  url: string
+  name: string
+  description: string
+  /** Where it would apply: company-wide, or a project. */
+  project: { id: string; name: string } | null
+  /** Why the employee suggests it. */
+  reason?: string
+  /** Once approved: the installed skill. */
+  installedSkillId?: string
 }
 
 /** `POST /api/proposals/:id/approve` body: the payload as the admin edited it (default: as proposed). */

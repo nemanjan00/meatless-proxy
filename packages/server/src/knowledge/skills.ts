@@ -1,7 +1,7 @@
 import type * as Api from '@mp/api'
 import { ConflictError, NotFoundError, isMpError } from '@mp/core'
 import type { ProcedureData } from '@mp/directory'
-import type { Skill, SkillData, SkillScope } from '@mp/skills'
+import type { Skill, SkillData, SkillScope, SkillUpstreamStatus } from '@mp/skills'
 import { type Context, Hono } from 'hono'
 import { principalOf } from '../auth/guard.ts'
 import { BadRequestError, boolParam, jsonBody, requireString } from '../http/util.ts'
@@ -22,6 +22,18 @@ const MAX_NAME = 80
 const MAX_LINE = 400
 
 const norm = (n: string) => n.trim().toLowerCase()
+
+/** How an installed skill compares with its source, as the API shows it. */
+export function upstreamView(st: SkillUpstreamStatus): Api.SkillUpstream {
+  return {
+    ...(st.latest ? { latest: st.latest } : {}),
+    updateAvailable: st.updateAvailable,
+    ignored: st.ignored,
+    modifiedLocally: st.modifiedLocally,
+    missing: st.missing,
+    ...(st.error ? { error: st.error } : {}),
+  }
+}
 
 function optLine(v: unknown, name: string, max = MAX_LINE): string | undefined {
   if (v === undefined || v === null) return undefined
@@ -74,6 +86,8 @@ export class SkillViews {
         : undefined
     const revs = await this.s.records.revisions('skill', k.id)
     const last = revs.at(-1)
+    // As last read: listing never reads the source (Browse and the skill's page do).
+    const st = await this.s.skillSources.status(k, { cachedOnly: true })
     return {
       skill: k as unknown as Api.ApiRecord<Api.SkillRecordData>,
       project: project
@@ -84,6 +98,7 @@ export class SkillViews {
       overrides: company ? { id: company.id, name: company.data.name } : null,
       usedBy: this.usedBy(k.id),
       updatedBy: last ? { type: last.actor.type, id: last.actor.id, name: this.names.actorName(last.actor) } : null,
+      upstream: st ? upstreamView(st) : null,
     }
   }
 

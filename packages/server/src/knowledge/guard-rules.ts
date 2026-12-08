@@ -37,6 +37,15 @@ export const KNOWLEDGE_GUARD_RULES: GuardRule[] = [
   { method: 'PATCH', path: '/api/skills/:id', need: 'member' },
   { method: 'POST', path: '/api/skills/:id/restore', need: 'member' },
   { method: 'DELETE', path: '/api/skills/:id', need: 'member' },
+  // Public skill sources: everyone browses the catalog; members preview and inspect a repository (each reads GitHub);
+  // admins change the sources, install, update and ignore updates (public content is untrusted).
+  { method: 'GET', path: '/api/skill-catalog/inspect', need: 'member' },
+  { method: 'GET', path: '/api/skill-catalog/preview', need: 'member' },
+  { method: 'PUT', path: '/api/skill-sources', need: 'admin' },
+  { method: 'POST', path: '/api/skill-catalog/refresh', need: 'admin' },
+  { method: 'POST', path: '/api/skill-catalog/install', need: 'admin' },
+  { method: 'POST', path: '/api/skills/:id/upstream/update', need: 'admin' },
+  { method: 'POST', path: '/api/skills/:id/upstream/ignore', need: 'admin' },
   // People: admins add them, send sign-in links and deactivate; members edit profiles (access: admins, checked by the handler).
   { method: 'POST', path: '/api/people', need: 'admin' },
   { method: 'PATCH', path: '/api/people/:id', need: 'member' },

@@ -25,6 +25,7 @@ import {
 } from '@mp/api'
 import { type MockDb, mockId } from './data.ts'
 import { knowledgeState } from './knowledge-data.ts'
+import { createMockSkillSourcesApi, mockUpstream } from './skill-sources.ts'
 
 /** What the knowledge mock borrows from the mock API. */
 export interface MockKnowledgeHelpers {
@@ -203,6 +204,7 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
       overrides: company ? { id: company.id, name: company.data.name } : null,
       usedBy: [...byEmployee.values()].sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1)),
       updatedBy: last ? { type: last.actor.type, id: last.actor.id, name: actorName(last.actor) } : null,
+      upstream: mockUpstream(k),
     }
   }
   const skillDetail = (k: ApiRecord<SkillRecordData>): SkillDetail => {
@@ -376,8 +378,11 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
     }
   }
   const requests = new Map<string, string>()
+  const skillSources = createMockSkillSourcesApi({ db, delay, get, all, write, access, skillDetail, nameTaken })
 
   return {
+    // ── Public skill sources (./skill-sources.ts) ──
+    ...skillSources,
     // ── Memory ──
     memories: (q = {}) => {
       const everything = all<MemoryRecordData>('memory')

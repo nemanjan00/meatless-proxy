@@ -7,10 +7,12 @@ import {
   type EmployeeSetup,
   type MemoryCleanupEdit,
   type MemoryCleanupPayload,
+  type InstallSkillBody,
   type ProposalDetail,
   type ProposalsApi,
   type ProposalState,
   type ProposalSummary,
+  type SkillDetail,
 } from '@mp/api'
 import { CHN, CON, EMP, type MockDb, mockId, PRO } from './data.ts'
 import { MOCK_HK_RUN } from './housekeeping.ts'
@@ -29,6 +31,8 @@ export interface MockProposalsHelpers {
   createEmployee(body: CreateEmployeeBody): Promise<CreatedEmployee>
   /** Who is signed in, as the server's guard sees it: members see only the proposals they asked for. */
   whoami?(): Promise<{ contactId: string; access: string }>
+  /** Installs a public skill (`skill.install` approvals). */
+  installSkill(body: InstallSkillBody): Promise<SkillDetail>
 }
 
 /** The HR employee that drafted them (no record of its own in the mock data). */
@@ -37,7 +41,8 @@ export const PRP = {
   goals: mockId('prp', 1),
   billingChange: mockId('prp', 2),
   standup: mockId('prp', 3),
-  cleanup: mockId('prp', 4),
+  lunchSkill: mockId('prp', 4),
+  cleanup: mockId('prp', 5),
 }
 
 /** The built-in presets, as the server lists them (packages/stdlib/src/employee-presets.ts). */
@@ -161,6 +166,31 @@ function seed(db: MockDb): ProposalDetail[] {
       decidedBy: { id: CON.ana, name: 'Ana Novak' },
       decidedAt: ago(db, 60 * 25),
     },
+    {
+      ...base,
+      proposedBy: { employee: { id: EMP.billing, name: 'Billing Bot' }, sessionId: mockId('ses', 'H2') },
+      id: PRP.lunchSkill,
+      type: 'skill.install',
+      state: 'pending',
+      title: 'Install skill: lunch-order',
+      summary: 'Ana asked for help with the Friday lunch order; this public skill covers it.',
+      createdAt: ago(db, 90),
+      updatedAt: ago(db, 90),
+      payload: {},
+      skill: {
+        id: 'example-org/agent-skills@main/lunch-order',
+        repo: 'example-org/agent-skills',
+        path: 'lunch-order',
+        ref: 'main',
+        url: 'https://github.com/example-org/agent-skills/tree/main/lunch-order',
+        name: 'lunch-order',
+        description: 'Collect lunch orders in a thread and send one list to the place.',
+        project: null,
+        reason: 'We order lunch together on Fridays and someone always collects it by hand.',
+      },
+      held: [],
+      heldCount: 0,
+    },
     // Dreaming's cleanup for Support Bot: an over-broad rule it won't archive without an admin.
     {
       id: PRP.cleanup,
@@ -220,6 +250,7 @@ const summaryOf = (p: ProposalDetail): ProposalSummary => {
     names: _x,
     current: _c,
     memoryCleanup: _m,
+    skill: _s,
     ...rest
   } = p
   return { ...rest, heldCount: held.length }
@@ -300,7 +331,14 @@ export function createMockProposalsApi(h: MockProposalsHelpers): ProposalsApi {
         return h.delay({ proposal: structuredClone(p), applied: true })
       }
       const payload = (body.payload ?? p.payload) as EmployeeSetup
-      if (p.type === 'employee.new') {
+      if (p.type === 'skill.install' && p.skill) {
+        const d = await h.installSkill({
+          ref: p.skill.id,
+          ...(p.skill.project ? { scope: { type: 'project', projectId: p.skill.project.id } } : {}),
+        })
+        p.result = { skillId: d.skill.id }
+        p.skill.installedSkillId = d.skill.id
+      } else if (p.type === 'employee.new') {
         if (!payload.name?.trim()) return fail(422, 'validation', 'name is required')
         const r = await h.createEmployee({
           name: payload.name,

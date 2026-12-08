@@ -9,7 +9,7 @@ export interface EmployeePromptInput {
   /** The employee's own (AI) contact. */
   contact: Contact
   procedures?: Procedure[]
-  skills?: Pick<SkillSummary, 'name' | 'description'>[]
+  skills?: Pick<SkillSummary, 'name' | 'description' | 'external'>[]
   memories?: Memory[]
   /** When the session was created (ISO). The only time in the prompt. */
   now: string
@@ -155,7 +155,7 @@ export function employeePrompt(input: EmployeePromptInput): string {
   const skills = input.skills ?? []
   if (skills.length)
     out.push(
-      `## Skills\nLoad one with skills.load when a task calls for it.\n${skills.map((s) => `- ${s.name}: ${oneLine(s.description)}`).join('\n')}`,
+      `## Skills\nLoad one with skills.load when a task calls for it.\n${skills.map((s) => `- ${s.name}${s.external ? ' (external, from a public repository)' : ''}: ${oneLine(s.description)}`).join('\n')}`,
     )
   const memories = input.memories ?? []
   if (memories.length)

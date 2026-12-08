@@ -82,7 +82,7 @@ touching the rest.
 | L3 | `@mp/tools` | tool registry, effect classes, allow and deny lists, the tool handler interface and control signals |
 | L3 | `@mp/usage` | usage ledger, limits and budgets |
 | L3 | `@mp/checklists` | checklists, evidence rules, review requests |
-| L3 | `@mp/skills` | company-level and project-level skills |
+| L3 | `@mp/skills` | company-level and project-level skills; public skill sources (GitHub catalog, install, updates) |
 | L3 | `@mp/files` | each employee's filesystem: a `FileStorage` port (a directory on the files volume, or memory) and sharing grants as records |
 | L3 | `@mp/sandbox` | code execution: Python and Node kernels per session in a sandbox container per employee, with the employee's files mounted or copied |
 | L4 | `@mp/router` | events → deliveries → runs or inbox items, deterministically |
