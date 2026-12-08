@@ -1,0 +1,89 @@
+import type { Access } from '@mp/api'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { describe, expect, it } from 'vitest'
+import { App } from '../src/app.tsx'
+import { CON, createMockDataLayer, EMP } from '../src/mock/index.ts'
+import { MOCK_MEM } from '../src/mock/knowledge-data.ts'
+import { PRP } from '../src/mock/proposals.ts'
+
+function renderAt(path: string, access: Access = 'admin') {
+  const data = createMockDataLayer({ now: Date.now() })
+  data.api.me = async () => ({ contactId: CON.ana, name: 'Ana Novak', access, via: 'session' })
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <App data={data} />
+    </MemoryRouter>,
+  )
+  return data
+}
+
+describe('housekeeping on the employee page', () => {
+  it('shows the schedules and runs, and Restore undoes what dreaming archived', async () => {
+    const user = userEvent.setup()
+    const data = renderAt(`/employees/${EMP.infra}`)
+    const section = await screen.findByTestId('housekeeping')
+    expect(within(section).getByText('0 3 * * *')).toBeInTheDocument()
+    const run = await within(section).findByTestId('housekeeping-run')
+    expect(run).toHaveTextContent(/Dreaming.*1 archived/)
+    await user.click(within(run).getByRole('button', { expanded: false }))
+    const action = await within(run).findByTestId('housekeeping-action')
+    expect(action).toHaveTextContent('Bob owns the Helm charts.')
+    await user.click(within(action).getByRole('button', { name: /Restore/ }))
+    await waitFor(async () => expect((await data.api.memory(MOCK_MEM.superseded)).memory.data.archived).toBeUndefined())
+    await waitFor(() => expect(within(screen.getByTestId('housekeeping-action')).getByText('restored')).toBeInTheDocument())
+  })
+
+  it('shows the review with its suggestions, and starts a run now', async () => {
+    const user = userEvent.setup()
+    const data = renderAt(`/employees/${EMP.billing}`)
+    const run = await screen.findByTestId('housekeeping-run')
+    expect(run).toHaveTextContent(/Review.*5 suggestions/)
+    await user.click(within(run).getByRole('button', { expanded: false }))
+    expect(await within(run).findByText(/kept reaching for chat\.react/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Dreaming now/ }))
+    await waitFor(async () =>
+      expect((await data.api.housekeeping(EMP.billing)).runs.some((r) => r.trigger === 'manual')).toBe(true),
+    )
+  })
+
+  it('is not shown to members', async () => {
+    renderAt(`/employees/${EMP.billing}`, 'member')
+    await screen.findByTestId('employee-page')
+    expect(screen.queryByTestId('housekeeping')).toBeNull()
+  })
+})
+
+describe('the memory cleanup proposal', () => {
+  it('lists the edits; approving with one left out applies the rest', async () => {
+    const user = userEvent.setup()
+    const data = renderAt(`/proposals/${PRP.cleanup}`)
+    const edits = await screen.findAllByTestId('cleanup-edit')
+    expect(edits).toHaveLength(1)
+    expect(edits[0]).toHaveTextContent('Over-broad rule')
+    expect(edits[0]).toHaveTextContent('Never answer billing questions in #support.')
+    const checkbox = within(edits[0]!).getByRole('checkbox')
+    await user.click(checkbox)
+    expect(screen.getByTestId('approve-proposal')).toBeDisabled()
+    await user.click(checkbox)
+    await user.click(screen.getByTestId('approve-proposal'))
+    await waitFor(async () => expect((await data.api.proposal(PRP.cleanup)).state).toBe('approved'))
+    expect((await data.api.memory(MOCK_MEM.overbroad)).memory.data.archived).toBeTruthy()
+  })
+})
+
+describe('archived memories', () => {
+  it('are hidden until the Archived filter, then shown with the reason and Restore', async () => {
+    const user = userEvent.setup()
+    renderAt(`/memory?archived=only`)
+    const rows = await screen.findAllByTestId('memory-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent('Bob owns the Helm charts.')
+    await user.click(rows[0]!)
+    const box = await screen.findByTestId('memory-archived')
+    expect(box).toHaveTextContent(/by dreaming/)
+    await user.click(within(box).getByRole('button', { name: /Restore/ }))
+    await waitFor(() => expect(screen.queryByTestId('memory-archived')).toBeNull())
+  })
+})

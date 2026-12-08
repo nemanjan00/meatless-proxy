@@ -235,12 +235,13 @@ export const APP_PAGES: AppPage[] = [
     path: '/employees/:id',
     title: 'Employee',
     description:
-      "An AI employee's page: profile (name, personality, instructions, model, tools), projects, SSH key, integrations setup (Slack, GitLab, GitHub, Linear), its MCP servers and webhooks.",
+      "An AI employee's page: profile (name, personality, instructions, model, tools), projects, SSH key, integrations setup (Slack, GitLab, GitHub, Linear), its MCP servers and webhooks, and Housekeeping (admins): dreaming and the weekly review, their runs, Restore for what dreaming archived, Run now.",
     targets: [
       { id: 'employee-profile', label: 'Profile' },
       { id: 'employee-projects', label: 'Projects' },
       { id: 'employee-ssh-key', label: 'SSH key' },
       { id: 'employee-integrations', label: 'Integrations' },
+      { id: 'employee-housekeeping', label: 'Housekeeping' },
     ],
   },
   {

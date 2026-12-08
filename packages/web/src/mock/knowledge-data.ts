@@ -1,5 +1,7 @@
 import type { ApiLink, ApiRecord, ApiRevision, MemoryRecordData, PersonRecordData, SkillRecordData } from '@mp/api'
-import { type MockDb, mockId } from './data.ts'
+import { MOCK_MEM, type MockDb, mockId } from './data.ts'
+
+export { MOCK_MEM }
 
 /**
  * Memory, skills and people for the mock (the Memory, Skills and People pages): contacts with
@@ -558,6 +560,51 @@ export function seedKnowledge(db: MockDb, at: (minutesAgo: number) => string) {
   ])
   link(['memory', fixedId], ['project', PRO.invoicing], 'about')
   use('memory', fixedId, EMP.billing, 20, 14, SES.billingIntake)
+
+  // Dreaming (packages/server/src/housekeeping): one memory it archived as superseded, and an over-broad rule
+  // it left for an admin (the mock's pending `memory.cleanup` proposal, mock/housekeeping.ts).
+  const gusId = mockId('mem', memories.length)
+  const oldOwner: MemoryRecordData = {
+    summary: 'Bob owns the Helm charts.',
+    kind: 'fact',
+    scope: { type: 'company' },
+    employeeId: EMP.infra,
+    source: { contactId: CON.bob },
+  }
+  put<MemoryRecordData>('memory', MOCK_MEM.superseded, [
+    { data: oldOwner, ago: 40 * DAY, by: CON.bob },
+    {
+      data: {
+        ...oldOwner,
+        archived: {
+          at: at(9 * 60),
+          reason: `Superseded by ${gusId} (“Gus owns the Helm charts now, not Bob.”), which is newer.`,
+          replacedBy: gusId,
+          by: 'dreaming',
+        },
+        correction: {
+          note: 'Dreaming: superseded by a newer memory. Restore it on the Memory page if this was wrong.',
+          at: at(9 * 60),
+        },
+      },
+      ago: 9 * 60,
+      by: 'dreaming',
+    },
+  ])
+  put<MemoryRecordData>('memory', MOCK_MEM.overbroad, [
+    {
+      data: {
+        summary: 'Never answer billing questions in #support.',
+        kind: 'feedback',
+        content: 'Someone said “billing has its own channel” once in a thread.',
+        scope: { type: 'company' },
+        employeeId: EMP.support,
+        source: { sessionId: SES.sup88, contactId: CON.chen },
+      },
+      ago: 5 * DAY,
+      by: SES.sup88,
+    },
+  ])
 
   // The generic kinds list, in the real shapes.
   const kinds = db.kinds.filter((k) => k.kind !== 'memory' && k.kind !== 'skill')

@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
+import { MemoryCleanupProposal } from '@/components/memory-cleanup.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { selectClass } from '@/components/start-form.tsx'
@@ -39,7 +40,12 @@ function StateIcon({ state }: { state: ProposalState }) {
   )
 }
 
-const typeLabel = (t: string) => (t === 'employee.new' ? 'New employee' : t === 'employee.change' ? 'Change to an employee' : t)
+const TYPE_LABELS: Record<string, string> = {
+  'employee.new': 'New employee',
+  'employee.change': 'Change to an employee',
+  'memory.cleanup': 'Memory cleanup',
+}
+const typeLabel = (t: string) => TYPE_LABELS[t] ?? t
 
 /** `/proposals`: what employees drafted for people (new employees, changes), for admins to approve. */
 export function ProposalsPage() {
@@ -107,7 +113,9 @@ function ProposalRow({ p }: { p: ProposalSummary }) {
         )}
         <span className="ml-auto flex shrink-0 items-center gap-2 text-micro text-fg-tertiary">
           <span className="hidden sm:inline">
-            {p.requester.name} via {p.proposedBy.employee.name}
+            {p.proposedBy.system
+              ? `${p.proposedBy.system === 'dreaming' ? 'Dreaming' : 'Housekeeping'} for ${p.proposedBy.employee.name}`
+              : `${p.requester.name} via ${p.proposedBy.employee.name}`}
           </span>
           <span className="text-fg-quaternary">{timeAgo(p.createdAt)}</span>
         </span>
@@ -209,6 +217,8 @@ export function ProposalPage() {
 
   if (loaded.error) return <Page title="Proposal">{<ErrorState error={loaded.error} retry={loaded.reload} />}</Page>
   if (!p || !draft) return <Page title="Proposal">{<LoadingRows />}</Page>
+  // Dreaming's memory edits have their own review (components/memory-cleanup.tsx).
+  if (p.type === 'memory.cleanup') return <MemoryCleanupProposal p={p} reload={loaded.reload} />
 
   const pending = p.state === 'pending'
   const isNew = p.type === 'employee.new'
@@ -519,9 +529,16 @@ export function ProposalPage() {
             <Prop label="Drafted by">
               <span className="inline-flex items-center gap-1.5">
                 <EmployeeAvatar name={p.proposedBy.employee.name} />
-                <Link to={`/sessions/${p.proposedBy.sessionId}`} className="hover:underline">
-                  {p.proposedBy.employee.name}
-                </Link>
+                {p.proposedBy.system ? (
+                  <Link to={`/employees/${p.proposedBy.employee.id}#housekeeping`} className="hover:underline">
+                    {p.proposedBy.system === 'dreaming' ? 'Dreaming' : 'The housekeeping review'}, for{' '}
+                    {p.proposedBy.employee.name}
+                  </Link>
+                ) : (
+                  <Link to={`/sessions/${p.proposedBy.sessionId}`} className="hover:underline">
+                    {p.proposedBy.employee.name}
+                  </Link>
+                )}
               </span>
             </Prop>
             <Prop label="Proposed">{timeAgo(p.createdAt)}</Prop>

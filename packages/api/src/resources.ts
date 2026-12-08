@@ -901,9 +901,10 @@ export interface InboxItem {
   /**
    * `reply`: someone answered in a thread you're in. `dm`: a message in a DM you're in. `alert`: an
    * alert in `#alerts` that tags you. `waiting`: a run you asked for waits on a reply. `approval`: a
-   * proposal waiting for an admin (admins only).
+   * proposal waiting for an admin (admins only). `housekeeping`: an employee's latest review found something
+   * (admins only; at `/employees/<employee>#housekeeping`).
    */
-  type: 'mention' | 'reply' | 'dm' | 'alert' | 'approval' | 'paused_run' | 'waiting' | 'review' | 'limit'
+  type: 'mention' | 'reply' | 'dm' | 'alert' | 'approval' | 'paused_run' | 'waiting' | 'review' | 'limit' | 'housekeeping'
   title: string
   /** One line of context. */
   detail?: string
@@ -920,6 +921,8 @@ export interface InboxItem {
   channel?: { id: string; name: string; dm: boolean }
   /** For `approval` items: the proposal to review (admins), at `/proposals/<id>`. */
   proposalId?: string
+  /** For `housekeeping` items: the review run. */
+  housekeepingRunId?: string
 }
 
 // ─── Usage ──────────────────────────────────────────────────────────────────

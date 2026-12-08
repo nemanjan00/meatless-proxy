@@ -6,6 +6,7 @@ export const BURST = { max: 3, windowMs: 10_000 }
 /** Where an inbox item opens. */
 export function inboxHref(i: InboxItem): string {
   if (i.proposalId) return `/proposals/${i.proposalId}`
+  if (i.type === 'housekeeping' && i.employee) return `/employees/${i.employee.id}#housekeeping`
   if (i.channelId && i.threadId) return `/chat/${i.channelId}/${i.threadId}`
   if (i.sessionId) return `/sessions/${i.sessionId}`
   return '/usage'
@@ -15,6 +16,7 @@ export function inboxHref(i: InboxItem): string {
 export function isViewing(i: InboxItem, pathname: string): boolean {
   const path = pathname.replace(/\/+$/, '')
   if (i.proposalId) return path === `/proposals/${i.proposalId}`
+  if (i.type === 'housekeeping') return !!i.employee && path === `/employees/${i.employee.id}`
   if (i.channelId && (path === `/chat/${i.channelId}` || path.startsWith(`/chat/${i.channelId}/`))) return true
   return !!i.sessionId && path === `/sessions/${i.sessionId}`
 }
@@ -24,6 +26,7 @@ export function placeOf(i: InboxItem): string {
   if (i.channel?.dm) return 'DM'
   if (i.channel)
     return i.threadId && i.type !== 'mention' && i.type !== 'alert' ? `#${i.channel.name} › thread` : `#${i.channel.name}`
+  if (i.type === 'housekeeping') return 'Housekeeping'
   if (i.type === 'paused_run' || i.type === 'limit' || i.type === 'waiting') return 'Session'
   if (i.proposalId) return 'Proposal'
   return 'Inbox'

@@ -97,6 +97,9 @@ describe('nobody is trusted on their word', () => {
           'proposals',
           'proposal',
           'employeePresets',
+          // Housekeeping (src/housekeeping): runs name memories and failing work, for admins.
+          'housekeeping',
+          'housekeepingRun',
         ].includes(name)
       )
         expect(['viewer', 'public'], name).toContain(need)

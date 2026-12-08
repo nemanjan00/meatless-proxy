@@ -1,5 +1,7 @@
 import { ApiRequestError, MEMORY_KINDS, type MemoryDetail, type MemoryItem, type MemoryListQuery } from '@mp/api'
 import {
+  Archive,
+  ArchiveRestore,
   Brain,
   CheckCheck,
   History,
@@ -34,7 +36,7 @@ import { MEMORY_KIND, fieldList, peopleIn, scopeWords } from '@/lib/knowledge.ts
 import { cn } from '@/lib/utils.ts'
 
 /** URL parameters the filter bar owns ("Clear filters" removes them). */
-const FILTER_PARAMS = ['employee', 'kind', 'about', 'taught', 'mine', 'q', 'sort']
+const FILTER_PARAMS = ['employee', 'kind', 'about', 'taught', 'mine', 'q', 'sort', 'archived']
 const SORTS = [
   { value: 'learned', label: 'Newest first' },
   { value: 'used', label: 'Last used' },
@@ -86,7 +88,15 @@ function MemoryRow({ item, onOpen }: { item: MemoryItem; onOpen(): void }) {
       <span className="flex min-w-0 flex-1 flex-col gap-1 lg:flex-row lg:items-center lg:gap-3">
         <span className="flex min-w-0 items-center gap-1.5">
           {item.personal && <Lock className="size-3 shrink-0 text-fg-quaternary" aria-label="Personal" />}
-          <span className="min-w-0 truncate text-fg-secondary group-hover:text-foreground">{d.summary}</span>
+          {d.archived && <Archive className="size-3 shrink-0 text-fg-quaternary" aria-label="Archived" />}
+          <span
+            className={cn(
+              'min-w-0 truncate text-fg-secondary group-hover:text-foreground',
+              d.archived && 'text-fg-tertiary line-through decoration-fg-quaternary',
+            )}
+          >
+            {d.summary}
+          </span>
         </span>
         <span className="flex min-w-0 flex-wrap items-center gap-1 lg:ml-auto lg:flex-nowrap lg:justify-end">
           {item.about.slice(0, 3).map((a) => (
@@ -388,6 +398,47 @@ function MemoryDrawerBody({ id, onClose, onChanged }: { id: string; onClose(): v
           </div>
         ) : (
           <>
+            {data.archived && (
+              <div
+                className="mb-5 flex items-start gap-2 rounded-md bg-level-2 px-3 py-2 text-mini"
+                data-testid="memory-archived"
+              >
+                <Archive className="mt-0.5 size-3.5 shrink-0 text-fg-tertiary" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-fg-secondary">
+                    Archived {agoPhrase(data.archived.at)}
+                    {data.archived.by === 'dreaming' ? ' by dreaming' : ''}: no employee recalls it.
+                  </p>
+                  <p className="text-fg-tertiary">{data.archived.reason}</p>
+                  {data.archived.replacedBy && (
+                    <Link to={`/memory/${data.archived.replacedBy}`} className="text-micro text-[#828fff] hover:underline">
+                      Open the memory that replaces it
+                    </Link>
+                  )}
+                </div>
+                {m.canEdit && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true)
+                      try {
+                        d.setData(await api.restoreMemory(m.memory.id))
+                        toast('Restored', { description: 'Employees recall it again.' })
+                        onChanged()
+                      } catch (err) {
+                        toast.error(errorText(err))
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                  >
+                    <ArchiveRestore /> Restore
+                  </Button>
+                )}
+              </div>
+            )}
             {data.content?.trim() ? (
               <Markdown text={data.content} className="mb-5 text-regular" />
             ) : (
@@ -498,6 +549,7 @@ export function MemoryPage() {
   const taught = params.get('taught') ?? ANY
   const mine = params.get('mine') === '1'
   const sort = params.get('sort') ?? 'learned'
+  const archived = params.get('archived') ?? 'exclude'
   const update = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params)
     for (const [k, v] of Object.entries(patch)) {
@@ -520,6 +572,7 @@ export function MemoryPage() {
     ...(mine ? { mine: true } : {}),
     ...(params.get('q') ? { text: params.get('q')! } : {}),
     ...(sort !== 'learned' ? { sort: sort as MemoryListQuery['sort'] } : {}),
+    ...(archived !== 'exclude' ? { archived: archived as MemoryListQuery['archived'] } : {}),
     limit: 500,
   }
   const key = JSON.stringify(query)
@@ -616,6 +669,16 @@ export function MemoryPage() {
               ],
               taught,
             )}
+          />
+          <BarSelect
+            label="Archived"
+            value={archived}
+            onChange={(v) => update({ archived: v === 'exclude' ? null : v })}
+            options={[
+              { value: 'exclude', label: 'Current' },
+              { value: 'only', label: `Archived${facets ? ` · ${facets.archived}` : ''}` },
+              { value: 'include', label: 'Current and archived' },
+            ]}
           />
           {me && (
             <label htmlFor="memory-mine" className="flex h-7 items-center gap-1.5 text-micro text-fg-tertiary">

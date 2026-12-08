@@ -5,12 +5,16 @@ import {
   type CreateEmployeeBody,
   type EmployeePresetInfo,
   type EmployeeSetup,
+  type MemoryCleanupEdit,
+  type MemoryCleanupPayload,
   type ProposalDetail,
   type ProposalsApi,
   type ProposalState,
   type ProposalSummary,
 } from '@mp/api'
 import { CHN, CON, EMP, type MockDb, mockId, PRO } from './data.ts'
+import { MOCK_HK_RUN } from './housekeeping.ts'
+import { MOCK_MEM } from './data.ts'
 
 /**
  * Proposals for the mock API (the server: packages/server/src/proposals): a pending new employee an HR
@@ -27,7 +31,12 @@ export interface MockProposalsHelpers {
 
 /** The HR employee that drafted them (no record of its own in the mock data). */
 export const MOCK_HR = { id: mockId('emp', 'H1'), name: 'HR' }
-export const PRP = { goals: mockId('prp', 1), billingChange: mockId('prp', 2), standup: mockId('prp', 3) }
+export const PRP = {
+  goals: mockId('prp', 1),
+  billingChange: mockId('prp', 2),
+  standup: mockId('prp', 3),
+  cleanup: mockId('prp', 4),
+}
 
 /** The built-in presets, as the server lists them (packages/stdlib/src/employee-presets.ts). */
 export const MOCK_PRESETS: EmployeePresetInfo[] = [
@@ -150,14 +159,67 @@ function seed(db: MockDb): ProposalDetail[] {
       decidedBy: { id: CON.ana, name: 'Ana Novak' },
       decidedAt: ago(db, 60 * 25),
     },
+    // Dreaming's cleanup for Support Bot: an over-broad rule it won't archive without an admin.
+    {
+      id: PRP.cleanup,
+      type: 'memory.cleanup',
+      state: 'pending',
+      title: 'Memory cleanup for Support Bot: 1 change',
+      summary:
+        'Dreaming reviewed Support Bot’s memories and found 1 thing it won’t change without an admin: rules that limit what it does, conflicts and calls it isn’t sure of. Keep the edits you agree with and approve.',
+      createdAt: ago(db, 9 * 60),
+      updatedAt: ago(db, 9 * 60),
+      requester: { id: CON.supportBot, name: 'Support Bot' },
+      requesterAccess: 'admin',
+      proposedBy: { employee: { id: EMP.support, name: 'Support Bot' }, sessionId: '', system: 'dreaming' },
+      target: { kind: 'employee', id: EMP.support, name: 'Support Bot' },
+      payload: { employeeId: EMP.support, runId: MOCK_HK_RUN.dreaming, edits: [cleanupEdit] } as unknown as EmployeeSetup,
+      memoryCleanup: {
+        edits: [cleanupEdit],
+        memories: {
+          [MOCK_MEM.overbroad]: {
+            summary: 'Never answer billing questions in #support.',
+            content: 'Someone said “billing has its own channel” once in a thread.',
+            kind: 'feedback',
+            archived: false,
+            updatedAt: ago(db, 5 * 24 * 60),
+          },
+        },
+      },
+      held: [],
+      heldCount: 0,
+      names: {},
+    },
   ]
+}
+
+/** The one edit of the mock cleanup proposal. */
+const cleanupEdit: MemoryCleanupEdit = {
+  op: 'archive',
+  memoryId: MOCK_MEM.overbroad,
+  finding: 'overbroad',
+  reason:
+    'reads as a standing rule to stay silent or drop part of the role; feedback is kept as what was said, where and by whom, and only standing instructions set the role',
+  confidence: 'medium',
 }
 
 const fail = (status: number, code: 'not_found' | 'validation' | 'conflict', message: string) =>
   Promise.reject(new ApiRequestError(status, code, message))
 
 const summaryOf = (p: ProposalDetail): ProposalSummary => {
-  const { payload: _p, held, note: _n, decidedBy: _d, decidedAt: _a, result: _r, error: _e, names: _x, current: _c, ...rest } = p
+  const {
+    payload: _p,
+    held,
+    note: _n,
+    decidedBy: _d,
+    decidedAt: _a,
+    result: _r,
+    error: _e,
+    names: _x,
+    current: _c,
+    memoryCleanup: _m,
+    ...rest
+  } = p
   return { ...rest, heldCount: held.length }
 }
 
@@ -170,7 +232,9 @@ export function createMockProposalsApi(h: MockProposalsHelpers): ProposalsApi {
         id: `proposal:${p.id}`,
         type: 'approval',
         title: `Approve: ${p.title}`,
-        detail: `${p.requester.name} asked ${p.proposedBy.employee.name}${p.held.length ? `; ${p.held.length} items held for you` : ''}`,
+        detail: p.proposedBy.system
+          ? `Dreaming drafted it for ${p.proposedBy.employee.name}`
+          : `${p.requester.name} asked ${p.proposedBy.employee.name}${p.held.length ? `; ${p.held.length} items held for you` : ''}`,
         at: p.createdAt,
         read: false,
         employee: p.proposedBy.employee,
@@ -198,7 +262,30 @@ export function createMockProposalsApi(h: MockProposalsHelpers): ProposalsApi {
       if (!p) return fail(404, 'not_found', `proposal ${id} not found`)
       if (p.state === 'approved') return h.delay({ proposal: structuredClone(p), applied: false })
       if (p.state === 'rejected') return fail(409, 'conflict', 'this proposal was rejected')
-      const payload: EmployeeSetup = body.payload ?? p.payload
+      if (p.type === 'memory.cleanup') {
+        const c = (body.payload ?? p.payload) as unknown as MemoryCleanupPayload
+        if (!c.edits?.length) return fail(422, 'validation', 'there are no edits left to apply')
+        for (const e of c.edits) {
+          const m = h.get<Record<string, unknown>>('memory', e.memoryId)
+          if (m && e.op === 'archive')
+            m.data.archived = {
+              at: h.iso(),
+              reason: e.reason,
+              by: CON.ana,
+              ...(e.replacedBy ? { replacedBy: e.replacedBy } : {}),
+            }
+          if (p.memoryCleanup?.memories[e.memoryId]) p.memoryCleanup.memories[e.memoryId]!.archived = e.op === 'archive'
+        }
+        p.payload = c as unknown as EmployeeSetup
+        p.result = { done: c.edits.length, applied: c.edits.map((e) => e.memoryId), skipped: [] }
+        p.state = 'approved'
+        p.decidedBy = { id: CON.ana, name: 'Ana Novak' }
+        p.decidedAt = h.iso()
+        p.updatedAt = p.decidedAt
+        decided(p)
+        return h.delay({ proposal: structuredClone(p), applied: true })
+      }
+      const payload = (body.payload ?? p.payload) as EmployeeSetup
       if (p.type === 'employee.new') {
         if (!payload.name?.trim()) return fail(422, 'validation', 'name is required')
         const r = await h.createEmployee({

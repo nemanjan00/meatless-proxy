@@ -34,13 +34,13 @@ describe('memory page', () => {
     renderAt('/memory')
     expect(await screen.findByTestId('memory-explainer')).toHaveTextContent(/shown only to that person and to admins/)
     const rows = await screen.findAllByTestId('memory-row')
-    expect(rows.length).toBe(13)
+    expect(rows.length).toBe(14)
     const ana = await rowWith('memory-row', /Ana approves refunds above \$250/)
     expect(within(ana).getAllByText('Ana Novak').length).toBeGreaterThan(0)
     expect(within(ana).getAllByText('Payments API').length).toBeGreaterThan(0)
     expect(within(ana).getByLabelText('Personal')).toBeInTheDocument()
     expect(within(ana).getAllByText(/used 45m/).length).toBeGreaterThan(0)
-    expect(screen.getByTestId('memory-count')).toHaveTextContent('13 memories')
+    expect(screen.getByTestId('memory-count')).toHaveTextContent('14 memories')
   })
 
   it('filters by employee, kind, subject and text, and clears them', async () => {

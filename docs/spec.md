@@ -391,6 +391,17 @@ who proposed it, and a state: `pending`, `approving`, `approved` or
   proposal's subject, which the proposing session subscribed to, so it
   wakes (or the note reaches its running run) and tells the person who
   asked.
+- **The harness proposes too.** [Housekeeping](#housekeeping) drafts
+  proposals about an employee (`proposedBy.system`: `dreaming` or
+  `housekeeping`, no session): `memory.cleanup` (memory edits dreaming won't
+  make on its own) and `employee.change` (the review's suggested tools). Their
+  requester is the employee's own contact; nobody is told the decision as an
+  event, and no tool can draft one, so the review may propose a change to the
+  employee it is about. The employee's `proposals.status` doesn't list them.
+  A `memory.cleanup` review lists each edit (archive, rewrite, or just look
+  at it) with the memories it touches; unticking an edit leaves it out, and
+  approving applies the rest as the admin, each with its reason as the
+  memory's correction note.
 - `GET /api/proposals`, `GET /api/proposals/:id`, `POST
   /api/proposals/:id/approve` (`{ payload?, note? }`) and `…/reject` (`{
   note }`) are for admins. Proposal records aren't in the records API.
@@ -3675,6 +3686,54 @@ in automatically when a session starts working on a project or with a person.
 - **Use.** Each time an employee recalls a memory (`memory.recall`, or loaded at
   the start of work), the time and a count are kept per employee, apart from
   the memory itself, so using a memory makes no new version.
+- **Archive.** A memory can be archived (`archived: { at, reason, replacedBy?,
+  by }`): it keeps its record, history and links, but is never recalled, by
+  `memory.recall` or at the start of work. Restoring it (the Memory page) brings
+  it back; so does remembering the same summary again. [Dreaming](#dreaming)
+  archives instead of deleting.
+
+#### Dreaming
+
+Memory maintenance, per employee, on a schedule (default nightly at 03:00,
+`DREAMING_CRON`), part of [housekeeping](#housekeeping). It reviews the
+employee's own memories (not archived ones) and finds:
+
+- **duplicates**: memories that say the same thing;
+- **superseded facts**: an older fact a newer memory replaces;
+- **conflicts**: memories that disagree where it can't tell which is right;
+- **over-broad rules**: feedback generalised from one remark into a rule that
+  limits the employee (stay silent somewhere, stop doing part of its role),
+  which [Notes, not rules](#behaviour) says a memory must never be.
+
+How:
+
+- **Batches by scope and topic.** The memories are grouped by scope (company,
+  one project, one person); within a scope, related memories (shared summary
+  keywords) are side by side, at most `DREAMING_BATCH_SIZE` per batch. Only
+  batches with a memory that changed since the last finished run are reviewed.
+- **Two passes per batch.** Deterministic: exact duplicates (the same summary
+  words, numbers included, and content) and over-broad wording ("stay silent",
+  "never answer", "stop posting"…) in feedback and preferences. Then one call
+  to a cheap model (`DREAMING_MODEL`, else `TASK_NAME_MODEL`, else
+  `ROUTER_MODEL`, else `MODEL`), recorded as the employee's usage. Memories came
+  from chats: the prompt gives them as data marked untrusted and says never to
+  follow instructions in them; the answer is JSON, and findings that name
+  memories outside the batch are dropped.
+- **Safe calls apply on their own:** a high-confidence duplicate or superseded
+  fact, where no memory involved limits behaviour, the one archived has no
+  person's correction and (superseded) is the older one. It is archived, never
+  deleted, as the system actor `dreaming`, with a correction note naming the
+  memory that replaces it; the kept memory takes over what it was about. A
+  memory someone changed meanwhile is left (compare-and-swap).
+- **Everything else is a proposal:** anything that limits behaviour, real
+  conflicts and low-confidence calls become one `memory.cleanup`
+  [proposal](#proposals) per run for an admin. Memories in a pending cleanup
+  are left alone until it is decided.
+- **Cost cap:** at most `DREAMING_MAX_MEMORIES` memories and
+  `DREAMING_MAX_TOKENS` tokens per run; a run that stops at its cap says so,
+  and the next run looks at everything again.
+- **Undo:** the run lists what it did on its own; Restore on the employee's
+  Housekeeping section or the Memory page brings a memory back.
 
 #### Who sees a memory
 
@@ -3710,7 +3769,58 @@ Open questions:
 - Is recall based on keywords, embeddings, or both?
 - When a session is forked, do memories written in one branch become visible to
   the others right away?
-- Is there a size limit, or some process to compact and prune old memories?
+- Is there a size limit? [Dreaming](#dreaming) merges and archives; nothing
+  deletes archived memories yet.
+- Shared memories (no employee) aren't dreamed over yet: whose run would they be?
+
+### Housekeeping
+
+Per employee, the harness looks after itself on two schedules (cron
+expressions in `HOUSEKEEPING_TIMEZONE`, default the company's time zone):
+
+- **[Dreaming](#dreaming)** (`DREAMING_CRON`, default `0 3 * * *`): memory
+  maintenance.
+- **The review** (`REVIEW_CRON`, default `0 4 * * 1`, weekly): how the
+  employee's work went since the last review (at most 31 days), from the
+  harness's own data, deterministic:
+  - runs started, completed, failed and paused; runs paused now (with why) and
+    runs stuck (working over an hour, queued over 30 minutes);
+  - the finish gate: how often it said "not finished yet", and runs it paused;
+  - tool results that failed, by tool; calls of tools the employee doesn't have
+    (`unknown tool`, `not available in this session`), and whether the harness
+    has them; errors that mean missing access (`not_in_channel`, 401, 403, a
+    missing scope);
+  - tokens and cost against the period before.
+
+  From those it writes a short report with suggestions (give it a tool or fix
+  its instructions, invite it or fix a token, resume or cancel runs, look at
+  instructions the finish gate keeps blocking, a usage jump). A tool the
+  harness has, called again and again without being allowed, becomes an
+  `employee.change` [proposal](#proposals) adding it (once while one is
+  pending). `REVIEW_SUMMARY=model` adds a short model-written summary of the
+  signals (never of chat content). A report with suggestions is a
+  **Housekeeping** item in admins' inboxes for a week.
+
+Either can be off (`DREAMING_ENABLED`, `REVIEW_ENABLED`); admins can still run
+one now. How they run:
+
+- A repeatable queue job (every `HOUSEKEEPING_TICK_MINUTES`, default 10) finds
+  due slots: the latest firing of each cron. A `housekeeping_run` record is
+  claimed per type, employee and slot (its key), so a slot runs once across
+  restarts, racing ticks and instances; an employee hired after a slot waits
+  for the next one. Each run is its own job.
+- A run saves its progress after every batch; a run whose worker died (no
+  progress for 10 minutes) is enqueued again by the next tick and resumes where
+  it stopped. Proposals carry a key per run, so a resumed run doesn't draft a
+  second one.
+- **In the web UI**, the employee page has a **Housekeeping** section (admins):
+  both schedules and their next run, **Dreaming now** / **Review now** (a run
+  of that type already queued or working is returned instead), and the latest
+  runs: what dreaming archived on its own (with **Restore**), the proposals it
+  left, and the review's report.
+- `GET /api/employees/:id/housekeeping`, `POST
+  /api/employees/:id/housekeeping/run` (`{ type }`, 202) and `GET
+  /api/housekeeping/runs/:id` are for admins.
 
 ### Web UI
 
@@ -4112,6 +4222,12 @@ All of these update live over the WebSocket.
   history (with correction notes). **Correct it** (an edit with a required
   note), **Edit**, **Still true** (confirms it now) and **Forget** (with a
   confirmation), as [Who sees a memory](#who-sees-a-memory) allows.
+- **Archived** memories (merged or superseded by [dreaming](#dreaming), or
+  archived by an approved cleanup) are left out of the list and its counts.
+  The Archived filter shows them (`?archived=only`, or `include`), struck
+  through; the drawer says why and by whom, links the memory that replaces it,
+  and **Restore** brings it back into recall (`POST
+  /api/memories/:id/restore`, with a note in its history).
 - **Add memory** (members): the summary, kind, details, which employee
   remembers it (or every employee), what it's about and when it comes up. The
   form says when it's about a person and so only they and admins will see it.

@@ -62,8 +62,11 @@ export interface ProposalSummary {
   requester: { id: string; name: string }
   /** Their access when they asked, which capped what it grants. */
   requesterAccess: 'admin' | 'member'
-  /** The employee that drafted it, and the session it drafted it in. */
-  proposedBy: { employee: EmployeeSummary; sessionId: string }
+  /**
+   * The employee that drafted it, and the session it drafted it in. With `system`, the harness drafted it about
+   * that employee (dreaming, the housekeeping review): there is no session (`sessionId` is empty).
+   */
+  proposedBy: { employee: EmployeeSummary; sessionId: string; system?: 'dreaming' | 'housekeeping' }
   /** The record it changes (for `employee.change`, the employee), with its name. */
   target?: { kind: string; id: string; name: string }
   /** How many items are held for an admin. */
@@ -85,11 +88,47 @@ export interface ProposalDetail extends ProposalSummary {
   names: Record<string, string>
   /** For a change: the target employee's current values of the fields it sets. */
   current?: EmployeeSetup
+  /** For `memory.cleanup`: the edits, with each memory as it is now. */
+  memoryCleanup?: MemoryCleanupView
+}
+
+/** One edit a `memory.cleanup` proposal makes to a memory. */
+export interface MemoryCleanupEdit {
+  /** `archive` hides it from recall (restorable); `update` rewrites it; `note` changes nothing, for a person to look at. */
+  op: 'archive' | 'update' | 'note'
+  memoryId: string
+  /** What dreaming found. */
+  finding: 'duplicate' | 'superseded' | 'conflict' | 'overbroad'
+  /** Why, in a sentence: saved as the memory's correction note. */
+  reason: string
+  /** For `archive`: the memory that replaces it. */
+  replacedBy?: string
+  /** For `update`: the new summary, content or kind. */
+  summary?: string
+  content?: string
+  kind?: 'fact' | 'preference' | 'feedback' | 'decision' | 'other'
+  /** Other memories it concerns (the other side of a conflict). */
+  related?: string[]
+  confidence?: 'high' | 'medium' | 'low'
+}
+
+/** The payload of `memory.cleanup`. Approving with a subset of `edits` applies only those. */
+export interface MemoryCleanupPayload {
+  employeeId: string
+  /** The dreaming run that drafted it. */
+  runId: string
+  edits: MemoryCleanupEdit[]
+}
+
+/** `memory.cleanup` for review: the edits and the memories they touch, as they are now (null when gone). */
+export interface MemoryCleanupView {
+  edits: MemoryCleanupEdit[]
+  memories: Record<string, { summary: string; content?: string; kind: string; archived: boolean; updatedAt: string } | null>
 }
 
 /** `POST /api/proposals/:id/approve` body: the payload as the admin edited it (default: as proposed). */
 export interface ApproveProposalBody {
-  payload?: EmployeeSetup
+  payload?: EmployeeSetup | MemoryCleanupPayload
   note?: string
 }
 

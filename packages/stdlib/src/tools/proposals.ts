@@ -377,14 +377,18 @@ export function registerProposalTools(kit: Kit): void {
       const id = str(a.id)?.trim()
       if (id) {
         const p = await records.get<ProposalData>(PROPOSAL_KIND, id)
-        if (!p || p.data.proposedBy.employeeId !== ctx.employeeId) return fail(`proposal ${id} not found`)
+        if (!p || p.data.proposedBy.employeeId !== ctx.employeeId || p.data.proposedBy.system)
+          return fail(`proposal ${id} not found`)
         return ok(proposalView(p))
       }
       const page = await records.query<ProposalData>(PROPOSAL_KIND, {
         orderBy: { field: 'createdAt', dir: 'desc' },
         limit: 200,
       })
-      const mine = page.items.filter((p) => p.data.proposedBy.employeeId === ctx.employeeId).slice(0, 20)
+      // Proposals the harness drafted about this employee (dreaming, housekeeping) are not its own.
+      const mine = page.items
+        .filter((p) => p.data.proposedBy.employeeId === ctx.employeeId && !p.data.proposedBy.system)
+        .slice(0, 20)
       return ok({ proposals: mine.map(proposalView) })
     },
   )

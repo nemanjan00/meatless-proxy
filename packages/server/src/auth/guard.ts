@@ -151,6 +151,8 @@ export const GUARD_RULES: GuardRule[] = [
   // Proposals an employee drafted, and the employee presets (src/proposals): admins review and decide.
   { method: '*', path: '/api/proposals', need: 'admin' },
   { method: '*', path: '/api/proposals/*', need: 'admin' },
+  // Housekeeping runs (src/housekeeping): admins; an employee's own are under /api/employees/*.
+  { method: '*', path: '/api/housekeeping/*', need: 'admin' },
   { method: 'GET', path: '/api/employee-presets', need: 'admin' },
   { method: '*', path: '/api/employees/*', need: 'admin' },
   { method: 'POST', path: '/api/control/*', need: 'admin' },

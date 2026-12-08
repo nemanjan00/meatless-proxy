@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseEgressEntry } from '@mp/containers'
+import { checkSchedule } from '@mp/events'
 import { contextWindowOf } from '@mp/model'
 import { z } from 'zod'
 
@@ -385,6 +386,33 @@ export const configSchema = z.object({
     .default(10 * 1024 * 1024),
   /** Chat attachments per message. */
   CHAT_ATTACHMENTS_PER_MESSAGE: z.coerce.number().int().min(1).max(50).default(10),
+  /**
+   * Housekeeping (src/housekeeping): dreaming reviews each employee's memories (default nightly at 03:00) and
+   * the review looks at how each employee's work went (default Mondays at 04:00). Cron expressions, read in
+   * HOUSEKEEPING_TIMEZONE (default: the company's time zone, else UTC). `off` (or the _ENABLED switch) turns one off;
+   * admins can still run it now from the employee page.
+   */
+  DREAMING_ENABLED: bool(true),
+  DREAMING_CRON: optStr.transform((v) => v ?? '0 3 * * *'),
+  /** The model of dreaming's review calls, on the same provider. Default: TASK_NAME_MODEL, else ROUTER_MODEL, else MODEL. */
+  DREAMING_MODEL: optStr,
+  /** Memories one dreaming run reviews at most (the rest wait for the next run). */
+  DREAMING_MAX_MEMORIES: z.coerce.number().int().min(1).default(400),
+  /** Tokens one dreaming run spends at most (prompt + completion, over all its calls). */
+  DREAMING_MAX_TOKENS: z.coerce.number().int().min(1000).default(150_000),
+  /** Memories per review call. */
+  DREAMING_BATCH_SIZE: z.coerce.number().int().min(2).max(200).default(40),
+  REVIEW_ENABLED: bool(true),
+  REVIEW_CRON: optStr.transform((v) => v ?? '0 4 * * 1'),
+  /** `model` adds a short model-written summary to each review report (DREAMING_MODEL); `off` keeps it to the signals. */
+  REVIEW_SUMMARY: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? '').trim().toLowerCase() || 'off')
+    .pipe(z.enum(['model', 'off'])),
+  HOUSEKEEPING_TIMEZONE: optStr,
+  /** How often the housekeeping tick looks for due runs. */
+  HOUSEKEEPING_TICK_MINUTES: z.coerce.number().min(0.01).default(10),
   /** Alerts in #alerts (src/alerts.ts). */
   ALERTS_ENABLED: bool(true),
   ALERT_PAUSED_MINUTES: z.coerce.number().min(0).default(30),
@@ -492,6 +520,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (c.OPENAI_API_KEY && !c.OPENAI_BASE_URL) issues.push('OPENAI_BASE_URL: required when OPENAI_API_KEY is set')
   if (c.OPENAI_BASE_URL && !c.MODEL) issues.push('MODEL: required when OPENAI_BASE_URL is set')
   if (c.DATABASE_URL && !c.SECRETS_KEY) issues.push('SECRETS_KEY: required with DATABASE_URL (it encrypts stored secrets)')
+  for (const name of ['DREAMING_CRON', 'REVIEW_CRON'] as const)
+    try {
+      checkSchedule({ cron: c[name], ...(c.HOUSEKEEPING_TIMEZONE ? { timezone: c.HOUSEKEEPING_TIMEZONE } : {}) })
+    } catch (e) {
+      issues.push(`${name}: ${e instanceof Error ? e.message : String(e)}`)
+    }
   const names = new Set<string>()
   for (const s of c.MCP_SERVERS ?? []) {
     if (names.has(s.name)) issues.push(`MCP_SERVERS: duplicate server name ${s.name}`)

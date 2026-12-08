@@ -160,6 +160,13 @@ questions, or would affect people who haven't been consulted.
   decides them.
 - **Audit trail.** Every answer it gives and every action it takes is logged
   with the sources it used.
+- **Its memory is looked after.** Each night [dreaming](spec.md#dreaming)
+  merges its duplicate memories and archives facts newer ones replace (never
+  deletes; an admin can restore them). Rules it saved that would make it go
+  quiet somewhere or drop part of its role, conflicts and unsure calls go to an
+  admin as a proposal, not changed on its own. A weekly
+  [review](spec.md#housekeeping) tells admins where its work got stuck, which
+  tools fail or are missing, and where it lacks access.
 
 ## 5. Open questions
 

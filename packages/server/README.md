@@ -705,6 +705,24 @@ watched channels and `proposalId`), then the schedules and a daily limit; `emplo
 its contact, adds projects, channels and schedules, and refuses a change to the proposer itself. Routes:
 `GET /api/proposals?state=`, `GET /api/proposals/:id`, `POST /api/proposals/:id/approve`, `POST …/reject` (admins);
 `proposal` records are hidden from the records API. Pending ones are `approval` items in admins' inboxes, live too.
+Proposals the harness drafts itself (`proposedBy.system`, src/housekeeping) tell no session; `memory.cleanup`
+(`housekeeping/cleanup.ts`) applies dreaming's memory edits as the approving admin, and `detail` adds `memoryCleanup`
+(each edit with the memories as they are now).
+
+## Housekeeping (`src/housekeeping`)
+
+docs/spec.md#housekeeping. `Housekeeping` claims one `housekeeping_run` record per type, employee and cron slot (the
+record key), enqueues a job per run on the `housekeeping` queue (whose repeatable `housekeeping-tick` job finds due
+slots and re-enqueues runs with a stale claim), and `execute`s a run under a compare-and-swap claim, saving progress as
+it goes. `dreaming.ts`: batches per scope and topic (`planBatches`), deterministic exact duplicates and over-broad
+rules, one model call per batch (`parseFindings`), `isSafe` decides what applies on its own (archived as the
+`dreaming` actor, with a correction note and `replacedBy`), the rest becomes one `memory.cleanup` proposal per run;
+capped by `DREAMING_MAX_MEMORIES` and `DREAMING_MAX_TOKENS`. `review.ts`: `gatherSignals` (runs by state, paused and
+stuck runs, finish-gate entries, failing tool results classified as unknown tool, missing access or other, usage
+against the period before), suggestions, the report text, an optional summary (`REVIEW_SUMMARY=model`) and an
+`employee.change` proposal for tools the employee keeps calling without having them. Routes (admins): `GET
+/api/employees/:id/housekeeping`, `POST /api/employees/:id/housekeeping/run`, `GET /api/housekeeping/runs/:id`. Review
+reports with suggestions are `housekeeping` items in admins' inboxes for a week.
 
 `src/setup` is the employee page's guided integration setup (docs/spec.md#guided-setup):
 
@@ -1024,7 +1042,8 @@ The employee git stores get `LOCAL_REPOS_DIR` too, so checkouts and pushes reach
   to whoever may see it, and `src/http/api.ts` leaves links and backlinks to hidden memories out.
 - `memories.ts`: `GET /api/memories` (filters, sorts, facets over what the viewer may see), `GET|PATCH|DELETE
   /api/memories/:id`, `POST /api/memories` (a person teaching an employee: `source.contactId` is them; the same summary
-  updates the existing memory, unless it's one they may not change: 409), `POST …/verify`. A correction (`note`) is
+  updates the existing memory, unless it's one they may not change: 409), `POST …/verify`, `POST …/restore` (an
+  archived memory back into recall, with a note). The list leaves archived memories out unless `archived=only|include`. A correction (`note`) is
   saved as the memory's `correction` extension field and marks it verified; the history lists each version with its
   note. The source shows the session (unless it's private work the viewer can't read) and the chat message that
   started it.

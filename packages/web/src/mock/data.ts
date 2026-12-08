@@ -94,6 +94,8 @@ function hashOf(content: unknown): string {
 }
 
 export const EMP = { billing: mockId('emp', 1), infra: mockId('emp', 2), support: mockId('emp', 3) }
+/** Memories dreaming touched (mock/housekeeping.ts): one it archived as superseded, one over-broad rule it proposed to archive. */
+export const MOCK_MEM = { superseded: mockId('mem', 'D1'), overbroad: mockId('mem', 'D2') }
 export const CON = {
   ana: mockId('con', 1),
   bob: mockId('con', 2),

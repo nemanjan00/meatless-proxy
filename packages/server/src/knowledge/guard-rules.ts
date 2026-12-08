@@ -24,6 +24,7 @@ export const KNOWLEDGE_GUARD_RULES: GuardRule[] = [
   { method: 'POST', path: '/api/memories', need: 'member' },
   { method: 'PATCH', path: '/api/memories/:id', need: 'viewer' },
   { method: 'POST', path: '/api/memories/:id/verify', need: 'viewer' },
+  { method: 'POST', path: '/api/memories/:id/restore', need: 'viewer' },
   { method: 'DELETE', path: '/api/memories/:id', need: 'viewer' },
   // Memories are personal data: the generic records API serves them to admins only, and a single one to whoever may see it.
   { method: 'GET', path: '/api/records/memory', need: 'admin' },

@@ -37,6 +37,7 @@ import { createPreviews, type Previews } from './previews/index.ts'
 import { EnvironmentMonitor, EnvironmentViews, IdleEnvironmentStopper, environmentRoutes } from './environments/index.ts'
 import { procedureRoutes } from './procedures/index.ts'
 import { Proposals, proposalRoutes } from './proposals/index.ts'
+import { Housekeeping, housekeepingRoutes } from './housekeeping/index.ts'
 import { Views } from './http/views.ts'
 import { backfillTaskNames, scheduleRoutes, trackScheduledRuns } from './schedules/index.ts'
 import { knowledgeRoutes, registerKnowledgeUse } from './knowledge/index.ts'
@@ -220,6 +221,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
     '/',
     proposalRoutes(new Proposals(services), () => new Views(services)),
   )
+  // Dreaming and the housekeeping review, per employee (src/housekeeping).
+  app.route('/', housekeepingRoutes(new Housekeeping(services)))
   app.route('/', scheduleRoutes(services, auth.visibility)) // scheduled tasks and follow-ups (src/schedules)
   app.route('/', knowledgeRoutes(services, auth.visibility)) // Memory, Skills and People (src/knowledge)
   app.route('/', notificationPrefsRoutes(services))

@@ -4,6 +4,7 @@ import { ConflictError, type KindSchema } from '@mp/core'
 import type { Run } from '@mp/sessions'
 import type { Condition, StoredRecord } from '@mp/store'
 import { ALERTS_CHANNEL } from './alerts.ts'
+import { Housekeeping } from './housekeeping/index.ts'
 import { type Proposal, Proposals } from './proposals/index.ts'
 import type { ChatVisibility } from './auth/visibility.ts'
 import type { Views } from './http/views.ts'
@@ -94,6 +95,7 @@ export function runItemType(run: Run, viewer: InboxViewer): Api.InboxItem['type'
  */
 export class PersonInbox {
   private proposals: Proposals
+  private housekeeping: Housekeeping
 
   constructor(
     private s: Services,
@@ -101,6 +103,7 @@ export class PersonInbox {
   ) {
     if (!s.records.kinds.has('inbox_state')) s.records.kinds.define(inboxStateSchema)
     this.proposals = new Proposals(s)
+    this.housekeeping = new Housekeeping(s)
   }
 
   private state(contactId: string) {
@@ -139,6 +142,8 @@ export class PersonInbox {
 
     // Admins: proposals waiting for their approval (src/proposals).
     if (viewer.admin) for (const i of await this.proposals.inboxItems(v)) push(i)
+    // Admins: housekeeping reviews that suggest changes (src/housekeeping).
+    if (viewer.admin) for (const i of await this.housekeeping.inboxItems(v)) push(i)
 
     const dms = await this.vis.dmChannels(contactId)
     const hidden = [...dms.hidden]

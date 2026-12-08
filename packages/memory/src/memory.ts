@@ -45,6 +45,18 @@ export const memorySchema: KindSchema = {
       ref: 'employee',
       description: 'The employee workspace it belongs to; unset means shared.',
     },
+    {
+      name: 'archived',
+      type: 'object',
+      description:
+        'Set when it was archived (merged into another memory, superseded, or cleaned up): kept for its history and restorable, never recalled.',
+      fields: [
+        { name: 'at', type: 'timestamp', required: true },
+        { name: 'reason', type: 'string', required: true },
+        { name: 'replacedBy', type: 'ref', ref: 'memory', description: 'The memory that replaces it, if any.' },
+        { name: 'by', type: 'string', description: 'Who archived it: a contact id, or a system actor such as `dreaming`.' },
+      ],
+    },
   ],
 }
 
@@ -61,6 +73,18 @@ export interface MemoryData extends Record<string, unknown> {
   source?: { sessionId?: string; contactId?: string }
   verified?: string
   employeeId?: string
+  /** Set while it is archived: hidden from recall, restorable. */
+  archived?: MemoryArchive
+}
+
+/** Why and when a memory was archived. */
+export interface MemoryArchive extends Record<string, unknown> {
+  at: string
+  reason: string
+  /** The memory that replaces it (a merge or a newer fact). */
+  replacedBy?: string
+  /** A contact id, or a system actor id such as `dreaming`. */
+  by?: string
 }
 
 export type Memory = StoredRecord<MemoryData>
@@ -129,6 +153,17 @@ export interface MemoryService {
   forget(id: string, opts?: { actor?: Actor }): Promise<void>
   /** Marks a memory as confirmed still true now. */
   verify(id: string, opts?: { actor?: Actor }): Promise<Memory>
+  /**
+   * Archives a memory: it stays (with its history and links) but is never recalled, until restored.
+   * Archiving an archived memory keeps the first archive. `patch` is saved with it (e.g. a correction note).
+   */
+  archive(
+    id: string,
+    why: { reason: string; replacedBy?: string; by?: string },
+    opts?: { actor?: Actor; expectedVersion?: number; patch?: Partial<MemoryData> },
+  ): Promise<Memory>
+  /** Brings an archived memory back into recall. Restoring one that isn't archived returns it unchanged. */
+  restore(id: string, opts?: { actor?: Actor; patch?: Partial<MemoryData> }): Promise<Memory>
 }
 
 export interface MemoryDeps {
@@ -219,8 +254,9 @@ export function createMemory({ records, clock = systemClock }: MemoryDeps): Memo
       const key = memoryKey(data)
       const o = actor ? { actor } : {}
 
+      // Remembering an archived fact again brings it back: it is current once more.
       const updateExisting = async (existing: Memory) => {
-        const m = await records.update<MemoryData>('memory', existing.id, data, { ...o, key })
+        const m = await records.update<MemoryData>('memory', existing.id, { ...data, archived: undefined }, { ...o, key })
         await linkAbout(m, about, actor)
         return { memory: m, created: false }
       }
@@ -307,6 +343,8 @@ export function createMemory({ records, clock = systemClock }: MemoryDeps): Memo
 
       const out: Recalled[] = []
       for (const m of candidates.values()) {
+        // Archived memories are kept for their history, never recalled.
+        if (m.data.archived) continue
         if (!kindOk(m) || (q.context && !visible(m, q.context))) continue
         const summary = m.data.summary.toLowerCase()
         const content = (m.data.content ?? '').toLowerCase()
@@ -352,6 +390,39 @@ export function createMemory({ records, clock = systemClock }: MemoryDeps): Memo
     },
 
     verify: (id, opts = {}) => records.update<MemoryData>('memory', id, { verified: clock.iso() }, opts),
+
+    async archive(id, why, opts = {}) {
+      const current = await service.require(id)
+      if (current.data.archived) return current
+      if (!why.reason?.trim()) throw new ValidationError('archiving a memory needs a reason')
+      if (why.replacedBy === id) throw new ValidationError('a memory cannot replace itself')
+      const archived: MemoryArchive = {
+        at: clock.iso(),
+        reason: why.reason.trim(),
+        ...(why.replacedBy ? { replacedBy: why.replacedBy } : {}),
+        ...(why.by ? { by: why.by } : {}),
+      }
+      return records.update<MemoryData>(
+        'memory',
+        id,
+        { ...(opts.patch ?? {}), archived },
+        {
+          ...(opts.actor ? { actor: opts.actor } : {}),
+          ...(opts.expectedVersion !== undefined ? { expectedVersion: opts.expectedVersion } : {}),
+        },
+      )
+    },
+
+    async restore(id, opts = {}) {
+      const current = await service.require(id)
+      if (!current.data.archived) return current
+      return records.update<MemoryData>(
+        'memory',
+        id,
+        { ...(opts.patch ?? {}), archived: undefined },
+        opts.actor ? { actor: opts.actor } : {},
+      )
+    },
   }
   return service
 }

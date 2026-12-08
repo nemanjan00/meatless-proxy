@@ -196,3 +196,46 @@ describe('link, verify, forget', () => {
     expect((await records.backlinks({ kind: 'contact', id: ana })).map((r) => r.id)).toEqual([memory.id])
   })
 })
+
+describe('archive and restore', () => {
+  it('hides an archived memory from recall, keeps it, and restores it', async () => {
+    const { memory: old } = await mem.remember({ summary: 'Lunch is at noon', content: 'In the kitchen' })
+    const { memory: next } = await mem.remember({ summary: 'Lunch moved to 13:00' })
+    const a = await mem.archive(old.id, { reason: 'superseded', replacedBy: next.id, by: 'dreaming' })
+    expect(a.data.archived).toMatchObject({ reason: 'superseded', replacedBy: next.id, by: 'dreaming' })
+    expect((await mem.recall({ text: 'lunch' })).map((h) => h.memory.id)).toEqual([next.id])
+    expect((await mem.recall({})).map((h) => h.memory.id)).not.toContain(old.id)
+    expect(await mem.get(old.id)).not.toBeNull()
+    // Archiving twice keeps the first archive.
+    const again = await mem.archive(old.id, { reason: 'other' })
+    expect(again.data.archived?.reason).toBe('superseded')
+    const r = await mem.restore(old.id)
+    expect(r.data.archived).toBeUndefined()
+    expect((await mem.recall({ text: 'lunch' })).map((h) => h.memory.id)).toContain(old.id)
+    // Restoring a memory that isn't archived changes nothing.
+    expect((await mem.restore(old.id)).version).toBe(r.version)
+  })
+
+  it('needs a reason and refuses to replace a memory with itself', async () => {
+    const { memory: m } = await mem.remember({ summary: 'Deploys on Friday' })
+    await expect(mem.archive(m.id, { reason: ' ' })).rejects.toThrow(ValidationError)
+    await expect(mem.archive(m.id, { reason: 'dup', replacedBy: m.id })).rejects.toThrow(ValidationError)
+    await expect(mem.archive('mem_missing', { reason: 'dup' })).rejects.toThrow(NotFoundError)
+  })
+
+  it('remembering an archived fact again brings it back', async () => {
+    const { memory: m } = await mem.remember({ summary: 'Standup is at 9' })
+    await mem.archive(m.id, { reason: 'duplicate' })
+    const { memory: back, created } = await mem.remember({ summary: 'Standup is at 9.' })
+    expect(created).toBe(false)
+    expect(back.id).toBe(m.id)
+    expect(back.data.archived).toBeUndefined()
+  })
+
+  it('a stale archive loses to a concurrent edit (expectedVersion)', async () => {
+    const { memory: m } = await mem.remember({ summary: 'The office closes at 6' })
+    await mem.update(m.id, { content: 'changed' })
+    await expect(mem.archive(m.id, { reason: 'dup' }, { expectedVersion: m.version })).rejects.toThrow()
+    expect((await mem.require(m.id)).data.archived).toBeUndefined()
+  })
+})
