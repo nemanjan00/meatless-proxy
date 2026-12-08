@@ -41,7 +41,7 @@ pool can serve several schemas.
 - Conditions become SQL over `jsonb` paths (`data #> '{a,b}'`) and top-level
   fields. `contains` uses `@>` on an element, `like` uses `ILIKE`, and `text`
   is `data::text ILIKE`.
-- `aggregate` is one `select … group by` over the same conditions: group values
+- `aggregate` is one `select … group by` over the same conditions (and `text`): group values
   are `jsonb` (JSON null and missing both NULL; a `prefix` is `left()` of a
   string), sums `sum()` of the numeric values, `max` the largest number, else
   the largest string in byte order (`collate "C"`), and `distinct`

@@ -119,7 +119,7 @@ Almost everything is stored through three generic stores from `@mp/store`.
 
 | Store | Holds | Key operations |
 |-------|-------|----------------|
-| `RecordStore` | **records**: every kind of thing (contact, project, procedure, memory, session, run, event, trigger, subscription, channel, message, checklist, usage, effect, …), as `{kind, id, version, key?, data}` | create (optionally unique by `key`), get, update with an expected `version` (compare-and-swap), delete, query by fields and text, sum, aggregate (counts, sums, maxima and distinct counts per group, in one query), and the revision history of every change with its actor |
+| `RecordStore` | **records**: every kind of thing (contact, project, procedure, memory, session, run, event, trigger, subscription, channel, message, checklist, usage, effect, …), as `{kind, id, version, key?, data}` | create (optionally unique by `key`), get, update with an expected `version` (compare-and-swap), delete, query by fields and text, sum, aggregate (counts, sums, maxima and distinct counts per group, by fields and text, in one query), and the revision history of every change with its actor |
 | `LinkStore` | **links** between any two records, with a role and extra fields | link, unlink, query from either end, filter by role, with referential integrity |
 | `EntryStore` | the **entry tree** of session history, with content-addressed blobs | append, get, path from root to an entry, children |
 

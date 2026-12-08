@@ -75,6 +75,7 @@ import { SCHEDULE_ROUTES, type SchedulesApi, schedulesMethods } from './schedule
 import { ASSISTANT_ROUTES, type AssistantApi, assistantMethods } from './assistant.ts'
 import { PROPOSAL_ROUTES, type ProposalsApi, proposalsMethods } from './proposals.ts'
 import { TRIGGER_ROUTES, type TriggersApi, triggersMethods } from './triggers.ts'
+import { EVENT_ROUTES, type EventsApi, eventsMethods } from './events.ts'
 import { HOUSEKEEPING_ROUTES, type HousekeepingApi, housekeepingMethods } from './housekeeping.ts'
 import { FEATURE_ROUTES, type FeaturesApi, featuresMethods } from './features.ts'
 import { RESPONSE_TIME_ROUTES, type ResponseTimesApi, responseTimesMethods } from './response-times.ts'
@@ -203,6 +204,7 @@ export const ROUTES = {
   ...ASSISTANT_ROUTES,
   ...PROPOSAL_ROUTES,
   ...TRIGGER_ROUTES,
+  ...EVENT_ROUTES,
   ...HOUSEKEEPING_ROUTES,
   ...FEATURE_ROUTES,
   ...RESPONSE_TIME_ROUTES,
@@ -258,10 +260,15 @@ export interface EventListQuery {
   /**
    * `true`: routed; `false`: not routed yet; `unmatched`: routed, no rule matched and it went to a
    * fallback router session (events delivered to nobody are not included); `nowhere`: routed and
-   * delivered to nobody; `matched`: delivered by a rule (a trigger, a subscription, a tag).
+   * delivered to nobody; `matched`: delivered by a rule (a trigger, a subscription, a tag);
+   * `trigger`: fired a trigger; `session`: delivered by a rule but no trigger (a subscription or a tag).
    */
-  routed?: 'true' | 'false' | 'matched' | 'unmatched' | 'nowhere'
+  routed?: 'true' | 'false' | 'matched' | 'unmatched' | 'nowhere' | 'trigger' | 'session'
   subject?: string
+  /** Only events handled by a session of this employee (their first delivery's session). */
+  employeeId?: string
+  /** `hide`: leave out reactions and events delivered to nobody (`NOISE_TYPES`). */
+  noise?: 'hide'
   /** Only events that fired this trigger. */
   triggerId?: string
   /** ISO timestamps: received at or after `since`, before `until`. */
@@ -343,6 +350,7 @@ export interface ApiClient
     AssistantApi,
     ProposalsApi,
     TriggersApi,
+    EventsApi,
     HousekeepingApi,
     FeaturesApi,
     ResponseTimesApi {
@@ -828,6 +836,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...assistantMethods(call),
     ...proposalsMethods(call),
     ...triggersMethods(call),
+    ...eventsMethods(call),
     ...housekeepingMethods(call),
     ...featuresMethods(call),
     ...responseTimesMethods(call),

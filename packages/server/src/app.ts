@@ -21,6 +21,7 @@ import { usageActivityRoutes } from './http/usage-activity.ts'
 import { responseTimesRoutes } from './http/response-times.ts'
 import { feedbackRoutes } from './feedback/routes.ts'
 import { triggerFlowRoutes } from './http/trigger-flow.ts'
+import { eventExploreRoutes } from './http/event-explore.ts'
 import { modelRoutes } from './http/models.ts'
 import { featureRoutes, requireFeature } from './http/features.ts'
 import { sendError } from './http/util.ts'
@@ -267,6 +268,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', responseTimesRoutes(services)) // Usage → Activity, response times (src/http/response-times.ts)
   app.route('/', feedbackRoutes(services)) // 👍, 👎 and notes on employees' replies (src/feedback)
   app.route('/', triggerFlowRoutes(services, auth.visibility)) // the Triggers page's counts (src/http/trigger-flow.ts)
+  // The Events page's counts and threads (src/http/event-explore.ts); before /api/events/:id, which would take them.
+  app.route('/', eventExploreRoutes(services, auth.visibility))
   app.route('/', modelRoutes(services)) // the provider's models, for the model pickers (src/http/models.ts)
   app.route('/', chatAttachmentRoutes(services, auth.visibility))
   app.route('/', chatActivityRoutes(activity, auth.visibility))

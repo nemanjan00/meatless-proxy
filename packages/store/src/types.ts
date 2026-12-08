@@ -73,6 +73,8 @@ export type GroupField = string | { field: string; prefix: number }
 /** Counts, sums and the like per group of matching records, computed where the records are (one query). */
 export interface AggregateQuery {
   where?: Where
+  /** Case-insensitive substring search over the whole record data, as `RecordQuery.text`. */
+  text?: string
   /** Without it, one group of every matching record (none when nothing matches). */
   groupBy?: GroupField[]
   /** Numeric fields to add up per group. Values that aren't numbers count as 0. */

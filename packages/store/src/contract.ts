@@ -241,6 +241,24 @@ export function storeContract(name: string, make: (ctx: ContractContext) => Prom
         expect(await count([{ field: 'r.ds', op: 'contains', value: { reason: 'trigger' } }])).toBe(3)
         expect(await count([{ field: 'r.ds', op: 'eq', value: [] }])).toBe(1)
         expect(await count([{ field: 'r.ids', op: 'contains', value: 't2' }])).toBe(1)
+        // An array's first element: there or not (an empty array and a missing one have none), and one of a list.
+        expect(await count([{ field: 'r.ids.0', op: 'exists', value: true }])).toBe(3)
+        expect(await count([{ field: 'r.ids.0', op: 'exists', value: false }])).toBe(3)
+        expect(await count([{ field: 'r.ds.0.s', op: 'in', value: ['x', 'z', 'nope'] }])).toBe(2)
+        // Not an empty array: a missing field counts too, like `ne` everywhere.
+        expect(await count([{ field: 'r.ds', op: 'ne', value: [] }])).toBe(5)
+      })
+
+      it('aggregates only the records a text search finds', async () => {
+        await store.records.create('note', { who: 'Ana', text: 'Lunch anyone?', tags: ['food'] })
+        await store.records.create('note', { who: 'Bo', text: 'deploying now' })
+        await store.records.create('note', { who: 'Ana', text: 'never mind', extra: { said: 'LUNCH later' } })
+        const rows = await store.records.aggregate('note', { text: 'lunch', groupBy: ['who'] })
+        expect(rows.map((r) => [r.group[0], r.count])).toEqual([['Ana', 2]])
+        expect(await store.records.aggregate('note', { text: 'nothing like it' })).toEqual([])
+        expect(
+          (await store.records.aggregate('note', { text: 'o', where: { who: 'Bo' }, groupBy: ['who'] })).map((r) => r.count),
+        ).toEqual([1])
       })
 
       it('aggregates nested numbers of records picked by id, and only those where a field exists', async () => {
