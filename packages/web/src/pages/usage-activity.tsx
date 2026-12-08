@@ -13,6 +13,7 @@ import { type DataColumn, DataTable } from '@/components/data-table.tsx'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { SectionTitle } from '@/components/page.tsx'
 import { AssistantMark } from '@/components/people.tsx'
+import { ResponseTimesSection } from '@/components/response-times.tsx'
 import { BreakdownBars, UsageArea } from '@/components/usage-charts.tsx'
 import { useLiveReload, useLoad } from '@/lib/api.tsx'
 import { formatCost, formatMs, formatNumber, formatTokens, timeAgo } from '@/lib/format.ts'
@@ -327,6 +328,7 @@ export function ActivityView({ range }: { range: (typeof ACTIVITY_RANGES)[number
           </div>
         </section>
       </div>
+      <ResponseTimesSection range={range.key} />
       <TopTable
         title="People"
         noun="people"

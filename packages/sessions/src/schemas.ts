@@ -94,6 +94,7 @@ export const runSchema: KindSchema = {
     { name: 'stepsFrom', type: 'number' },
     { name: 'committed', type: 'json' },
     { name: 'context', type: 'json' },
+    { name: 'response', type: 'json', description: 'Response times of a run a person asked for (RunResponse)' },
   ],
 }
 

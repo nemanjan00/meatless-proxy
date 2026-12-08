@@ -211,6 +211,34 @@ export interface RunData extends Record<string, unknown> {
   committed?: { as: 'full' | 'summary'; at: string; entryId: string | null }
   /** The size of the run's context at its latest model call (set by the runner). */
   context?: RunContextSize
+  /** How fast it answered the person whose message started it (set by the stdlib's response-time policy). */
+  response?: RunResponse
+}
+
+/**
+ * Response times of a run started by a person's message (docs/spec.md#response-times): kept on the run so
+ * Usage → Activity and the housekeeping review aggregate them with one query. Times are whole seconds from
+ * when the message reached the harness (`askedAt`).
+ */
+export interface RunResponse {
+  /** When the message that started the run reached the harness (its event's `receivedAt`). */
+  askedAt: string
+  /** The contact who asked. */
+  personId: string
+  /** The channel it was asked in (a chat channel, a Slack channel or chat id), when the event says. */
+  channel?: string
+  /** A readable name of the channel (`#lunch`), when known. */
+  channelName?: string
+  /** The first reply that reached the person: a post, a comment, a reaction, or the final answer posted for it. */
+  firstReplyAt?: string
+  firstReplyS?: number
+  /** Seconds to the run's end (completed, failed or cancelled). */
+  doneS?: number
+  /**
+   * How it ended: `replied`; `unanswered` (nothing reached the person); `declined` (it decided no reply was
+   * needed: NO_REPLY or a router's decision log); `handed_off` (another session answers).
+   */
+  outcome?: 'replied' | 'unanswered' | 'declined' | 'handed_off'
 }
 
 /** Options of `Sessions.rewind`: give at most one of `keepFrom` and `keepAfter`. */

@@ -6,6 +6,7 @@ import { afterModelCall, afterRun, afterToolCall, beforeFinish, beforeModelCall,
 import type { AssistantContent, Run, Session, ToolResultContent } from '@mp/sessions'
 import type { Entry } from '@mp/store'
 import { worktreesOf } from './kit.ts'
+import { finishedResponse, markReplied, responseStarter } from './response-times.ts'
 import { chatReportOf } from './schedules.ts'
 import { authorFor, trailersFor, worktreeFor } from './tools/git.ts'
 import type { PolicyConfig, StdlibDeps } from './types.ts'
@@ -387,6 +388,7 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
             author: { kind: 'session', id: session.id },
             text: result.output!,
           })
+          await markReplied(deps, run.id)
           // A router context never holds conversations: a follow-up comes back through its trigger,
           // and it decides again (answer, forward, or start a session).
           if (session.data.meta?.role === 'router') return undefined
@@ -403,6 +405,50 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
         return undefined
       }),
     )
+
+  // Response times (docs/spec.md#response-times): a run a person's message started keeps when it started working
+  // for them, when the first reply reached them (a tool in REACHES_PEOPLE, or its answer posted for it), and how it
+  // ended. The end is recorded after every other afterRun handler, so an answer posted for the run counts.
+  if (config.responseTimes !== false) {
+    const start = responseStarter(deps)
+    offs.push(
+      hooks.on(
+        beforeModelCall,
+        async ({ run }) => {
+          await start(run)
+          return undefined
+        },
+        { order: -10 },
+      ),
+      hooks.onTransform(afterToolCall, async (p) => {
+        if (REACHES_PEOPLE.has(p.tool.name) && !p.result.isError && p.run?.id) await markReplied(deps, p.run.id)
+        return p
+      }),
+      hooks.on(
+        afterRun,
+        async ({ run, session, result }) => {
+          try {
+            const fresh = (await sessions.getRun(run.id)) ?? run
+            const r = fresh.data.response
+            if (!r || r.outcome) return undefined
+            const entries = await runEntries(deps, fresh)
+            const output = result.output
+            const outcome = results(entries).some((x) => !x.isError && HANDOFF_TOOLS.includes(x.name))
+              ? 'handed_off'
+              : result.status === 'completed' && output && (NO_REPLY_RE.test(output) || isRouterLog(session, output))
+                ? 'declined'
+                : 'unanswered'
+            const ended = Date.parse(fresh.data.endedAt ?? '') || deps.clock.now()
+            await sessions.updateRun(run.id, { response: finishedResponse(r, ended, outcome) })
+          } catch (err) {
+            deps.logger.warn('response times: could not record the end', { runId: run.id, err: errorMessage(err) })
+          }
+          return undefined
+        },
+        { order: 100 },
+      ),
+    )
+  }
 
   if (config.commitOnStop !== false && deps.git) {
     const git = deps.git

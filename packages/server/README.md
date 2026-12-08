@@ -740,7 +740,12 @@ stuck runs, finish-gate entries, failing tool results classified as unknown tool
 against the period before), suggestions, the report text, an optional summary (`REVIEW_SUMMARY=model`) and an
 `employee.change` proposal for tools the employee keeps calling without having them. Routes (admins): `GET
 /api/employees/:id/housekeeping`, `POST /api/employees/:id/housekeeping/run`, `GET /api/housekeeping/runs/:id`. Review
-reports with suggestions are `housekeeping` items in admins' inboxes for a week.
+reports with suggestions are `housekeeping` items in admins' inboxes for a week. `struggles.ts`: the struggle report
+(`gatherStruggles`, called by `gatherSignals`): unanswered and slow requests from the runs' `response`, people asking
+again and corrections from the messages that reached those runs (heuristics on `STRUGGLE_PHRASES`, one multilingual
+list per kind), the employee's own admissions (an entry search per phrase), missing access with whose request hit it,
+and paused or stuck runs a person waits on; the worst `MAX_PER_KIND` of each. A report with struggles is also an inbox
+item of its own (`housekeeping:<run>:struggles`).
 
 `src/setup` is the employee page's guided integration setup (docs/spec.md#guided-setup):
 
@@ -970,6 +975,11 @@ it). `GET /api/limits` shows the effective limits of every employee (defaults
 and overrides for all), of each employee, and of each requester with an
 override, with each budget's usage, plus the models used in the last 30 days
 that have no price.
+
+`src/http/response-times.ts` serves `GET /api/usage/response-times?range=` (Usage → Activity, response times;
+admins): from the runs' `response` (docs/spec.md#response-times), two `records.aggregate` queries (first-reply times
+and end times, each grouped by employee, source, channel and value: nearest-rank percentiles come from the values and
+their counts) and two small queries (the ten slowest to a first reply, the latest ten unanswered).
 
 `src/http/usage-activity.ts` serves `GET /api/usage/activity?range=24h|7d|30d|90d`
 (Usage → Activity), for admins only: runs started in the period (deliveries

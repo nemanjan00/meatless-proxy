@@ -55,8 +55,12 @@ table), [docs/employee.md](../../docs/employee.md) (the rules in the prompt),
   section; `promptForEmployee` sets it from `config.toolsOnDemand` (default
   true; false also leaves `tools.*` unregistered).
 - `registerPolicies(hooks, deps, config?)` on the runner hooks: checklist gate,
-  docs maintenance, session document (off by default), commit on stop, and the
-  `git.push` tool gate. Returns an unregister function.
+  docs maintenance, session document (off by default), commit on stop, the
+  `git.push` tool gate, and response times (`responseTimes`, default on: a run
+  a person's message started keeps `run.data.response`, set at its first model
+  call, its first reply that reaches people and its end, after every other
+  `afterRun` handler; `markReplied` is exported for answers the server posts
+  for a run). Returns an unregister function.
 - `registerUsagePolicies(hooks, deps)`: budgets (`beforeModelCall` pauses when
   `usage.checkBudget` fails, with the run's requester so per-requester budgets
   apply) and usage recording (`afterModelCall`).

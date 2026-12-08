@@ -6,12 +6,15 @@ import { EMPLOYEE_CHANGE, PROPOSAL_KIND, type ProposalData } from '@mp/stdlib'
 import type { Entry } from '@mp/store'
 import type { Services } from '../services.ts'
 import { draftSystemProposal } from './cleanup.ts'
+import { type AccessHit, gatherStruggles, strugglesLine } from './struggles.ts'
 
 /**
  * The housekeeping review (docs/spec.md#housekeeping-review): what the harness already knows about how an
  * employee's work went over a period, from its own data: runs paused or stuck, the finish gate, tools that
  * fail and tools it reaches for but doesn't have, missing access (not in a channel, 401, 403), and usage
- * against the period before. Deterministic: the report is built from those signals. Suggestions follow
+ * against the period before, and where people struggled with it (src/housekeeping/struggles.ts: requests without a
+ * reply or with a slow one, people asking again, corrections, missing access, runs they wait on). Deterministic:
+ * the report is built from those signals. Suggestions follow
  * from them; a tool the harness has but the employee isn't allowed, called again and again, becomes an
  * `employee.change` proposal adding it, for an admin to approve. REVIEW_SUMMARY=model adds a short
  * model-written summary of the signals (never of chat content).
@@ -62,8 +65,17 @@ const top = (m: Map<string, Tally>, n = 10): Api.ReviewToolSignal[] =>
     .sort((a, b) => b.count - a.count || (a.tool < b.tool ? -1 : 1))
     .slice(0, n)
 
+/** Default of `REVIEW_SLOW_REPLY_MINUTES`. */
+const SLOW_REPLY_MINUTES = 15
+
 /** The review's signals for one employee over `[since, until]`. */
-export async function gatherSignals(s: Services, employeeId: string, since: string, until: string): Promise<Api.ReviewSignals> {
+export async function gatherSignals(
+  s: Services,
+  employeeId: string,
+  since: string,
+  until: string,
+  o: { slowReplyMinutes?: number } = {},
+): Promise<Api.ReviewSignals> {
   const inRange = (at: string) => at >= since && at <= until
   const now = Date.parse(until)
 
@@ -130,12 +142,21 @@ export async function gatherSignals(s: Services, employeeId: string, since: stri
   const failing = new Map<string, Tally>()
   const unknown = new Map<string, Tally>()
   const access = new Map<string, Tally>()
+  const accessHits: AccessHit[] = []
   for (const e of errors) {
     const msg = errorText(e.content.output ?? null)
     const u = UNKNOWN_RE.exec(msg) ?? UNAVAILABLE_RE.exec(msg)
     if (u) bump(unknown, u[1]!.replace(/[.,]$/, ''), msg)
-    else if (ACCESS_RE.test(msg)) bump(access, e.content.name ?? '?', msg)
-    else bump(failing, e.content.name ?? '?', msg)
+    else if (ACCESS_RE.test(msg)) {
+      bump(access, e.content.name ?? '?', msg)
+      accessHits.push({
+        tool: e.content.name ?? '?',
+        message: msg,
+        at: e.createdAt,
+        ...(typeof e.meta.runId === 'string' ? { runId: e.meta.runId } : {}),
+        ...(typeof e.meta.sessionId === 'string' ? { sessionId: e.meta.sessionId } : {}),
+      })
+    } else bump(failing, e.content.name ?? '?', msg)
   }
   const unknownTools = top(unknown).map((t) => ({
     ...t,
@@ -149,6 +170,15 @@ export async function gatherSignals(s: Services, employeeId: string, since: stri
     s.usage.totals({ employeeId, since: prevSince, until: since }),
   ])
   const changePercent = prev.totalTokens > 0 ? Math.round(((cur.totalTokens - prev.totalTokens) / prev.totalTokens) * 100) : null
+
+  const struggles = await gatherStruggles(s, employeeId, since, until, {
+    slowReplyS: (o.slowReplyMinutes ?? SLOW_REPLY_MINUTES) * 60,
+    accessHits,
+    waiting: [
+      ...pausedRuns.map((r) => ({ runId: r.runId, sessionId: r.sessionId, since: r.since, why: 'paused' })),
+      ...stuckRuns.map((r) => ({ runId: r.runId, sessionId: r.sessionId, since: r.since, why: `stuck ${r.state}` })),
+    ],
+  })
 
   return {
     since,
@@ -167,6 +197,7 @@ export async function gatherSignals(s: Services, employeeId: string, since: stri
       previousCostUsd: prev.costUsd,
       changePercent,
     },
+    struggles,
   }
 }
 
@@ -190,6 +221,12 @@ const fmtTokens = (n: number) =>
 /** Suggestions from the signals (without proposals). */
 export function suggestionsFor(signals: Api.ReviewSignals, missing: string[]): Api.ReviewSuggestion[] {
   const out: Api.ReviewSuggestion[] = []
+  const struggled = strugglesLine(signals.struggles)
+  if (struggled)
+    out.push({
+      kind: 'struggles',
+      text: `People struggled: ${struggled}. Read the worst ones below, and fix its instructions or access where they show why.`,
+    })
   if (missing.length)
     out.push({
       kind: 'tool_access',

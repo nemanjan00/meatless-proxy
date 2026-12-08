@@ -260,6 +260,8 @@ export interface PolicyConfig {
   progressEvery?: number
   /** And at least this long since the person last heard anything. Default 2 minutes. */
   progressMinMs?: number
+  /** Keep response times on runs a person's message started (docs/spec.md#response-times). Default true. */
+  responseTimes?: boolean
 }
 
 /** What `nameTask` names, and whose call it is (for usage). */

@@ -52,6 +52,7 @@ an employee.
 | `DREAMING_APPLY` | `all` | what dreaming changes on its own: `all` (every finding with a concrete edit, reversibly; never a memory a person corrected or confirmed, never a low-confidence call), `safe` (sure duplicates and superseded facts, and a scheduled task's older value), `none` (everything is a proposal). Admins override it per employee on its Housekeeping section |
 | `REVIEW_ENABLED` / `REVIEW_CRON` | `true` / `0 4 * * 1` | the weekly housekeeping review per employee ([spec](spec.md#housekeeping)) |
 | `REVIEW_SUMMARY` | `off` | `model` adds a model-written summary to each review |
+| `REVIEW_SLOW_REPLY_MINUTES` | `15` | The review's struggle report counts a first reply after this long as slow |
 | `HOUSEKEEPING_TIMEZONE` | the company's time zone, else UTC | the time zone of both crons |
 | `HOUSEKEEPING_TICK_MINUTES` | `10` | how often due housekeeping runs are looked for |
 | `MODEL_CACHE_MARKERS` | `auto` | prompt cache breakpoints at the end of each run's starting history: `auto` is on for Claude models; `on` or `off` to say so |

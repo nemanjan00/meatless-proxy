@@ -15,6 +15,7 @@ import { defineCorrectionField } from '../knowledge/memories.ts'
 import type { Services } from '../services.ts'
 import { type DreamOwner, coverageOf, dream, dreamingState, memoriesOf, patchDreamingState } from './dreaming.ts'
 import { gatherSignals, missingTools, proposeTools, reportText, suggestionsFor, summarize } from './review.ts'
+import { strugglesLine } from './struggles.ts'
 import {
   DREAMING_STATE_KIND,
   HOUSEKEEPING_RUN_KIND,
@@ -310,7 +311,9 @@ export class Housekeeping {
     const [previous] = (await this.runs(employee.id, { type: 'review', state: 'done', limit: 2 })).filter((x) => x.id !== r.id)
     const prevUntil = previous?.data.report?.signals.until
     const from = Math.max(prevUntil ? Date.parse(prevUntil) + 1 : until - 7 * DAY, until - MAX_REVIEW_DAYS * DAY)
-    const signals = await gatherSignals(this.s, employee.id, new Date(from).toISOString(), new Date(until).toISOString())
+    const signals = await gatherSignals(this.s, employee.id, new Date(from).toISOString(), new Date(until).toISOString(), {
+      slowReplyMinutes: c.REVIEW_SLOW_REPLY_MINUTES,
+    })
     const missing = await missingTools(this.s, employee.id, signals)
     const suggestions = suggestionsFor(signals, missing)
     const proposalId = await proposeTools(this.s, employee, missing, r.id)
@@ -499,9 +502,22 @@ export class Housekeeping {
     for (const r of page.items) {
       if (seen.has(r.data.employeeId)) continue
       seen.add(r.data.employeeId)
-      const sg = r.data.report?.suggestions ?? []
-      if (!sg.length) continue
+      const sg = (r.data.report?.suggestions ?? []).filter((x) => x.kind !== 'struggles')
+      const struggled = strugglesLine(r.data.report?.signals.struggles)
+      if (!sg.length && !struggled) continue
       const employee = await v.employeeSummary(r.data.employeeId)
+      // Where people struggled with it: an item of its own, so it isn't one suggestion among many.
+      if (struggled)
+        out.push({
+          id: `housekeeping:${r.id}:struggles`,
+          type: 'housekeeping',
+          title: `Struggles: ${employee.name}`,
+          detail: `${struggled}.`.slice(0, 200),
+          at: r.data.finishedAt ?? r.updatedAt,
+          employee,
+          housekeepingRunId: r.id,
+        })
+      if (!sg.length) continue
       out.push({
         id: `housekeeping:${r.id}`,
         type: 'housekeeping',

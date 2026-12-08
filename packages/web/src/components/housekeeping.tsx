@@ -1,4 +1,13 @@
-import type { DreamingApply, HousekeepingAction, HousekeepingRun, HousekeepingSchedule, HousekeepingType } from '@mp/api'
+import {
+  type DreamingApply,
+  type HousekeepingAction,
+  type HousekeepingRun,
+  type HousekeepingSchedule,
+  type HousekeepingType,
+  type ReviewStruggles,
+  STRUGGLE_KINDS,
+  type StruggleKind,
+} from '@mp/api'
 import { ChevronRight, ClipboardCheck, Loader, Moon, Play, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
@@ -9,7 +18,7 @@ import { Button } from '@/components/ui/button.tsx'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.tsx'
 import { useApi, useLoad } from '@/lib/api.tsx'
 import { useAuth } from '@/lib/auth.tsx'
-import { agoPhrase, formatDateTime, pluralize } from '@/lib/format.ts'
+import { agoPhrase, formatDateTime, pluralize, timeAgo } from '@/lib/format.ts'
 import { cn } from '@/lib/utils.ts'
 
 const TYPE: Record<HousekeepingType, { icon: typeof Moon; label: string; about: string }> = {
@@ -22,7 +31,8 @@ const TYPE: Record<HousekeepingType, { icon: typeof Moon; label: string; about: 
   review: {
     icon: ClipboardCheck,
     label: 'Review',
-    about: 'looks at how its work went: paused and stuck runs, failing tools, missing access, usage',
+    about:
+      'looks at how its work went: where people struggled with it, paused and stuck runs, failing tools, missing access, usage',
   },
 }
 
@@ -101,6 +111,56 @@ function ActionRow({ a, runId, onUndone }: { a: HousekeepingAction; runId: strin
   )
 }
 
+const STRUGGLE: Record<StruggleKind, string> = {
+  no_reply: 'No reply',
+  slow_reply: 'Slow first reply',
+  repeated: 'Asked again',
+  correction: 'Corrections',
+  missing_access: 'Missing access',
+  waiting: 'Waiting on a paused or stuck run',
+}
+
+/** The review's struggle report: the worst few of each kind, each linking to its session. */
+function StruggleList({ st }: { st: ReviewStruggles }) {
+  const kinds = STRUGGLE_KINDS.filter((k) => st.counts[k])
+  if (!kinds.length) return null
+  return (
+    <div className="flex flex-col gap-2" data-testid="housekeeping-struggles">
+      <div className="text-micro text-fg-tertiary">Where people struggled</div>
+      {kinds.map((k) => {
+        const items = st.items.filter((i) => i.kind === k)
+        return (
+          <div key={k}>
+            <div className="text-micro text-fg-secondary">
+              {STRUGGLE[k]} <span className="text-fg-quaternary">{st.counts[k]}</span>
+              {st.counts[k] > items.length && <span className="text-fg-quaternary"> · worst {items.length}</span>}
+            </div>
+            <ul className="flex flex-col">
+              {items.map((i) => (
+                <li key={`${i.runId ?? i.sessionId}-${i.at}-${i.text}`} className="flex items-start gap-2 py-0.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-fg-secondary">
+                      {i.personName ?? 'Someone'}
+                      {i.where ? <span className="text-fg-tertiary"> in {i.where}</span> : null}: {i.text}
+                    </div>
+                    {i.quote && <div className="truncate text-micro text-fg-tertiary">“{i.quote}”</div>}
+                  </div>
+                  {i.sessionId && (
+                    <Link to={`/sessions/${i.sessionId}`} className="shrink-0 text-micro text-[#828fff] hover:underline">
+                      Session
+                    </Link>
+                  )}
+                  <span className="w-8 shrink-0 text-right text-micro text-fg-quaternary">{timeAgo(i.at)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function RunDetail({ r, reload }: { r: HousekeepingRun; reload(): void }) {
   return (
     <div className="flex flex-col gap-2 border-t px-3 py-2 text-mini" data-testid="housekeeping-detail">
@@ -124,6 +184,7 @@ function RunDetail({ r, reload }: { r: HousekeepingRun; reload(): void }) {
               ))}
             </ul>
           )}
+          {r.report.signals.struggles && <StruggleList st={r.report.signals.struggles} />}
           {!!r.report.signals.pausedRuns.length && (
             <div className="text-micro text-fg-tertiary">
               Paused:{' '}
