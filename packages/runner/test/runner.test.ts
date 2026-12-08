@@ -7,6 +7,7 @@ import {
   beforeFinish,
   beforeModelCall,
   beforeToolCall,
+  appendOnlyToolOrder,
   renderMessages,
   similarTools,
   strayPrefixTool,
@@ -180,6 +181,15 @@ describe('runner', () => {
     expect(strayPrefixTool('mcp__stripe__stripe_api_read', toolset, pn)).toBeNull()
     // Two tools end it equally: no guess.
     expect(strayPrefixTool('x_a__run', ['a.run', 'mcp.a.run'], pn)).toBeNull()
+  })
+
+  it('orders tools append-only: offered ones keep their place, new ones go at the end', () => {
+    expect(appendOnlyToolOrder(undefined, ['c', 'a', 'b'])).toEqual(['a', 'b', 'c'])
+    expect(appendOnlyToolOrder(['b', 'c'], ['a', 'b', 'c', 'd'])).toEqual(['b', 'c', 'a', 'd'])
+    // Taken away: the rest keep their order; kept on request.
+    expect(appendOnlyToolOrder(['b', 'a', 'c'], ['c', 'b'])).toEqual(['b', 'c'])
+    expect(appendOnlyToolOrder(['b', 'a', 'c'], ['c', 'b'], (n) => n === 'a')).toEqual(['b', 'a', 'c'])
+    expect(appendOnlyToolOrder(['a', 'a', 'b'], ['a', 'b'])).toEqual(['a', 'b'])
   })
 
   it('calls the tool behind a stray prefix', async () => {
@@ -472,6 +482,36 @@ describe('renderMessages', () => {
     // A base that renders as an assistant turn: the marker goes on the last text message before it.
     const withCall = [entries[0], entries[1], base, e('tool_result', { toolCallId: 't1', name: 'x', output: 'ok' })] as any
     expect(renderMessages(withCall, { cacheAfter: base.id }).map((m) => !!m.cache)).toEqual([false, true, false, false])
+  })
+
+  it('puts moving cache breakpoints on the newest message and on the end of the previous step’s prompt, at most three in all', () => {
+    const call = (id: string) => e('assistant', { text: null, toolCalls: [{ id, name: 'x', arguments: '{}' }] })
+    const result = (id: string) => e('tool_result', { toolCallId: id, name: 'x', output: 'ok' })
+    const entries = [
+      e('system', { text: 'sys' }),
+      e('user', { text: 'earlier request' }),
+      e('assistant', { text: 'earlier answer' }),
+      e('user', { text: 'new request' }),
+      call('t1'),
+      result('t1'),
+      call('t2'),
+      result('t2'),
+      result('t2b'),
+    ] as any
+    const marks = (m: { cache?: boolean }[]) => m.flatMap((x, i) => (x.cache ? [i] : []))
+    // Base after the earlier answer; the previous step's prompt ended at t1's result; the newest message is t2b's.
+    const msgs = renderMessages(entries, { cacheAfter: entries[2].id, cacheTail: true })
+    expect(marks(msgs)).toEqual([1, 5, 8])
+    // The first step: base, the previous run's last prompt (before its answer), and the new request.
+    const first = renderMessages(entries.slice(0, 4), { cacheAfter: entries[2].id, cacheTail: true })
+    expect(marks(first)).toEqual([1, 3])
+    // Never on an assistant turn, never more than three, and none without the option.
+    for (let n = 1; n <= entries.length; n++) {
+      const m = renderMessages(entries.slice(0, n), { cacheAfter: entries[0].id, cacheTail: true })
+      expect(marks(m).length).toBeLessThanOrEqual(3)
+      expect(m.filter((x) => x.cache).every((x) => x.role !== 'assistant')).toBe(true)
+    }
+    expect(marks(renderMessages(entries, { cacheAfter: entries[2].id }))).toEqual([1])
   })
 
   it('is deterministic', () => {

@@ -469,7 +469,7 @@ export function createRunner(opts: RunnerOptions): Runner {
    * The tools offered at a model call: the session's toolset, registered, allowed and visible to the model,
    * minus on-demand tools it hasn't loaded. The session is read again for what it loaded (tools.load).
    */
-  const toolSpecsFor = async (session: Session, history: Entry[] = []): Promise<{ specs: ToolSpec[]; names: string[] }> => {
+  const toolNamesFor = async (session: Session, history: Entry[] = []): Promise<string[]> => {
     const lists = await opts.toolListsFor(session.data.employeeId)
     let names = session.data.toolset.filter((n) => {
       const t = tools.get(n)
@@ -481,7 +481,44 @@ export function createRunner(opts: RunnerOptions): Runner {
       const loaded = new Set([...loadedToolsOf(current.data.meta), ...calledIn(history)])
       names = names.filter((n) => !onDemand(n) || loaded.has(n))
     }
-    return { specs: names.length ? tools.specs(names) : [], names }
+    return names
+  }
+
+  /**
+   * The order the run's previous tools were offered in: the session's latest run that recorded one, else its parent
+   * session's (a fork starts with its parent's prefix).
+   */
+  const previousToolOrder = async (run: Run, session: Session): Promise<string[] | undefined> => {
+    for (const sessionId of [session.id, session.data.parent?.sessionId]) {
+      if (!sessionId) continue
+      const runs = await sessions.runs({ sessionId, newestFirst: true, limit: 5 })
+      const found = runs.find((r) => r.id !== run.id && Array.isArray(r.data.toolOrder))?.data.toolOrder
+      if (found) return found
+    }
+    return undefined
+  }
+
+  /**
+   * The tools offered at a model call, in an append-only order (`appendOnlyToolOrder`), recorded on the run so a
+   * resumed run and the next one keep it. Tools come first in the provider's prompt, so a tool landing mid-list (the
+   * registry sorts by name) changed the start of every request after a tools.load.
+   */
+  const offeredTools = async (run: Run, session: Session, history: Entry[]): Promise<{ run: Run; specs: ToolSpec[] }> => {
+    const names = await toolNamesFor(session, history)
+    const own = run.data.toolOrder
+    const seed = own ?? (await previousToolOrder(run, session))
+    const order = appendOnlyToolOrder(seed, names, (n) => {
+      // Within a run, a tool offered at an earlier step stays offered while it is registered: calls to it are still
+      // checked (toolset, lists) when made.
+      if (!own) return false
+      const t = tools.get(n)
+      return !!t && !blind(t.def)
+    })
+    if (!own || own.length !== order.length || own.some((n, i) => n !== order[i]))
+      run = await sessions.updateRun(run.id, { toolOrder: order })
+    if (!order.length) return { run, specs: [] }
+    const byName = new Map(tools.specs(order).map((s) => [s.function.name, s]))
+    return { run, specs: order.map((n) => byName.get(tools.providerName(n))!) }
   }
 
   /**
@@ -1273,12 +1310,17 @@ export function createRunner(opts: RunnerOptions): Runner {
           return { status: 'paused', runId, reason: 'wall clock' }
         }
 
-        const { specs } = await toolSpecsFor(session, history)
+        const offered = await offeredTools(run, session, history)
+        run = offered.run
+        const specs = offered.specs
         const modelName = session.data.model ?? (await opts.modelFor?.(session)) ?? model.defaultModel
         const window = windowOf(modelName)
         const base = run.data.base
         const render = (h: Entry[]) => {
-          const m = renderMessages(opts.viewHistory ? opts.viewHistory(session, h) : h, base ? { cacheAfter: base } : {})
+          const m = renderMessages(opts.viewHistory ? opts.viewHistory(session, h) : h, {
+            ...(base ? { cacheAfter: base } : {}),
+            cacheTail: true,
+          })
           if (prompt !== undefined && h[0]?.kind === 'system' && m[0]?.role === 'system') m[0] = { ...m[0], content: prompt }
           return m
         }
@@ -1595,6 +1637,24 @@ export function createRunner(opts: RunnerOptions): Runner {
   }
 
   return { execute, wake, enqueue }
+}
+
+/**
+ * The order to offer tools in: `previous` (the order offered so far) with the tools no longer offered left out, then
+ * the new ones, by name. Tools already offered never move, so a tool loaded mid-run changes only the end of the tool
+ * list. `keep` says which tools of `previous` stay offered though `names` no longer has them (within a run: until it
+ * ends, so taking a tool away doesn't change the list either).
+ */
+export function appendOnlyToolOrder(
+  previous: readonly string[] | undefined,
+  names: readonly string[],
+  keep: (name: string) => boolean = () => false,
+): string[] {
+  const prev = previous ?? []
+  const now = new Set(names)
+  const kept = prev.filter((n, i) => prev.indexOf(n) === i && (now.has(n) || keep(n)))
+  const had = new Set(kept)
+  return [...kept, ...[...now].filter((n) => !had.has(n)).sort()]
 }
 
 /**

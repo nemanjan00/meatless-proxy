@@ -74,7 +74,11 @@ right after the summary.
 ### Keep the cached prefix
 
 Everything before the first changed entry is byte-identical, so the provider's
-prompt cache stays valid for it. Freeing something near the end of the
+prompt cache stays valid for it. Each request marks three places for the
+cache: the end of the history the run started from, the end of the previous
+step's prompt, and the newest message, so every step reads the whole previous
+prompt. The tool list, which comes first, only grows at its end. Freeing
+something near the end of the
 history costs little; rewriting from the start costs the most. That's another
 reason to prefer small, local moves.
 

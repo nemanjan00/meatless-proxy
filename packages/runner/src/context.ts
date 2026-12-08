@@ -22,10 +22,22 @@ export const UNTRUSTED_NOTE =
  * middle of a step) get a synthetic "no result" tool message, because the API
  * requires every tool call to be answered.
  */
+/** Where `renderMessages` puts prompt cache breakpoints (`ChatMessage.cache`); at most three, so a provider's own fits in Anthropic's four. */
+export interface RenderOptions {
+  /** The end of the history the run started from (its base entry): one breakpoint there, the same for every step. */
+  cacheAfter?: string
+  /**
+   * Two moving breakpoints: on the newest message, so the next step reads this whole prompt from the cache, and on
+   * the last message before the latest assistant turn (the end of the previous step's prompt, written by its own
+   * tail breakpoint), so this step reads it however many messages the step added.
+   */
+  cacheTail?: boolean
+}
+
 /** How a system note after the run's starting history is shown: from the harness, not from a person. */
 export const HARNESS_NOTE = '[harness note, not from a person]'
 
-export function renderMessages(entries: Entry[], o: { cacheAfter?: string } = {}): ChatMessage[] {
+export function renderMessages(entries: Entry[], o: RenderOptions = {}): ChatMessage[] {
   const out: ChatMessage[] = []
   // Past the history the run started from: its own input and notes (recalled memories, projects, context notes).
   let pastBase = false
@@ -131,6 +143,25 @@ export function renderMessages(entries: Entry[], o: { cacheAfter?: string } = {}
       pastBase = true
       if (markable >= 0) out[markable] = { ...out[markable]!, cache: true }
     }
+  }
+  if (o.cacheTail) {
+    // A breakpoint goes on a text part: not an assistant turn (its tool calls aren't parts), nor an empty text.
+    const markable = (m: ChatMessage | undefined) => !!m && m.role !== 'assistant' && typeof m.content === 'string' && !!m.content
+    const at = (i: number) => {
+      if (markable(out[i])) out[i] = { ...out[i]!, cache: true }
+    }
+    let lastAssistant = -1
+    for (let i = out.length - 1; i >= 0; i--)
+      if (out[i]!.role === 'assistant') {
+        lastAssistant = i
+        break
+      }
+    if (lastAssistant > 0) at(lastAssistant - 1)
+    for (let i = out.length - 1; i > lastAssistant; i--)
+      if (markable(out[i])) {
+        at(i)
+        break
+      }
   }
   return out
 }

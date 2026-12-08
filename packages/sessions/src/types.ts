@@ -215,6 +215,12 @@ export interface RunData extends Record<string, unknown> {
   offloaded?: number
   /** Tool calls made from inside code.run cells in this run (code mode; set by the runner). */
   nestedCalls?: number
+  /**
+   * The tools the run offers the model, in the order it offers them (set by the runner). Append-only within a run:
+   * a tool loaded mid-run goes at the end, so the tools already offered keep their place. A run starts from the
+   * session's previous run's order, so the prompt's start is the same from run to run.
+   */
+  toolOrder?: string[]
   /** How fast it answered the person whose message started it (set by the stdlib's response-time policy). */
   response?: RunResponse
 }
