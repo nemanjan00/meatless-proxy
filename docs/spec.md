@@ -3897,6 +3897,11 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   annotations say (`readOnlyHint` → `read`, `idempotentHint` without
   `destructiveHint` → `idempotent`), else `non_idempotent`: mark a server's
   reading tools `read` when its annotations don't, for code to use them freely.
+  First-party [integrations](#integrations) declare an effect for every tool
+  (their spec's table, checked against the tools they list by a test): lookups
+  such as Slack's `search`, `read_*`, `get_*`, `list_*`, status and logs are
+  `read`; posts, comments and creates are `non_idempotent`; updates and
+  reactions `idempotent`.
 - **Accounting.** Each call from code is a tool call: at most
   `CODE_MAX_TOOL_CALLS` (200) per cell and `CODE_MAX_TOOL_CALLS_PER_RUN`
   (1000) per run (`run.data.nestedCalls`); calls over either are refused with

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { type Clock, errorMessage, type Json, type Logger, stableStringify } from '@mp/core'
-import type { Integration } from '@mp/mcp'
+import type { Integration, McpToolInfo } from '@mp/mcp'
 import type { SecretStore } from '@mp/secrets'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -28,8 +28,17 @@ export interface IntegrationInstance {
   /** Calls a tool through the instance's MCP client. Output is parsed JSON when the text is JSON. */
   callTool(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ output: Json; isError: boolean }>
   /** Tool definitions from the MCP server. */
-  listTools(): Promise<{ name: string; description: string; inputSchema: Record<string, unknown> }[]>
+  listTools(): Promise<IntegrationToolInfo[]>
   close(): Promise<void>
+}
+
+/** A tool as an integration's MCP server lists it. */
+export interface IntegrationToolInfo {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+  /** The MCP annotations the integration declares (hints: the spec's `effects` table decides). */
+  annotations?: McpToolInfo['annotations']
 }
 
 export interface InstanceCacheOptions {
@@ -170,12 +179,17 @@ export function createInstance(
     },
     async listTools() {
       const c = await connect()
-      const out: { name: string; description: string; inputSchema: Record<string, unknown> }[] = []
+      const out: IntegrationToolInfo[] = []
       let cursor: string | undefined
       do {
         const page = await c.listTools(cursor ? { cursor } : {})
         for (const t of page.tools)
-          out.push({ name: t.name, description: t.description ?? '', inputSchema: t.inputSchema as Record<string, unknown> })
+          out.push({
+            name: t.name,
+            description: t.description ?? '',
+            inputSchema: t.inputSchema as Record<string, unknown>,
+            ...(t.annotations ? { annotations: t.annotations as McpToolInfo['annotations'] } : {}),
+          })
         cursor = page.nextCursor
       } while (cursor)
       return out

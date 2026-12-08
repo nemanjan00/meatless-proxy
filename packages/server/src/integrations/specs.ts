@@ -5,7 +5,7 @@ import { createGitlabIntegration } from '@mp/integration-gitlab'
 import { createLinearIntegration } from '@mp/integration-linear'
 import { createSlackIntegration, type SlackInteractionStore, type SlackSurfaces } from '@mp/integration-slack'
 import { createTelegramIntegration } from '@mp/integration-telegram'
-import type { Integration } from '@mp/mcp'
+import type { Integration, McpToolInfo } from '@mp/mcp'
 import type { EffectClass } from '@mp/tools'
 import { type ChatPolicy, slackChat, telegramChat } from './chat.ts'
 import {
@@ -51,7 +51,10 @@ export interface IntegrationSpec {
   optionalSecrets: string[]
   /** The optional secret (or config) holding the API base URL, e.g. `GITLAB_BASE_URL`. */
   baseUrlSecret?: string
-  /** Effect class per tool; tools not in the table are `non_idempotent`. */
+  /**
+   * Effect class per tool: every tool of the integration has one (a test checks). `read` tools are callable from code
+   * without `allowWrites`. A tool missing from the table falls back to its MCP annotations (`integrationEffect`).
+   */
   effects: Record<string, EffectClass>
   /** Tools that answer in the system (used by the reply-goes-back-out policy). */
   answerTools?: string[]
@@ -82,6 +85,7 @@ export const slackSpec: IntegrationSpec = {
     lookup_user: 'read',
     open_dm: 'idempotent',
     list_channels: 'read',
+    search: 'read',
     update_message: 'idempotent',
     ask: 'non_idempotent',
     get_file: 'idempotent',
@@ -250,6 +254,21 @@ export const telegramSpec: IntegrationSpec = {
       ...(d.fetch ? { fetch: d.fetch } : {}),
       ...(d.baseUrl ? { baseUrl: d.baseUrl } : {}),
     }),
+}
+
+/**
+ * A tool's effect: the spec's table, else what the integration's MCP annotations say (`readOnlyHint` → `read`,
+ * `idempotentHint` without `destructiveHint` → `idempotent`), else `non_idempotent`.
+ */
+export function integrationEffect(
+  spec: Pick<IntegrationSpec, 'effects'>,
+  tool: { name: string; annotations?: McpToolInfo['annotations'] },
+): EffectClass {
+  const listed = spec.effects[tool.name]
+  if (listed) return listed
+  if (tool.annotations?.readOnlyHint === true) return 'read'
+  if (tool.annotations?.idempotentHint === true && tool.annotations.destructiveHint !== true) return 'idempotent'
+  return 'non_idempotent'
 }
 
 /** The first-party integrations, by name. */
