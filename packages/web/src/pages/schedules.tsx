@@ -146,18 +146,24 @@ function ScheduleRow({
           <LastRun task={task} now={now} />
         </span>
         {task.report ? (
-          <span className="whitespace-nowrap text-fg-quaternary lg:hidden xl:block xl:w-28 xl:truncate" title={task.report.label}>
+          <span
+            className="whitespace-nowrap text-fg-quaternary lg:hidden 2xl:block 2xl:w-28 2xl:truncate"
+            title={task.report.label}
+          >
             → {task.report.label}
           </span>
         ) : (
-          <span className="hidden xl:block xl:w-28" />
+          <span className="hidden 2xl:block 2xl:w-28" />
         )}
-        <span className="flex items-center gap-1 whitespace-nowrap lg:w-28">
-          <EmployeeAvatar name={task.employee.name} id={task.employee.id} className="size-3.5" />
-          {task.employee.name}
+        <span className="flex min-w-0 items-center gap-1 whitespace-nowrap lg:w-28 lg:shrink-0">
+          <EmployeeAvatar name={task.employee.name} id={task.employee.id} className="size-3.5 shrink-0" />
+          <span className="truncate">{task.employee.name}</span>
         </span>
         {task.canManage ? (
-          <span className="-my-1 ml-auto flex items-center lg:ml-0 lg:w-[15.5rem] lg:justify-end" data-testid="schedule-actions">
+          <span
+            className="-my-1 ml-auto flex items-center lg:ml-0 lg:w-[17.5rem] lg:shrink-0 lg:justify-end"
+            data-testid="schedule-actions"
+          >
             <RowActions
               label={`Actions for ${task.name}`}
               actions={[
@@ -178,7 +184,7 @@ function ScheduleRow({
             />
           </span>
         ) : (
-          <span className="hidden lg:block lg:w-[15.5rem]" />
+          <span className="hidden lg:block lg:w-[17.5rem] lg:shrink-0" />
         )}
       </div>
     </div>

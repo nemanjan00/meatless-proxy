@@ -301,7 +301,11 @@ export function seenScopes(kind: ScopeKind, events: ApiEvent[]): ScopeValue[] {
     c.n++
     counts.set(hit.value, c)
   }
-  return [...counts.values()].sort((a, b) => b.n - a.n).map(({ value, label }) => ({ value, label }))
+  const out = [...counts.values()].sort((a, b) => b.n - a.n)
+  // Two channels with one name (another workspace, a renamed one): tell them apart by their id.
+  const seen = new Map<string, number>()
+  for (const o of out) seen.set(o.label, (seen.get(o.label) ?? 0) + 1)
+  return out.map(({ value, label }) => ({ value, label: (seen.get(label) ?? 0) > 1 ? `${label} · ${value}` : label }))
 }
 
 /** A name for the trigger from what was picked: "Slack: a message is posted in #deploys". */

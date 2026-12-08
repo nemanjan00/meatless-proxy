@@ -1053,7 +1053,7 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         id: 'integrations',
         title: 'Connect Slack, GitLab, Linear or GitHub',
         detail: connected.length
-          ? `Connected: ${[...new Set(connected)].join(', ')}.`
+          ? `Connected: ${[...new Set(connected)].map((n) => LABEL[n] ?? n).join(', ')}.`
           : 'The guided setup on the employee’s page checks every step.',
         done: connected.length > 0,
         href: first ? `/employees/${first.id}?setup=slack` : '/settings/integrations',

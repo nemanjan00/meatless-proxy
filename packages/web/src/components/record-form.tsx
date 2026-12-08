@@ -7,6 +7,7 @@ import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { RecordPicker } from '@/components/record-picker.tsx'
 import { Button } from '@/components/ui/button.tsx'
+import { WrapUrl } from '@/components/links.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
@@ -169,7 +170,14 @@ function Token({ value }: { value: unknown }) {
   if (typeof value === 'string') {
     const kind = kindOfId(value)
     if (kind) return <RefName kind={kind} id={value} className="max-w-full text-mini" />
-    return <span className={cn('break-words', /^[a-z]+:\/\//.test(value) && 'font-mono text-micro')}>{value}</span>
+    // An address wraps after its slashes and dots, not in the middle of a word.
+    if (/^[a-z]+:\/\//.test(value) || /^[\w.-]+@[\w.-]+:/.test(value))
+      return (
+        <span className="break-words font-mono text-micro">
+          <WrapUrl text={value} />
+        </span>
+      )
+    return <span className="break-words">{value}</span>
   }
   return <span>{typeof value === 'object' ? JSON.stringify(value) : String(value)}</span>
 }

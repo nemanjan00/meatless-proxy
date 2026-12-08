@@ -156,8 +156,8 @@ function EnvironmentRow({ env, now, actions }: { env: Environment; now: number; 
           <TooltipContent>Desktop (Xvfb and VNC)</TooltipContent>
         </Tooltip>
       )}
-      {env.keepAlive && <KeptAliveBadge className="hidden sm:inline-flex" />}
-      <ExecLine exec={env.exec} now={now} className="hidden max-w-72 sm:inline-flex" />
+      {env.keepAlive && <KeptAliveBadge className="hidden xl:inline-flex" />}
+      <ExecLine exec={env.exec} now={now} className="hidden max-w-72 2xl:inline-flex" />
       <span className="ml-auto flex shrink-0 items-center gap-3 sm:gap-4">
         {env.ports.length > 0 && (
           <span className="hidden font-mono text-micro text-fg-tertiary 2xl:inline">
@@ -187,7 +187,7 @@ function EnvironmentRow({ env, now, actions }: { env: Environment; now: number; 
             <TooltipContent>{env.employee.name}</TooltipContent>
           </Tooltip>
         )}
-        <span className="flex shrink-0 items-center justify-end sm:w-40" data-testid="env-actions">
+        <span className="flex shrink-0 items-center justify-end sm:w-36" data-testid="env-actions">
           <RowActions label={`Actions for ${env.session?.title ?? env.name}`} actions={envActions(env, actions)} />
         </span>
       </span>
@@ -427,7 +427,7 @@ export function EnvironmentsPage() {
                   <span className="w-14 text-right">Up</span>
                   {/* Space for the employee avatar and the actions. */}
                   <span className="w-4" />
-                  <span className="w-40" />
+                  <span className="w-36" />
                 </span>
               </h2>
               {mobile ? (

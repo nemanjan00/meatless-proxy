@@ -22,6 +22,15 @@ interface StateData extends Record<string, unknown> {
   dismissedAt?: string
 }
 
+const LABELS: Record<string, string> = {
+  slack: 'Slack',
+  gitlab: 'GitLab',
+  github: 'GitHub',
+  linear: 'Linear',
+  telegram: 'Telegram',
+}
+const integrationLabel = (name: string) => LABELS[name] ?? name
+
 /** The inbox item's id: one per admin, so read and cleared state apply as for any other item. */
 export const SETUP_ITEM_ID = 'setup:checklist'
 
@@ -85,7 +94,7 @@ export class SetupChecklist {
         id: 'integrations',
         title: 'Connect Slack, GitLab, Linear or GitHub',
         detail: connected.length
-          ? `Connected: ${[...new Set(connected)].join(', ')}.`
+          ? `Connected: ${[...new Set(connected)].map(integrationLabel).join(', ')}.`
           : 'The guided setup on the employee’s page checks every step.',
         done: connected.length > 0,
         href: first ? `/employees/${first.id}?setup=slack` : '/settings/integrations',

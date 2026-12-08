@@ -1233,7 +1233,7 @@ export function TriggersPage() {
                 Triggers · {shown.length === mine.length ? mine.length : `${shown.length} of ${mine.length}`} · fires in{' '}
                 {rangeLabel}
               </SectionTitle>
-              <div className="rounded-xl border bg-card px-2">
+              <div className="rounded-xl border bg-card px-2 max-md:border-0 max-md:bg-transparent max-md:px-0">
                 {mine.length === 0 ? (
                   <EmptyState
                     className="py-8"

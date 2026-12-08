@@ -13,9 +13,13 @@ async function dataLayer(): Promise<DataLayer> {
   if (import.meta.env.VITE_MOCK === '1') {
     const { createMockDataLayer } = await import('@/mock/index.ts')
     // `?as=member` or `?as=viewer` reviews the UI with less access than an admin's.
-    const as = new URLSearchParams(window.location.search).get('as')
+    const q = new URLSearchParams(window.location.search)
+    const as = q.get('as')
     const access = as === 'member' || as === 'viewer' ? as : undefined
-    return createMockDataLayer({ simulate: true, latencyMs: 60, traffic: true, ...(access ? { access } : {}) })
+    const data = createMockDataLayer({ simulate: true, latencyMs: 60, traffic: true, ...(access ? { access } : {}) })
+    // `?demo=first-run`: a half-set-up deployment (no limits, nobody has written yet), for the first-run checklist.
+    if (q.get('demo') === 'first-run') for (const kind of ['limit', 'message']) data.api.db.records.get(kind)?.clear()
+    return data
   }
   return createServerDataLayer()
 }
