@@ -105,6 +105,7 @@ const firstLine = (text: string) => {
  * The bindings for a set of tools: one per tool, under `tools.<segments>` (each segment of the name as an
  * identifier). An MCP tool, `mcp.<server>.<tool>`, sits under `tools.<server>.<tool>` unless that server's name
  * is taken by a namespace of the harness (`fs`, `chat`…), then under `tools.mcp.<server>.<tool>`. Clashes get a `_`.
+ * Every MCP tool also answers to `tools.mcp.<server>.<tool>` (an alias), the form its name suggests.
  */
 export function toolBindings(defs: ToolDefinition[]): ToolBinding[] {
   const sorted = [...defs].sort((a, b) => a.name.localeCompare(b.name))
@@ -123,6 +124,19 @@ export function toolBindings(defs: ToolDefinition[]): ToolBinding[] {
     for (let i = 1; i < segs.length; i++) taken.add(`${segs.slice(0, i).join('.')}.`)
     taken.add(segs.join('.'))
     out.push(binding(def, segs))
+  }
+  // The `tools.mcp.<server>.<tool>` alias of each MCP tool not already bound there, unless a binding has that path.
+  const paths = new Set(out.map((b) => b.path.join('.')))
+  for (const b of out) {
+    const def = sorted.find((d) => d.name === b.name)!
+    if (def.source !== 'mcp' || b.path[0] === 'mcp') continue
+    const segs = def.name.split('.').map(identifier)
+    if (segs[0] !== 'mcp' || segs.length < 3) continue
+    const alias = segs.join('.')
+    if (paths.has(alias) || [...paths].some((p) => p.startsWith(`${alias}.`) || alias.startsWith(`${p}.`))) continue
+    paths.add(alias)
+    b.aliases = [segs]
+    b.doc += `\nAlso callable as tools.${alias}.`
   }
   return out
 }

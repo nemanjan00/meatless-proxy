@@ -27,6 +27,11 @@ export interface ToolBinding {
   name: string
   /** Identifiers under `tools`, e.g. `['fs', 'read']`. */
   path: string[]
+  /**
+   * Other paths the same tool answers to, e.g. `['mcp', 'slack', 'search']` for an MCP tool bound at
+   * `['slack', 'search']`, so code written from the tool's name (`mcp.slack.search`) works too.
+   */
+  aliases?: string[][]
   /** The first line of its description. */
   summary: string
   /** Its description, arguments and whether code may call it without `allowWrites`. */
