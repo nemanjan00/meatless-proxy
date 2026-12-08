@@ -206,6 +206,12 @@ export interface RunnerOptions {
    */
   compactAt?: number
   /**
+   * A size in tokens over which a run compacts its context before its first model call, whatever the window: for
+   * sessions every run re-reads, such as a scheduled task's own session (`TASK_COMPACT_TOKENS`). Undefined or 0
+   * for a run leaves it to `compactAt`.
+   */
+  compactBeforeRun?: (run: Run, session: Session) => number | undefined
+  /**
    * Percent of the window that finished earlier requests must take, at the start of a run, for the model to be
    * told it can collapse them, each whole (`CONTEXT_BOUNDARY_AT`). Default 30; 0 turns it off.
    */
@@ -595,6 +601,9 @@ export function createRunner(opts: RunnerOptions): Runner {
     })
     try {
       await sessions.offload(run.id, entry.id, { text }, { meta: { automatic: true, chars: body.length } })
+      // Counted on the run, for Usage → Activity's hints on what makes runs expensive.
+      const latest = await sessions.requireRun(run.id)
+      await sessions.updateRun(run.id, { offloaded: (latest.data.offloaded ?? 0) + 1 })
       emit(ContextTopics.resultOffloaded, {
         runId: run.id,
         sessionId: run.data.sessionId,
@@ -1006,7 +1015,13 @@ export function createRunner(opts: RunnerOptions): Runner {
 
         // The safety net: compact near the end of the window, or when the provider said the request is too long.
         let compactError: string | undefined
-        if (compactAt > 0 && compactTried !== stepNow && (overflowAt === stepNow || tokens >= (window * compactAt) / 100)) {
+        // Before the first model call, a session every run re-reads may be compacted at a smaller size.
+        const startAt = stepNow === 0 ? (opts.compactBeforeRun?.(run, session) ?? 0) : 0
+        const beforeRun = startAt > 0 && tokens >= startAt
+        if (
+          compactTried !== stepNow &&
+          (beforeRun || (compactAt > 0 && (overflowAt === stepNow || tokens >= (window * compactAt) / 100)))
+        ) {
           compactTried = stepNow
           const before = tokens
           const r = await autoCompact({ run, sizing, session, history, prompt, specs, modelName, window, tokens, logger })
@@ -1023,8 +1038,9 @@ export function createRunner(opts: RunnerOptions): Runner {
               tokensAfter: tokens,
               window,
               keptEntries: r.kept,
+              ...(beforeRun ? { beforeRun: true } : {}),
             })
-            logger.info('context compacted automatically', { before, after: tokens, window, keptEntries: r.kept })
+            logger.info('context compacted automatically', { before, after: tokens, window, keptEntries: r.kept, beforeRun })
           } else {
             compactError = r.error
             emit(ContextTopics.compactFailed, { runId, sessionId: session.id, error: r.error })

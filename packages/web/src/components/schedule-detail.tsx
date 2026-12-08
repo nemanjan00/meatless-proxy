@@ -118,6 +118,17 @@ export function ScheduleDetailDialog({
                   <Link to={`/sessions/${task.session.id}`} className="hover:text-foreground hover:underline">
                     {task.session.title}
                   </Link>
+                  {task.kind === 'task' && (
+                    <span className="text-fg-tertiary">
+                      {task.sessionMode === 'fresh' ? ' · a fresh one per run' : ' · every run continues it'}
+                    </span>
+                  )}
+                </Field>
+              )}
+              {task.kind === 'task' && (task.model || task.defaultModel) && (
+                <Field label="Model">
+                  <span className="font-mono text-micro">{task.model ?? task.defaultModel}</span>
+                  {!task.model && <span className="text-fg-tertiary"> · task default</span>}
                 </Field>
               )}
             </div>

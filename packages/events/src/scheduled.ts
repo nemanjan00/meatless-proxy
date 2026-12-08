@@ -30,6 +30,16 @@ export const ONCE_GRACE_SECONDS = 3600
 export const MAX_INSTRUCTION = 16_000
 /** The most characters a task's name may have: a few words for lists, not a description. */
 export const MAX_TASK_NAME = 80
+/**
+ * A new recurring task that fires more often than this gets a fresh session per firing by default: a continuing
+ * session re-reads every earlier run at every model call, and an hourly task's history grows fastest (live, an
+ * hourly task pulling large query results cost about ten times as much per run as other work).
+ */
+export const FRESH_SESSION_BELOW_MS = 86_400_000
+/** How much of the previous run's outcome a fresh firing carries (characters). */
+export const PREVIOUS_OUTCOME_CHARS = 600
+/** The most characters a model name may have. */
+const MAX_MODEL_NAME = 200
 /** How long a name made from the instruction is (characters), before an ellipsis. */
 const FALLBACK_NAME_CHARS = 60
 
@@ -82,6 +92,11 @@ export interface ScheduledTaskData extends Record<string, unknown> {
   sessionId?: string
   sessionMode: TaskSessionMode
   report?: ReportTarget
+  /**
+   * The model its runs use, pinned for this task (a cheaper one for a simple recurring job). Unset: the
+   * deployment's task default (`TASK_DEFAULT_MODEL`), else the session's usual model.
+   */
+  model?: string
   enabled: boolean
   /** A one-off that has fired (or was missed): it doesn't fire again. */
   done?: boolean
@@ -105,9 +120,14 @@ export interface CreateScheduledTaskInput {
   employeeId: string
   requesterId?: string
   sessionId?: string
-  /** Default `continue`. Follow-ups always continue their session. */
+  /**
+   * Default: `fresh` for a recurring task that fires more often than daily (`defaultSessionMode`), else
+   * `continue`. Follow-ups always continue their session.
+   */
   sessionMode?: TaskSessionMode
   report?: ReportTarget
+  /** Pins the model its runs use. */
+  model?: string
   enabled?: boolean
 }
 
@@ -121,6 +141,8 @@ export interface ScheduledTaskPatch {
   /** `null` removes it. */
   report?: ReportTarget | null
   sessionMode?: TaskSessionMode
+  /** Pins a model; `null` unpins it. */
+  model?: string | null
   enabled?: boolean
   /** Set by the harness once the task's session exists. */
   sessionId?: string
@@ -187,6 +209,7 @@ export const scheduledTaskSchema: KindSchema = {
     { name: 'sessionId', type: 'ref', ref: 'session', description: 'Where its firings run.' },
     { name: 'sessionMode', type: 'enum', values: ['continue', 'fresh'], required: true },
     { name: 'report', type: 'json', description: 'Where it reports: a chat thread or channel, or a subject.' },
+    { name: 'model', type: 'string', description: 'The model its runs use, pinned for this task.' },
     { name: 'enabled', type: 'boolean', required: true },
     { name: 'done', type: 'boolean' },
     { name: 'lastScheduledAt', type: 'timestamp', required: true },
@@ -320,6 +343,31 @@ const checkMode = (v: unknown): TaskSessionMode => {
   return v
 }
 
+/** Validates a model name: one word (no spaces), at most 200 characters. */
+export function checkModelName(v: unknown): string {
+  if (typeof v !== 'string' || !v.trim()) throw new ValidationError('model must be a model name')
+  const name = v.trim()
+  if (name.length > MAX_MODEL_NAME || /\s/.test(name))
+    throw new ValidationError(`model must be one name without spaces, at most ${MAX_MODEL_NAME} characters`)
+  return name
+}
+
+/**
+ * The session mode a new task gets when none is given: `fresh` for a recurring task that fires more often than
+ * `FRESH_SESSION_BELOW_MS` (the shortest gap among its next firings), `continue` for daily or rarer tasks and
+ * one-offs, whose runs are few and gain from remembering the earlier ones.
+ */
+export function defaultSessionMode(when: TaskWhen, timezone: string, now: number): TaskSessionMode {
+  if (when.type !== 'cron') return 'continue'
+  try {
+    const next = nextFirings({ cron: when.cron, timezone }, now, now + 8 * 86_400_000, 12).map((d) => d.getTime())
+    for (let i = 1; i < next.length; i++) if (next[i]! - next[i - 1]! < FRESH_SESSION_BELOW_MS) return 'fresh'
+  } catch {
+    // An unreadable schedule never fires: nothing to choose.
+  }
+  return 'continue'
+}
+
 /** When a task fires next (ISO), or null. */
 export function nextTaskRun(d: ScheduledTaskData, now: number): string | null {
   if (!d.enabled || d.done) return null
@@ -396,6 +444,22 @@ export function reportHint(report: ReportTarget | undefined): string {
 }
 
 /**
+ * What a fresh firing carries from the run before it, instead of the whole history: when it ran, how it
+ * ended, the start of its final answer, and the session to read more in. Nothing when there was no run.
+ */
+export function previousOutcome(last: TaskRun | undefined, timezone: string): string[] {
+  if (!last || last.state === 'queued') return []
+  const when = Date.parse(last.at)
+  const at = Number.isNaN(when) ? last.at : `${formatLocal(when, timezone)} ${timezone}`
+  const out = last.output?.replace(/\s+/g, ' ').trim()
+  return [
+    '',
+    `Previous run (${at}, ${last.state})${out ? `: ${clipWords(out, PREVIOUS_OUTCOME_CHARS)}` : '.'}`,
+    `This run starts fresh, without the earlier runs' history${last.sessionId ? `; read more of the previous one in session ${last.sessionId} if you need it` : ''}.`,
+  ]
+}
+
+/**
  * The event a firing ingests. The instruction comes first (a fresh fork is titled after it), then
  * what the task is, who asked, and where to report.
  */
@@ -408,6 +472,7 @@ export function scheduledTaskEvent(
   const when = describeWhen(d.when, d.timezone)
   const firedAt = `${formatLocal(Date.parse(at), d.timezone)} ${d.timezone}`
   const who = opts.requesterName ?? (d.requesterId ? `contact ${d.requesterId}` : undefined)
+  const previous = d.kind === 'task' && d.sessionMode === 'fresh' ? previousOutcome(d.lastRun, d.timezone) : []
   const lines =
     d.kind === 'follow_up'
       ? [
@@ -421,6 +486,7 @@ export function scheduledTaskEvent(
           '',
           `(Scheduled task ${task.id} "${taskName(d)}", ${when}${who ? `, asked for by ${who}` : ''}. ${opts.manual ? `Run now${opts.byName ? ` by ${opts.byName}` : ''}` : `This firing: ${firedAt}`}.)`,
           reportHint(d.report),
+          ...previous,
         ]
   return {
     source: 'schedule',
@@ -505,8 +571,13 @@ export function createScheduledTasks(opts: ScheduledTasksOptions): ScheduledTask
         ...(input.requesterId ? { requesterId: input.requesterId } : {}),
         ...(input.sessionId ? { sessionId: input.sessionId } : {}),
         sessionMode:
-          kind === 'follow_up' ? 'continue' : input.sessionMode === undefined ? 'continue' : checkMode(input.sessionMode),
+          kind === 'follow_up'
+            ? 'continue'
+            : input.sessionMode === undefined
+              ? defaultSessionMode(when, timezone, clock.now())
+              : checkMode(input.sessionMode),
         ...(input.report !== undefined ? { report: checkReport(input.report) } : {}),
+        ...(input.model !== undefined && kind === 'task' ? { model: checkModelName(input.model) } : {}),
         enabled: input.enabled ?? true,
         lastScheduledAt: clock.iso(),
         fired: 0,
@@ -538,6 +609,13 @@ export function createScheduledTasks(opts: ScheduledTasksOptions): ScheduledTask
       if (patch.timezone !== undefined) p.timezone = checkTimeZone(patch.timezone)
       if (patch.graceSeconds !== undefined) p.graceSeconds = checkGrace(patch.graceSeconds)
       if (patch.sessionMode !== undefined && d.kind === 'task') p.sessionMode = checkMode(patch.sessionMode)
+      if (patch.model === null) {
+        if (d.model !== undefined) p.model = undefined
+      } else if (patch.model !== undefined) {
+        if (d.kind !== 'task') throw new ValidationError("a follow-up runs in its session: it can't pin a model")
+        const model = checkModelName(patch.model)
+        if (model !== d.model) p.model = model
+      }
       if (patch.report === null) p.report = undefined
       else if (patch.report !== undefined) p.report = checkReport(patch.report)
       if (patch.sessionId !== undefined) p.sessionId = patch.sessionId

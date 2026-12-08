@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
+import { ModelPicker } from '@/components/model-picker.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
 import { ScheduleCalendar } from '@/components/schedule-calendar.tsx'
 import { ScheduleDetailDialog } from '@/components/schedule-detail.tsx'
@@ -232,7 +233,18 @@ interface FormState {
   recurring: RecurringForm
   timezone: string
   channelId: string
-  fresh: boolean
+  /** `auto` (new tasks): fresh when it runs more often than daily, as the server decides. */
+  session: 'auto' | 'continue' | 'fresh'
+  /** Empty: the task default. */
+  model: string
+}
+
+const DAY_MS = 86_400_000
+
+/** Whether firings come more often than daily: what a new task's automatic session mode goes by. */
+export function firesMoreThanDaily(next: string[]): boolean {
+  const ms = next.map((n) => Date.parse(n))
+  return ms.some((t, i) => i > 0 && t - ms[i - 1]! < DAY_MS)
 }
 
 function initialForm(task: ScheduledTask | null, employeeId: string, now: number): FormState {
@@ -250,7 +262,8 @@ function initialForm(task: ScheduledTask | null, employeeId: string, now: number
         : { preset: 'weekday', time: '09:00', weekday: 1, monthDay: 1, cron: '0 9 * * 1-5' },
     timezone: tz,
     channelId: task?.report?.channelId && !task.report.threadId ? task.report.channelId : '',
-    fresh: task?.sessionMode === 'fresh',
+    session: task ? task.sessionMode : 'auto',
+    model: task?.model ?? '',
   }
   return base
 }
@@ -340,7 +353,8 @@ export function ScheduleDialog({
           instruction: form.instruction,
           when,
           timezone: form.timezone,
-          ...(followUp ? {} : { sessionMode: form.fresh ? 'fresh' : 'continue' }),
+          ...(followUp || form.session === 'auto' ? {} : { sessionMode: form.session }),
+          ...(followUp || form.model.trim() === (task.model ?? '') ? {} : { model: form.model.trim() || null }),
         })
         toast('Schedule saved')
       } else {
@@ -351,7 +365,8 @@ export function ScheduleDialog({
           when,
           timezone: form.timezone,
           ...(form.channelId ? { report: { channelId: form.channelId } } : {}),
-          ...(form.mode === 'recurring' && form.fresh ? { sessionMode: 'fresh' } : {}),
+          ...(form.session !== 'auto' ? { sessionMode: form.session } : {}),
+          ...(form.model.trim() ? { model: form.model.trim() } : {}),
         })
         toast('Task scheduled')
       }
@@ -549,11 +564,44 @@ export function ScheduleDialog({
               </select>
             </Row>
           )}
-          {!followUp && form.mode === 'recurring' && (
-            <label className="flex items-center gap-2 text-micro text-fg-secondary">
-              <input type="checkbox" checked={form.fresh} onChange={(e) => set('fresh', e.target.checked)} />A fresh session for
-              every run (by default each run continues the last one and remembers it)
-            </label>
+          {!followUp && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Row
+                id="sched-session"
+                label="Session"
+                hint={
+                  form.session === 'fresh'
+                    ? 'starts clean, told how the last run ended'
+                    : form.session === 'continue'
+                      ? 'remembers (and re-reads) earlier runs'
+                      : undefined
+                }
+              >
+                <select
+                  id="sched-session"
+                  className={selectClass}
+                  value={form.session}
+                  onChange={(e) => set('session', e.target.value as FormState['session'])}
+                >
+                  {!task && (
+                    <option value="auto">
+                      Automatic ({form.mode === 'recurring' && preview && firesMoreThanDaily(preview.next) ? 'fresh' : 'continue'}
+                      )
+                    </option>
+                  )}
+                  <option value="continue">Continue one session</option>
+                  <option value="fresh">Fresh session per run</option>
+                </select>
+              </Row>
+              <Row id="sched-model" label="Model" hint="cheaper ones suit simple jobs">
+                <ModelPicker
+                  id="sched-model"
+                  value={form.model}
+                  onChange={(v) => set('model', v)}
+                  defaultLabel={task?.defaultModel ? `Task default (${task.defaultModel})` : 'Default'}
+                />
+              </Row>
+            </div>
           )}
           {error && (
             <p role="alert" className="text-micro text-[var(--red)]">

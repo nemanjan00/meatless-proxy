@@ -2,6 +2,7 @@ import type * as Api from '@mp/api'
 import { MAX_OCCURRENCE_RANGE_DAYS, runOutcome } from '@mp/api'
 import { DeniedError, NotFoundError, UnavailableError, ValidationError, errorMessage } from '@mp/core'
 import {
+  checkModelName,
   checkTimeZone,
   checkWhen,
   describeWhen,
@@ -25,6 +26,7 @@ import { principalOf, viewerOf } from '../auth/guard.ts'
 import type { ChatVisibility } from '../auth/visibility.ts'
 import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import { actorOf } from '../http/views.ts'
+import { taskDefaultModel } from '../config.ts'
 import type { Services } from '../services.ts'
 
 export { backfillTaskNames, taskNamer } from './names.ts'
@@ -176,6 +178,8 @@ export async function taskView(
     requester: requester ? { id: requester.id, name: requester.data.name } : null,
     session: session ? { id: session.id, title: session.data.title, slug: session.data.slug } : null,
     sessionMode: d.sessionMode,
+    model: d.model ?? null,
+    defaultModel: (d.kind === 'task' ? taskDefaultModel(s.config) : undefined) ?? null,
     report: r
       ? r.type === 'chat'
         ? {
@@ -254,6 +258,15 @@ export function scheduleRoutes(s: Services, vis: ChatVisibility): Hono {
   const timezoneOf = async (raw: unknown) => {
     const tz = optString(raw, 'timezone')
     return tz ? checkTimeZone(tz) : svc().defaultTimezone()
+  }
+  /** A model to pin: a name, or (patching) `null` to unpin. */
+  const modelOf = (raw: unknown, patching: boolean): string | null | undefined => {
+    if (raw === undefined) return undefined
+    if (raw === null || raw === '') {
+      if (patching) return null
+      return undefined
+    }
+    return checkModelName(raw)
   }
   const reportOf = async (c: Context, raw: unknown) => {
     if (raw === undefined) return undefined
@@ -386,6 +399,7 @@ export function scheduleRoutes(s: Services, vis: ChatVisibility): Hono {
     const report = await reportOf(c, body.report)
     if (body.sessionMode !== undefined && body.sessionMode !== 'continue' && body.sessionMode !== 'fresh')
       throw new BadRequestError('sessionMode must be continue or fresh')
+    const model = modelOf(body.model, false)
     const t = await svc().create(
       {
         employeeId,
@@ -396,6 +410,7 @@ export function scheduleRoutes(s: Services, vis: ChatVisibility): Hono {
         requesterId: principalOf(c).contactId,
         ...(report ? { report } : {}),
         ...(body.sessionMode ? { sessionMode: body.sessionMode } : {}),
+        ...(model ? { model } : {}),
       },
       actor(c),
     )
@@ -420,6 +435,8 @@ export function scheduleRoutes(s: Services, vis: ChatVisibility): Hono {
         throw new BadRequestError('sessionMode must be continue or fresh')
       patch.sessionMode = body.sessionMode
     }
+    const model = modelOf(body.model, true)
+    if (model !== undefined) patch.model = model
     const report = await reportOf(c, body.report)
     if (report !== undefined) patch.report = report
     if (!Object.keys(patch).length) throw new ValidationError('nothing to change')

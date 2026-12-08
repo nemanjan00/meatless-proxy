@@ -10,6 +10,7 @@ import {
   type UsageActivity,
 } from '@mp/api'
 import { CON, EMP, type MockDb, mockId, PRO, rng } from './data.ts'
+import { mockRunCosts } from './run-costs.ts'
 
 /** What the activity mock borrows from the mock API. */
 export interface MockActivityHelpers {
@@ -235,6 +236,12 @@ export function createMockActivityApi({ db, delay, get, whoami }: MockActivityHe
             .sort((a, b) => (a[0] < b[0] ? -1 : 1))
             .map(([t, p]) => ({ t, ...Object.fromEntries(keys.map((k) => [k, p[k] ?? 0])) })),
         },
+        runCosts: mockRunCosts(
+          runs().filter((r) => r.at >= since && r.at < now),
+          since,
+          now,
+          (kind, id) => (kind === 'contact' ? name<ContactData>('contact', id) : name<EmployeeData>('employee', id)),
+        ),
       }
       return delay(out)
     },

@@ -6,6 +6,7 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { principalOf } from '../auth/guard.ts'
 import type { Services } from '../services.ts'
+import { runCosts } from './usage-run-costs.ts'
 
 /**
  * Usage → Activity (docs/spec.md#usage): who asks the employees for work, how much each employee and
@@ -97,7 +98,7 @@ export async function usageActivity(d: ActivityDeps, range: Api.ActivityRange, n
   const runWhere: Condition[] = [...inRange, { field: 'result.output', op: 'ne', value: NOTED_OUTPUT }]
   const records = d.store.records
 
-  const [runs, buckets, usage, events, projectLinks] = await Promise.all([
+  const [runs, buckets, usage, events, projectLinks, perRun] = await Promise.all([
     records.aggregate('run', {
       where: runWhere,
       groupBy: ['requesterId', 'employeeId', 'sessionId', 'cause.source', 'cause.type'],
@@ -118,6 +119,7 @@ export async function usageActivity(d: ActivityDeps, range: Api.ActivityRange, n
     }),
     records.aggregate('event', { where: inRange, groupBy: ['source', 'actorContactId'] }),
     d.store.links.query({ from: { kind: 'session' }, to: { kind: 'project' } }),
+    runCosts(d, since, until),
   ])
 
   // Sessions → projects (any link but a mention, like the session list).
@@ -264,6 +266,7 @@ export async function usageActivity(d: ActivityDeps, range: Api.ActivityRange, n
     projects: projectRows.sort(byTraffic),
     sources: sourceRows,
     series,
+    runCosts: perRun,
   }
 }
 

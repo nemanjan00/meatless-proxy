@@ -378,6 +378,16 @@ export const configSchema = z.object({
     .string()
     .optional()
     .transform((v) => v?.trim() || undefined),
+  /**
+   * The model of scheduled tasks that don't pin one, on the same provider: a simple recurring job (a digest, a
+   * check) often does as well on a cheaper model. `router` means ROUTER_MODEL. Default: the usual model.
+   */
+  TASK_DEFAULT_MODEL: optStr,
+  /**
+   * A scheduled task that keeps one session compacts it before a run whose context is over this many tokens
+   * (estimated), so every model call of the run doesn't re-read every earlier run (0 = never).
+   */
+  TASK_COMPACT_TOKENS: z.coerce.number().int().min(0).default(50_000),
   /** Chat attachments: bytes per image (PNG, JPEG, GIF, WebP). */
   CHAT_ATTACHMENT_MAX_BYTES: z.coerce
     .number()
@@ -625,6 +635,13 @@ export function contextWindowFor(c: Pick<Config, 'MODEL' | 'MODEL_CONTEXT_TOKENS
     c.MODEL_CONTEXT_TOKENS && (!c.MODEL || same(model, c.MODEL)) ? c.MODEL_CONTEXT_TOKENS : contextWindowOf(model)
 }
 
+/** The model of scheduled tasks that don't pin one (`TASK_DEFAULT_MODEL`; `router` is ROUTER_MODEL), or undefined. */
+export function taskDefaultModel(c: Pick<Config, 'TASK_DEFAULT_MODEL' | 'ROUTER_MODEL'>): string | undefined {
+  const v = c.TASK_DEFAULT_MODEL?.trim()
+  if (!v) return undefined
+  return v.toLowerCase() === 'router' ? c.ROUTER_MODEL : v
+}
+
 /** A summary of the configuration that is safe to log: secret values are replaced by whether they are set. */
 export function describeConfig(c: Config): Record<string, unknown> {
   return {
@@ -637,6 +654,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
           baseUrl: c.OPENAI_BASE_URL,
           model: c.MODEL,
           ...(c.ROUTER_MODEL ? { routerModel: c.ROUTER_MODEL } : {}),
+          ...(taskDefaultModel(c) ? { taskModel: taskDefaultModel(c) } : {}),
           apiKey: c.OPENAI_API_KEY ? 'set' : 'unset',
         }
       : 'none',
@@ -651,6 +669,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
     context: {
       window: c.MODEL_CONTEXT_TOKENS ?? (c.MODEL ? contextWindowOf(c.MODEL) : null),
       compactAt: c.CONTEXT_COMPACT_AT || 'off',
+      taskCompactTokens: c.TASK_COMPACT_TOKENS || 'off',
       nearAt: c.CONTEXT_NEAR_AT || 'off',
       notes: c.CONTEXT_NOTES.length ? c.CONTEXT_NOTES : 'off',
       compactKeep: c.CONTEXT_COMPACT_KEEP,

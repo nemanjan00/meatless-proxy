@@ -56,7 +56,10 @@ export interface CreateTaskRequest {
   timezone: string
   requesterId?: string
   report?: ReportTarget
+  /** Default: `fresh` for tasks that fire more often than daily, else `continue` (`defaultSessionMode`). */
   sessionMode?: TaskSessionMode
+  /** Pins the model its runs use. */
+  model?: string
   graceSeconds?: number
   /** The session and run that asked for it (an employee's tool call), for the naming call's usage. */
   from?: { sessionId: string; runId?: string }
@@ -139,6 +142,8 @@ export function scheduleSummary(tasks: ScheduledTasks, t: ScheduledTask, now: nu
     fired: d.fired,
     ...(d.report ? { report: (d.report.label ?? reportName(d.report)) as Json } : {}),
     ...(d.sessionId ? { sessionId: d.sessionId } : {}),
+    ...(d.kind === 'task' ? { session: d.sessionMode } : {}),
+    ...(d.model ? { model: d.model } : {}),
     ...(d.requesterId ? { requesterId: d.requesterId } : {}),
   }
 }
@@ -261,6 +266,7 @@ export function createScheduleService(deps: StdlibDeps): ScheduleService {
           ...(req.requesterId ? { requesterId: req.requesterId } : {}),
           ...(req.report ? { report: req.report } : {}),
           ...(req.sessionMode ? { sessionMode: req.sessionMode } : {}),
+          ...(req.model ? { model: req.model } : {}),
           ...(req.graceSeconds !== undefined ? { graceSeconds: req.graceSeconds } : {}),
         },
         actor,

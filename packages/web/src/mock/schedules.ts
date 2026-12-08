@@ -174,6 +174,8 @@ interface MockTask {
   requesterId: string | null
   sessionId: string | null
   sessionMode: 'continue' | 'fresh'
+  /** Pinned for its runs. */
+  model?: string
   report: ScheduledTask['report']
   lastRun: ScheduleLastRun | null
   fired: number
@@ -188,6 +190,16 @@ interface MockState {
 }
 
 const state = new WeakMap<MockDb, MockState>()
+
+/** What unpinned tasks run on here, like `TASK_DEFAULT_MODEL`. */
+export const MOCK_TASK_DEFAULT_MODEL = 'k3-mini'
+
+/** A new task's session mode, like the server's: fresh when it fires more often than daily. */
+export function mockSessionMode(when: ScheduleWhen, now: number): 'continue' | 'fresh' {
+  if (when.type !== 'cron') return 'continue'
+  const next = mockNext(when, now, 6).map((x) => Date.parse(x))
+  return next.some((t, i) => i > 0 && t - next[i - 1]! < DAY) ? 'fresh' : 'continue'
+}
 
 /** The most occurrences listed for one task in a range, like the server's. */
 const MAX_TASK_OCCURRENCES = 2000
@@ -250,6 +262,8 @@ function seed(db: MockDb): MockState {
       employeeId: EMP.billing,
       requesterId: CON.ana,
       sessionId: SES.billingIntake,
+      // Reasons over a week of invoices: pinned to the bigger model, unlike the task default.
+      model: 'k3',
       report: { label: '#billing', channelId: CHN.billing },
       fired: 3,
       lastRun: {
@@ -345,7 +359,8 @@ function seed(db: MockDb): MockState {
       employeeId: EMP.infra,
       requesterId: CON.chen,
       sessionId: SES.inc42,
-      sessionMode: 'fresh',
+      // Made before frequent tasks got a fresh session by default: each run re-reads the earlier ones.
+      sessionMode: 'continue',
       report: null,
       fired: 70,
       createdAt: at(now - 3 * DAY),
@@ -394,6 +409,8 @@ export function createMockSchedulesApi(h: MockSchedulesHelpers): SchedulesApi {
       requester: t.requesterId ? { id: t.requesterId, name: requester?.data.name ?? t.requesterId } : null,
       session: session ? { id: session.id, title: session.data.title, slug: session.data.slug } : null,
       sessionMode: t.sessionMode,
+      model: t.model ?? null,
+      defaultModel: t.kind === 'task' ? MOCK_TASK_DEFAULT_MODEL : null,
       report: t.report,
       lastRun: t.lastRun,
       fired: t.fired,
@@ -495,7 +512,8 @@ export function createMockSchedulesApi(h: MockSchedulesHelpers): SchedulesApi {
         employeeId: body.employeeId,
         requesterId: me.contactId,
         sessionId: null,
-        sessionMode: body.sessionMode ?? 'continue',
+        sessionMode: body.sessionMode ?? mockSessionMode(when, db.now()),
+        ...(body.model?.trim() ? { model: body.model.trim() } : {}),
         report: channel ? { label: `#${channel.data.name}`, channelId: body.report!.channelId! } : null,
         lastRun: null,
         fired: 0,
@@ -533,6 +551,11 @@ export function createMockSchedulesApi(h: MockSchedulesHelpers): SchedulesApi {
         t.enabled = patch.enabled
       }
       if (patch.sessionMode) t.sessionMode = patch.sessionMode
+      if (patch.model === null || patch.model === '') delete t.model
+      else if (patch.model !== undefined) {
+        if (/\s/.test(patch.model.trim())) return fail(422, 'validation', 'model must be one name without spaces')
+        t.model = patch.model.trim()
+      }
       return delay(await view(t))
     },
 

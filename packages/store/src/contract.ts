@@ -243,6 +243,28 @@ export function storeContract(name: string, make: (ctx: ContractContext) => Prom
         expect(await count([{ field: 'r.ids', op: 'contains', value: 't2' }])).toBe(1)
       })
 
+      it('aggregates nested numbers of records picked by id, and only those where a field exists', async () => {
+        // Shaped like runs: Usage → Activity sums each outlier's context sizes, model calls and offloaded results.
+        const mk = (data: Record<string, unknown>) => store.records.create('trip', data)
+        const a = await mk({ sid: 's1', steps: 2, ctx: { tokens: 1000 }, off: 1 })
+        const b = await mk({ sid: 's1', steps: 3, ctx: { tokens: 500 } })
+        const c = await mk({ sid: 's2', steps: 4 })
+        await mk({ sid: 's2', steps: 100, ctx: { tokens: 9999 }, off: 9 })
+        const where: Condition[] = [{ field: 'id', op: 'in', value: [a.id, b.id, c.id] }]
+        const rows = (await store.records.aggregate('trip', { where, groupBy: ['sid'], sum: ['steps', 'ctx.tokens', 'off'] }))
+          .map((r) => [r.group[0], r.count, r.sum.steps, r.sum['ctx.tokens'], r.sum.off])
+          .sort((x, y) => (String(x[0]) < String(y[0]) ? -1 : 1))
+        expect(rows).toEqual([
+          ['s1', 2, 5, 1500, 1],
+          ['s2', 1, 4, 0, 0],
+        ])
+        const measured = await store.records.aggregate('trip', {
+          where: [...where, { field: 'ctx.tokens', op: 'exists', value: true }],
+        })
+        expect(measured.map((r) => r.count)).toEqual([2])
+        expect(await store.records.aggregate('trip', { where: [{ field: 'id', op: 'in', value: [] }] })).toEqual([])
+      })
+
       it('ne and nin match records where the field is missing', async () => {
         await store.records.create('flag', { n: 1 })
         await store.records.create('flag', { n: 2, deleted: false })
