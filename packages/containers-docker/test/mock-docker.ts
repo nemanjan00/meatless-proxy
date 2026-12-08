@@ -113,7 +113,11 @@ export class MockDocker implements DockerLike {
   }
 
   private find(idOrName: string) {
-    const c = this.containers.get(idOrName) ?? [...this.containers.values()].find((x) => x.name === idOrName)
+    // A removed container's name can be taken again, as in Docker: the live one wins.
+    const c =
+      this.containers.get(idOrName) ??
+      [...this.containers.values()].find((x) => x.name === idOrName && !x.removed) ??
+      [...this.containers.values()].find((x) => x.name === idOrName)
     return c && !c.removed ? c : undefined
   }
 
@@ -140,7 +144,11 @@ export class MockDocker implements DockerLike {
       },
       remove: async () => {
         this.record('network.remove', id)
-        if (!this.networks.delete(id)) throw new HttpError(404, 'no such network')
+        const net = this.networks.get(id)
+        if (!net) throw new HttpError(404, 'no such network')
+        // Like Docker: a network with endpoints can't be removed.
+        if ((net.connected ?? []).length) throw new HttpError(403, `error while removing network: ${id} has active endpoints`)
+        this.networks.delete(id)
         return {}
       },
       connect: async (opts: Record<string, any>) => {
@@ -220,6 +228,9 @@ export class MockDocker implements DockerLike {
         self.record('container.remove', idOrName, opts)
         const c = must()
         c.removed = true
+        // Like Docker: a removed container leaves its networks.
+        for (const net of self.networks.values())
+          if (net.connected) net.connected = net.connected.filter((x: string) => x !== c.name && x !== c.id)
         return {}
       },
       async logs(opts: Record<string, any>) {

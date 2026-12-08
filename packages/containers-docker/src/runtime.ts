@@ -392,13 +392,20 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
    */
   async function createForwarder(spec: EnvSpec, net: string, labels: Record<string, string>): Promise<void> {
     const previewNet = previewNetworkName(spec.name)
-    await docker.createNetwork({
-      Name: previewNet,
-      Driver: 'bridge',
-      Internal: true,
-      CheckDuplicate: true,
-      Labels: { ...labels, [LABEL_ROLE]: PREVIEW_SUFFIX },
-    })
+    try {
+      await docker.createNetwork({
+        Name: previewNet,
+        Driver: 'bridge',
+        Internal: true,
+        CheckDuplicate: true,
+        Labels: { ...labels, [LABEL_ROLE]: PREVIEW_SUFFIX },
+      })
+    } catch (e) {
+      // Left over from a removal that couldn't finish (another harness container was still on it): this
+      // deployment's own network is reused; anyone else's is an error.
+      if (statusOf(e) !== 409) throw mapError(e, `network ${previewNet}`)
+      if (!owns((await docker.getNetwork(previewNet).inspect()).Labels)) throw mapError(e, `network ${previewNet}`)
+    }
     const name = previewName(spec.name)
     const c = await docker.createContainer({
       name,
@@ -629,14 +636,20 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
         if (statusOf(e) !== 404) throw mapError(e, `container ${id}`)
       }
     }
-    if (self) {
-      // The harness container may be on the preview network: a network with endpoints can't be removed.
-      await docker
-        .getNetwork(previewNetworkName(name))
-        .disconnect({ Container: self, Force: true })
-        .catch(() => undefined)
-      attached.delete(previewNetworkName(name))
+    // Harness containers join the preview network to forward previews, and a network with endpoints can't be
+    // removed. That's not only this one: during a rolling deploy the previous harness container is still attached.
+    // Every container left on it is disconnected (the environment's own are gone by now).
+    const previewNet = previewNetworkName(name)
+    try {
+      const info = await docker.getNetwork(previewNet).inspect()
+      if (owns(info.Labels)) {
+        const left = new Set([...Object.keys(info.Containers ?? {}), ...(self ? [self] : [])])
+        for (const c of left) await docker.getNetwork(previewNet).disconnect({ Container: c, Force: true }).catch(() => undefined)
+      }
+    } catch (e) {
+      if (statusOf(e) !== 404) throw mapError(e, `network ${previewNet}`)
     }
+    attached.delete(previewNet)
     for (const net of [networkName(name), egressNetworkName(name), previewNetworkName(name)]) {
       try {
         if (!owns((await docker.getNetwork(net).inspect()).Labels)) continue
