@@ -245,7 +245,11 @@ export function PeoplePage() {
       actions={addButton('outline')}
       filters={
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2" data-testid="people-filters">
-          <div className="flex items-center gap-0.5" role="tablist" aria-label="Show">
+          <div
+            className="flex max-w-full items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
+            role="tablist"
+            aria-label="Show"
+          >
             {[{ value: ANY, plural: 'Everyone' }, ...LIST_TYPES, ONLINE_AGENTS].map((t) => (
               <button
                 key={t.value}
@@ -254,7 +258,7 @@ export function PeoplePage() {
                 aria-selected={type === t.value}
                 onClick={() => update({ type: t.value })}
                 className={cn(
-                  'h-6 rounded-md border border-transparent px-2 text-fg-tertiary transition-quick hover:text-foreground',
+                  'h-6 shrink-0 rounded-md border border-transparent px-2 whitespace-nowrap text-fg-tertiary transition-quick hover:text-foreground',
                   type === t.value && 'border-border bg-secondary text-foreground',
                 )}
               >
@@ -757,7 +761,10 @@ function RecentRequests({ id }: { id: string }) {
                   </span>
                   {r.project && <Tag className="hidden max-w-32 truncate sm:inline-flex">{r.project.name}</Tag>}
                   <EmployeeAvatar name={r.employee.name} id={r.employee.id} className="size-4" />
-                  <time className="w-8 shrink-0 text-right text-micro text-fg-quaternary tabular-nums" dateTime={at}>
+                  <time
+                    className="min-w-8 shrink-0 text-right whitespace-nowrap text-micro text-fg-quaternary tabular-nums"
+                    dateTime={at}
+                  >
                     {timeAgo(at)}
                   </time>
                 </Link>
