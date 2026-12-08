@@ -1,7 +1,9 @@
 import type { Message } from '@mp/chat'
+import type { FakeGitCache } from '@mp/git'
 import type { App, Services } from '@mp/server'
 import type { Run } from '@mp/sessions'
 import type { UsageTotals } from '@mp/usage'
+import type { FakeSlack } from './slack.ts'
 
 /** The outcome of one check. `reason` says why, in a few words, pass or fail. */
 export interface CheckResult {
@@ -27,6 +29,14 @@ export interface Scenario {
   checks: Check[]
   /** How long the runs may take to settle (default: the runner's timeout). */
   timeoutMs?: number
+  /** Model calls per run before it pauses (default: the runner's `maxSteps`). */
+  maxSteps?: number
+  /** Most tokens the whole scenario may spend; more fails it (the `budget` check). Default: the runner's `maxTokens`. */
+  maxTokens?: number
+  /** More app settings for this scenario. */
+  env?: Record<string, string>
+  /** Real git (the git-cli adapter, in the app's data directory) instead of the fake: needs the `git` command. */
+  realGit?: boolean
 }
 
 /** A tool call the model made, as recorded in the run history. */
@@ -35,6 +45,10 @@ export interface ToolCall {
   sessionId: string
   /** The tool's name, dotted (`chat.reply`). */
   name: string
+  /** The name exactly as the model wrote it (`chat__reply`, or with a made-up prefix). */
+  rawName: string
+  /** The tool the harness ran it as (its result's name), when there is a result. */
+  ranAs?: string
   args: Record<string, unknown>
   /** The id of the call (what checklist evidence refers to through its result entry). */
   callId: string
@@ -49,6 +63,13 @@ export interface EvalContext {
   services: Services
   /** Free-form values the setup keeps for the action and the checks. */
   state: Record<string, any>
+  /**
+   * The app's git cache when it's the fake (a remote per repository URL; seed files with `addRemoteCommit`),
+   * null with `realGit`.
+   */
+  git: FakeGitCache | null
+  /** The fake Slack workspace the app's Slack integration talks to (connect the employee with `connectSlack`). */
+  slack: FakeSlack
   /**
    * Posts a message through the HTTP API, as `as` (a contact id; default the
    * deployment's web user). `channel` is a channel name (`requests`) or id.

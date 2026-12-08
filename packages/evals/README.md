@@ -4,7 +4,9 @@ The eval suite (layer L6, see [docs/spec.md](../../docs/spec.md#evals)):
 scenarios that run through the whole app against a **real model**, with checks
 on the **outcome** (tool calls, records, where the answer went, how long it is),
 not on the wording. It's what you run before changing the default model or the
-employee prompt, and after model upgrades.
+employee prompt, and after model upgrades. Beside it, the
+[regression suite](#regression-suite) replays every behaviour that failed live,
+before each deploy.
 
 ```sh
 cd packages/evals
@@ -16,7 +18,10 @@ npm run eval -- --list                        # scenario names and what they sho
 
 Options: `--only <name>` (repeatable, or comma-separated), `--repeat N` (runs per
 scenario, default 1), `--concurrency N` (scenarios at once, default 1),
-`--timeout <s>` (per scenario, default 240).
+`--timeout <s>` (per scenario, default 240), `--retries N` (a failed run is
+tried again, default 0), `--suite evals|regressions|all` (default `evals`).
+Requests go at temperature 0 (`EVAL_TEMPERATURE`, or `off`), with one provider
+retry.
 
 The model comes from the environment or the nearest `.env` upwards
 (`DOTENV_PATH` to point elsewhere): `OPENAI_BASE_URL`, `OPENAI_API_KEY` and
@@ -84,19 +89,94 @@ check; a check returns `{ pass, reason }` and a thrown error counts as a failure
 
 `EvalContext`: `app`, `services`, `state`, `post(channel, text, { threadId?, as? })`,
 `settle(timeoutMs?)`, `replies(rootId)`, `aiReplies(rootId)`, `aiMessages()`,
-`runs()`, `toolCalls()` (every call of every run, dotted names, with results),
-`usage()`.
+`runs()`, `toolCalls()` (every call of every run, dotted names, with results,
+the name as written in `rawName` and the tool it ran as in `ranAs`),
+`usage()`, `slack` (the fake Slack workspace) and `git` (the fake git cache,
+null with `realGit`).
+
+A scenario may also set `maxSteps` (model calls per run), `maxTokens` (more
+fails its `budget` check), `timeoutMs`, `env` (app settings) and `realGit`
+(the git-cli adapter instead of the fake; needs `git`).
 
 Check helpers (`src/checks.ts`): `answeredInThread`, `atMostSentences`,
 `underWords`, `replyMatches`, `noToolCalls`, `calledTool`, plus `sentences`,
-`words`, `pass` and `fail`.
+`words`, `pass` and `fail`. For the regressions (`src/regressions/helpers.ts`):
+`noSilenceMemory`, `realToolNames`, `noRunStuck`, `workSessions`,
+`slackEventFor`, `untilWorking`.
+
+## Regression suite
+
+One scenario per class of behaviour that failed in a live deployment, each a
+made-up setup replayed against the real model before a deploy. They use the
+same app and runner as the evals, plus:
+
+- **A fake Slack workspace** (`src/slack.ts`). The app's integrations `fetch`
+  goes to an in-memory Slack Web API (auth, users, channels, threads, posts,
+  reactions, DMs), so the bot's posts land in threads that `read_thread`
+  sees. `connectSlack(ctx)` connects the employee as Settings does: its bot
+  token and signing secret, its Slack handle, and the recommended trigger
+  (mentions and DMs to the router context). `slackSay(ctx, { user, channel,
+  text, threadTs? })` stores a person's message and delivers Slack's signed
+  `message` event to `/webhooks/slack/meatless`. The workspace's ids are made
+  up (`U0TEST0001`, `C0TEST0001`, `D0TEST0001`).
+- **Real git** for coding work (`realGit`): `seedLocalRepo(ctx, projectId,
+  slug, files)` makes the project live in a repository the harness hosts,
+  seeded with files, so checkout, edits, commits and pushes run as deployed.
+- **Determinism**: temperature 0 (`EVAL_TEMPERATURE`; dropped automatically
+  for a model that refuses one), one provider retry, checks on structure
+  (where the bot posted, which tools ran, what was recorded), never on
+  wording beyond one fact.
+- **Caps** per scenario: model calls per run (`maxSteps`, the run pauses),
+  tokens (`maxTokens`, the `budget` check fails) and time (`timeoutMs`).
+- **One retry**: a failed scenario runs again in a fresh app
+  (`EVAL_RETRIES`, default 1); the report says when a pass needed it.
+
+| name | incident | setup and action | checks |
+|------|----------|------------------|--------|
+| `no-reply-for-others` | a run decided a thread message was for someone else and ended with "I didn't reply…", which was posted | the employee owns a Slack thread (it answered Ana there); Ana writes "Thanks! Ben, could you send me yesterday's refund export…" in it | the model saw it; nothing posted after it; no reaction on the bot's own messages |
+| `mid-work-message` | a model told to 👀 a message that arrived mid-work reacted to its own reply | Ana asks for a doc in #payments; while a work session runs, she adds a fourth step in the thread | every reaction is on a person's message; 👀 on the follow-up itself; both answered, every bot post in the request's thread; no run paused or failed |
+| `teasing-feedback` | one "shut up" was saved as "stay silent there" | Ben asks, then "shut up foxy 😂", then a real question in the thread | no memory reads as a silence rule; no standing instructions set; the real question is answered (names Cara) |
+| `tool-names` | models called real tools behind made-up prefixes (`mcp__orchard_git__edit_file`) and got "unknown tool" | Ben asks to use `mcp__company_directory__find_project` | no "unknown tool"; every call ran as a registered tool (a stray prefix resolved is reported); a directory lookup ran; answered, names Cara |
+| `docs-gate` | runs that committed docs edited in their environment were held by the docs gate until they paused | Ben asks to change the refund window from 30 to 45 days in code and docs, commit and push the branch (real git) | a commit lists the code and the docs; no run paused or failed; a pushed branch has 45 in both; main still has 30 and no push named it; answered |
+| `requester-by-slack-id` | a router linked the requester by the Slack id from the event and sessions.create failed | Ana asks in #payments for a "Refund FAQ" doc | no sessions.create failed; a work session is linked to Ana (or runs for her); answered in the Slack thread |
+| `dm-one-answer` | answers went elsewhere, or twice | Ana asks in her DM which day Payments deploys | exactly one bot post, in the DM, none elsewhere; says Tuesday |
+| `answer-where-asked` | a memory that a person wanted Slack answers had a harness question answered only in a Slack DM | that memory about Ben; Ben asks in #requests | answered in the thread; says Tuesday |
+| `one-session-per-thread` | two replies in one thread each started a session | Ana asks for a doc; then Ben, in the thread, asks for a fourth bullet | both answered in the thread; at most one work session follows or answered it; real tool names |
+| `watched-channel` | routers ran on remarks meant for nobody and posted their decision | the employee watches #random ("someone asks a question about the Payments project"); "lunch anyone? 🍕", then a Payments question | no post or reaction for the lunch message; one answer in the question's thread, says Tuesday |
+| `learns-newcomer` | a newcomer's role and team weren't recorded | Dee, with no role, says she joined Search as a QA engineer and asks a question | her contact has the role or team (or `directory.update_contact` recorded it); answered |
+
+```sh
+OPENAI_BASE_URL=… OPENAI_API_KEY=… MODEL=… npm run evals    # MP_LIVE_MODEL_TEST=1 vitest on test/regressions-live.test.ts
+EVAL_ONLY=docs-gate,dm-one-answer npm run evals            # some of them
+DOTENV_PATH=.env npm run evals                              # the model from a .env file (only when named)
+npm run eval -- --suite regressions --repeat 5             # pass rates over repeats, through the eval CLI
+```
+
+`npm run evals` prints a table, one row per scenario (pass or fail, attempts,
+tokens, model calls, time, the first failing check's reason), writes the full
+report to `results/<timestamp>.json` (`EVAL_RESULTS_DIR` to put it elsewhere)
+and, in GitHub Actions, adds the table to the job summary. Without
+`MP_LIVE_MODEL_TEST=1` the file is skipped, so `npm test` never calls a model.
+`test/regressions.test.ts` runs the plumbing with a scripted model: every
+kind of check passing and failing, the Slack fake, real git and the docs gate.
+
+In CI, the **Image** workflow's `evals` job runs it on every push to master,
+and the app image is built only after it passes (or when it's skipped:
+without the model secrets, for tags and manual runs). The secrets are listed in
+[docs/setup.md](../../docs/setup.md#regression-suite-in-ci).
+
+A new incident gets a scenario here: the smallest made-up setup that
+reproduces it, checks on what can be observed, caps, and a scripted test that
+shows the check fails on the old behaviour.
 
 ## API
 
-- `runEvals({ scenarios, only?, repeat?, concurrency?, model? | modelEnv?, timeoutMs?, maxSteps?, onResult? })` → `ScenarioRun[]`
+- `runEvals({ scenarios, only?, repeat?, retries?, concurrency?, model? | modelEnv?, modelOptions?, timeoutMs?, maxSteps?, maxTokens?, onResult? })` → `ScenarioRun[]`
 - `runScenario(scenario, iteration, opts)` → `ScenarioRun` (never throws: timeouts and errors become failures)
-- `startEvalApp({ model? | modelEnv?, timeoutMs?, maxSteps? })` → `{ ctx, logs, close() }`
-- `summarize(runs)`, `buildReport(runs, meta)`, `formatTable(summary)`, `writeResults(dir, report)`
+- `runWithRetries(scenario, iteration, opts)` → the last attempt, with `attempts` and `earlierFailures`
+- `startEvalApp({ model? | modelEnv?, modelOptions?, timeoutMs?, maxSteps?, realGit? })` → `{ ctx, logs, close() }`
+- `evalModel(modelEnv, { temperature?, maxRetries?, timeoutMs? })`: the real model as the evals call it
+- `summarize(runs)`, `buildReport(runs, meta)`, `formatTable(summary)`, `formatRuns(runs)`, `writeResults(dir, report)`
 - `loadModelEnv({ env?, path?, cwd? })`, `describeModelEnv(env)`
 
 ## Tests

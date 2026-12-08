@@ -98,10 +98,36 @@ export function formatTable(summary: ScenarioSummary[], opts: { reasonWidth?: nu
       s.failureSample ? clip(s.failureSample.replace(/\s+/g, ' '), width) : '',
     ]),
   ]
+  return table(rows)
+}
+
+/** Rows as a Markdown table, columns padded (the first row is the header). */
+function table(rows: string[][]): string {
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)))
   const line = (r: string[]) => `| ${r.map((c, i) => c.padEnd(widths[i]!)).join(' | ')} |`
   const sep = `|${widths.map((w) => '-'.repeat(w + 2)).join('|')}|`
   return [line(rows[0]!), sep, ...rows.slice(1).map(line)].join('\n')
+}
+
+/**
+ * One row per run (the regression suite's report): pass or fail, the attempts it took, tokens, model calls,
+ * time, and why it failed. Pipes in reasons are escaped, so it renders as Markdown (a CI job summary).
+ */
+export function formatRuns(runs: ScenarioRun[], opts: { reasonWidth?: number } = {}): string {
+  const width = opts.reasonWidth ?? 110
+  const rows = [
+    ['scenario', 'result', 'attempts', 'tokens', 'calls', 'time', 'failure'],
+    ...runs.map((r) => [
+      r.scenario,
+      r.pass ? (r.earlierFailures?.length ? 'pass (retried)' : 'pass') : 'FAIL',
+      String(r.attempts ?? 1),
+      String(r.tokens),
+      String(r.modelCalls),
+      secs(r.durationMs),
+      r.failure ? clip(r.failure.replace(/\s+/g, ' ').replace(/\|/g, '\\|'), width) : '',
+    ]),
+  ]
+  return table(rows)
 }
 
 /** Writes the report as `<dir>/<timestamp>.json` and returns the path. */

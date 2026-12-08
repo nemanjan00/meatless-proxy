@@ -2,6 +2,7 @@ import { errorMessage } from '@mp/core'
 import type { ModelClient } from '@mp/model'
 import { startEvalApp, type EvalAppOptions } from './app.ts'
 import type { ModelEnv } from './env.ts'
+import type { EvalModelOptions } from './model.ts'
 import type { CheckResult, Scenario } from './types.ts'
 
 /** One scenario run once, in its own app. */
@@ -22,6 +23,10 @@ export interface ScenarioRun {
   modelCalls: number
   /** From the request to the runs settling. */
   durationMs: number
+  /** Attempts it took (1, or more when `retries` re-ran a failure); the numbers above are the last attempt's. */
+  attempts?: number
+  /** The failures of earlier attempts, when a retry passed or failed again. */
+  earlierFailures?: string[]
 }
 
 export interface RunOptions {
@@ -33,11 +38,17 @@ export interface RunOptions {
   /** A fresh model client per run (unit tests: a scripted model). Otherwise `modelEnv` is used. */
   model?: (scenario: Scenario, iteration: number) => ModelClient
   modelEnv?: ModelEnv | null
+  /** Temperature and provider retries for the real model. */
+  modelOptions?: EvalModelOptions
   /** Settle timeout per scenario (ms), unless the scenario sets its own. */
   timeoutMs?: number
   /** Scenarios run at the same time (default 1). */
   concurrency?: number
   maxSteps?: number
+  /** Most tokens a scenario may spend (unless it sets its own `maxTokens`); more fails it. Default: no cap. */
+  maxTokens?: number
+  /** A failed run is tried again this many times, in a fresh app (default 0). */
+  retries?: number
   /** Called after each run, e.g. to print progress. */
   onResult?: (r: ScenarioRun) => void
   /** Wall-clock source (tests). */
@@ -57,7 +68,7 @@ export function selectScenarios(all: Scenario[], only?: string[]): Scenario[] {
 export async function runScenario(
   scenario: Scenario,
   iteration: number,
-  opts: Omit<RunOptions, 'scenarios' | 'only' | 'repeat' | 'onResult'> = {},
+  opts: Omit<RunOptions, 'scenarios' | 'only' | 'repeat' | 'onResult' | 'retries'> = {},
 ): Promise<ScenarioRun> {
   const now = opts.now ?? Date.now
   const result: ScenarioRun = {
@@ -71,11 +82,16 @@ export async function runScenario(
     modelCalls: 0,
     durationMs: 0,
   }
+  const maxSteps = scenario.maxSteps ?? opts.maxSteps
   const appOpts: EvalAppOptions = {
     ...(opts.model ? { model: opts.model(scenario, iteration) } : { modelEnv: opts.modelEnv ?? null }),
+    ...(opts.modelOptions ? { modelOptions: opts.modelOptions } : {}),
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-    ...(opts.maxSteps !== undefined ? { maxSteps: opts.maxSteps } : {}),
+    ...(maxSteps !== undefined ? { maxSteps } : {}),
+    ...(scenario.env ? { env: scenario.env } : {}),
+    ...(scenario.realGit ? { realGit: true } : {}),
   }
+  const maxTokens = scenario.maxTokens ?? opts.maxTokens
   let app: Awaited<ReturnType<typeof startEvalApp>> | null = null
   try {
     app = await startEvalApp(appOpts)
@@ -102,15 +118,41 @@ export async function runScenario(
     result.cachedTokens = u.cachedTokens
     result.costUsd = u.costUsd
     result.modelCalls = u.calls
+    if (maxTokens !== undefined)
+      result.checks.push({
+        name: 'budget',
+        pass: u.totalTokens <= maxTokens,
+        reason: `${u.totalTokens} tokens of ${maxTokens} allowed`,
+      })
   } catch (e) {
     result.error = errorMessage(e)
   } finally {
     await app?.close()
   }
   const failed = result.checks.find((c) => !c.pass)
-  result.pass = !result.error && result.checks.length === scenario.checks.length && !failed
+  const expected = scenario.checks.length + (maxTokens !== undefined ? 1 : 0)
+  result.pass = !result.error && result.checks.length === expected && !failed
   if (!result.pass) result.failure = result.error ?? (failed ? `${failed.name}: ${failed.reason}` : 'no checks ran')
   return result
+}
+
+/** Runs a scenario, and again up to `retries` times while it fails. Returns the last attempt, with the earlier failures. */
+export async function runWithRetries(
+  scenario: Scenario,
+  iteration: number,
+  opts: Omit<RunOptions, 'scenarios' | 'only' | 'repeat' | 'onResult'> = {},
+): Promise<ScenarioRun> {
+  const retries = Math.max(0, Math.floor(opts.retries ?? 0))
+  const earlier: string[] = []
+  for (let attempt = 1; ; attempt++) {
+    const r = await runScenario(scenario, iteration, opts)
+    if (r.pass || attempt > retries) {
+      if (attempt > 1 || retries > 0) r.attempts = attempt
+      if (earlier.length) r.earlierFailures = earlier
+      return r
+    }
+    earlier.push(r.failure ?? 'failed')
+  }
 }
 
 /** Runs every selected scenario `repeat` times, each in its own app, and returns the runs in suite order. */
@@ -125,7 +167,7 @@ export async function runEvals(opts: RunOptions): Promise<ScenarioRun[]> {
       const j = next++
       if (j >= jobs.length) return
       const { s, i } = jobs[j]!
-      const r = await runScenario(s, i, opts)
+      const r = await runWithRetries(s, i, opts)
       results[j] = r
       opts.onResult?.(r)
     }

@@ -3311,6 +3311,17 @@ scenarios with checks on the outcome, not the wording.
 - It's run before changing the default model or the employee prompt, and
   after model upgrades: turn harness pieces off one at a time and see what's
   still needed.
+- A **regression suite** replays every class of behaviour that failed in a
+  live deployment (a thread message for someone else answered with a report,
+  👀 on the wrong message, teasing saved as a rule to stay silent, made-up tool
+  names, the docs gate holding committed docs, a requester linked by a Slack
+  id, an answer in the wrong place or twice, a second session in one thread,
+  chatter in a watched channel, a newcomer not recorded), each a made-up
+  setup with a fake Slack workspace and real git, at temperature 0, with
+  caps on model calls, tokens and time, and one retry. `npm run evals` runs
+  it; CI runs it on every push to master before the app image is published,
+  and a failure holds the image back
+  ([packages/evals](../packages/evals/README.md#regression-suite)).
 
 ### Import and export
 

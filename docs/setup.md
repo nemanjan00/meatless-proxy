@@ -59,6 +59,36 @@ an employee.
 | `MODEL_IMAGE_MAX_SIDE` | 1568 | images for the model are downscaled to this many pixels on the longest side (PNG; other types pass through) |
 | `MODEL_IMAGE_MAX_BYTES` | 5 MB | larger images aren't sent to the model |
 
+### Regression suite in CI
+
+Before a push to master publishes the app image, the **Image** workflow runs
+the [regression suite](../packages/evals/README.md#regression-suite) against a real model,
+and a failure keeps the image (and so the deploy) back. It needs three
+repository secrets (Settings → Secrets and variables → Actions → New
+repository secret), the same three values the server takes:
+
+| Secret | What it holds |
+|--------|---------------|
+| `EVALS_OPENAI_BASE_URL` | the OpenAI-compatible API's base URL, e.g. `https://api.example.com/v1` |
+| `EVALS_OPENAI_API_KEY` | its API key (a key of its own makes the suite's spend easy to see) |
+| `EVALS_MODEL` | the model to test, the one production runs |
+
+Without them the job passes with a notice ("Regression suite skipped") and
+the image is published as before, so forks and pull requests need nothing.
+Pull requests never run it. The provider's host is masked in the logs, and
+the job summary names only the model. Optional repository variables:
+`EVAL_TEMPERATURE` (default `0`; `off` for a model that refuses one) and
+`EVAL_CONCURRENCY` (default 3). A run is about eleven scenarios of a few
+model calls each, a few million tokens with caching, 10 to 20 minutes.
+
+Locally, with the model in your environment:
+
+```sh
+OPENAI_BASE_URL=… OPENAI_API_KEY=… MODEL=… npm run evals
+EVAL_ONLY=dm-one-answer,docs-gate npm run evals      # some scenarios
+DOTENV_PATH=.env npm run evals                         # the model from a .env file
+```
+
 ## Live previews and desktops
 
 Live previews of what employees are building are served on their own origin:

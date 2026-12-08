@@ -2,13 +2,17 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { describeModelEnv, loadModelEnv } from './env.ts'
 import { buildReport, formatTable, writeResults } from './report.ts'
+import { temperatureFromEnv } from './model.ts'
+import { REGRESSIONS } from './regressions/index.ts'
 import { runEvals } from './runner.ts'
 import { SCENARIOS } from './scenarios/index.ts'
+import type { Scenario } from './types.ts'
 
 /**
- * `npm run eval [-- --only <name>[,<name>…]] [--repeat N] [--concurrency N] [--timeout <s>] [--list]`
- * Runs the suite against the model from `.env` and prints a table; the full
- * report goes to `packages/evals/results/<timestamp>.json`.
+ * `npm run eval [-- --suite evals|regressions|all] [--only <name>[,<name>…]] [--repeat N] [--retries N]
+ * [--concurrency N] [--timeout <s>] [--list]`
+ * Runs a suite (default: the evals) against the model from `.env` and prints a table; the full report goes
+ * to `packages/evals/results/<timestamp>.json`. EVAL_TEMPERATURE sets the temperature (default 0; `off`).
  */
 const { values } = parseArgs({
   options: {
@@ -16,12 +20,22 @@ const { values } = parseArgs({
     repeat: { type: 'string' },
     concurrency: { type: 'string' },
     timeout: { type: 'string' },
+    retries: { type: 'string' },
+    suite: { type: 'string' },
     list: { type: 'boolean' },
   },
 })
 
+const SUITES: Record<string, Scenario[]> = { evals: SCENARIOS, regressions: REGRESSIONS, all: [...SCENARIOS, ...REGRESSIONS] }
+const suiteName = values.suite ?? 'evals'
+const suite = SUITES[suiteName]
+if (!suite) {
+  process.stderr.write(`--suite must be one of ${Object.keys(SUITES).join(', ')}\n`)
+  process.exit(2)
+}
+
 if (values.list) {
-  for (const s of SCENARIOS) process.stdout.write(`${s.name.padEnd(18)} ${s.description}\n`)
+  for (const s of suite) process.stdout.write(`${s.name.padEnd(22)} ${s.description}\n`)
   process.exit(0)
 }
 
@@ -37,6 +51,14 @@ const int = (v: string | undefined, name: string, def: number) => {
 const repeat = int(values.repeat, 'repeat', 1)
 const concurrency = int(values.concurrency, 'concurrency', 1)
 const timeoutMs = int(values.timeout, 'timeout', 240) * 1000
+const retries = values.retries === '0' ? 0 : int(values.retries, 'retries', 0)
+let temperature: number | null = 0
+try {
+  temperature = temperatureFromEnv(process.env.EVAL_TEMPERATURE)
+} catch (e) {
+  process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`)
+  process.exit(2)
+}
 const only = (values.only ?? [])
   .flatMap((o) => o.split(','))
   .map((o) => o.trim())
@@ -48,15 +70,17 @@ if (!modelEnv) {
   process.exit(2)
 }
 const model = describeModelEnv(modelEnv)
-process.stderr.write(`eval: ${model}, repeat ${repeat}${only.length ? `, only ${only.join(', ')}` : ''}\n`)
+process.stderr.write(`eval: ${suiteName} on ${model}, repeat ${repeat}${only.length ? `, only ${only.join(', ')}` : ''}\n`)
 
 const startedAt = new Date().toISOString()
 let runs: Awaited<ReturnType<typeof runEvals>>
 try {
   runs = await runEvals({
-    scenarios: SCENARIOS,
+    scenarios: suite,
     only,
     repeat,
+    retries,
+    modelOptions: { temperature },
     concurrency,
     timeoutMs,
     modelEnv,
