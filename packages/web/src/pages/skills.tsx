@@ -232,8 +232,20 @@ function InstalledSkills({ tabs }: { tabs: ReactNode }) {
         <LoadingRows />
       ) : shown.length === 0 ? (
         <EmptyState
-          text={q ? 'No skill matches.' : 'No skills yet. Write down how a kind of work is done well, and employees follow it.'}
-          action={q ? undefined : buttons('default')}
+          text={
+            q
+              ? 'No skill matches this search.'
+              : 'No skills yet. Write down how a kind of work is done well, and employees follow it.'
+          }
+          action={
+            q ? (
+              <button type="button" onClick={() => setText('')} className="text-[#828fff] hover:underline">
+                Clear search
+              </button>
+            ) : (
+              buttons('default')
+            )
+          }
         />
       ) : (
         <div className="pb-10">

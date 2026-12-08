@@ -848,7 +848,14 @@ export function SchedulesPage() {
         />
       ) : shown.length === 0 ? (
         narrowed ? (
-          <EmptyState text="Nothing matches these filters." />
+          <EmptyState
+            text="No scheduled task matches these filters."
+            action={
+              <button type="button" onClick={() => setParam({ q: null, state: null })} className="text-[#828fff] hover:underline">
+                Clear filters
+              </button>
+            }
+          />
         ) : (
           <EmptyState
             text={filter === 'follow_up' ? 'No follow-ups pending.' : 'Nothing scheduled yet.'}
