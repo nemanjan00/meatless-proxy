@@ -64,7 +64,7 @@ export function normalizeFields(raw: unknown, where = 'fields'): ArtifactFormFie
 export function normalizeCapabilities(raw: unknown): ArtifactCapabilities | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObj(raw)) throw new ValidationError('capabilities is an object, e.g. { db: {}, viewer: {} }')
-  const known = ['db', 'viewer', 'files', 'ask']
+  const known = ['db', 'viewer', 'files', 'ask', 'board']
   for (const k of Object.keys(raw))
     if (!known.includes(k)) throw new ValidationError(`unknown capability ${k}: one of ${known.join(', ')}`)
   const out: ArtifactCapabilities = {}
@@ -123,6 +123,13 @@ export function normalizeCapabilities(raw: unknown): ArtifactCapabilities | unde
   if (raw.ask !== undefined && raw.ask !== false) {
     if (!flag(raw.ask)) throw new ValidationError('capabilities.ask is {}')
     out.ask = {}
+  }
+  if (raw.board !== undefined && raw.board !== false) {
+    if (!flag(raw.board)) throw new ValidationError("capabilities.board is {} or { editors: 'everyone' | 'managers' }")
+    const b = isObj(raw.board) ? raw.board : {}
+    if (b.editors !== undefined && b.editors !== 'everyone' && b.editors !== 'managers')
+      throw new ValidationError('capabilities.board.editors is everyone or managers')
+    out.board = b.editors === 'managers' ? { editors: 'managers' } : {}
   }
   return Object.keys(out).length ? out : undefined
 }

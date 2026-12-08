@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import {
   ARTIFACT_GUIDE,
@@ -55,7 +56,10 @@ describe('artifact types', () => {
     expect(templateType('document')).toBe('doc')
     expect(templateType('deck')).toBe('slides')
     expect(templateType('sheet')).toBe('sheet')
-    expect(templateType('whiteboard')).toBeNull()
+    expect(templateType('whiteboard')).toBe('whiteboard')
+    expect(templateType('canvas')).toBe('whiteboard')
+    expect(templateType('poster')).toBeNull()
+    expect(rendersPage('whiteboard', 'board.json')).toBe(true)
     expect(rendersPage('file', 'export.csv')).toBe(true)
     expect(rendersPage('file', 'chart.png')).toBe(false)
     expect(rendersPage('html', 'index.html')).toBe(false)
@@ -187,7 +191,7 @@ describe('artifact types', () => {
     expect(JSON.parse(text(p.files[0]!.bytes)).editable).toBe(true)
   })
 
-  it('sheets from JSON rows, lists, or { columns, rows }; .xlsx is refused with what to do', () => {
+  it('sheets from JSON rows, lists, or { columns, rows }; a spreadsheet file only by its bytes', () => {
     const cols = (content: unknown) => JSON.parse(text(prepareTemplate('sheet', { content }).files[0]!.bytes))
     expect(
       cols([
@@ -204,7 +208,7 @@ describe('artifact types', () => {
       [3, null],
     ])
     expect(cols('a\tb\n1\t2').columns.map((c: { key: string }) => c.key)).toEqual(['a', 'b'])
-    expect(() => prepareTemplate('sheet', { content: 'xx', fileName: 'book.xlsx' })).toThrow(/CSV/)
+    expect(() => prepareTemplate('sheet', { content: 'xx', fileName: 'book.xlsx' })).toThrow(/published by its path/)
     expect(() => prepareTemplate('sheet', { content: '' })).toThrow(/needs content/)
     expect(() => prepareTemplate('sheet', { content: [1, 2] })).toThrow(/all objects, or all lists/)
     expect(() => prepareTemplate('sheet', { content: 'a\n1', options: { key: 'zzz' } })).toThrow(/not a column/)
@@ -372,9 +376,94 @@ describe('artifact types', () => {
   })
 
   it('the guide covers each type, the runtime and hand-written pages', () => {
-    expect(Object.keys(ARTIFACT_GUIDE).sort()).toEqual(['data', 'doc', 'form', 'html', 'sdk', 'sheet', 'slides'])
+    expect(Object.keys(ARTIFACT_GUIDE).sort()).toEqual(['data', 'doc', 'form', 'html', 'sdk', 'sheet', 'slides', 'whiteboard'])
     expect(ARTIFACT_GUIDE.html).toContain(':root:not([data-theme="light"])')
     expect(ARTIFACT_GUIDE.sdk).toContain("vegan.use('db')")
     for (const t of Object.values(ARTIFACT_GUIDE)) expect(t.length).toBeLessThan(5000)
+  })
+
+  it('an .xlsx file publishes as a sheet: values, formulas (moved past the header), dates, the sheet asked for', () => {
+    const X = createRequire(import.meta.url)('xlsx') as typeof import('xlsx')
+    const ws = X.utils.aoa_to_sheet([
+      ['Team', 'Budget', 'Spent', 'Since'],
+      ['Design', 100, 40, new Date('2026-03-01T00:00:00Z')],
+      ['Ops', 50, 60, new Date('2026-04-01T00:00:00Z')],
+    ])
+    ws.E1 = { t: 's', v: 'Left' }
+    ws.E2 = { t: 'n', v: 60, f: 'B2-C2' }
+    ws.E3 = { t: 'n', v: -10, f: 'B3-C3' }
+    ws['!ref'] = 'A1:E3'
+    const wb = X.utils.book_new()
+    X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([['ignore']]), 'Notes')
+    X.utils.book_append_sheet(wb, ws, 'Budget')
+    const bytes = new Uint8Array(X.write(wb, { type: 'array', bookType: 'xlsx' }))
+    const p = prepareTemplate('sheet', { content: bytes, fileName: 'q3.xlsx', options: { sheet: 'budget' } })
+    const sheet = JSON.parse(text(p.files[0]!.bytes))
+    expect(sheet.columns.map((c: { label: string }) => c.label)).toEqual(['Team', 'Budget', 'Spent', 'Since', 'Left'])
+    expect(sheet.columns.map((c: { type: string }) => c.type)).toEqual(['text', 'number', 'number', 'date', 'number'])
+    expect(sheet.rows).toEqual([
+      ['Design', 100, 40, '2026-03-01', '=B1-C1'],
+      ['Ops', 50, 60, '2026-04-01', '=B2-C2'],
+    ])
+    expect(() => prepareTemplate('sheet', { content: bytes, fileName: 'q3.xlsx', options: { sheet: 'Nope' } })).toThrow(
+      /no sheet Nope in the file: it has Notes, Budget/,
+    )
+  })
+
+  it('a report: tables over 50 rows become grids (the first rows as HTML, all of them as data)', () => {
+    const rows = Array.from({ length: 120 }, (_, i) => [`r${i}`, i])
+    const html = renderTemplatePage(
+      'data',
+      prep('data', {
+        tables: [
+          { title: 'Big', columns: ['Name', 'N'], rows },
+          { title: 'Small', columns: ['A'], rows: [['x']] },
+        ],
+      }).source,
+      ctx(),
+    )
+    expect(html).toContain('data-kit-grid="0"')
+    expect(html).not.toContain('data-kit-grid="1"')
+    expect(html.match(/<tr>/g)!.length).toBeLessThan(60)
+    const data = dataOf(html)
+    expect(data.grids).toHaveLength(1)
+    expect(data.grids[0]).toMatchObject({ index: 0, columns: [{ label: 'Name' }, { label: 'N', type: 'number' }] })
+    expect(data.grids[0].rows).toHaveLength(120)
+  })
+
+  it('a Marp deck (marp: true): Marp renders it in the kit theme, notes from Note: and comments, no raw HTML', () => {
+    const md =
+      '---\nmarp: true\npaginate: true\naspect: 4:3\n---\n# One <b>bold</b>\n\n<!-- say hi -->\n\nNote: welcome\n\n---\n\n<!-- _class: lead -->\n## Two\n'
+    const p = prep('slides', md)
+    const html = renderTemplatePage('slides', p.source, ctx())
+    checkScripts(html, { sdk: false })
+    expect(html).toContain('<main class="kit-deck kit-marp"')
+    expect(html).toContain('<div class="marpit">')
+    expect(html).toContain('data-size="4:3"')
+    expect(html).toContain('class="lead"')
+    expect(html).toContain('&lt;b&gt;bold&lt;/b&gt;')
+    // The kit's theme: its tokens.
+    expect(html).toMatch(/div\.marpit\s*>\s*section[^{]*\{[^}]*var\(--bg/)
+    const data = dataOf(html)
+    expect(data).toMatchObject({ marp: true, aspect: '4:3', notes: ['welcome\n\nsay hi', ''] })
+  })
+
+  it('a whiteboard: starts empty or from ops (checked), editors, and a page that loads the board', () => {
+    expect(prep('whiteboard', undefined)).toMatchObject({
+      kind: 'whiteboard',
+      entry: 'board.json',
+      capabilities: { viewer: {}, board: {} },
+    })
+    const p = prep('whiteboard', { ops: [{ op: 'create', type: 'note', text: 'hi' }] }, { editors: 'managers' })
+    expect(JSON.parse(p.source)).toMatchObject({ ops: [{ op: 'create' }], editors: 'managers' })
+    expect(p.capabilities).toEqual({ viewer: {}, board: { editors: 'managers' } })
+    expect(() => prep('whiteboard', [{ op: 'nope' }])).toThrow(/op is one of/)
+    expect(() => prep('whiteboard', '{oops')).toThrow(/JSON/)
+    expect(() => prep('whiteboard', [], { editors: 'nobody' })).toThrow(/editors/)
+    const html = renderTemplatePage('whiteboard', p.source, ctx({ capabilities: p.capabilities, boardLicenseKey: 'tldraw-test' }))
+    checkScripts(html, { sdk: true })
+    expect(html).toContain('data-kit-board')
+    expect(html).toContain('body data-kit="whiteboard"')
+    expect(dataOf(html)).toMatchObject({ licenseKey: 'tldraw-test' })
   })
 })

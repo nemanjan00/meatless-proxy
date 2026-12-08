@@ -7,6 +7,7 @@ import { hasCapabilities, sdkTag } from './page.ts'
 import { normalizeSheet, prepareSheet, renderSheet, type Sheet } from './sheet.ts'
 import { prepareSlides, renderSlides } from './slides.ts'
 import { escapeHtml } from './text.ts'
+import { prepareWhiteboard, renderWhiteboard } from './whiteboard.ts'
 import type { PreparedTemplate, RenderContext, TemplateInput, TemplateType } from './types.ts'
 
 /**
@@ -22,8 +23,9 @@ export { renderMarkdown } from './markdown.ts'
 export { inferColumnType, normalizeSheet, SHEET_MAX_ROWS, type Sheet, type SheetColumn } from './sheet.ts'
 export { deckFrontMatter, isTitleSlide, parseSlides, type Slide } from './slides.ts'
 export { escapeHtml, formatNumber, jsonForScript, parseDelimited, parseNumber } from './text.ts'
+export { normalizeBoard, type BoardSpec } from './whiteboard.ts'
 
-export const TEMPLATE_TYPES: readonly TemplateType[] = ['data', 'doc', 'sheet', 'slides', 'form']
+export const TEMPLATE_TYPES: readonly TemplateType[] = ['data', 'doc', 'sheet', 'slides', 'form', 'whiteboard']
 
 /** Other names the employee may use for a type. */
 export const TEMPLATE_ALIASES: Record<string, TemplateType> = {
@@ -35,6 +37,8 @@ export const TEMPLATE_ALIASES: Record<string, TemplateType> = {
   deck: 'slides',
   presentation: 'slides',
   survey: 'form',
+  board: 'whiteboard',
+  canvas: 'whiteboard',
 }
 
 /** The type a name means, or null. */
@@ -56,6 +60,8 @@ export function prepareTemplate(type: TemplateType, input: TemplateInput): Prepa
       return prepareSlides(input)
     case 'form':
       return prepareForm(input)
+    case 'whiteboard':
+      return prepareWhiteboard(input)
     default:
       throw new ValidationError(`no artifact type ${String(type)}: one of ${TEMPLATE_TYPES.join(', ')}`)
   }
@@ -65,7 +71,15 @@ const extOf = (name: string) => /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase()
 
 /** Whether the harness renders a page for this kind and entry (a typed artifact, Markdown, a CSV or TSV file). */
 export function rendersPage(kind: ArtifactKind, entry: string): boolean {
-  if (kind === 'doc' || kind === 'data' || kind === 'sheet' || kind === 'slides' || kind === 'form' || kind === 'markdown')
+  if (
+    kind === 'doc' ||
+    kind === 'data' ||
+    kind === 'sheet' ||
+    kind === 'slides' ||
+    kind === 'form' ||
+    kind === 'whiteboard' ||
+    kind === 'markdown'
+  )
     return true
   return kind === 'file' && (extOf(entry) === 'csv' || extOf(entry) === 'tsv')
 }
@@ -90,11 +104,14 @@ export function renderTemplatePage(kind: ArtifactKind, source: string, ctx: Rend
         return renderSlides(source, ctx)
       case 'form':
         return renderForm(source, ctx)
+      case 'whiteboard':
+        return renderWhiteboard(source, ctx)
       case 'file': {
         const ext = extOf(ctx.entryName)
         if (ext !== 'csv' && ext !== 'tsv') break
         const sheet = normalizeSheet({ content: source, fileName: ctx.entryName })
         return renderSheet(sheet, ctx, {
+          table: true,
           eyebrow: ctx.entryName,
           extra: ctx.downloadHref
             ? [`<a href="${escapeHtml(ctx.downloadHref)}">Download ${escapeHtml(ctx.entryName.split('/').pop() ?? '')}</a>`]

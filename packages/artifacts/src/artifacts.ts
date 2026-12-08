@@ -19,7 +19,8 @@ import type { Actor, Ref } from '@mp/store'
 import { type ArtifactViewer, type ViewFacts, canManageArtifact, canViewArtifact, isPublic } from './access.ts'
 import { mergeCapabilities, normalizeCapabilities } from './capabilities.ts'
 import { KIT_DIR } from './kit.ts'
-import { type ArtifactRuntime, createArtifactRuntime } from './runtime.ts'
+import { ARTIFACT_RUNTIME_TOPIC, type ArtifactRuntime, type RuntimeChange, createArtifactRuntime } from './runtime.ts'
+import { type BoardHub, createBoardHub } from './whiteboard/hub.ts'
 import { type TemplateType, prepareTemplate, templateType } from './templates/index.ts'
 import { artifactMime, artifactPath, kindOfEntry } from './paths.ts'
 import {
@@ -128,6 +129,8 @@ export interface Artifacts {
   readonly limits: ArtifactLimits
   /** What pages may do at run time: their database, viewers' stores, uploads and questions. */
   readonly runtime: ArtifactRuntime
+  /** Whiteboards' live boards (docs/spec.md#whiteboards). */
+  readonly board: BoardHub
   /** Whether this deployment allows public links at all (`ARTIFACTS_PUBLIC_LINKS`). */
   readonly publicLinks: boolean
   /** Whether a public link needs an admin's approval (`ARTIFACTS_PUBLIC_APPROVAL`). */
@@ -192,6 +195,8 @@ export interface ArtifactsDeps {
   publicApproval?: boolean
   /** Links on the artifact origin (the server knows where it is): an artifact's own, and a public one. */
   originLinks?: { standalone(artifactId: string): string; public(token: string): string }
+  /** A whiteboard's employee: its name and the handles people @mention it by (from the directory). */
+  boardOwner?: (employeeId: string) => Promise<{ name?: string; handles: string[] }>
 }
 
 interface Collected {
@@ -249,7 +254,32 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
     }
   }
   defineArtifactKinds(records)
-  const runtime = createArtifactRuntime({ records, storage, clock, ...(deps.bus ? { bus: deps.bus } : {}) })
+  const board = createBoardHub({
+    records,
+    clock,
+    logger: log,
+    ...(deps.bus ? { bus: deps.bus } : {}),
+    seedOf: async (a) => {
+      const v = await service.version(a.id).catch(() => null)
+      if (v?.data.entry !== 'board.json') return null
+      const f = await service.readFile(v, 'board.json').catch(() => null)
+      if (!f) return null
+      const spec = JSON.parse(new TextDecoder().decode(f.bytes)) as { ops?: unknown }
+      return Array.isArray(spec.ops) ? spec.ops : null
+    },
+    ownerOf: async (a) => (deps.boardOwner ? deps.boardOwner(a.data.ownerEmployeeId) : { handles: [] }),
+    // Someone asked the employee from the board: an event for the session that published it, like a page's question.
+    onAsk: (a, ask) =>
+      deps.bus?.publish(ARTIFACT_RUNTIME_TOPIC, {
+        artifactId: a.id,
+        ownerEmployeeId: a.data.ownerEmployeeId,
+        type: 'whiteboard.ask',
+        by: ask.by,
+        notify: true,
+        payload: { text: ask.text, shapes: ask.shapes, mention: ask.mention },
+      } satisfies RuntimeChange),
+  })
+  const runtime = createArtifactRuntime({ records, storage, clock, board, ...(deps.bus ? { bus: deps.bus } : {}) })
 
   const base = deps.publicUrl ? deps.publicUrl.replace(/\/+$/, '') : ''
   const link = (id: string) => `${base}/a/${encodeURIComponent(id)}`
@@ -563,6 +593,7 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
     storage,
     limits,
     runtime,
+    board,
     publicLinks,
     publicApproval,
 

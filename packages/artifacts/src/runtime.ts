@@ -27,6 +27,7 @@ import type { Records } from '@mp/records'
 import type { Actor, Condition, Ref, StoredRecord } from '@mp/store'
 import { ARTIFACT_RUNTIME_LIMITS, COLLECTION_RE, DOC_ID_RE, FIELD_RE, checkAgainstSchema } from './capabilities.ts'
 import type { Artifact } from './schema.ts'
+import type { BoardHub } from './whiteboard/hub.ts'
 
 /**
  * The artifact runtime (docs/spec.md#artifact-runtime): what a page declared at publishing (`capabilities`) and
@@ -195,6 +196,8 @@ export interface ArtifactRuntimeDeps {
   clock?: Clock
   bus?: EventBus
   limits?: Partial<RuntimeLimits>
+  /** Whiteboards' boards: `board.*` calls go there (docs/spec.md#whiteboards). */
+  board?: BoardHub
 }
 
 export interface QueryOptions {
@@ -836,8 +839,11 @@ export function createArtifactRuntime(deps: ArtifactRuntimeDeps): ArtifactRuntim
           })
           return page.items.map((r) => askView(r, showsNames(a, who)))
         }
-        default:
-          throw new ValidationError(`unknown call ${(rpc as { op: string }).op}`)
+        default: {
+          const op = (rpc as { op: string }).op
+          if (op.startsWith('board.') && deps.board) return deps.board.call(a, who, op, args)
+          throw new ValidationError(`unknown call ${op}`)
+        }
       }
     },
 
@@ -932,6 +938,7 @@ export function createArtifactRuntime(deps: ArtifactRuntimeDeps): ArtifactRuntim
           for (const r of page.items) await records.delete(kind, r.id)
         }
       await storage.delete(OWNER, `/${artifactId}/_uploads`, { recursive: true }).catch(() => {})
+      await deps.board?.drop(artifactId)
     },
   }
   return runtime

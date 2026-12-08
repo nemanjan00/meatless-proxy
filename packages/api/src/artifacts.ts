@@ -2,10 +2,11 @@
  * What an artifact is (docs/spec.md#artifacts). The types the harness supplies a page for, filled with data by the
  * employee: `data` (a dashboard or report: stats, charts, tables, each number with its source), `doc` (a long-form
  * Markdown document), `sheet` (a grid: sort, filter, formulas, CSV and .xlsx download), `slides` (a deck) and `form`
- * (fields whose submissions go to the artifact's database). And the employee's own pages: `html`, `markdown` (a
- * Markdown file, shown like a doc) and `file` (a CSV shown as a sheet, an image, anything else as a download).
+ * (fields whose submissions go to the artifact's database), `whiteboard` (a tldraw board people and the employee edit
+ * together, live). And the employee's own pages: `html`, `markdown` (a Markdown file, shown like a doc) and `file` (a
+ * CSV shown as a table, an image, anything else as a download).
  */
-export type ArtifactKind = 'html' | 'markdown' | 'file' | 'data' | 'doc' | 'sheet' | 'slides' | 'form'
+export type ArtifactKind = 'html' | 'markdown' | 'file' | 'data' | 'doc' | 'sheet' | 'slides' | 'form' | 'whiteboard'
 
 /** One field of a form, or of a collection's schema (what viewers' writes are checked against on the server). */
 export interface ArtifactFormField {
@@ -52,6 +53,11 @@ export interface ArtifactCapabilities {
   files?: { maxBytes?: number; types?: string[]; notify?: boolean }
   /** The page asks the employee a question; the answer comes back to the page. Always wakes the session. */
   ask?: Record<string, never>
+  /**
+   * A whiteboard's live board (`whiteboard` artifacts only): who may change it, everyone it is shared with (default) or
+   * only managers (admins and the person it was made for). People with a public link only look.
+   */
+  board?: { editors?: 'everyone' | 'managers' }
 }
 
 /** Who can see an artifact, in short, for lists. */
@@ -245,6 +251,25 @@ export type ArtifactRpc =
   | { op: 'ask.create'; args: { question: string } }
   | { op: 'ask.get'; args: { id: string } }
   | { op: 'ask.list'; args?: Record<string, never> }
+  | { op: 'board.open'; args: { session?: string } }
+  | {
+      op: 'board.push'
+      args: {
+        session: string
+        /** New or replaced tldraw records. */
+        put?: Record<string, unknown>[]
+        /** Changed fields of records the board has: `{ id, set: { x: 10, 'props.color': 'red' } }`. */
+        patch?: { id: string; set: Record<string, unknown> }[]
+        remove?: string[]
+      }
+    }
+  | { op: 'board.pull'; args: { since?: number; epoch?: string; wait?: number } }
+  | {
+      op: 'board.presence'
+      args: { session: string; cursor?: { x: number; y: number } | null; selection?: string[]; pageId?: string; gone?: boolean }
+    }
+  | { op: 'board.ask'; args: { text?: string; selection?: string[] } }
+  | { op: 'board.undo'; args: { change?: string } }
 
 export type ArtifactRpcOp = ArtifactRpc['op']
 
@@ -265,6 +290,22 @@ export const ARTIFACT_RPC_OPS: readonly ArtifactRpcOp[] = [
   'ask.create',
   'ask.get',
   'ask.list',
+  'board.open',
+  'board.push',
+  'board.pull',
+  'board.presence',
+  'board.ask',
+  'board.undo',
+]
+
+/** Whiteboard ops: they have a budget of their own (cursors and edits are many and small). */
+export const BOARD_RPC_OPS: readonly ArtifactRpcOp[] = [
+  'board.open',
+  'board.push',
+  'board.pull',
+  'board.presence',
+  'board.ask',
+  'board.undo',
 ]
 
 /** What `hello` answers: what the page may use, and who is viewing (with `viewer`). */

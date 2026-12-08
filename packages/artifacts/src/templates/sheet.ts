@@ -1,12 +1,68 @@
+import { createRequire } from 'node:module'
 import { ValidationError } from '@mp/core'
 import { byline, header, shell } from './page.ts'
 import { escapeHtml, parseDelimited, parseNumber } from './text.ts'
 import { isObj, type PreparedTemplate, type RenderContext, type TemplateInput } from './types.ts'
 
 /**
- * The `sheet` type: a grid people sort, filter and search, with column stats, formulas (`=SUM(B1:B9)`), CSV and
- * .xlsx downloads, and, when `editable`, cells people change (saved to the artifact's database, `cells`).
+ * The `sheet` type: a spreadsheet (Univer in the page, the kit's own grid when it doesn't load) with formulas
+ * (`=SUM(B1:B9)`), CSV and .xlsx downloads, and, when `editable`, cells people change (saved to the artifact's
+ * database, `cells`). An .xlsx (or .xls, .ods) file publishes as a sheet too: its first sheet (or `options.sheet`),
+ * read with SheetJS, formulas kept.
  */
+
+type XlsxLib = typeof import('xlsx')
+let xlsxLib: XlsxLib | null = null
+/** SheetJS, loaded the first time a spreadsheet file is published. */
+const xlsx = (): XlsxLib => (xlsxLib ??= createRequire(import.meta.url)('xlsx') as XlsxLib)
+
+/** A formula's row references moved by `dr` (strings left alone): the file's header row is not a data row here. */
+export const shiftFormulaRows = (formula: string, dr: number) =>
+  formula.replace(/"(?:[^"]|"")*"|(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?![\w(])/g, (m, d1, col, d2, row) =>
+    m.startsWith('"') ? m : `${d1}${col}${d2}${Math.max(1, Number(row) + dr)}`,
+  )
+
+/** The header and rows of a spreadsheet file's sheet: values as they are, formulas as `=…`, dates as ISO dates. */
+export function readSpreadsheet(bytes: Uint8Array, sheet?: unknown): { header: string[]; rows: SheetCell[][] } {
+  const X = xlsx()
+  let wb: ReturnType<XlsxLib['read']>
+  try {
+    wb = X.read(bytes, { type: 'array', cellFormula: true, cellDates: true, dense: false })
+  } catch (e) {
+    throw new ValidationError(`the spreadsheet can't be read: ${(e as Error).message}`)
+  }
+  const names = wb.SheetNames
+  const name =
+    sheet === undefined
+      ? names[0]
+      : typeof sheet === 'number'
+        ? names[sheet]
+        : names.find((n) => n.toLowerCase() === String(sheet).toLowerCase())
+  if (!name)
+    throw new ValidationError(`no sheet ${sheet === undefined ? '' : String(sheet)} in the file: it has ${names.join(', ')}`)
+  const ws = wb.Sheets[name]!
+  if (!ws['!ref']) return { header: [], rows: [] }
+  const range = X.utils.decode_range(ws['!ref'])
+  if (range.e.r - range.s.r > SHEET_MAX_ROWS) throw new ValidationError(`a sheet has at most ${SHEET_MAX_ROWS} rows`)
+  const read = (r: number): SheetCell[] => {
+    const out: SheetCell[] = []
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const cell = ws[X.utils.encode_cell({ r, c })] as { t?: string; v?: unknown; f?: string; w?: string } | undefined
+      if (!cell) out.push(null)
+      else if (cell.f && r > range.s.r) out.push(`=${shiftFormulaRows(cell.f, -(range.s.r + 1))}`)
+      else if (cell.v instanceof Date) out.push(cell.v.toISOString().replace(/T00:00:00(\.000)?Z$/, ''))
+      else if (cell.t === 'e') out.push(cell.w ?? '#ERROR!')
+      else out.push(cellOf(cell.v))
+    }
+    return out
+  }
+  const header = read(range.s.r).map((v) => (v === null ? '' : String(v)))
+  const rows: SheetCell[][] = []
+  for (let r = range.s.r + 1; r <= range.e.r; r++) rows.push(read(r))
+  // Trailing empty rows are layout, not data.
+  while (rows.length && rows[rows.length - 1]!.every((v) => v === null || v === '')) rows.pop()
+  return { header, rows }
+}
 
 export const SHEET_COLUMN_TYPES = ['text', 'number', 'currency', 'percent', 'date', 'boolean'] as const
 export type SheetColumnType = (typeof SHEET_COLUMN_TYPES)[number]
@@ -76,10 +132,14 @@ const cellOf = (v: unknown): SheetCell => {
 /** The header and rows of what the employee gave: CSV/TSV text, JSON rows (objects or lists), or `{ columns, rows }`. */
 function grid(input: TemplateInput): { header: string[]; rows: SheetCell[][] } {
   const name = input.fileName?.toLowerCase() ?? ''
-  if (/\.(xlsx|xlsm|xls|ods)$/.test(name))
-    throw new ValidationError(
-      'a sheet can’t be made from a spreadsheet file here (no .xlsx parser in this harness yet): save it as CSV (pandas: df.to_csv) and publish that',
-    )
+  // Bytes (from any realm: a Uint8Array, or a view of one).
+  const bytes = ArrayBuffer.isView(input.content)
+    ? new Uint8Array(input.content.buffer, input.content.byteOffset, input.content.byteLength)
+    : null
+  if (/\.(xlsx|xlsm|xls|ods)$/.test(name) || bytes) {
+    if (!bytes) throw new ValidationError('a spreadsheet file is published by its path')
+    return readSpreadsheet(bytes, input.options?.sheet)
+  }
   let content = input.content
   if (typeof content === 'string') {
     const t = content.trim()
@@ -177,7 +237,11 @@ export function prepareSheet(input: TemplateInput): PreparedTemplate {
 const NUMERIC = new Set(['number', 'currency', 'percent'])
 
 /** The sheet page: the first rows as HTML (kit.js then draws the whole grid from the data). */
-export function renderSheet(sheet: Sheet, ctx: RenderContext, opts: { eyebrow?: string; extra?: string[] } = {}): string {
+export function renderSheet(
+  sheet: Sheet,
+  ctx: RenderContext,
+  opts: { eyebrow?: string; extra?: string[]; table?: boolean } = {},
+): string {
   const cols = sheet.columns
   const head = `<tr><th class="kit-rownum"></th>${cols.map((c) => `<th scope="col"${NUMERIC.has(c.type) ? ' class="kit-n"' : ''}>${escapeHtml(c.label)}</th>`).join('')}</tr>`
   const body = sheet.rows
@@ -208,7 +272,8 @@ ${header({
     kitBase: ctx.kitBase,
     kind: 'sheet',
     body: page,
-    data: sheet,
+    // A file's table is read-only: a grid (AG Grid) rather than a spreadsheet.
+    data: opts.table ? { ...sheet, table: true } : sheet,
     capabilities: ctx.capabilities,
     description: ctx.description,
   })

@@ -9,7 +9,17 @@ export type { ArtifactCapabilities, ArtifactKind } from '@mp/api'
  * gives data), an HTML page (served as is, in a sandbox), a Markdown document (rendered like a doc), or a file (a CSV
  * shown as a sheet, an image, anything else as a download page).
  */
-export const ARTIFACT_KINDS: readonly ArtifactKind[] = ['html', 'markdown', 'file', 'data', 'doc', 'sheet', 'slides', 'form']
+export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
+  'html',
+  'markdown',
+  'file',
+  'data',
+  'doc',
+  'sheet',
+  'slides',
+  'form',
+  'whiteboard',
+]
 
 /**
  * Who besides the requester and admins may open an artifact: people (contact ids), the members of harness chat
