@@ -636,6 +636,8 @@ export interface SubscriptionData extends Record<string, unknown> {
   primary: boolean
   active: boolean
   fires?: number
+  /** The subscribed session's title, in lists of subscriptions. */
+  sessionTitle?: string
 }
 export type Subscription = ApiRecord<SubscriptionData>
 

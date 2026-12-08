@@ -690,7 +690,14 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
       })
     },
     subscriptions: (q = {}) =>
-      delay(all<SubscriptionData>('subscription').filter((s) => !q.sessionId || s.data.sessionId === q.sessionId)),
+      delay(
+        all<SubscriptionData>('subscription')
+          .filter((s) => !q.sessionId || s.data.sessionId === q.sessionId)
+          .map((s) => {
+            const title = get<{ title?: string }>('session', s.data.sessionId)?.data.title
+            return title ? { ...s, data: { ...s.data, sessionTitle: title } } : s
+          }),
+      ),
     subjectPermalink: (q) => {
       const m = /^slack:([A-Z0-9]+)\/(\d+\.\d+)$/.exec(q.subject)
       if (!m) return fail(new ApiRequestError(400, 'validation', 'subject must be a Slack thread, slack:<channel>/<ts>'))

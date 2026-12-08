@@ -8,7 +8,7 @@ import { downloadMime, sniffFile } from '@mp/files'
 import type { MpEvent } from '@mp/events'
 import type { SlackIntegration } from '@mp/integration-slack'
 import type { SecretScope as DomainScope } from '@mp/secrets'
-import { TERMINAL_RUN_STATES, type RunState } from '@mp/sessions'
+import { TERMINAL_RUN_STATES, type RunState, type Session } from '@mp/sessions'
 import { normalizeWhere, type Condition, type StoredRecord } from '@mp/store'
 import type { UsageData } from '@mp/usage'
 import { Hono, type Context } from 'hono'
@@ -499,6 +499,22 @@ export function apiRoutes(deps: ApiDeps): Hono {
     if (sessionId) await vis.requireSession(viewer(c), sessionId)
     const hiddenWork = await vis.hiddenWork(viewer(c))
     const out = subs.filter((x) => !hiddenWork.sessions.has(x.data.sessionId)).map(mapSubscription)
+    // Their sessions in one query: each one's title (so a list needs no sessions list beside it) and employee.
+    const sessionIds = [...new Set(out.map((x) => x.data.sessionId))]
+    const sessionsById = new Map(
+      sessionIds.length
+        ? (
+            await s.records.query<Session['data']>('session', {
+              where: [{ field: 'id', op: 'in', value: sessionIds }],
+              limit: sessionIds.length,
+            })
+          ).items.map((x) => [x.id, x as Session])
+        : [],
+    )
+    for (const sub of out) {
+      const title = sessionsById.get(sub.data.sessionId)?.data.title
+      if (title) sub.data.sessionTitle = title
+    }
     // Chat threads have no title of their own: use the start of the thread's first message.
     // What the UI needs to link a subject: a thread's channel, a GitLab or GitHub instance, a local repository's project.
     const threads = new Map<string, { title: string; channelId: string } | null>()
@@ -509,7 +525,7 @@ export function apiRoutes(deps: ApiDeps): Hono {
       const known = hostBases.get(key)
       if (known) return known
       const secret = host === 'gitlab' ? 'GITLAB_BASE_URL' : 'GITHUB_BASE_URL'
-      const session = await s.sessions.get(sessionId)
+      const session = sessionsById.get(sessionId) ?? (await s.sessions.get(sessionId))
       const values = session ? await s.secrets.resolve([secret], { employeeId: session.data.employeeId }) : {}
       const fallback =
         host === 'gitlab' ? s.config.GITLAB_BASE_URL || 'https://gitlab.com' : s.config.GITHUB_BASE_URL || 'https://github.com'
@@ -519,7 +535,8 @@ export function apiRoutes(deps: ApiDeps): Hono {
     }
     const employeeOf = new Map<string, string | undefined>()
     const slackChannelName = async (sessionId: string, channel: string) => {
-      if (!employeeOf.has(sessionId)) employeeOf.set(sessionId, (await s.sessions.get(sessionId))?.data.employeeId)
+      if (!employeeOf.has(sessionId))
+        employeeOf.set(sessionId, (sessionsById.get(sessionId) ?? (await s.sessions.get(sessionId)))?.data.employeeId)
       return (await slackFor(employeeOf.get(sessionId)))?.channelName(channel).catch(() => undefined)
     }
     for (const sub of out) {
@@ -859,30 +876,32 @@ export function apiRoutes(deps: ApiDeps): Hono {
 
   app.get('/api/triggers', async (c) => {
     const v = views()
-    const out: Api.TriggerStats[] = []
-    for (const t of await s.events.triggers.list()) {
-      const trigger = await v.trigger(t)
-      const ctx = trigger.data.contextId ? await v.session(trigger.data.contextId) : null
-      const recent = await s.records.query<MpEvent['data']>('event', {
-        where: [{ field: 'routing.triggerIds', op: 'contains', value: t.id }],
-        orderBy: { field: 'receivedAt', dir: 'desc' },
-        limit: 10,
-      })
-      out.push({
-        trigger,
-        context: ctx ? { id: ctx.id, title: ctx.data.title, slug: ctx.data.slug } : null,
-        employee: await v.employeeSummary(t.data.employeeId),
-        fires: t.data.fired ?? 0,
-        lastFiredAt: t.data.lastFiredAt ?? null,
-        recentEvents: (await visibleOnly(c, recent.items as MpEvent[])).map((e) => ({
-          id: e.id,
-          type: e.data.type,
-          ...(e.data.subject ? { subject: { system: e.data.subject.system, ref: e.data.subject.id } } : {}),
-          ...(typeof e.data.text === 'string' && e.data.text ? { text: e.data.text.slice(0, 200) } : {}),
-          receivedAt: e.data.receivedAt,
-        })),
-      })
-    }
+    // Each trigger's lookups at once: one after another, they added up to most of a second.
+    const out = await Promise.all(
+      (await s.events.triggers.list()).map(async (t): Promise<Api.TriggerStats> => {
+        const trigger = await v.trigger(t)
+        const ctx = trigger.data.contextId ? await v.session(trigger.data.contextId) : null
+        const recent = await s.records.query<MpEvent['data']>('event', {
+          where: [{ field: 'routing.triggerIds', op: 'contains', value: t.id }],
+          orderBy: { field: 'receivedAt', dir: 'desc' },
+          limit: 10,
+        })
+        return {
+          trigger,
+          context: ctx ? { id: ctx.id, title: ctx.data.title, slug: ctx.data.slug } : null,
+          employee: await v.employeeSummary(t.data.employeeId),
+          fires: t.data.fired ?? 0,
+          lastFiredAt: t.data.lastFiredAt ?? null,
+          recentEvents: (await visibleOnly(c, recent.items as MpEvent[])).map((e) => ({
+            id: e.id,
+            type: e.data.type,
+            ...(e.data.subject ? { subject: { system: e.data.subject.system, ref: e.data.subject.id } } : {}),
+            ...(typeof e.data.text === 'string' && e.data.text ? { text: e.data.text.slice(0, 200) } : {}),
+            receivedAt: e.data.receivedAt,
+          })),
+        }
+      }),
+    )
     return c.json(out)
   })
 

@@ -88,11 +88,10 @@ export function TriggersPage() {
         api.listEvents({ routed: 'unmatched', limit: 50 }),
         api.listEvents({ routed: 'false', limit: 50 }),
         api.subscriptions(),
-        api.listSessions({ limit: 500 }),
       ]),
     [],
   )
-  useLiveReload(['events', 'records:trigger'], data.reload, undefined, 800)
+  useLiveReload(['events', 'records:trigger'], data.reload, undefined, 5000)
   const [selected, setSelected] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const stats = useMemo(
@@ -113,7 +112,7 @@ export function TriggersPage() {
   const nowhere = (data.data?.[1].items ?? []).filter((e) => routingOutcome(e) === 'nowhere').length
   const unrouted = data.data?.[3].items ?? []
   const subs: Subscription[] = data.data?.[4] ?? []
-  const titles = new Map((data.data?.[5].items ?? []).map((r) => [r.session.id, r.session.data.title]))
+  const titles = new Map(subs.map((x) => [x.data.sessionId, x.data.sessionTitle]))
 
   return (
     <Page title="Triggers" icon={<Zap />}>

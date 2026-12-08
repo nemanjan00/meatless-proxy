@@ -276,6 +276,15 @@ describe('sessions and runs', () => {
     expect((await t.req('GET', '/api/subscriptions')).body.length).toBeGreaterThanOrEqual(1)
   })
 
+  it("gives each subscription its session's title", async () => {
+    const s = t.a.services
+    const session = await s.sessions.create({ employeeId, title: 'Refund PAY-2', toolset: [], entries: [] })
+    await s.events.subscriptions.subscribe(session.id, { system: 'linear', id: 'PAY-2' }, { primary: true })
+    const r = await t.req('GET', '/api/subscriptions')
+    const sub = (r.body as any[]).find((x) => x.data.sessionId === session.id)
+    expect(sub.data.sessionTitle).toBe('Refund PAY-2')
+  })
+
   it('gives subscriptions what the UI needs to link them', async () => {
     const s = t.a.services
     const session = await s.sessions.create({ employeeId, title: 'Links', toolset: [], entries: [] })

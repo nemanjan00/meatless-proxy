@@ -306,6 +306,9 @@ export class ChatVisibility {
   /** Private sessions and runs the viewer may not read in full (for query filters: `id nin …`). */
   async hiddenWork(viewer: Viewer): Promise<{ sessions: Set<string>; runs: Set<string> }> {
     const hidden = { sessions: new Set<string>(), runs: new Set<string>() }
+    // An admin reads every mark (canReadMark): nothing to load. Live, loading every private session and run
+    // for it made the subscriptions list take seconds.
+    if (viewer.admin) return hidden
     const privateOf = (kind: string) =>
       this.s.records.query(kind, { where: [{ field: 'private', op: 'exists', value: true }], limit: 100_000 })
     const [sessions, runs] = await Promise.all([privateOf('session'), privateOf('run')])
