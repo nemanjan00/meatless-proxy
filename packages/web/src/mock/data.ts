@@ -32,6 +32,7 @@ import type {
 import { seedProcedures } from './procedures-data.ts'
 import { seedKnowledge } from './knowledge-data.ts'
 import { seedListSessions } from './session-list.ts'
+import { catalogProjects } from './project-catalog.ts'
 
 /**
  * Fake data for the mock API: a small company (people named Ana, Bob, …,
@@ -579,6 +580,9 @@ Webhooks are retried with exponential backoff for 24 hours. See [[session:${SES.
     tier: 'tier-3',
     document: '# Support Portal\n\nIn maintenance mode: bug fixes only.\n',
   })
+  // Many more, in nested repository groups, for the Projects tree and its search.
+  for (const p of catalogProjects((n) => mockId('pro', n)))
+    put<ProjectData>('project', p.id, p.data, { created: p.updated + 60 * 24 * 30, updated: p.updated })
 
   // Procedures (their triggers, instances and context states: ./procedures-data.ts).
   put<ProcedureRecordData>('procedure', PRC.refund, {

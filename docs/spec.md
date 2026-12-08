@@ -1541,8 +1541,9 @@ webhooks.
   add a project with a role, remove, and **New project**. A project's page
   lists the employees and people on it (lead and owners first) and adds them
   the same way, with a role: member, reviewer, backup, owner or lead (lead is
-  offered for people only). It says who leads, or **No lead**; the project list
-  shows each project's lead or "no lead" (`GET /api/projects/leads`).
+  offered for people only). It says who leads, or **No lead**; the [project
+  list](#web-ui) (a tree by repository group, with fuzzy search) shows each
+  project's lead or "no lead" (`GET /api/projects/leads`).
 - **New project** (`POST /api/projects`): name, description, repository URLs
   (https or ssh), optional docs links (stored as `links` with system `docs`),
   and an employee as owner, created and linked in one step. A name or a
@@ -3564,6 +3565,25 @@ page says what happened with a **Reload** button instead of going blank.
 - **Session trees.** Forks and loops are shown as a tree. You can navigate from
   a session to its parent, its children, and linked sessions, and see at a
   glance which branches are running, waiting, done or failed.
+- **Projects list** (`/projects`). Projects are a tree by the namespace of
+  their first repository: the repository host's group and subgroups
+  (`acme/billing` for `git@git.example.com:acme/billing/api.git` or the https
+  URL). A group with no projects of its own and a single subgroup is one row
+  (`acme / billing`); the host is the top level only when projects span
+  several hosts; local repositories and projects with no repository come
+  last, under **Local repositories** and **Other**. Each group row shows how
+  many projects are beneath it. Groups open and close by click or keyboard
+  (arrows, Enter, Home/End), with **Expand all** and **Collapse all**; what
+  each viewer opened or closed is kept in their browser. Up to 40 projects
+  every group starts open, past that only the top level. **Search** is fuzzy,
+  like fzf: the typed characters must appear in order (`bilapi` finds Billing
+  API), over the name, aliases, repository path and description, each term
+  separately; while searching the list is flat and ranked (name matches
+  first, then aliases, repository and description; word starts and runs rank
+  higher), with the matched characters highlighted, each row's group, and what
+  matched when it wasn't the name. `/` focuses the search, Esc clears it, ↑/↓
+  and Enter open a result. Each row shows the project's lead or "no lead" and
+  its status.
 - **Environments** (`/environments`): what the employees are running right now.
   - Every environment the container runtime runs (its main containers: service
     containers belong to their environment, and code.run's sandbox isn't one),
