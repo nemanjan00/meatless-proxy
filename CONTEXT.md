@@ -519,7 +519,10 @@ sequenceDiagram
   scheduled task's own session (`TASK_COMPACT_TOKENS`, 50k): an hourly task
   that continued one session re-read every earlier run at every call, so each
   of its runs cost several times the usual one. The same summary call, kept
-  tail and record; the `context.compacted` event says `beforeRun`.
+  tail and record; the `context.compacted` event says `beforeRun`. A run
+  woken from a wait counts as starting again when its last model call was
+  over an hour ago (`COLD_CACHE_MS`): the prompt cache is cold, so every call
+  would re-read the whole history at full price.
 
 ### Run modes
 

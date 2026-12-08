@@ -92,6 +92,12 @@ export function timedOutResult(def: Pick<ToolDefinition, 'name' | 'effect'>, ms:
   return { output: { error: `${def.name} timed out after ${secs} s`, code: 'timeout', ...after }, isError: true }
 }
 
+/**
+ * How long after a model call the provider's prompt cache is surely gone (Anthropic keeps a prefix 5 minutes, or an
+ * hour at most): a run woken after longer re-reads its whole prompt anyway.
+ */
+export const COLD_CACHE_MS = 60 * 60_000
+
 /** How much more room the summary call of an automatic compaction gets when its first answer hit the limit. */
 const SUMMARY_RETRY_FACTOR = 2
 
@@ -1190,6 +1196,15 @@ export function createRunner(opts: RunnerOptions): Runner {
     session = fresh.session
     const prompt = fresh.prompt
 
+    /**
+     * Whether the next model call starts the run's work afresh, for `compactBeforeRun`: its first, or its first after
+     * a wait long enough that the provider's prompt cache is surely cold (a scheduled task's run woken by the next
+     * firing re-reads everything anyway).
+     */
+    let freshStart =
+      run.data.steps === 0 ||
+      (!!run.data.wait && !resumed && !!run.data.context?.at && clock.now() - Date.parse(run.data.context.at) >= COLD_CACHE_MS)
+
     // Resuming after a wait: tell the model what it was waiting for.
     if (run.data.wait && !resumed) {
       const wait = run.data.wait
@@ -1336,7 +1351,7 @@ export function createRunner(opts: RunnerOptions): Runner {
         // The safety net: compact near the end of the window, or when the provider said the request is too long.
         let compactError: string | undefined
         // Before the first model call, a session every run re-reads may be compacted at a smaller size.
-        const startAt = stepNow === 0 ? (opts.compactBeforeRun?.(run, session) ?? 0) : 0
+        const startAt = freshStart ? (opts.compactBeforeRun?.(run, session) ?? 0) : 0
         const beforeRun = startAt > 0 && tokens >= startAt
         if (
           compactTried !== stepNow &&
@@ -1528,6 +1543,7 @@ export function createRunner(opts: RunnerOptions): Runner {
             compactAt > 0 ? ', even after automatic compaction' : ' (automatic compaction is off)',
           )
         }
+        freshStart = false
         const step = run.data.steps
         await hooks.decide(afterModelCall, { run, session, response, step, model: response.model || modelName })
         emit('usage.recorded', { runId, sessionId: session.id, usage: response.usage })

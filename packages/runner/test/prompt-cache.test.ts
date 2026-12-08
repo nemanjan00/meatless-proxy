@@ -1,7 +1,8 @@
-import { UnavailableError } from '@mp/core'
+import { ManualClock, UnavailableError } from '@mp/core'
 import { callTools, reply, type ChatMessage, type ModelRequest, type RecordedRequest } from '@mp/model'
 import { LOADED_TOOLS_META } from '@mp/tools'
 import { describe, expect, it } from 'vitest'
+import { COLD_CACHE_MS, COMPACTION_PROMPT, ContextTopics } from '../src/index.ts'
 import { harness } from './harness.ts'
 
 /** Tools whose name starts with `rare.` wait to be loaded. */
@@ -156,5 +157,70 @@ describe('prompt cache: breakpoints', () => {
     expect(last.messages.at(-1)!.content).toBe('again')
     expect(marks(last)).toHaveLength(3)
     expect(marks(last)).toContain(calls[3]!.messages.length - 1)
+  })
+})
+
+describe('prompt cache: a scheduled session woken after a long wait', () => {
+  const isSummaryCall = (req: ModelRequest) => req.messages.at(-1)?.content === COMPACTION_PROMPT
+  const run = async (waitMs: number) => {
+    const clock = new ManualClock()
+    let main = 0
+    const h = harness(
+      (req) => {
+        if (isSummaryCall(req)) return 'SUMMARY: what the earlier days did'
+        main++
+        if (main <= 2) return callTools([{ name: 'grow', id: `g${main}` }])
+        if (main === 3) return callTools([{ name: 'wait', id: 'w1' }])
+        return reply('recap posted')
+      },
+      {
+        clock,
+        contextWindow: () => 200_000,
+        contextNotes: [],
+        contextBoundaryAt: 0,
+        toolResultMaxChars: 0,
+        compactBeforeRun: () => 1500,
+      },
+    )
+    h.tool({ name: 'grow' }, async () => ({ output: 'x'.repeat(3000) }))
+    h.tool({ name: 'wait', effect: 'idempotent' }, async () => ({
+      output: 'waiting',
+      control: [{ type: 'suspend', wait: { type: 'delivery' } }],
+    }))
+    const compacted: Record<string, unknown>[] = []
+    h.bus.subscribe(ContextTopics.compacted, (m) => void compacted.push(m.payload as Record<string, unknown>))
+    const s = await h.session(['grow', 'wait'])
+    const r = await h.start(s.id, 'post the recap, then wait for replies', 'continuing')
+    expect((await h.runner.execute(r.id)).status).toBe('suspended')
+    expect(h.model.calls.filter(isSummaryCall)).toHaveLength(0)
+    // The next firing wakes the waiting run.
+    clock.advance(waitMs)
+    await h.sessions.addToInbox({
+      sessionId: s.id,
+      eventId: 'evt_next',
+      expectedToAct: true,
+      trusted: true,
+      text: 'next firing',
+      source: 'schedule',
+      type: 'scheduled_task.fired',
+    })
+    await h.sessions.transition(r.id, 'suspended', 'queued')
+    expect((await h.runner.execute(r.id)).status).toBe('completed')
+    return { h, compacted, runId: r.id }
+  }
+
+  it('compacts before going on when the prompt cache is surely cold', async () => {
+    const { h, compacted, runId } = await run(COLD_CACHE_MS + 1000)
+    expect(h.model.calls.filter(isSummaryCall)).toHaveLength(1)
+    expect(compacted).toEqual([expect.objectContaining({ runId, beforeRun: true })])
+    const next = h.model.calls.filter((c) => !isSummaryCall(c)).at(-1)!
+    expect(JSON.stringify(next.messages)).toContain('SUMMARY: what the earlier days did')
+    expect(JSON.stringify(next.messages)).not.toContain('x'.repeat(3000))
+  })
+
+  it('leaves it alone after a short wait, while the cache is warm', async () => {
+    const { h, compacted } = await run(60_000)
+    expect(h.model.calls.filter(isSummaryCall)).toHaveLength(0)
+    expect(compacted).toEqual([])
   })
 })

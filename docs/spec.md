@@ -4410,8 +4410,11 @@ session later.
   (estimated; default 50,000, `0` turns it off), with the runner's automatic
   compaction (its summary call, kept tail and the line in the session
   document; see [CONTEXT.md](../CONTEXT.md)), so a daily task's history
-  doesn't grow without end. A failed summary leaves the history as it was and
-  the run goes on.
+  doesn't grow without end. So is a run of it woken from a wait (a run that
+  waited for replies, woken by the next firing) when its last model call was
+  over an hour ago: the provider's prompt cache is cold by then, and it would
+  re-read everything at every call. A failed summary leaves the history as it
+  was and the run goes on.
 - **Model per task.** A task can pin the model its runs use (the API's and
   the edit dialog's **Model**, a [model picker](#model-calls); `null` unpins
   it); follow-ups run on their session's. An unpinned task runs on its
