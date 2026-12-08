@@ -1,6 +1,7 @@
 import type { FeatureView } from '@mp/api'
 import { toast } from 'sonner'
 import { ErrorState, LoadingRows } from '@/components/empty.tsx'
+import { SettingsCard } from '@/components/settings-ui.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
 import { useApi, useLoad } from '@/lib/api.tsx'
@@ -29,42 +30,50 @@ export function FeatureSettings() {
   if (list.error && !list.data) return <ErrorState error={list.error} retry={list.reload} />
   if (!list.data) return <LoadingRows />
   return (
-    <div className="max-w-[760px]" data-testid="feature-settings">
-      <p className="mb-4 text-fg-tertiary">
-        Newer features can be turned off here without a redeploy. A feature that is off is hidden or refuses, and says it is
-        turned off. Defaults come from the deployment (FEATURES_OFF).
+    <div className="flex flex-col gap-4" data-testid="feature-settings">
+      <p className="text-mini text-fg-tertiary">
+        Newer features can be turned off here without a redeploy. A feature that is off is hidden or refuses, and says so.
       </p>
-      <div className="rounded-xl border">
+      <SettingsCard>
         {list.data.map((f) => (
-          <div key={f.name} className="flex items-start gap-3 border-b px-3 py-3 last:border-0" data-testid="feature-row">
+          <div key={f.name} className="flex min-w-0 items-start gap-4 px-4 py-3" data-testid="feature-row">
             <div className="min-w-0 flex-1">
-              <label htmlFor={`feature-${f.name}`} className="text-fg-secondary">
+              <label htmlFor={`feature-${f.name}`} className="text-mini text-foreground">
                 {f.label}
               </label>
-              <p className="text-mini text-fg-tertiary">{f.description}</p>
-              <p className="text-micro text-fg-quaternary">
+              <p className="mt-0.5 text-micro text-fg-tertiary">{f.description}</p>
+              <p className="mt-0.5 text-micro text-fg-quaternary">
                 {f.enabled ? 'When off: ' : 'Off: '}
                 {f.whenOff}
-                {f.override !== null && ` Default: ${f.default ? 'on' : 'off'}.`}
-              </p>
-              <p className="mt-0.5 text-tiny text-fg-quaternary" title="Its name in FEATURES_OFF and the API">
-                In FEATURES_OFF: <code className="font-mono">{f.name}</code>
               </p>
             </div>
-            {f.override !== null && (
-              <Button size="xs" variant="ghost" className="text-fg-tertiary" onClick={() => set(f, null)}>
-                Reset
-              </Button>
-            )}
-            <Switch
-              id={`feature-${f.name}`}
-              checked={f.enabled}
-              aria-label={`${f.label} on`}
-              onCheckedChange={(v) => set(f, v)}
-            />
+            <span className="flex shrink-0 items-center gap-2 pt-0.5">
+              {f.override !== null && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="text-fg-tertiary"
+                  title={`Back to this server’s default: ${f.default ? 'on' : 'off'} (FEATURES_OFF: ${f.name})`}
+                  onClick={() => set(f, null)}
+                >
+                  Reset
+                </Button>
+              )}
+              <Switch
+                id={`feature-${f.name}`}
+                checked={f.enabled}
+                aria-label={`${f.label} on`}
+                title={`Its name in FEATURES_OFF and the API: ${f.name}`}
+                onCheckedChange={(v) => set(f, v)}
+              />
+            </span>
           </div>
         ))}
-      </div>
+      </SettingsCard>
+      <p className="text-micro text-fg-quaternary">
+        Defaults come from the server’s configuration (<code className="font-mono">FEATURES_OFF</code>); a change here wins until
+        you reset it.
+      </p>
     </div>
   )
 }
