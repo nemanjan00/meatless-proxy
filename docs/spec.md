@@ -187,8 +187,25 @@ with a base URL, an API key and a model name.
   don't list; a name the list doesn't have is marked "not in the provider's
   list". Where the field is optional, its first option is the deployment
   default. In Settings → Pricing, models without a price say "no price yet".
-- **Router model** (`ROUTER_MODEL`): router contexts run on it when set (same
-  provider); the sessions they start and forks of them run on `MODEL`.
+- **Which model a session runs on.** Before each model call the runner takes
+  the first that applies:
+  1. the session's own `model`, a pin: a [scheduled task's](#scheduled-tasks),
+     an override set on the session, or a fork's copy of its parent's;
+  2. for a router context, `ROUTER_MODEL` when set (same provider): routing
+     is the deployment's call, so an employee's model doesn't change it; for
+     the [dashboard assistant](#the-dashboard-assistant), `ASSISTANT_MODEL`
+     when set (it is no employee, so step 3 never applies to it);
+  3. the employee's model (Settings → Employees, New employee, an employee
+     proposal), router contexts included when `ROUTER_MODEL` is unset;
+  4. the deployment default, `MODEL`.
+
+  The sessions a router starts and forks of a router context have no router
+  role, so they run on the employee's model, else `MODEL`. The employee's
+  model is read at each call, so a change applies from the next one, in
+  running sessions too. Session detail shows the model its runs call now and
+  where it comes from (`SessionDetail.model`: `{ name, source }`, `source`
+  one of `session`, `router`, `assistant`, `employee`, `default`); a run's
+  context line names the model of its latest call.
 - **Web search** comes from an MCP server (Brave Search, Tavily, SearXNG, …)
   added in Settings → MCP servers, globally or per employee: its tools are
   offered like any other. The model itself must support tool calling, so a
@@ -3576,16 +3593,17 @@ session later.
   the run goes on.
 - **Model per task.** A task can pin the model its runs use (the API's and
   the edit dialog's **Model**, a [model picker](#model-calls); `null` unpins
-  it); follow-ups run on their session's. An unpinned task runs on
-  `TASK_DEFAULT_MODEL` when it is set (`router` means `ROUTER_MODEL`), else on
-  the usual model. The model is set on the task's session at each firing, so
+  it); follow-ups run on their session's. An unpinned task runs on its
+  employee's model when it has one, else on `TASK_DEFAULT_MODEL` when it is
+  set (`router` means `ROUTER_MODEL`), else on `MODEL`
+  ([which model](#model-calls)). The model is set on the task's session at each firing, so
   a change applies from the next run, and a fresh fork copies it. Trade-offs:
   a cheaper model suits simple recurring jobs (a digest, a check, a count) and
   cuts their cost several times; it reasons worse over a lot of data, follows
   long instructions less reliably and may call tools worse, so a task that
   analyses or writes for people is better pinned to the usual model. The task
   view shows the pin (`model`) and what an unpinned task runs on
-  (`defaultModel`).
+  (`defaultModel`: the employee's model, else `TASK_DEFAULT_MODEL`).
 - **New tools.** At each firing the task's session gets the tools the employee
   has gained since it was made (a new integration tool, a newly connected MCP
   server), so a daily task isn't stuck with the tools of the day it was set

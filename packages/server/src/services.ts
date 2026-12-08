@@ -60,6 +60,7 @@ import { buildDescriber, describedEvent, enqueueDescriptions } from './image-des
 import { createControl, type Control } from './control.ts'
 import { wireMcpNotifications } from './mcp-in.ts'
 import { enqueueOnIngest, withJobDefaults, QUEUES } from './queues.ts'
+import { sessionModelResolver } from './session-model.ts'
 import { DEFAULT_SETTINGS, SettingNames, createSettings, type Settings } from './settings.ts'
 import { createFeatures, type Features, gatedSkillSources } from './features.ts'
 import { countingLogger, HealthMonitor } from './health.ts'
@@ -192,6 +193,8 @@ export interface Services {
   control: Control
   router: Router
   runner: Runner
+  /** The model a session's runs call now, and where it comes from (src/session-model.ts). */
+  sessionModel: (session: Session) => Promise<Api.SessionModel>
   /** The stdlib module, when it is available and enabled. */
   stdlib: StdlibModule | null
   /** Procedure contexts: build, check, rebuild and start (from the stdlib; null without it). */
@@ -655,6 +658,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     reactions: config.FEEDBACK_REACTIONS,
   })
 
+  /** The model set on an employee's record (Settings → Employees), if any. */
+  const employeeModel = async (employeeId: string) => (await directory.employees.get(employeeId))?.data.model?.trim() || undefined
   const router = createRouter({
     events: rawEvents,
     sessions,
@@ -671,6 +676,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         sessions,
         toolsetFor: async (employeeId) => tools.allowed(await toolListsFor(employeeId)).map((t) => t.name),
         ...(taskDefaultModel(config) ? { defaultModel: taskDefaultModel(config) } : {}),
+        employeeModel,
         logger: logger.child({ component: 'schedules' }),
       }),
       dmFollower,
@@ -761,6 +767,12 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     const have = new Set(session.data.toolset)
     return want.filter((n) => have.has(n)).length * 2 >= want.length ? want : undefined
   }
+  const sessionModel = sessionModelResolver({
+    routerModel: config.ROUTER_MODEL,
+    assistantModel: config.ASSISTANT_MODEL,
+    employeeModel,
+    defaultModel: () => model.defaultModel,
+  })
   const runner = createRunner({
     sessions,
     tools,
@@ -776,13 +788,9 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     toolListsFor: offeredToolListsFor,
     currentToolset,
     // Tools on demand: a session that can load tools (tools.load in its toolset) is offered its core set and what it loaded.
-    // Router contexts on ROUTER_MODEL when set (a fork of one does the work: it has no router role).
-    modelFor: (session) =>
-      session.data.meta?.role === 'router'
-        ? config.ROUTER_MODEL
-        : session.data.meta?.role === ASSISTANT_ROLE
-          ? config.ASSISTANT_MODEL
-          : undefined,
+    // The session's pin, else ROUTER_MODEL for a router context (a fork of one does the work: it has no router role),
+    // ASSISTANT_MODEL for the assistant, else the employee's own model, else MODEL (src/session-model.ts).
+    modelFor: async (session) => (await sessionModel(session)).name,
     // A router context's model sees its latest decision lines only (the oldest go in chunks, see routerLogView).
     viewHistory: (session, history) =>
       session.data.meta?.role === 'router' && services.stdlib ? services.stdlib.routerLogView(history) : history,
@@ -884,6 +892,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     control,
     router,
     runner,
+    sessionModel,
     stdlib: null,
     procedureContexts: null,
     sessionOutcome: null,

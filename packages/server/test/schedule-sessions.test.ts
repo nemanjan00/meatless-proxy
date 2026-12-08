@@ -153,6 +153,44 @@ describe('a model per task', () => {
     expect(errorsIn(t.logs)).toEqual([])
   })
 
+  it("an unpinned task runs on its employee's model ahead of TASK_DEFAULT_MODEL; a pin still wins", async () => {
+    const { t, s, employee, requests, fire } = await setup({ TASK_DEFAULT_MODEL: 'small-task-model' })
+    const created = await t.req('POST', '/api/schedules', {
+      employeeId: employee.id,
+      instruction: 'Post the daily brief',
+      when: { every: 'day at 10:00' },
+      timezone: 'UTC',
+    })
+    const id = created.body.id as string
+    const briefs = () => requests.filter((r) => textOf(r).includes('Post the daily brief') && !isSummaryCall(r))
+    // No model of its own yet: the task default, stored on the session.
+    await fire(Date.parse('2026-09-29T10:00:10Z'))
+    expect(briefs().at(-1)!.model).toBe('small-task-model')
+
+    // The employee gets a model: the stored task default is cleared at the next firing, and the run uses the employee's.
+    await s.directory.employees.update(employee.id, { model: 'employee-model' })
+    expect((await t.req('PATCH', `/api/schedules/${id}`, { model: null })).body).toMatchObject({
+      model: null,
+      defaultModel: 'employee-model',
+    })
+    await fire(Date.parse('2026-09-30T10:00:10Z'))
+    expect(briefs().at(-1)!.model).toBe('employee-model')
+    const task = await s.scheduledTasks.require(id)
+    expect((await s.sessions.require(task.data.sessionId!)).data.model).toBeUndefined()
+    const detail = await t.req('GET', `/api/sessions/${task.data.sessionId}`)
+    expect(detail.body.model).toEqual({ name: 'employee-model', source: 'employee' })
+
+    // A pin beats the employee's model.
+    await t.req('PATCH', `/api/schedules/${id}`, { model: 'pinned-model' })
+    await fire(Date.parse('2026-10-01T10:00:10Z'))
+    expect(briefs().at(-1)!.model).toBe('pinned-model')
+    expect((await t.req('GET', `/api/sessions/${task.data.sessionId}`)).body.model).toEqual({
+      name: 'pinned-model',
+      source: 'session',
+    })
+    expect(errorsIn(t.logs)).toEqual([])
+  })
+
   it('without TASK_DEFAULT_MODEL an unpinned task runs on the usual model', async () => {
     const { t, s, employee, requests, fire } = await setup()
     const task = await s.schedules!.create(

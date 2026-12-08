@@ -49,6 +49,10 @@ describe('pages against the mock API', () => {
     expect(screen.getAllByTestId('tool-call').length).toBeGreaterThan(2)
     expect(screen.getByTestId('pointer-entry')).toBeInTheDocument()
     expect(within(screen.getByTestId('properties')).getByText('Billing Bot')).toBeInTheDocument()
+    // The model its runs call, and where that comes from.
+    expect(screen.getByTestId('session-model')).toHaveTextContent(
+      /·\s*(pinned on this session|employee's model|deployment default)/,
+    )
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'tree' }))
     fireEvent.click(screen.getByRole('tab', { name: 'tree' }))
     const tree = await screen.findByTestId('session-tree')
