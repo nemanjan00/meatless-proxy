@@ -29,7 +29,8 @@ describe('navigation by what people do', () => {
     const employees = (await data.api.listRecords<{ name: string }>('employee')).items
     const label = await screen.findByText('Employees', { selector: '[data-sidebar="group-label"]' })
     const group = label.closest('[data-sidebar="group"]') as HTMLElement
-    for (const e of employees) expect(within(group).getByRole('link', { name: e.data.name })).toHaveAttribute('href', `/employees/${e.id}`)
+    for (const e of employees)
+      expect(within(group).getByRole('link', { name: e.data.name })).toHaveAttribute('href', `/employees/${e.id}`)
     expect(within(group).getByRole('link', { name: /Proposals/ })).toHaveAttribute('href', '/proposals')
     const pending = (await data.api.proposals({ state: 'pending' })).items.length
     if (pending) expect(await screen.findByTestId('badge-proposals')).toHaveTextContent(String(pending))

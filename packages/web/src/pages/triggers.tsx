@@ -270,7 +270,8 @@ function FilterBar({
           />
         </div>
       }
-      active={active + (view.q ? 1 : 0)}
+      active={active}
+      searching={!!view.q}
       onClear={() => {
         setQ('')
         set({ source: '', type: '', q: '', context: '', enabled: false })

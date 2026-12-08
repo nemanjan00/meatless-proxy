@@ -163,7 +163,8 @@ function FilterBar({ view, set, s }: { view: EventView; set(p: Partial<EventView
           />
         </div>
       }
-      active={active + (view.q ? 1 : 0)}
+      active={active}
+      searching={!!view.q}
       onClear={() => {
         setQ('')
         set(CLEARED)

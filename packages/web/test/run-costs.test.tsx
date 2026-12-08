@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../src/app.tsx'
+import { choose } from './choose.ts'
 import { firesMoreThanDaily } from '../src/pages/schedules.tsx'
 import { createMockDataLayer, mockId } from '../src/mock/index.ts'
 import { mockRunCosts } from '../src/mock/run-costs.ts'
@@ -79,10 +80,9 @@ describe('session mode and model in the schedule dialog', () => {
     const dialog = await screen.findByTestId('schedule-dialog')
     await userEvent.type(within(dialog).getByLabelText(/Instruction/), 'Count the new signups')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Recurring' }))
-    await userEvent.selectOptions(within(dialog).getByLabelText('Repeat'), 'hour')
+    await choose(within(dialog).getByLabelText('Repeat'), 'Every hour')
     const session = within(dialog).getByLabelText(/^Session/)
-    await waitFor(() => expect(within(session).getByRole('option', { name: 'Automatic (fresh)' })).toBeInTheDocument())
-    expect(session).toHaveValue('auto')
+    await waitFor(() => expect(session).toHaveTextContent('Automatic (fresh)'))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Schedule' }))
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect(create.mock.calls[0]![0]).not.toHaveProperty('sessionMode')
@@ -96,13 +96,9 @@ describe('session mode and model in the schedule dialog', () => {
     const again = await screen.findByTestId('schedule-dialog')
     await userEvent.type(within(again).getByLabelText(/Instruction/), 'Post the daily brief')
     await userEvent.click(within(again).getByRole('button', { name: 'Recurring' }))
-    await userEvent.selectOptions(within(again).getByLabelText('Repeat'), 'day')
-    await waitFor(() =>
-      expect(
-        within(within(again).getByLabelText(/^Session/)).getByRole('option', { name: 'Automatic (continue)' }),
-      ).toBeInTheDocument(),
-    )
-    await userEvent.selectOptions(within(again).getByLabelText(/^Session/), 'fresh')
+    await choose(within(again).getByLabelText('Repeat'), 'Every day')
+    await waitFor(() => expect(within(again).getByLabelText(/^Session/)).toHaveTextContent('Automatic (continue)'))
+    await choose(within(again).getByLabelText(/^Session/), 'Fresh session per run')
     await userEvent.click(within(again).getByRole('combobox', { name: /^Model/ }))
     const pop = await screen.findByTestId('model-picker')
     await userEvent.type(within(pop).getByPlaceholderText('Search or type a model name…'), 'tiny-model{Enter}')
@@ -120,12 +116,15 @@ describe('session mode and model in the schedule dialog', () => {
     await userEvent.click(within(rowOf('Deploy queue')).getByRole('button', { name: 'Edit' }))
     const dialog = await screen.findByTestId('schedule-dialog')
     const session = within(dialog).getByLabelText(/^Session/)
-    expect(session).toHaveValue('continue')
+    expect(session).toHaveTextContent('Continue one session')
     // An existing task has no automatic choice: it keeps its mode until someone changes it.
-    expect(within(session).queryByRole('option', { name: /Automatic/ })).not.toBeInTheDocument()
+    await userEvent.click(session)
+    await screen.findByRole('option', { name: 'Fresh session per run' })
+    expect(screen.queryByRole('option', { name: /Automatic/ })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('option', { name: 'Continue one session' }))
     const picker = within(dialog).getByRole('combobox', { name: /^Model/ })
     expect(picker).toHaveTextContent('Task default (k3-mini)')
-    await userEvent.selectOptions(session, 'fresh')
+    await choose(session, 'Fresh session per run')
     await userEvent.click(picker)
     const pop = await screen.findByTestId('model-picker')
     await userEvent.type(within(pop).getByPlaceholderText('Search or type a model name…'), 'tiny-model{Enter}')

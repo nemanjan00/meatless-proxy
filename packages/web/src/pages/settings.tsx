@@ -24,7 +24,12 @@ import {
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Navigate, NavLink, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
+import { CardRow } from '@/components/card-row.tsx'
 import { EmptyState, LoadingRows } from '@/components/empty.tsx'
+import { FormSelect } from '@/components/form-select.tsx'
+import { ConfirmDialog } from '@/components/knowledge-ui.tsx'
+import { RowActions } from '@/components/row-actions.tsx'
+import { useIsMobile } from '@/hooks/use-mobile.ts'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { StatusIcon } from '@/components/status-icon.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
@@ -187,7 +192,10 @@ function EmployeeEditor({ employee, onSaved }: { employee: ApiRecord<EmployeeDat
         <EmployeeAvatar name={d.name} className="size-8" />
         <div className="min-w-0">
           <div className="truncate text-title1 font-semibold">{d.name}</div>
-          <div className="truncate font-mono text-micro text-fg-quaternary">{employee.id}</div>
+          <div className="truncate text-micro text-fg-quaternary" title={employee.id}>
+            @{employee.key ?? d.name.toLowerCase()}
+            {title ? ` · ${title}` : ''}
+          </div>
         </div>
         <Button asChild size="sm" variant="outline" className="ml-auto">
           <NavLink to={`/employees/${employee.id}`}>Integrations, SSH key and activity</NavLink>
@@ -369,8 +377,18 @@ function Secrets() {
   const list = useLoad((a) => a.secrets(), [])
   const [form, setForm] = useState({ name: '', value: '', scope: 'global' as SecretScope['type'], id: '' })
   const [projectName, setProjectName] = useState('')
+  const [deleting, setDeleting] = useState<{ name: string; scope: SecretScope } | null>(null)
+  const mobile = useIsMobile()
+  const projects = useLoad((a) => a.listRecords<{ name: string }>('project', { limit: 500 }), [])
+  const projectLabel = (id: string) => projects.data?.items.find((p) => p.id === id)?.data.name ?? 'a project'
   const scopeLabel = (s: SecretScope) =>
-    s.type === 'global' ? 'global' : s.type === 'employee' ? `employee · ${name(s.id ?? '')}` : `${s.type} · ${s.id}`
+    s.type === 'global'
+      ? 'Everyone'
+      : s.type === 'employee'
+        ? `Employee · ${name(s.id ?? '')}`
+        : s.type === 'project'
+          ? `Project · ${projectLabel(s.id ?? '')}`
+          : `Tool · ${s.id}`
   const add = async () => {
     const scope: SecretScope = form.scope === 'global' ? { type: 'global' } : { type: form.scope, id: form.id }
     await api.putSecret(form.name.trim(), form.value, scope)
@@ -384,41 +402,56 @@ function Secrets() {
         Secret values are injected into tool calls like environment variables. The model only sees names. Values can be written,
         never read back.
       </p>
-      <div className="rounded-xl border" data-testid="secrets">
-        {(list.data ?? []).map((s) => (
-          <div
-            key={`${s.name}-${s.scope.type}-${s.scope.id}`}
-            className="flex min-h-10 items-center gap-3 border-b px-3 py-1.5 last:border-0"
-          >
-            <KeyRound className="size-3.5 shrink-0 text-fg-tertiary" />
-            <span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
-              <span className="block truncate font-mono text-micro text-foreground">{s.name}</span>
-              <span className="block truncate text-micro text-fg-tertiary">{scopeLabel(s.scope)}</span>
-            </span>
-            <span className="hidden font-mono text-micro text-fg-quaternary sm:inline">••••••••</span>
-            <span className="shrink-0 text-right text-micro whitespace-nowrap text-fg-quaternary sm:w-28">
-              {s.lastUsedAt ? `used ${timeAgo(s.lastUsedAt)} ago` : 'never used'}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={`Delete ${s.name}`}
-              onClick={async () => {
-                if (
-                  !confirm(
-                    `Delete the secret ${s.name} (${scopeLabel(s.scope)})? Tools that use it stop working until it's set again.`,
-                  )
-                )
-                  return
-                await api.deleteSecret(s.name, s.scope)
-                list.reload()
-              }}
+      <div className={cn(!mobile && 'rounded-xl border', mobile && 'flex flex-col gap-2')} data-testid="secrets">
+        {(list.data ?? []).map((s) =>
+          mobile ? (
+            <CardRow
+              key={`${s.name}-${s.scope.type}-${s.scope.id}`}
+              icon={<KeyRound />}
+              title={<span className="font-mono text-micro text-foreground">{s.name}</span>}
+              trailing={
+                <RowActions
+                  label={`Actions for ${s.name}`}
+                  actions={[{ label: 'Delete', icon: <Trash2 />, destructive: true, onSelect: () => setDeleting(s) }]}
+                />
+              }
+              meta={[scopeLabel(s.scope), s.lastUsedAt ? `used ${timeAgo(s.lastUsedAt)} ago` : 'never used']}
+            />
+          ) : (
+            <div
+              key={`${s.name}-${s.scope.type}-${s.scope.id}`}
+              className="flex min-h-10 items-center gap-3 border-b px-3 py-1.5 last:border-0"
             >
-              <Trash2 />
-            </Button>
-          </div>
-        ))}
+              <KeyRound className="size-3.5 shrink-0 text-fg-tertiary" />
+              <span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+                <span className="block truncate font-mono text-micro text-foreground">{s.name}</span>
+                <span className="block truncate text-micro text-fg-tertiary">{scopeLabel(s.scope)}</span>
+              </span>
+              <span className="hidden font-mono text-micro text-fg-quaternary sm:inline">••••••••</span>
+              <span className="shrink-0 text-right text-micro whitespace-nowrap text-fg-quaternary sm:w-28">
+                {s.lastUsedAt ? `used ${timeAgo(s.lastUsedAt)} ago` : 'never used'}
+              </span>
+              <RowActions
+                label={`Actions for ${s.name}`}
+                actions={[{ label: 'Delete', icon: <Trash2 />, destructive: true, onSelect: () => setDeleting(s) }]}
+              />
+            </div>
+          ),
+        )}
       </div>
+      <ConfirmDialog
+        open={!!deleting}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title={`Delete ${deleting?.name ?? 'the secret'}?`}
+        description={`${deleting ? scopeLabel(deleting.scope) : ''}: tools that use it stop working until it’s set again.`}
+        confirm="Delete"
+        onConfirm={async () => {
+          if (!deleting) return
+          await api.deleteSecret(deleting.name, deleting.scope)
+          setDeleting(null)
+          list.reload()
+        }}
+      />
       <SectionTitle className="mt-6 mb-2">Add or replace a secret</SectionTitle>
       <div className="flex flex-wrap items-center gap-2">
         <Input
@@ -428,31 +461,27 @@ function Secrets() {
           className="w-44 font-mono text-micro"
           aria-label="Secret name"
         />
-        <select
+        <FormSelect
+          label="Scope"
+          className="w-36"
           value={form.scope}
-          onChange={(e) => setForm({ ...form, scope: e.target.value as SecretScope['type'], id: '' })}
-          className="h-8 rounded-md border bg-transparent px-2 text-mini"
-          aria-label="Scope"
-        >
-          <option value="global">global</option>
-          <option value="employee">employee</option>
-          <option value="project">project</option>
-          <option value="tool">tool</option>
-        </select>
+          onChange={(v) => setForm({ ...form, scope: v as SecretScope['type'], id: '' })}
+          options={[
+            { value: 'global', label: 'Everyone' },
+            { value: 'employee', label: 'One employee' },
+            { value: 'project', label: 'One project' },
+            { value: 'tool', label: 'One tool' },
+          ]}
+        />
         {form.scope === 'employee' ? (
-          <select
+          <FormSelect
+            label="Employee"
+            className="w-44"
             value={form.id}
-            onChange={(e) => setForm({ ...form, id: e.target.value })}
-            className="h-8 rounded-md border bg-transparent px-2 text-mini"
-            aria-label="Employee"
-          >
-            <option value="">—</option>
-            {employees.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.data.name}
-              </option>
-            ))}
-          </select>
+            placeholder="Pick an employee"
+            onChange={(v) => setForm({ ...form, id: v })}
+            options={employees.map((e) => ({ value: e.id, label: e.data.name }))}
+          />
         ) : form.scope === 'project' ? (
           form.id ? (
             <button
@@ -515,6 +544,7 @@ const INTEGRATIONS = [
  * the GitLab webhooks the harness registered work. Setting them up happens on the employee page.
  */
 function Integrations() {
+  const mobile = useIsMobile()
   const status = useLoad((a) => a.integrationsStatus(), [])
   useLiveReload(['records:gitlab_hook', 'records:github_hook', 'records:secret'], status.reload)
   const d = status.data
@@ -548,72 +578,113 @@ function Integrations() {
           </>
         )}
       </p>
-      <div className="overflow-x-auto rounded-xl border">
-        <div className="min-w-[46rem]">
-          <div className="grid h-8 grid-cols-[1fr_repeat(5,5.75rem)_5rem] items-center gap-2 border-b bg-level-1 px-3 text-micro text-fg-tertiary">
-            <span>Employee</span>
-            {INTEGRATIONS.map((i) => (
-              <span key={i.name}>{i.label}</span>
-            ))}
-            <span />
-          </div>
-          {d.employees.map((e) => {
-            const failed = [
-              ...e.gitlabHooks
-                .filter((h) => h.status === 'error')
-                .map((h) => ({ host: 'GitLab', where: h.gitlabProject, error: h.error })),
-              ...(e.githubHooks ?? [])
-                .filter((h) => h.status === 'error')
-                .map((h) => ({ host: 'GitHub', where: h.githubRepo, error: h.error })),
-            ]
-            return (
-              <div key={e.id} className="border-b last:border-0" data-testid="integrations-row">
-                <div className="grid h-9 grid-cols-[1fr_repeat(5,5.75rem)_5rem] items-center gap-2 px-3">
-                  <NavLink
-                    to={`/employees/${e.id}`}
-                    className="flex min-w-0 items-center gap-2 text-fg-secondary hover:text-foreground"
-                  >
-                    <EmployeeAvatar name={e.name} className="size-4" />
-                    <span className="truncate">{e.name}</span>
-                  </NavLink>
+      {mobile ? (
+        <div className="flex flex-col gap-2">
+          {d.employees.map((e) => (
+            <CardRow
+              key={e.id}
+              testId="integrations-row"
+              icon={<EmployeeAvatar name={e.name} className="size-4" />}
+              title={
+                <NavLink to={`/employees/${e.id}`} className="hover:text-foreground">
+                  {e.name}
+                </NavLink>
+              }
+              trailing={
+                <NavLink to={`/employees/${e.id}`} className="text-micro text-[#828fff] hover:underline">
+                  Set up
+                </NavLink>
+              }
+              meta={[
+                <span key="i" className="flex flex-wrap gap-x-3 gap-y-1">
                   {INTEGRATIONS.map((i) => {
                     const on = e.integrations[i.name]
                     const enabled = d.enabled.includes(i.name)
                     return (
-                      <NavLink
-                        key={i.name}
-                        to={`/employees/${e.id}?setup=${i.name}`}
-                        className="flex items-center gap-1.5 text-micro text-fg-tertiary hover:text-foreground"
-                        title={
-                          on
-                            ? `token ${on.token ? 'set' : 'missing'} · webhook secret ${on.webhookSecret ? 'set' : 'missing'}`
-                            : 'disabled'
-                        }
-                      >
+                      <NavLink key={i.name} to={`/employees/${e.id}?setup=${i.name}`} className="flex items-center gap-1">
                         <StatusIcon
                           status={!enabled || !on?.token ? 'queued' : on.webhookSecret ? 'completed' : 'paused'}
                           tooltip={false}
-                          className="size-3.5"
+                          className="size-3"
                         />
+                        {i.label}:{' '}
                         {!enabled ? 'disabled' : !on?.token ? 'not set up' : on.webhookSecret ? 'connected' : 'no webhook'}
                       </NavLink>
                     )
                   })}
-                  <NavLink to={`/employees/${e.id}`} className="justify-self-end text-micro text-[#828fff] hover:underline">
-                    Set up
-                  </NavLink>
-                </div>
-                {failed.length > 0 && (
-                  <p className="px-3 pb-2 pl-9 text-micro text-[var(--status-failed)]">
-                    {failed.length} webhook{failed.length === 1 ? '' : 's'} failed: {failed[0]!.host} {failed[0]!.where}:{' '}
-                    {failed[0]!.error}
-                  </p>
-                )}
-              </div>
-            )
-          })}
+                </span>,
+              ]}
+            />
+          ))}
         </div>
-      </div>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border">
+          <div className="min-w-[46rem]">
+            <div className="grid h-8 grid-cols-[1fr_repeat(5,5.75rem)_5rem] items-center gap-2 border-b bg-level-1 px-3 text-micro text-fg-tertiary">
+              <span>Employee</span>
+              {INTEGRATIONS.map((i) => (
+                <span key={i.name}>{i.label}</span>
+              ))}
+              <span />
+            </div>
+            {d.employees.map((e) => {
+              const failed = [
+                ...e.gitlabHooks
+                  .filter((h) => h.status === 'error')
+                  .map((h) => ({ host: 'GitLab', where: h.gitlabProject, error: h.error })),
+                ...(e.githubHooks ?? [])
+                  .filter((h) => h.status === 'error')
+                  .map((h) => ({ host: 'GitHub', where: h.githubRepo, error: h.error })),
+              ]
+              return (
+                <div key={e.id} className="border-b last:border-0" data-testid="integrations-row">
+                  <div className="grid h-9 grid-cols-[1fr_repeat(5,5.75rem)_5rem] items-center gap-2 px-3">
+                    <NavLink
+                      to={`/employees/${e.id}`}
+                      className="flex min-w-0 items-center gap-2 text-fg-secondary hover:text-foreground"
+                    >
+                      <EmployeeAvatar name={e.name} className="size-4" />
+                      <span className="truncate">{e.name}</span>
+                    </NavLink>
+                    {INTEGRATIONS.map((i) => {
+                      const on = e.integrations[i.name]
+                      const enabled = d.enabled.includes(i.name)
+                      return (
+                        <NavLink
+                          key={i.name}
+                          to={`/employees/${e.id}?setup=${i.name}`}
+                          className="flex items-center gap-1.5 text-micro text-fg-tertiary hover:text-foreground"
+                          title={
+                            on
+                              ? `token ${on.token ? 'set' : 'missing'} · webhook secret ${on.webhookSecret ? 'set' : 'missing'}`
+                              : 'disabled'
+                          }
+                        >
+                          <StatusIcon
+                            status={!enabled || !on?.token ? 'queued' : on.webhookSecret ? 'completed' : 'paused'}
+                            tooltip={false}
+                            className="size-3.5"
+                          />
+                          {!enabled ? 'disabled' : !on?.token ? 'not set up' : on.webhookSecret ? 'connected' : 'no webhook'}
+                        </NavLink>
+                      )
+                    })}
+                    <NavLink to={`/employees/${e.id}`} className="justify-self-end text-micro text-[#828fff] hover:underline">
+                      Set up
+                    </NavLink>
+                  </div>
+                  {failed.length > 0 && (
+                    <p className="px-3 pb-2 pl-9 text-micro text-[var(--status-failed)]">
+                      {failed.length} webhook{failed.length === 1 ? '' : 's'} failed: {failed[0]!.host} {failed[0]!.where}:{' '}
+                      {failed[0]!.error}
+                    </p>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

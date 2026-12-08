@@ -163,9 +163,9 @@ export function eventLabel(type: string): string {
 
 /** How a session started (`startedFrom`), in words. */
 export const STARTED_FROM: Record<string, string> = {
-  chat: 'A chat thread',
-  procedure: 'A procedure',
-  trigger: 'A trigger or integration',
+  chat: 'Chat thread',
+  procedure: 'Procedure',
+  trigger: 'Trigger or integration',
   handoff: 'Handed off by intake',
   session: 'Another session',
   manual: 'Started by hand',

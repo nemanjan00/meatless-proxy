@@ -1,6 +1,7 @@
 import { INTEGRATION_EVENTS, type Json, type ProcedureStart, type ProcedureStartKind, describeStart } from '@mp/api'
 import { CalendarClock, ChevronRight, Hand, Hash, AtSign, Plug } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
+import { FormSelect } from '@/components/form-select.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Textarea } from '@/components/ui/textarea.tsx'
 import { useLoad } from '@/lib/api.tsx'
@@ -152,19 +153,13 @@ export function StartForm({
 
       {value?.kind === 'channel' && (
         <Field id={`${idPrefix}-channel`} label="Channel">
-          <select
+          <FormSelect
             id={`${idPrefix}-channel`}
             value={value.channelId}
-            onChange={(e) => set({ channelId: e.target.value })}
-            className={selectClass}
-          >
-            {!channelItems.length && <option value="">{channels.data ? 'No channels yet' : 'Loading…'}</option>}
-            {channelItems.map((c) => (
-              <option key={c.channel.id} value={c.channel.id}>
-                #{c.channel.data.name}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => set({ channelId: v })}
+            placeholder={channels.data ? 'No channels yet' : 'Loading…'}
+            options={channelItems.map((c) => ({ value: c.channel.id, label: `#${c.channel.data.name}` }))}
+          />
         </Field>
       )}
 
@@ -186,23 +181,20 @@ export function StartForm({
       {value?.kind === 'schedule' && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Field id={`${idPrefix}-when`} label="When">
-            <select
+            <FormSelect
               id={`${idPrefix}-when`}
-              value={customCron ? 'custom' : value.cron}
-              onChange={(e) => {
-                if (e.target.value === 'custom') return setCustomCron(true)
+              value={customCron ? 'custom' : (`p${SCHEDULE_PRESETS.findIndex((p) => p.cron === value.cron)}` as string)}
+              onChange={(v) => {
+                if (v === 'custom') return setCustomCron(true)
                 setCustomCron(false)
-                set({ cron: e.target.value })
+                // Preset keys, not the cron strings: spaces and asterisks make poor option values.
+                set({ cron: SCHEDULE_PRESETS[Number(v.slice(1))]!.cron })
               }}
-              className={selectClass}
-            >
-              {SCHEDULE_PRESETS.map((p) => (
-                <option key={p.cron} value={p.cron}>
-                  {p.label}
-                </option>
-              ))}
-              <option value="custom">Custom (cron)…</option>
-            </select>
+              options={[
+                ...SCHEDULE_PRESETS.map((p, i) => ({ value: `p${i}`, label: p.label })),
+                { value: 'custom', label: 'Custom (cron)…' },
+              ]}
+            />
           </Field>
           <Field id={`${idPrefix}-tz`} label="Time zone" hint="Default: the company's">
             <Input
@@ -229,13 +221,12 @@ export function StartForm({
       {(value?.kind === 'integration' || value?.kind === 'custom') && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Field id={`${idPrefix}-system`} label="From">
-            <select
+            <FormSelect
               id={`${idPrefix}-system`}
               value={value.kind === 'custom' ? 'custom' : value.source}
-              onChange={(e) => {
-                if (e.target.value === 'custom')
-                  return emit({ kind: 'custom', ...(value.filter ? { filter: value.filter } : {}) })
-                const s = INTEGRATION_EVENTS.find((x) => x.source === e.target.value)!
+              onChange={(v) => {
+                if (v === 'custom') return emit({ kind: 'custom', ...(value.filter ? { filter: value.filter } : {}) })
+                const s = INTEGRATION_EVENTS.find((x) => x.source === v)!
                 emit({
                   kind: 'integration',
                   source: s.source,
@@ -243,31 +234,21 @@ export function StartForm({
                   ...(value.filter ? { filter: value.filter } : {}),
                 })
               }}
-              className={selectClass}
-            >
-              {INTEGRATION_EVENTS.map((s) => (
-                <option key={s.source} value={s.source}>
-                  {s.system}
-                </option>
-              ))}
-              <option value="custom">Another source…</option>
-            </select>
+              options={[
+                ...INTEGRATION_EVENTS.map((s) => ({ value: s.source, label: s.system })),
+                { value: 'custom', label: 'Another source…' },
+              ]}
+            />
           </Field>
           {value.kind === 'integration' && spec ? (
             <>
               <Field id={`${idPrefix}-event`} label="When">
-                <select
+                <FormSelect
                   id={`${idPrefix}-event`}
                   value={value.type}
-                  onChange={(e) => set({ type: e.target.value })}
-                  className={selectClass}
-                >
-                  {spec.types.map((t) => (
-                    <option key={t.type} value={t.type}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => set({ type: v })}
+                  options={spec.types.map((t) => ({ value: t.type, label: t.label }))}
+                />
               </Field>
               {spec.fields.map((f) => (
                 <Field key={f.path} id={`${idPrefix}-${f.path}`} label={f.label} hint="Optional">

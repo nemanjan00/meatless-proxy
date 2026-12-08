@@ -15,6 +15,7 @@ export function FilterBar({
   search,
   children,
   active = 0,
+  searching = false,
   onClear,
   end,
   className,
@@ -26,6 +27,8 @@ export function FilterBar({
   children?: ReactNode
   /** How many filters are set (the button's badge, and whether Clear shows). */
   active?: number
+  /** Something is typed in the search: Clear filters shows (and clears it too). */
+  searching?: boolean
   onClear?: () => void
   /** Right-aligned, always in the bar: a count, an action. */
   end?: ReactNode
@@ -39,7 +42,7 @@ export function FilterBar({
       <div className={cn('flex w-full min-w-0 flex-wrap items-center gap-2', className)} data-testid={testId}>
         {search}
         {children}
-        {active > 0 && onClear && (
+        {(active > 0 || searching) && onClear && (
           <Button size="xs" variant="ghost" onClick={onClear}>
             Clear filters
           </Button>
@@ -75,7 +78,7 @@ export function FilterBar({
           <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-4 [&>*]:w-full [&>*]:max-w-none">{children}</div>
           <div className="flex items-center gap-2 border-t px-4 py-3">
             {onClear && (
-              <Button variant="ghost" size="sm" onClick={onClear} disabled={!active}>
+              <Button variant="ghost" size="sm" onClick={onClear} disabled={!active && !searching}>
                 Clear filters
               </Button>
             )}

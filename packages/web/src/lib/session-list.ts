@@ -1,4 +1,5 @@
 import type { SessionListItem, SessionSort, SessionStartedFrom } from '@mp/api'
+import { STARTED_FROM as STARTED_FROM_LABEL } from '@/lib/glossary.ts'
 import { STATUS, STATUS_ORDER, type StatusKey, sessionStatusKey } from '@/lib/status.ts'
 
 /** The Sessions page's sort orders, in the order the menu shows them. */
@@ -9,16 +10,10 @@ export const SORTS: { value: SessionSort; label: string }[] = [
   { value: 'title', label: 'Title A–Z' },
 ]
 
-/** "Started from" choices, in menu order. */
-export const STARTED_FROM: { value: SessionStartedFrom; label: string }[] = [
-  { value: 'chat', label: 'Chat thread' },
-  { value: 'procedure', label: 'Procedure' },
-  { value: 'trigger', label: 'Trigger or integration' },
-  { value: 'handoff', label: 'Router hand-off' },
-  { value: 'session', label: 'Another session' },
-  { value: 'manual', label: 'Manual' },
-  { value: 'router', label: 'Router contexts' },
-]
+/** "Started from" choices, in menu order, in the glossary's words. */
+export const STARTED_FROM: { value: SessionStartedFrom; label: string }[] = (
+  ['chat', 'procedure', 'trigger', 'handoff', 'session', 'manual', 'router'] as const
+).map((value) => ({ value, label: STARTED_FROM_LABEL[value]! }))
 
 export const isSort = (v: string | null): v is SessionSort => SORTS.some((s) => s.value === v)
 export const isStartedFrom = (v: string | null): v is SessionStartedFrom => STARTED_FROM.some((s) => s.value === v)

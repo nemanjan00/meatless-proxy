@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { App } from '../src/app.tsx'
+import { choose } from './choose.ts'
 import { CON, createMockDataLayer, PRC } from '../src/mock/index.ts'
 
 function renderAt(path: string, access: Access = 'admin', prepare?: (data: ReturnType<typeof createMockDataLayer>) => void) {
@@ -40,16 +41,17 @@ describe('procedures list', () => {
 
   it('searches and filters by owner', async () => {
     const user = userEvent.setup()
-    renderAt('/procedures')
+    const data = renderAt('/procedures')
     await screen.findAllByTestId('procedure-row')
     await user.type(screen.getByLabelText('Search procedures'), 'refund')
     await waitFor(() => expect(screen.getAllByTestId('procedure-row')).toHaveLength(1))
     await user.clear(screen.getByLabelText('Search procedures'))
-    fireEvent.change(screen.getByLabelText('Owner'), { target: { value: CON.bob } })
+    const bob = (await data.api.getRecord<{ name: string }>('contact', CON.bob)).data.name
+    await choose(screen.getByRole('combobox', { name: 'Owner' }), bob, user)
     await waitFor(() => expect(screen.getAllByTestId('procedure-row')).toHaveLength(2))
     await user.type(screen.getByLabelText('Search procedures'), 'nothing like this')
     expect(await screen.findByText(/No procedure matches/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await user.click(screen.getAllByRole('button', { name: 'Clear filters' })[0]!)
     await waitFor(() => expect(screen.getAllByTestId('procedure-row').length).toBeGreaterThan(2))
     expect(screen.getByLabelText('Search procedures')).toHaveValue('')
   })
@@ -104,7 +106,7 @@ describe('procedure page', () => {
     await user.click(screen.getByRole('button', { name: /Add a trigger/ }))
     let editor = await screen.findByTestId('trigger-editor')
     await user.click(within(editor).getByRole('button', { name: /A schedule/ }))
-    fireEvent.change(within(editor).getByLabelText('When'), { target: { value: '0 16 * * 5' } })
+    await choose(within(editor).getByLabelText('When'), 'Every Friday at 16:00', user)
     expect(within(editor).getByTestId('start-summary')).toHaveTextContent('Every Friday at 16:00')
     await user.click(within(editor).getByRole('button', { name: 'Add trigger' }))
     expect(await within(screen.getByTestId('when-it-runs')).findByText('Every Friday at 16:00')).toBeInTheDocument()
@@ -112,7 +114,7 @@ describe('procedure page', () => {
     await user.click(screen.getByRole('button', { name: /Add a trigger/ }))
     editor = await screen.findByTestId('trigger-editor')
     await user.click(within(editor).getByRole('button', { name: /An integration event/ }))
-    fireEvent.change(within(editor).getByLabelText('From'), { target: { value: 'custom' } })
+    await choose(within(editor).getByLabelText('From'), 'Another source…', user)
     await user.click(within(editor).getByRole('button', { name: 'Add trigger' }))
     expect(await within(editor).findByRole('alert')).toHaveTextContent(/would start the procedure for every event/)
   })

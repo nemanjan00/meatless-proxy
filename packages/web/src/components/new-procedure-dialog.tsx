@@ -4,10 +4,11 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'rea
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { type PickOption, RecordPicker } from '@/components/record-picker.tsx'
-import { StartForm, selectClass } from '@/components/start-form.tsx'
+import { StartForm } from '@/components/start-form.tsx'
 import { StepsEditor } from '@/components/steps-editor.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
+import { FormSelect } from '@/components/form-select.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { useApi } from '@/lib/api.tsx'
 import { useAuth } from '@/lib/auth.tsx'
@@ -282,18 +283,12 @@ export function NewProcedureDialog({
                 hint="Its context is this employee's"
                 error={error?.field === 'employee' ? error.message : null}
               >
-                <select
+                <FormSelect
                   id="np-employee"
                   value={employeeId}
-                  onChange={(e) => setEmployeeId(e.target.value)}
-                  className={selectClass}
-                >
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.data.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setEmployeeId}
+                  options={employees.map((emp) => ({ value: emp.id, label: emp.data.name }))}
+                />
               </Row>
               <Row id="np-owner" label="Owner" hint="Who to ask when it's unclear">
                 {owner ? (
