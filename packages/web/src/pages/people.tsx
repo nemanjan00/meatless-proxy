@@ -24,6 +24,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
+import { AppsSection } from '@/components/apps.tsx'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -1081,6 +1082,9 @@ export function PersonPage() {
                 </ul>
               )}
             </DetailSection>
+            <div className="mb-8">
+              <AppsSection query={{ owner: p.contact.id }} title="Apps they own" />
+            </div>
             <DetailSection title="Memories about them" id="person-memories">
               {p.memoriesAbout === null ? (
                 <p className="text-fg-tertiary">

@@ -1,4 +1,5 @@
 import type { ContactData, EmployeeData, SshKeyInfo } from '@mp/api'
+import { AppsSection } from '@/components/apps.tsx'
 import { KeyRound, Pencil, RotateCw, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { NavLink, useParams, useSearchParams } from 'react-router'
@@ -280,6 +281,7 @@ export function EmployeePage() {
           <div data-assistant-target="employee-projects">
             <EmployeeProjects employeeId={e.id} employeeName={e.data.name} />
           </div>
+          <AppsSection query={{ maintainer: e.id }} title="Apps it maintains" />
           <div data-assistant-target="employee-ssh-key">
             <SshKey employeeId={e.id} admin={admin} />
           </div>

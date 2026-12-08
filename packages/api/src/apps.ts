@@ -124,3 +124,81 @@ export interface AppSettingsInput {
   alwaysOn?: boolean
   limits?: { memoryMb?: number; cpus?: number }
 }
+
+export interface AppListQuery {
+  owner?: string
+  maintainer?: string
+  projectId?: string
+  status?: AppStatusView
+  q?: string
+}
+
+/** The routes of this section (merged into `ROUTES`). */
+export const APPS_ROUTES = {
+  listApps: ['GET', '/api/apps'],
+  app: ['GET', '/api/apps/:id'],
+  appLogs: ['GET', '/api/apps/:id/logs'],
+  deployApp: ['POST', '/api/apps/:id/deploy'],
+  rollbackApp: ['POST', '/api/apps/:id/rollback'],
+  restartApp: ['POST', '/api/apps/:id/restart'],
+  sleepApp: ['POST', '/api/apps/:id/sleep'],
+  appSettings: ['PUT', '/api/apps/:id/settings'],
+  shareApp: ['PUT', '/api/apps/:id/sharing'],
+  appPeople: ['PUT', '/api/apps/:id/people'],
+  appSql: ['POST', '/api/apps/:id/sql'],
+  appPublic: ['POST', '/api/apps/:id/public'],
+  deleteApp: ['DELETE', '/api/apps/:id'],
+} as const
+
+/** The client methods of this section (part of `ApiClient`). */
+export interface AppsApi {
+  /** `GET /api/apps?owner&maintainer&projectId&status&q` → the apps you may open, recently changed first. */
+  listApps(q?: AppListQuery): Promise<AppSummary[]>
+  /** `GET /api/apps/:id` (id or name) → one app with its releases and settings (404 when you may not open it). */
+  app(id: string): Promise<AppDetail>
+  /** `GET /api/apps/:id/logs?version&lines` → the running container's output, or a release's log. Owner and admins. */
+  appLogs(id: string, q?: { version?: number; lines?: number }): Promise<AppLogs>
+  /** `POST /api/apps/:id/deploy` body `{ ref? }` → a new release of its source (again, or at `ref`). Owner and admins. */
+  deployApp(id: string, body?: { ref?: string }): Promise<{ ok: boolean; release: AppReleaseView; app: AppDetail }>
+  /** `POST /api/apps/:id/rollback` body `{ version }` → back to an earlier release that worked. Owner and admins. */
+  rollbackApp(id: string, version: number): Promise<{ ok: boolean; release: AppReleaseView; app: AppDetail }>
+  restartApp(id: string): Promise<AppDetail>
+  /** `POST /api/apps/:id/sleep` → stops it now; it wakes on the next request. */
+  sleepApp(id: string): Promise<AppDetail>
+  appSettings(id: string, body: AppSettingsInput): Promise<AppDetail>
+  shareApp(
+    id: string,
+    body: { contacts: string[]; channels: string[]; slackChannels?: string[]; company: boolean },
+  ): Promise<AppDetail>
+  appPeople(id: string, body: AppPeopleInput): Promise<AppDetail>
+  appSql(id: string, body: { query: string; params?: (string | number | null)[]; file?: string }): Promise<AppSqlResult>
+  appPublic(id: string, action: 'request' | 'approve' | 'revoke'): Promise<AppDetail>
+  /** `DELETE /api/apps/:id` → deletes it, its releases and its disk. Owner and admins. */
+  deleteApp(id: string): Promise<void>
+}
+
+type Call = <T>(
+  route: keyof typeof APPS_ROUTES,
+  params?: Record<string, string>,
+  query?: Record<string, string | number | boolean | undefined | null>,
+  body?: unknown,
+) => Promise<T>
+
+/** The `AppsApi` part of `createApiClient`. */
+export function appsMethods(call: Call): AppsApi {
+  return {
+    listApps: (q = {}) => call('listApps', undefined, { ...q }),
+    app: (id) => call('app', { id }),
+    appLogs: (id, q = {}) => call('appLogs', { id }, { ...q }),
+    deployApp: (id, body = {}) => call('deployApp', { id }, undefined, body),
+    rollbackApp: (id, version) => call('rollbackApp', { id }, undefined, { version }),
+    restartApp: (id) => call('restartApp', { id }, undefined, {}),
+    sleepApp: (id) => call('sleepApp', { id }, undefined, {}),
+    appSettings: (id, body) => call('appSettings', { id }, undefined, body),
+    shareApp: (id, body) => call('shareApp', { id }, undefined, body),
+    appPeople: (id, body) => call('appPeople', { id }, undefined, body),
+    appSql: (id, body) => call('appSql', { id }, undefined, body),
+    appPublic: (id, action) => call('appPublic', { id }, undefined, { action }),
+    deleteApp: (id) => call('deleteApp', { id }),
+  }
+}
