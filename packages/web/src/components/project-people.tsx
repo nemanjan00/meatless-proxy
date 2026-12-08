@@ -82,7 +82,11 @@ function PersonRow({ p, canEdit, onRemove }: { p: ProjectPerson; canEdit: boolea
   const href = ai && p.employeeId ? `/employees/${p.employeeId}` : `/contacts/${p.contactId}`
   return (
     <div className="group flex h-9 items-center gap-2" data-testid="project-person">
-      {ai ? <EmployeeAvatar name={p.name} className="size-5" /> : <PersonAvatar name={p.name} className="size-5" />}
+      {ai ? (
+        <EmployeeAvatar name={p.name} className="size-5" />
+      ) : (
+        <PersonAvatar name={p.name} contactId={p.contactId} className="size-5" />
+      )}
       <Link to={href} className="min-w-0 truncate text-fg-secondary hover:text-foreground">
         {p.name}
       </Link>

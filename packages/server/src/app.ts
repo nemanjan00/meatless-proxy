@@ -219,6 +219,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   let server: ServerType | null = null
   let workers: Workers | null = null
   let stopping: Promise<void> | null = null
+  let stopAvatars: (() => void) | null = null
 
   return {
     app,
@@ -241,6 +242,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         hookProvisioning?.start()
         githubProvisioning?.start()
         idleStopper.start()
+        // People's profile pictures from Slack: the ones missing or a week old, one lookup a second, then daily.
+        stopAvatars = services.integrations?.avatars.start() ?? null
       }
       environments.start()
       if (opts.http === false) return { port: null }
@@ -265,6 +268,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         log.info('shutting down')
         live.close()
         idleStopper.stop()
+        stopAvatars?.()
         environments.close()
         metrics.close()
         await mcp.close()

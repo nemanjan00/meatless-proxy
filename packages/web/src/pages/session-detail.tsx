@@ -749,7 +749,7 @@ export function SessionDetailPage() {
                     className="flex h-7 items-center gap-2 rounded-md px-1 hover:bg-secondary"
                   >
                     {l.record.kind === 'contact' ? (
-                      <PersonAvatar name={name} className="size-4" />
+                      <PersonAvatar name={name} contactId={l.record.id} className="size-4" />
                     ) : (
                       <span className="size-1.5 rounded-full bg-[var(--indigo)]" />
                     )}

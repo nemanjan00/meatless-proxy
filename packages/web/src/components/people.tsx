@@ -1,5 +1,6 @@
 import { Bot } from 'lucide-react'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar.tsx'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar.tsx'
+import { useAvatarUrl } from '@/lib/avatars.ts'
 import { initials } from '@/lib/format.ts'
 import { cn } from '@/lib/utils.ts'
 
@@ -17,10 +18,27 @@ function hueFor(name: string) {
   return HUES[h % HUES.length]!
 }
 
-/** A person's avatar: initials on a colour derived from the name. */
-export function PersonAvatar({ name, className }: { name: string; className?: string }) {
+/**
+ * A person's avatar: their profile picture (from Slack) when they have one, else initials on a colour derived
+ * from the name. `src` is the picture when the caller has it (null: none); else it's found by `contactId`.
+ * The picture loads straight from Slack's CDN without a referrer, and initials stay while it loads or if it fails.
+ */
+export function PersonAvatar({
+  name,
+  className,
+  contactId,
+  src,
+}: {
+  name: string
+  className?: string
+  contactId?: string
+  src?: string | null
+}) {
+  const known = useAvatarUrl(src === undefined ? contactId : undefined)
+  const url = src === undefined ? known : (src ?? undefined)
   return (
     <Avatar className={cn('size-5', className)}>
+      {url && <AvatarImage src={url} alt="" referrerPolicy="no-referrer" className="object-cover" />}
       <AvatarFallback className="text-tiny font-semibold text-white" style={{ background: hueFor(name) }}>
         {initials(name)}
       </AvatarFallback>
@@ -44,14 +62,17 @@ export function EmployeeAvatar({ name, className }: { name: string; className?: 
 export function AuthorAvatar({
   type,
   name,
+  id,
   className,
 }: {
   type: 'employee' | 'session' | 'person'
   name: string
+  /** A person's contact id, for their picture. */
+  id?: string
   className?: string
 }) {
   return type === 'person' ? (
-    <PersonAvatar name={name} className={className} />
+    <PersonAvatar name={name} contactId={id} className={className} />
   ) : (
     <EmployeeAvatar name={name} className={className} />
   )

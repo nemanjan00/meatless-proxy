@@ -44,6 +44,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useApi, useLiveReload, useLoad } from '@/lib/api.tsx'
+import { noteAvatar } from '@/lib/avatars.ts'
 import { Can, useAuth } from '@/lib/auth.tsx'
 import { agoPhrase, formatDateTime, pluralize, timeAgo } from '@/lib/format.ts'
 import { ACCESS_INFO, ACCESS_ORDER, PERSON_TYPES, systemLabel } from '@/lib/knowledge.ts'
@@ -60,7 +61,7 @@ const FILTER_PARAMS = ['type', 'access', 'team', 'q', 'deactivated']
 
 function Avatar({ p, className }: { p: PersonItem; className?: string }) {
   return p.type === 'person' ? (
-    <PersonAvatar name={p.contact.data.name} className={className} />
+    <PersonAvatar name={p.contact.data.name} src={p.contact.data.avatarUrl ?? null} className={className} />
   ) : (
     <EmployeeAvatar name={p.contact.data.name} className={className} />
   )
@@ -372,6 +373,65 @@ export function PeoplePage() {
 
 // ─── Person page ────────────────────────────────────────────────────────────
 
+/** What saving the edit dialog does to the profile picture. */
+type AvatarChoice = 'keep' | 'hide' | 'sync'
+
+/**
+ * An admin's control over someone's picture: hide it (it stays hidden), or go back to the one from their Slack
+ * profile. The change is applied on save.
+ */
+function PictureEditor({
+  detail,
+  value,
+  onChange,
+}: {
+  detail: PersonDetail
+  value: AvatarChoice
+  onChange(v: AvatarChoice): void
+}) {
+  const d = detail.contact.data
+  const slack = (d.handles ?? []).some((h) => h.system === 'slack')
+  const byAdmin = d.avatarSource === 'admin'
+  const status =
+    value === 'hide'
+      ? 'Hidden when you save.'
+      : value === 'sync'
+        ? 'Read from Slack again when you save.'
+        : d.avatarUrl
+          ? byAdmin
+            ? 'Set by an admin.'
+            : 'From their Slack profile, read again every week.'
+          : byAdmin
+            ? 'Hidden by an admin.'
+            : slack
+              ? 'None in their Slack profile.'
+              : 'None: they have no Slack handle.'
+  return (
+    <div className="flex min-w-0 items-center gap-3" data-testid="person-picture">
+      <PersonAvatar name={d.name} src={value === 'keep' ? (d.avatarUrl ?? null) : null} className="size-8 shrink-0 text-mini" />
+      <span className="min-w-0 flex-1 text-mini text-fg-tertiary">{status}</span>
+      {value !== 'keep' ? (
+        <Button variant="ghost" size="xs" onClick={() => onChange('keep')}>
+          Undo
+        </Button>
+      ) : (
+        <>
+          {d.avatarUrl && (
+            <Button variant="ghost" size="xs" onClick={() => onChange('hide')}>
+              Hide
+            </Button>
+          )}
+          {slack && (byAdmin || !d.avatarUrl) && (
+            <Button variant="ghost" size="xs" onClick={() => onChange('sync')}>
+              Use Slack's
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 function EditPersonDialog({
   open,
   onOpenChange,
@@ -391,11 +451,13 @@ function EditPersonDialog({
   const [team, setTeam] = useState('')
   const [manager, setManager] = useState<{ id: string; label: string } | null>(null)
   const [handles, setHandles] = useState<PersonHandle[]>([])
+  const [avatar, setAvatar] = useState<AvatarChoice>('keep')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: fill in when it opens
   useEffect(() => {
     if (!open) return
+    setAvatar('keep')
     setName(c.data.name)
     setEmail(c.data.email ?? '')
     setRole(c.data.role ?? '')
@@ -408,17 +470,18 @@ function EditPersonDialog({
     if (!name.trim()) return setError('A name is needed.')
     setBusy(true)
     try {
-      onSaved(
-        await api.updatePerson(c.id, {
-          name: name.trim(),
-          email: email.trim() || null,
-          role: role.trim() || null,
-          team: team.trim() || null,
-          manager: manager?.id ?? null,
-          handles: cleanHandles(handles),
-          version: c.version,
-        }),
-      )
+      const saved = await api.updatePerson(c.id, {
+        name: name.trim(),
+        email: email.trim() || null,
+        role: role.trim() || null,
+        team: team.trim() || null,
+        manager: manager?.id ?? null,
+        handles: cleanHandles(handles),
+        ...(avatar === 'hide' ? { avatarUrl: null } : avatar === 'sync' ? { avatarSync: true as const } : {}),
+        version: c.version,
+      })
+      noteAvatar(saved.contact.id, saved.contact.data.avatarUrl)
+      onSaved(saved)
       toast('Saved')
       onOpenChange(false)
     } catch (e) {
@@ -468,6 +531,11 @@ function EditPersonDialog({
           <Field label="Handles">
             <HandlesEditor value={handles} onChange={setHandles} idPrefix="ep-h" />
           </Field>
+          {detail.canAdmin && detail.type === 'person' && (
+            <Field label="Picture">
+              <PictureEditor detail={detail} value={avatar} onChange={setAvatar} />
+            </Field>
+          )}
           {error && (
             <p role="alert" className="text-micro text-[var(--red)]">
               {error}
@@ -951,7 +1019,7 @@ export function PersonPage() {
                       to={`/contacts/${p.manager.contactId}`}
                       className="inline-flex items-center gap-1.5 hover:text-foreground"
                     >
-                      <PersonAvatar name={p.manager.name} className="size-4" />
+                      <PersonAvatar name={p.manager.name} contactId={p.manager.contactId} className="size-4" />
                       {p.manager.name}
                     </Link>
                   ) : (
@@ -969,7 +1037,7 @@ export function PersonPage() {
                           to={`/contacts/${r.contactId}`}
                           className="inline-flex items-center gap-1.5 hover:text-foreground"
                         >
-                          <PersonAvatar name={r.name} className="size-4" />
+                          <PersonAvatar name={r.name} contactId={r.contactId} className="size-4" />
                           {r.name}
                         </Link>
                       ))}

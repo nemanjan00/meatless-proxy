@@ -222,7 +222,7 @@ function UserMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <SidebarMenuButton className="h-9 gap-2 px-2 data-[state=open]:bg-sidebar-accent" aria-label="Your account">
-          <PersonAvatar name={me.name} className="size-5" />
+          <PersonAvatar name={me.name} contactId={me.contactId} className="size-5" />
           <span className="min-w-0 truncate text-foreground">{me.name}</span>
           <span className="ml-auto rounded-sm border px-1 text-tiny text-fg-tertiary">{me.access}</span>
         </SidebarMenuButton>

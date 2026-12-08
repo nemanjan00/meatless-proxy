@@ -127,7 +127,7 @@ export function MessageItem({
       data-testid="chat-message"
       data-message-id={m.id}
     >
-      <AuthorAvatar type={d.author.type} name={d.author.name} className="mt-0.5 size-7" />
+      <AuthorAvatar type={d.author.type} name={d.author.name} id={d.author.id} className="mt-0.5 size-7" />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-baseline gap-2">
           <AuthorName author={d.author} />

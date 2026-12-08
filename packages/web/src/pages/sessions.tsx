@@ -95,7 +95,7 @@ export function SessionRow({ row, indent = 0 }: { row: SessionListItem; indent?:
             <Tooltip>
               <TooltipTrigger asChild>
                 <span data-testid="session-requester">
-                  <PersonAvatar name={row.requester.name} className="size-4" />
+                  <PersonAvatar name={row.requester.name} contactId={row.requester.id} className="size-4" />
                 </span>
               </TooltipTrigger>
               <TooltipContent>Requested by {row.requester.name}</TooltipContent>
@@ -176,7 +176,7 @@ function RequesterFilter({ id, onChange }: { id: string | null; onChange(id: str
   const name = contact.data?.data.name ?? '…'
   return (
     <span className="inline-flex h-7 items-center gap-1.5 rounded-md border border-input pr-1 pl-1.5 text-mini text-foreground">
-      <PersonAvatar name={name} className="size-4" />
+      <PersonAvatar name={name} contactId={id} className="size-4" />
       <span className="max-w-28 truncate">{name}</span>
       <button
         type="button"

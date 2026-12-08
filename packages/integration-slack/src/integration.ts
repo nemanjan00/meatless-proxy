@@ -275,7 +275,7 @@ export function createSlackIntegration(opts: SlackIntegrationOptions): SlackInte
         is_restricted?: boolean
         is_ultra_restricted?: boolean
         is_stranger?: boolean
-        profile?: { email?: string; real_name?: string; display_name?: string }
+        profile?: SlackProfile
       }
       const id = u.id ?? externalId
       const name = u.real_name || u.profile?.real_name
@@ -285,6 +285,7 @@ export function createSlackIntegration(opts: SlackIntegrationOptions): SlackInte
       const bot = u.is_bot === true || id === 'USLACKBOT'
       // Guests (restricted, ultra-restricted) and people from another organisation (Slack Connect) aren't the company.
       const outside = u.is_stranger === true ? 'external' : u.is_restricted || u.is_ultra_restricted ? 'guest' : undefined
+      const avatarUrl = bot ? undefined : slackAvatarUrl(u.profile)
       return {
         handle: { system: SLACK_SYSTEM, id },
         ...(email ? { email } : {}),
@@ -292,6 +293,7 @@ export function createSlackIntegration(opts: SlackIntegrationOptions): SlackInte
         ...(display && display !== name ? { displayName: display } : {}),
         ...(bot ? { bot: true } : {}),
         ...(outside ? { outside } : {}),
+        ...(avatarUrl ? { avatarUrl } : {}),
       }
     } catch (err) {
       if (slackErrorCode(err) === 'user_not_found') return null
@@ -329,4 +331,36 @@ export function createSlackIntegration(opts: SlackIntegrationOptions): SlackInte
     permalink,
     channelName,
   }
+}
+
+interface SlackProfile {
+  email?: string
+  real_name?: string
+  display_name?: string
+  image_72?: string
+  image_192?: string
+  is_custom_image?: boolean
+}
+
+/** Hosts Slack serves profile pictures from (`avatars.slack-edge.com`, `ca.slack-edge.com` on Enterprise Grid). */
+const SLACK_AVATAR_HOST = /(^|\.)slack-edge\.com$/
+
+/**
+ * The picture a user chose in their Slack profile (`image_192`, else `image_72`): an https URL on Slack's
+ * image CDN. Slack's default, generated avatars (`is_custom_image` false, or a Gravatar URL falling back to
+ * one) aren't anybody's picture, so they're left out, and the UI shows initials instead.
+ */
+export function slackAvatarUrl(profile: SlackProfile | undefined): string | undefined {
+  if (!profile || profile.is_custom_image === false) return undefined
+  for (const raw of [profile.image_192, profile.image_72]) {
+    if (typeof raw !== 'string' || !raw) continue
+    let url: URL
+    try {
+      url = new URL(raw)
+    } catch {
+      continue
+    }
+    if (url.protocol === 'https:' && SLACK_AVATAR_HOST.test(url.hostname)) return url.toString()
+  }
+  return undefined
 }
