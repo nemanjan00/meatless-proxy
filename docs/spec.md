@@ -5114,7 +5114,8 @@ them, HR included for new employees and changes to them
     other method only **prepares a change** (record kind `assistant_change`,
     not in the records API): it is refused at once when the route needs more
     access than the person has, and otherwise shown as a card with the
-    assistant's summary, the request and **Confirm** / **Cancel**. Confirming
+    assistant's summary, the whole request (method, path and query, never
+    cut, and the body) and **Confirm** / **Cancel**. Confirming
     applies it as the person, once (a second confirmation, or a cancel racing
     it, is a 409); a change nobody decided within 30 minutes expires. The
     assistant hears how it went. `POST /api/assistant/changes/:id/confirm`

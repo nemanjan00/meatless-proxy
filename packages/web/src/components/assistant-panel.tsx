@@ -60,8 +60,10 @@ export function ChangeCard({ change, onDecided }: { change: AssistantChange; onD
         <p className="min-w-0 flex-1 text-small text-foreground">{change.summary}</p>
         <span className={cn('shrink-0 text-micro font-medium', tone)}>{STATUS_TEXT[change.status]}</span>
       </div>
-      <p className="mt-1 truncate font-mono text-micro text-fg-tertiary" title={`${change.method} ${change.path}`}>
+      {/* The whole request, query included (it can say what is deleted or where a file goes): never cut. */}
+      <p className="mt-1 font-mono text-micro break-all text-fg-tertiary" data-testid="assistant-change-request">
         {change.method} {change.path}
+        {change.query && Object.keys(change.query).length ? `?${new URLSearchParams(change.query)}` : ''}
       </p>
       {change.body !== undefined && (
         <details className="mt-1 text-micro text-fg-tertiary">
