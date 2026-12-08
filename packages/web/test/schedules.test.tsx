@@ -27,7 +27,7 @@ const as =
     data.api.me = async () => ({ contactId, name: 'Ana Novak', access, via: 'session' })
   }
 const rows = () => screen.queryAllByTestId('schedule-row')
-const rowOf = (text: string) => rows().find((r) => within(r).queryByText(text, { exact: false }))!
+const rowOf = (text: string) => rows().find((r) => r.textContent?.toLowerCase().includes(text.toLowerCase()))!
 
 describe('schedule helpers', () => {
   it('builds cron from the form and reads it back', () => {
@@ -146,6 +146,56 @@ describe('Schedules page', () => {
     await waitFor(() => expect(rows().length).toBe(7))
     const row = rowOf('Ping Bob about the offsite')
     expect(within(row).getByText(/next in/)).toBeInTheDocument()
+  })
+
+  it('shows each task by its name, with the instruction beside it', async () => {
+    renderAt('/schedules')
+    await waitFor(() => expect(rows().length).toBe(6))
+    const weekly = rowOf('weekly invoice summary')
+    expect(within(weekly).getByTestId('schedule-name')).toHaveTextContent(/^Weekly invoice summary$/)
+    expect(within(weekly).getByTitle(/^Post the weekly invoice summary in #billing/)).toBeInTheDocument()
+    expect(within(rowOf('!481')).getByTestId('schedule-name')).toHaveTextContent('Recheck CI on !481')
+  })
+
+  it('names a new task as given, or from its instruction when left empty', async () => {
+    renderAt('/schedules')
+    await waitFor(() => expect(rows().length).toBe(6))
+    await userEvent.click(screen.getByRole('button', { name: /New scheduled task/ }))
+    let dialog = await screen.findByTestId('schedule-dialog')
+    await userEvent.type(within(dialog).getByLabelText(/^Name/), 'Refunds digest')
+    await userEvent.type(within(dialog).getByLabelText(/Instruction/), 'Summarise yesterday’s refunds for Ana')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Schedule' }))
+    await waitFor(() => expect(rows().length).toBe(7))
+    expect(within(rowOf('yesterday’s refunds')).getByTestId('schedule-name')).toHaveTextContent('Refunds digest')
+
+    await userEvent.click(screen.getByRole('button', { name: /New scheduled task/ }))
+    dialog = await screen.findByTestId('schedule-dialog')
+    await userEvent.type(within(dialog).getByLabelText(/Instruction/), 'ping Bo about lunch anyone?')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Schedule' }))
+    await waitFor(() => expect(rows().length).toBe(8))
+    expect(within(rowOf('about lunch')).getByTestId('schedule-name')).toHaveTextContent('Ping Bo about lunch anyone?')
+  })
+
+  it('admins rename a task in its edit dialog; an empty name is refused', async () => {
+    const { data } = renderAt('/schedules')
+    await waitFor(() => expect(rows().length).toBe(6))
+    const update = vi.spyOn(data.api, 'updateSchedule')
+    await userEvent.click(within(rowOf('Triage new PAY')).getByRole('button', { name: 'Edit' }))
+    const dialog = await screen.findByTestId('schedule-dialog')
+    const name = within(dialog).getByLabelText(/^Name/)
+    expect(name).toHaveValue('Triage new PAY issues')
+    await userEvent.clear(name)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Give it a name.')
+    expect(update).not.toHaveBeenCalled()
+    await userEvent.type(name, 'Morning PAY triage')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ name: 'Morning PAY triage' })),
+    )
+    await waitFor(() =>
+      expect(within(rowOf('Triage new PAY')).getByTestId('schedule-name')).toHaveTextContent('Morning PAY triage'),
+    )
   })
 
   it('members manage only what they asked for; viewers only look', async () => {

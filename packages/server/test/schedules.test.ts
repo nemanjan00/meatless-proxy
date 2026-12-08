@@ -4,6 +4,7 @@ import { callTools, reply as modelReply, type ModelRequest, type ScriptResult } 
 import { fakeRuntime } from '@mp/containers'
 import { afterEach, describe, expect, it } from 'vitest'
 import { scheduleTick } from '../src/scheduler.ts'
+import { backfillTaskNames } from '../src/schedules/index.ts'
 import { errorsIn, testApp, until, type TestApp } from './helpers.ts'
 
 const apps: TestApp[] = []
@@ -16,17 +17,18 @@ const textOf = (req: ModelRequest) =>
   req.messages.map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''))).join('\n')
 
 async function setup(
-  reply: (req: ModelRequest) => string | ScriptResult = () => 'Invoice reminder sent.',
-  opts: { containers?: ReturnType<typeof fakeRuntime> } = {},
+  reply: (req: ModelRequest) => string | ScriptResult | Promise<string | ScriptResult> = () => 'Invoice reminder sent.',
+  opts: { containers?: ReturnType<typeof fakeRuntime>; env?: Record<string, string> } = {},
 ) {
   // Tuesday 2026-09-29 09:00 UTC.
   const clock = new ManualClock(Date.parse('2026-09-29T09:00:00Z'))
   const requests: ModelRequest[] = []
   const t = await testApp({
     overrides: { clock, ...(opts.containers ? { containers: opts.containers } : {}) },
-    script: (req) => {
+    ...(opts.env ? { env: opts.env } : {}),
+    script: async (req) => {
       requests.push(req)
-      const r = reply(req)
+      const r = await reply(req)
       return typeof r === 'string' ? modelReply(r) : r
     },
   })
@@ -470,5 +472,119 @@ describe('schedules API', () => {
     const moved = await t.req('PATCH', `/api/schedules/${f.id}`, { when: { in: '3 hours' } })
     expect(moved.body.nextRunAt).toBe('2026-09-29T12:00:00.000Z')
     expect((await t.req('PATCH', `/api/schedules/${f.id}`, { when: { every: 'day' } })).status).toBe(422)
+  })
+})
+
+describe('task names', () => {
+  const NAMING = 'You name scheduled tasks'
+  const naming = (req: ModelRequest) => req.messages.some((m) => m.role === 'system' && String(m.content).includes(NAMING))
+
+  it('a task made without a name is named by one short model call; a given name is kept; admins rename it', async () => {
+    const { t, s, employee, requests } = await setup((req) => (naming(req) ? 'Weekly numbers digest' : 'Done.'), {
+      env: { TASK_NAMES: 'model', TASK_NAME_MODEL: 'small-test' },
+    })
+    const bo = await s.directory.contacts.create({ name: 'Bo Member', kind: 'person' })
+    const body = {
+      employeeId: employee.id,
+      instruction: 'Post the weekly numbers: revenue, refunds, churn',
+      when: { every: 'friday at 16:00' },
+    }
+    const created = await t.req('POST', '/api/schedules', body)
+    expect(created.status).toBe(201)
+    expect(created.body.name).toBe('Weekly numbers digest')
+    expect(created.body.session.title).toBe('Scheduled: Weekly numbers digest')
+    const calls = requests.filter(naming)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.model).toBe('small-test')
+    expect(textOf(calls[0]!)).toContain('Post the weekly numbers: revenue, refunds, churn')
+    expect(calls[0]!.tools ?? []).toEqual([])
+    // The call is usage like any other.
+    expect((await s.records.query('usage', { where: { model: 'small-test' } })).items.length).toBeGreaterThan(0)
+
+    const given = await t.req('POST', '/api/schedules', { ...body, name: 'Friday numbers' })
+    expect(given.body.name).toBe('Friday numbers')
+    expect(requests.filter(naming)).toHaveLength(1)
+    expect((await t.req('POST', '/api/schedules', { ...body, name: 'x'.repeat(81) })).status).toBe(422)
+
+    const id = created.body.id as string
+    expect((await t.req('PATCH', `/api/schedules/${id}`, { name: 'Revenue and refunds' }, await t.as(bo.id))).status).toBe(403)
+    expect((await t.req('PATCH', `/api/schedules/${id}`, { name: '  ' })).status).toBe(400)
+    const renamed = await t.req('PATCH', `/api/schedules/${id}`, { name: 'Revenue and refunds' })
+    expect(renamed.status).toBe(200)
+    expect(renamed.body).toMatchObject({ name: 'Revenue and refunds', instruction: body.instruction })
+    expect((await t.req('GET', '/api/schedules')).body.items.map((x: { name: string }) => x.name).sort()).toEqual([
+      'Friday numbers',
+      'Revenue and refunds',
+    ])
+    expect(errorsIn(t.logs)).toEqual([])
+  })
+
+  it('a failed naming call falls back to the start of the instruction, and the task is still made', async () => {
+    const { t, s, employee } = await setup((req) => (naming(req) ? new Error('provider down') : 'Done.'), {
+      env: { TASK_NAMES: 'model' },
+    })
+    const created = await t.req('POST', '/api/schedules', {
+      employeeId: employee.id,
+      instruction: 'Remind Ana to send the invoice\nShe asked for a nudge on Friday.',
+      when: { in: '2 hours' },
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.name).toBe('Remind Ana to send the invoice')
+    expect((await s.scheduledTasks.require(created.body.id)).data.name).toBe('Remind Ana to send the invoice')
+    expect(t.logs.some((l) => l.level === 'warn' && /naming failed/.test(l.msg))).toBe(true)
+  })
+
+  it('tasks from before names existed are named once by the upgrade step; lists show a name meanwhile', async () => {
+    const { t, s, employee, requests } = await setup((req) => (naming(req) ? 'Invoice reminder' : 'Done.'), {
+      env: { TASK_NAMES: 'model' },
+    })
+    const when = { type: 'once' as const, at: '2026-09-29T11:00:00.000Z' }
+    const a = await s.schedules!.create(
+      { employeeId: employee.id, name: 'Keep me', instruction: 'Remind Ana to send the invoice', when, timezone: 'UTC' },
+      SYSTEM,
+    )
+    const b = await s.schedules!.create(
+      { employeeId: employee.id, name: 'Old one', instruction: 'Remind Bo about lunch anyone?', when, timezone: 'UTC' },
+      SYSTEM,
+    )
+    // As stored before names existed.
+    await s.records.update('scheduled_task', b.id, { name: undefined })
+    const before = (await t.req('GET', '/api/schedules')).body.items.find((x: { id: string }) => x.id === b.id)
+    expect(before.name).toBe('Remind Bo about lunch anyone?')
+    const calls = requests.filter(naming).length
+
+    expect(await backfillTaskNames(s)).toEqual({ named: 1 })
+    expect((await s.scheduledTasks.require(b.id)).data.name).toBe('Invoice reminder')
+    expect((await s.scheduledTasks.require(a.id)).data.name).toBe('Keep me')
+    expect(requests.filter(naming).length).toBe(calls + 1)
+    // Again: nothing to do.
+    expect(await backfillTaskNames(s)).toEqual({ named: 0 })
+    expect(requests.filter(naming).length).toBe(calls + 1)
+  })
+
+  it('a backfill that races a rename keeps the rename', async () => {
+    let rename: (() => Promise<unknown>) | null = null
+    const { s, employee } = await setup(
+      async (req) => {
+        if (!naming(req)) return 'Done.'
+        await rename?.()
+        return 'Model name'
+      },
+      { env: { TASK_NAMES: 'model' } },
+    )
+    const task = await s.schedules!.create(
+      {
+        employeeId: employee.id,
+        name: 'x',
+        instruction: 'Check the deploy queue',
+        when: { type: 'cron', cron: '0 9 * * *' },
+        timezone: 'UTC',
+      },
+      SYSTEM,
+    )
+    await s.records.update('scheduled_task', task.id, { name: undefined })
+    rename = () => s.scheduledTasks.update(task.id, { name: 'Deploy queue check' })
+    expect(await backfillTaskNames(s)).toEqual({ named: 0 })
+    expect((await s.scheduledTasks.require(task.id)).data.name).toBe('Deploy queue check')
   })
 })

@@ -355,6 +355,20 @@ export const configSchema = z.object({
     .string()
     .optional()
     .transform((v) => v?.trim() || undefined),
+  /**
+   * Scheduled tasks and follow-ups made without a name: `model` names them with one short call (a few words
+   * for lists), `off` takes the start of the instruction. A failed or slow call also falls back to that.
+   */
+  TASK_NAMES: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? '').trim().toLowerCase() || 'model')
+    .pipe(z.enum(['model', 'off'])),
+  /** The model that names scheduled tasks, on the same provider. Default: ROUTER_MODEL, else MODEL. */
+  TASK_NAME_MODEL: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim() || undefined),
   /** Chat attachments: bytes per image (PNG, JPEG, GIF, WebP). */
   CHAT_ATTACHMENT_MAX_BYTES: z.coerce
     .number()

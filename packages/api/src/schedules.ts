@@ -49,6 +49,8 @@ export interface ScheduleReportTarget {
 export interface ScheduledTask {
   id: string
   kind: ScheduleKind
+  /** A few words for lists ("Daily engineering brief"): given, or made from the instruction. */
+  name: string
   /** The instruction; for a follow-up, its note. */
   instruction: string
   when: ScheduleWhen
@@ -83,6 +85,8 @@ export interface ScheduleQuery {
 /** `POST /api/schedules`. */
 export interface ScheduleCreateBody {
   employeeId: string
+  /** A few words for lists, at most 80 characters. Default: made from the instruction. */
+  name?: string
   instruction: string
   when: ScheduleWhenInput
   /** IANA name. Default: the company time zone. */
@@ -94,6 +98,8 @@ export interface ScheduleCreateBody {
 
 /** `PATCH /api/schedules/:id`. */
 export interface SchedulePatchBody {
+  /** Renames it. */
+  name?: string
   instruction?: string
   when?: ScheduleWhenInput
   timezone?: string
@@ -130,7 +136,7 @@ export interface SchedulesApi {
   createSchedule(body: ScheduleCreateBody): Promise<ScheduledTask>
   /** `GET /api/schedules/preview?at=|in=|every=|cron=&timezone=` → the schedule in words and its next firings (400 when it's invalid). */
   previewSchedule(when: ScheduleWhenInput & { timezone?: string }): Promise<SchedulePreview>
-  /** `PATCH /api/schedules/:id` → changes it: instruction, when, time zone, report, pause (`enabled: false`) and resume. */
+  /** `PATCH /api/schedules/:id` → changes it: name, instruction, when, time zone, report, pause (`enabled: false`) and resume. */
   updateSchedule(id: string, patch: SchedulePatchBody): Promise<ScheduledTask>
   /** `DELETE /api/schedules/:id` → deletes it (a task's session is marked done). 204. */
   deleteSchedule(id: string): Promise<void>

@@ -45,6 +45,7 @@ import pg from 'pg'
 import { cacheMarkersOn, contextWindowFor, type Config } from './config.ts'
 import { imageLoader, resolveVision, type VisionSettings } from './attachments.ts'
 import { webSummarizer } from './web-summary.ts'
+import { taskNamer } from './schedules/names.ts'
 import { buildDescriber, describedEvent, enqueueDescriptions } from './image-descriptions.ts'
 import { createControl, type Control } from './control.ts'
 import { wireMcpNotifications } from './mcp-in.ts'
@@ -779,6 +780,17 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       describer,
       // web.fetch summarize: one model call, billed to the session's run.
       summarize: webSummarizer({ model, modelName: config.WEB_SUMMARY_MODEL, sessions, usage }),
+      // Scheduled tasks made without a name: one short model call names them (src/schedules/names.ts).
+      ...(config.TASK_NAMES === 'model'
+        ? {
+            nameTask: taskNamer({
+              model,
+              modelName: config.TASK_NAME_MODEL ?? config.ROUTER_MODEL,
+              sessions,
+              usage,
+            }),
+          }
+        : {}),
       git,
       ...(containers ? { containers } : {}),
       // Work a router context starts gets the employee's full toolset, not the router's routing-only one.
