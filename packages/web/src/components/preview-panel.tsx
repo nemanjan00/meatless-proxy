@@ -2,6 +2,7 @@ import type { PreviewToken, SessionPreview } from '@mp/api'
 import { ExternalLink, GitCommitHorizontal, RotateCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
+import { PreviewShares } from '@/components/preview-shares.tsx'
 import { Badge } from '@/components/ui/badge.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
@@ -167,6 +168,7 @@ export function PreviewPanel({ preview, initialPort, onPortChange, onRefresh }: 
       ) : (
         <LoadingRows rows={3} />
       )}
+      {running && <PreviewShares sessionId={preview.sessionId} port={port} />}
     </div>
   )
 }

@@ -2378,12 +2378,103 @@ being built.
     allow-same-origin"`, which is safe because the origin differs, and
     `allow-same-origin` only lets the preview use its own storage. Previews
     can't frame the harness (`frame-ancestors` on the harness forbids it).
+  - **The bounce: a clean preview URL works for anyone allowed.** A page load
+    (a `GET` whose `Sec-Fetch-Dest` is `document`, or absent) on a preview
+    origin without a valid preview cookie is redirected to the harness,
+    `PUBLIC_URL/previews/open?env=&port=&path=`. Signed in and allowed (they may
+    read the session and are a member, or a live [share](#sharing-a-port) of that
+    port has them in its audience), the harness mints a fresh token and sends
+    them back to the same path; the preview origin exchanges the token for its
+    cookie and redirects to that path again, so the token never stays in the
+    address bar. Not signed in: a page that says which employee to ask for a
+    link (most people have no harness sign-in), with the ways to sign in (the
+    harness's own; other providers add theirs through `signInLinks`). Signed in
+    but not allowed: "no access". Frames, scripts, other subresources, `POST`s
+    and sockets are never bounced (a frame can't follow a sign-in, and a
+    redirect loop in a frame that refuses cookies is worse than a 401); the UI
+    re-mints a token for its frame. Desktop pages bounce the same way and come
+    back as that desktop's viewer (view-only unless the viewer may take
+    control).
+  - **No open redirects.** `path` must be a path on the preview (it starts with
+    one `/`, has no backslash, no control characters, at most 2048 characters); the
+    target origin is always the one computed for that environment and port,
+    never taken from the request. The preview origin's own redirect after an
+    exchange goes to a safe path on itself, else `/`.
+  - In port mode (one origin for every preview) the host doesn't say which
+    preview a request is for: the address employees post is the origin's entry
+    point, `<preview origin>/__mp_preview/open?env=&port=`, and the origin
+    remembers the last preview it showed in `mp_preview_where` (not a
+    credential, only where to bounce; `mp_*`, so the app never sees it).
 - The session page shows the preview in a frame next to the history. It
   reloads as the employee changes the code, and it's marked with which commit
   is running.
-- An employee can link a preview in chat, and people can open it full-screen.
+- **Links are absolute.** Every link the tools give the model is absolute:
+  `env.preview`, `env.up` and `env.status` give `url`, the app's own address on
+  the preview origin (`https://<env>-<port>.<PREVIEW_DOMAIN>/`, or the port-mode
+  entry point), which works for anyone allowed thanks to the bounce, and
+  `dashboardUrl`, the session's Preview tab on `PUBLIC_URL`. Without a preview
+  address (no `PREVIEW_DOMAIN`, `PREVIEW_PUBLIC_URL` or `PUBLIC_URL`) `url` is
+  the Preview tab, and without `PUBLIC_URL` links are paths. Live, a relative
+  link made the model guess the host and the link didn't open.
 - Previews live as long as their environment. Nothing is exposed on the
   host's own ports apart from the preview listener.
+
+#### Sharing a port
+
+`env.share` shares an app running in an environment, ngrok-style, when an
+employee runs something for people. A share is a `preview_share` record: the
+port, the audience, who shared it and when, its expiry, revocations, and every
+opening (who, when, and how: `signed-in`, `link` or `key`; the latest 50 and a
+count).
+
+- **Audiences.**
+  - `people` (the default: the person who asked for the work, when there is
+    one): each listed person gets a **personal link**,
+    `<preview origin>/__mp_preview/s/<share>.<contact>.<key>`. The key is an
+    HMAC (under a key derived from `SECRETS_KEY`) of the share, the person and a
+    salt on the record, so the record holds no secret. The preview origin
+    exchanges it for a preview cookie in that person's name (rate limited per
+    client address) and redirects to `/`: the key leaves the address bar. No
+    harness sign-in is needed (most people have none, `access: none`): the
+    share, with the person still on it and still working here, is the
+    permission. The employee sends each person their own link privately (a DM,
+    or an @mention). Default 7 days. **The trade-off:** a forwarded personal
+    link opens the app for whoever has it, in that person's name, until the
+    share expires or the person is taken off it, like a magic link. Take one
+    person off (`env.unshare { shareId, people }`, or in the UI) and their link
+    and cookie stop at once; the others keep theirs.
+  - `session`: whoever may read the session; `company`: everyone signed in
+    (viewers too). Their `url` is the app's own preview address: the bounce
+    lets the audience in. `/p/<id>` on the harness opens the share too. Default
+    24 hours.
+  - `public`: anyone with the link, without signing in. Only with
+    `PREVIEW_PUBLIC_SHARES=true` (off by default), and only once an admin
+    approves the share (Settings → Shares; an admin's own public share is
+    approved at once). Its link, `PUBLIC_URL/p/<id>?key=<key>`, sends the key
+    to the preview origin, which exchanges it (rate limited) for a cookie of
+    that preview only. Turning the flag off stops every public share.
+- **Lifetime.** `expiresIn` is a duration (`2 hours`, `3 days`) or seconds, at
+  least a minute and at most 30 days. A share ends at expiry, when revoked
+  (`env.unshare`, the Preview tab, Settings → Shares: admins, whoever shared it
+  and the session's requesters), or with its environment (`env.down`, a
+  restart, the idle stop, or the environment gone: checked on every use too).
+  The preview listener re-checks a share-made cookie on use (its verdict is
+  cached for 5 seconds, and forgotten at once when a share is revoked,
+  approved or ended), so ending a share ends its cookies.
+- **Separation holds.** The preview origin still never receives the harness
+  cookie, the harness still refuses requests on or from preview origins (`/p/`
+  and `/previews/open` included), and share keys are only ever exchanged on the
+  preview origin's reserved `/__mp_preview/` paths, which are never proxied to
+  the app.
+- **The UI.** The Preview tab lists the session's live shares (audience,
+  expiry, openings; "Shared with Ana via personal link" per person) with copy
+  and revoke, and shares the port it shows. Settings → Shares lists every
+  share for admins, with pending public shares to approve. Keys and personal
+  links are shown only to admins, whoever shared it and the session's
+  requesters.
+- **API.** `GET|POST /api/sessions/:id/preview/shares`,
+  `DELETE /api/previews/shares/:id[/people/:contactId]`,
+  `POST /api/previews/shares/:id/approve`, `GET /api/previews/shares` (admins).
 
 #### Desktops
 
@@ -2411,7 +2502,7 @@ screenshots.
   - The nemanjan00/dev base image already has Xvfb but not x11vnc or websockify,
     so the sidecar is used for every image; it would also work with them added.
 - **env.up** says so: `desktop: { url, display, note }`, where `url` is the
-  session's Preview tab with the desktop open (`/sessions/<id>?tab=preview&desktop=1`).
+  session's Preview tab with the desktop open (`<PUBLIC_URL>/sessions/<id>?tab=preview&desktop=1`).
   Like preview links it carries no token: the UI mints one for whoever opens it.
 - **env.screenshot** saves a PNG of the whole screen to the employee's files
   (`/screenshots/<env>-<time>.png`, or a `path`) and returns its path and size,

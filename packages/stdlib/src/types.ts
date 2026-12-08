@@ -3,7 +3,7 @@
  * server builds `StdlibDeps` and calls `registerStdlib` and `registerPolicies`.
  */
 import type { Artifacts } from '@mp/artifacts'
-import type { Clock, EventBus, Logger } from '@mp/core'
+import type { Clock, EventBus, Json, Logger } from '@mp/core'
 import type { Checklists } from '@mp/checklists'
 import type { Chat, ChatAttachments, ImageDescriber } from '@mp/chat'
 import type { ContainerRuntime } from '@mp/containers'
@@ -26,9 +26,40 @@ export interface StdlibWebhooks {
   update(id: string, body: Record<string, unknown>, actor: Actor): Promise<unknown>
 }
 
+/**
+ * Shares of a port of a session's environment (`env.share`, the server's src/previews/shares.ts): who may open the
+ * running app besides the session's readers. Shares are views as JSON (`id`, `url`, `previewUrl`, `status`,
+ * `audience`, `expiresAt`, `personal` links for `people` shares, `publicUrl` for an approved public share, …).
+ */
+export interface StdlibPreviewShares {
+  create(input: {
+    sessionId: string
+    employeeId: string
+    port: number
+    audience?: unknown
+    people?: unknown
+    expiresIn?: unknown
+  }): Promise<Json>
+  /** Revokes a share of this session (NotFoundError for any other). */
+  revoke(id: string, sessionId: string, employeeId: string): Promise<Json>
+  /** Takes one person off a `people` share of this session: their own link stops working. */
+  revokePerson(id: string, contactId: string, sessionId: string, employeeId: string): Promise<Json>
+  list(sessionId: string): Promise<Json[]>
+  /** Whether public shares are allowed in this deployment (they still need an admin's approval). */
+  publicAllowed(): boolean
+}
+
 export interface StdlibDeps {
   /** Employees' own webhooks: without it, the webhooks.* tools aren't registered. */
   webhooks?: StdlibWebhooks
+  /** Shares of a port (env.share, env.unshare): without it, those tools aren't registered. */
+  previewShares?: StdlibPreviewShares
+  /**
+   * The address to post for an app running in an environment's port: the preview's own origin
+   * (`https://<env>-<port>.<PREVIEW_DOMAIN>/`). Anyone allowed opens it (the preview origin sends them to sign in and
+   * back). Null, or without it: previews have no public address, and links go to the session's Preview tab.
+   */
+  previewUrl?: (envId: string, port: number) => string | null
   /**
    * The employee's full toolset (its allow and deny lists applied to every registered tool). Work a router
    * context starts gets this instead of the router's routing-only toolset. Optional: without it, new
@@ -249,6 +280,11 @@ export interface StdlibConfig {
    * registers neither tool, and sessions are offered every tool of their toolset.
    */
   toolsOnDemand?: boolean
+  /**
+   * The harness's public address (`PUBLIC_URL`): links the tools give the model to post (previews, desktops,
+   * shares) are absolute with it, so they open wherever they are posted. Without it they are paths.
+   */
+  publicUrl?: string
   /** Tool calls one code.run cell may make from its code (code mode, `CODE_MAX_TOOL_CALLS`). Default 200. */
   codeMaxToolCalls?: number
 }

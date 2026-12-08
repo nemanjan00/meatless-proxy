@@ -14,6 +14,7 @@ import {
   Power,
   Server,
   Settings,
+  Share2,
   Ticket,
   ToggleRight,
   Trash2,
@@ -50,6 +51,7 @@ import { NotificationSettings } from '@/components/notification-settings.tsx'
 import { LimitsSettings } from '@/components/limits-settings.tsx'
 import { PricingSettings } from '@/components/pricing-settings.tsx'
 import { FeatureSettings } from '@/components/feature-settings.tsx'
+import { SharesSettings } from '@/components/preview-shares.tsx'
 
 /** Settings sections; `admin` ones are hidden from everyone else (the server refuses them anyway). */
 const SECTIONS = [
@@ -63,6 +65,7 @@ const SECTIONS = [
   { key: 'features', label: 'Features', icon: ToggleRight, admin: true },
   { key: 'control', label: 'Kill switch', icon: Power, admin: true },
   { key: 'people', label: 'People and access', icon: UserCog, admin: true },
+  { key: 'shares', label: 'Shares', icon: Share2, admin: true },
   { key: 'admin-agent', label: 'Admin agent', icon: ShieldCheck, admin: true },
   { key: 'tokens', label: 'API tokens', icon: Ticket, admin: false },
   { key: 'agent', label: 'Connect an agent', icon: Bot, admin: false },
@@ -856,6 +859,7 @@ export function SettingsPage() {
         {allowed && section === 'features' && <FeatureSettings />}
         {allowed && section === 'control' && <Control />}
         {allowed && section === 'people' && <People />}
+        {allowed && section === 'shares' && <SharesSettings />}
         {allowed && section === 'agent' && <ConnectAgent />}
         {allowed && section === 'admin-agent' && <AdminAgent />}
         {allowed && section === 'tokens' && <Tokens />}

@@ -95,10 +95,15 @@ describe('pages against the mock API', () => {
 
   it('Triggers shows the map and unmatched events', async () => {
     renderAt('/triggers')
-    const map = await screen.findByTestId('trigger-map')
-    expect(within(map).getByText('New PAY task')).toBeInTheDocument()
-    expect(within(screen.getByTestId('unmatched')).getAllByRole('link').length).toBeGreaterThanOrEqual(2)
-  })
+    // Under the full parallel run the page fills in over several renders: wait for each part.
+    const slow = { timeout: 5000 }
+    const map = await screen.findByTestId('trigger-map', undefined, slow)
+    expect(await within(map).findByText('New PAY task', undefined, slow)).toBeInTheDocument()
+    await waitFor(
+      () => expect(within(screen.getByTestId('unmatched')).getAllByRole('link').length).toBeGreaterThanOrEqual(2),
+      slow,
+    )
+  }, 20_000)
 
   it('Chat shows a thread with tags and posts a reply', async () => {
     const { data } = renderAt(`/chat/${CHN.billing}/msg_01JB0000000000000000000001`)

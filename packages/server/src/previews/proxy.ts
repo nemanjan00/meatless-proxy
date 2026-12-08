@@ -15,6 +15,7 @@ import { errorMessage, isMpError, type Logger } from '@mp/core'
 import type { ContactData, Directory } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
 import { accessOf, atLeast } from '../auth/access.ts'
+import { RateLimiter } from '../auth/rate-limit.ts'
 import {
   DESKTOP_COOKIE,
   DESKTOP_SOCKET,
@@ -27,13 +28,28 @@ import {
   parseDesktopPath,
   viewerScript,
 } from './desktop.ts'
-import { parsePreviewHost, previewLabel, type PreviewMode } from './origins.ts'
+import { PERSONAL_LINK_PREFIX } from './shares.ts'
+import { PREVIEW_OPEN_PATH, parsePreviewHost, previewLabel, type PreviewMode } from './origins.ts'
 import type { PreviewGrant, PreviewScope, PreviewSigner } from './tokens.ts'
 
 /** The preview cookie: httpOnly, scoped to the preview origin, signed (see tokens.ts). */
 export const PREVIEW_COOKIE = 'mp_preview'
 /** The path the preview origin exchanges a token at. Everything else under the prefix is 404. */
 export const PREVIEW_AUTH_PATH = '/__mp_preview/auth'
+/** The path the preview origin exchanges a public share's key at (`?id=<share>&key=<key>`). */
+export const PREVIEW_SHARE_PATH = '/__mp_preview/share'
+/**
+ * The harness route a viewer without a valid preview cookie is bounced to (src/previews/index.ts): it checks who they
+ * are, mints a fresh token and sends them back to the same path, so a clean preview URL works for anyone allowed.
+ */
+export const HARNESS_OPEN_PATH = '/previews/open'
+/** Which preview the single port-mode origin showed last (`<env>~<port>`): not a credential, only where to bounce. */
+export const PREVIEW_WHERE_COOKIE = 'mp_preview_where'
+const WHERE_TTL_S = 30 * 24 * 3600
+/** Public share keys tried per client address per minute on the preview origin. */
+const SHARE_EXCHANGE_LIMIT = 30
+/** How long a share's verdict is trusted before it is checked again (a revoked share stops working within this). */
+const SHARE_CACHE_MS = 5_000
 const RESERVED_PREFIX = '/__mp_preview/'
 /** Cookies of the harness (and our own): never passed to a preview, never set by one. */
 const HARNESS_COOKIE_RE = /^mp_/i
@@ -80,11 +96,42 @@ export interface PreviewProxyDeps {
    * or closed (-1). An environment people are looking at isn't idle.
    */
   onUse?: (envId: string, sockets: -1 | 0 | 1) => void
+  /**
+   * Grants made through a share (`shareId`): whether the share still lets this viewer (or, for `share:<id>`, anyone)
+   * in. Without it share grants are refused.
+   */
+  shareAllows?: (grant: PreviewScope) => Promise<boolean>
+  /** A public share's key, exchanged on the preview origin: the environment and port it opens, or why not. */
+  openPublicShare?: (
+    shareId: string,
+    key: string,
+  ) => Promise<{ ok: true; envId: string; port: number } | { ok: false; status: number; message: string }>
+  /** A person's own link to a `people` share: the environment and port it opens for them, or why not. */
+  openPersonalLink?: (
+    shareId: string,
+    contactId: string,
+    key: string,
+  ) => Promise<{ ok: true; envId: string; port: number } | { ok: false; status: number; message: string }>
 }
 
 type Resolved =
   | { ok: true; grant: PreviewGrant; target: PreviewTarget; refresh: boolean }
-  | { ok: false; status: number; message: string }
+  /** `bounce`: the viewer has no (valid) cookie: the harness may give them one. */
+  | { ok: false; status: number; message: string; bounce?: boolean }
+
+/**
+ * A path a redirect may go to on the same origin: absolute, not protocol-relative (`//host`, `/\host`), without
+ * control characters or backslashes, and not too long. Anything else could leave the origin.
+ */
+export function safeLocalPath(p: string | null | undefined): string | null {
+  if (typeof p !== 'string' || !p.startsWith('/') || p.length > 2048) return null
+  if (p.startsWith('//') || p.includes('\\')) return null
+  for (let i = 0; i < p.length; i++) {
+    const c = p.charCodeAt(i)
+    if (c < 0x20 || c === 0x7f) return null
+  }
+  return p
+}
 
 /** The host a request was made to: the first `x-forwarded-host` behind a trusted proxy, else `Host`. */
 export function requestHost(req: IncomingMessage, trustProxy: boolean): string {
@@ -141,12 +188,41 @@ export const frameAncestors = (harnessOrigin: string | null) => `frame-ancestors
  *   the cookie (and, in domain mode, checked against the host), with the harness's cookies and any
  *   `Authorization` stripped, `Host` rewritten, and `frame-ancestors <harness>` added to responses.
  */
-export function createPreviewProxy(deps: PreviewProxyDeps): { server: Server; close(): void } {
+export function createPreviewProxy(deps: PreviewProxyDeps): {
+  server: Server
+  /** Forgets what it knew about a share (revoked, approved, ended): the next request asks again. */
+  forgetShare(shareId: string): void
+  close(): void
+} {
   const agent = new Agent({ keepAlive: true, maxSockets: 64 })
   const accessCache = new Map<string, { at: number; ok: boolean }>()
   /** Upgraded connections: the HTTP server doesn't close those itself. */
   const tunnels = new Set<Duplex>()
   const log = deps.logger
+  const shareCache = new Map<string, { at: number; ok: boolean }>()
+  const shareTries = new RateLimiter(SHARE_EXCHANGE_LIMIT, 60_000, deps.now)
+
+  /** Whether a grant may open the preview: the viewer's own access, or the share it came through. */
+  const grantAllowed = async (grant: PreviewScope) => {
+    if (!grant.shareId) return viewerMayPreview(grant.contactId)
+    if (!deps.shareAllows) return false
+    const k = `${grant.shareId}\0${grant.contactId}\0${grant.envId}\0${grant.port}`
+    const hit = shareCache.get(k)
+    if (hit && deps.now() - hit.at < SHARE_CACHE_MS) return hit.ok
+    const ok = await deps.shareAllows(grant).catch(() => false)
+    if (shareCache.size > 5000) shareCache.clear()
+    shareCache.set(k, { at: deps.now(), ok })
+    return ok
+  }
+
+  const clientOf = (req: IncomingMessage) => {
+    const fwd = deps.trustProxy
+      ? String(req.headers['x-forwarded-for'] ?? '')
+          .split(',')[0]
+          ?.trim()
+      : ''
+    return fwd || req.socket.remoteAddress || 'unknown'
+  }
 
   const viewerMayPreview = async (contactId: string) => {
     const hit = accessCache.get(contactId)
@@ -181,13 +257,20 @@ export function createPreviewProxy(deps: PreviewProxyDeps): { server: Server; cl
   /** The grant behind the request's preview cookie, and where it points. */
   const resolve = async (req: IncomingMessage): Promise<Resolved> => {
     const cookie = parseCookies(req.headers.cookie).find((c) => c.name === PREVIEW_COOKIE)
-    if (!cookie) return { ok: false, status: 401, message: 'open this preview from the harness UI' }
+    if (!cookie) return { ok: false, status: 401, message: 'open this preview from the harness UI', bounce: true }
     const r = deps.signer.checkCookie(decodeURIComponent(cookie.value))
     // A desktop's grant opens its viewer only, never the port as an app.
     if (!r.ok || r.grant.desktop)
-      return { ok: false, status: 401, message: 'this preview link has expired: open it again from the harness UI' }
+      return { ok: false, status: 401, message: 'this preview link has expired: open it again from the harness UI', bounce: true }
     if (!hostMatches(req, r.grant)) return { ok: false, status: 403, message: 'this preview cookie is for another preview' }
-    if (!(await viewerMayPreview(r.grant.contactId))) return { ok: false, status: 403, message: 'you may not open previews' }
+    if (!(await grantAllowed(r.grant)))
+      return {
+        ok: false,
+        status: 403,
+        message: r.grant.shareId ? 'this share has ended or was revoked' : 'you may not open previews',
+        // A share that ended: the viewer may still be allowed on their own, or by another share.
+        ...(r.grant.shareId ? { bounce: true } : {}),
+      }
     const t = await target(r.grant)
     if ('status' in t) return { ok: false, ...t }
     return { ok: true, grant: r.grant, target: t, refresh: deps.signer.dueForRefresh(r.grant) }
@@ -202,7 +285,7 @@ export function createPreviewProxy(deps: PreviewProxyDeps): { server: Server; cl
       .filter((c) => c.name === DESKTOP_COOKIE)
       .map((c) => deps.signer.checkCookie(decodeURIComponent(c.value)))
     const r = grants.find((g) => g.ok && g.grant.desktop && g.grant.envId === envId && g.grant.port === port)
-    if (!r?.ok) return { ok: false, status: 401, message: 'open this desktop from the harness UI' }
+    if (!r?.ok) return { ok: false, status: 401, message: 'open this desktop from the harness UI', bounce: true }
     if (!hostMatches(req, r.grant)) return { ok: false, status: 403, message: 'this desktop cookie is for another preview' }
     if (!(await viewerMayPreview(r.grant.contactId))) return { ok: false, status: 403, message: 'you may not open desktops' }
     const t = await target(r.grant)
@@ -237,6 +320,61 @@ export function createPreviewProxy(deps: PreviewProxyDeps): { server: Server; cl
     res.end(`${message}\n`)
   }
 
+  /** Which preview a request is for, when the request says: the host in domain mode, else the where cookie. */
+  const whereOf = (req: IncomingMessage): { env: string; port: number } | null => {
+    if (deps.mode.kind === 'domain') {
+      const parsed = parsePreviewHost(hostOf(req), deps.mode.domain)
+      if (!parsed) return null
+      return { env: parsed.label.slice(0, -(String(parsed.port).length + 1)), port: parsed.port }
+    }
+    const w = parseCookies(req.headers.cookie).find((c) => c.name === PREVIEW_WHERE_COOKIE)
+    const m = w ? /^([A-Za-z0-9_.-]{1,128})~(\d{1,5})$/.exec(decodeURIComponent(w.value)) : null
+    return m ? { env: m[1]!, port: Number(m[2]) } : null
+  }
+
+  /**
+   * Sends a viewer without a valid cookie to the harness (HARNESS_OPEN_PATH), which checks who they are and sends them
+   * back to `path` with a fresh token. Only for page loads (GET of a document): a frame or a script can't follow a
+   * sign-in, and a socket can't be redirected. False when it can't (then the caller answers with its own error).
+   */
+  function bounce(req: IncomingMessage, res: ServerResponse, where: { env: string; port: number } | null, path: string): boolean {
+    if (!where || (req.method !== 'GET' && req.method !== 'HEAD')) return false
+    const dest = req.headers['sec-fetch-dest']
+    if (dest !== undefined && dest !== 'document') return false
+    const harness = deps.harnessOrigin(hostOf(req))
+    const safe = safeLocalPath(path)
+    if (!harness || !safe) return false
+    const q = new URLSearchParams({ env: where.env, port: String(where.port), path: safe })
+    res.writeHead(302, { ...baseHeaders(req), location: `${harness}${HARNESS_OPEN_PATH}?${q}` })
+    res.end()
+    return true
+  }
+
+  /** The port-mode cookie that remembers which preview this origin shows (see PREVIEW_WHERE_COOKIE). */
+  const whereCookie = (req: IncomingMessage, scope: PreviewScope) =>
+    [
+      `${PREVIEW_WHERE_COOKIE}=${encodeURIComponent(`${scope.envId}~${scope.port}`)}`,
+      'Path=/',
+      'HttpOnly',
+      `Max-Age=${WHERE_TTL_S}`,
+      deps.secure(req) ? 'SameSite=None; Secure' : 'SameSite=Lax',
+    ].join('; ')
+
+  /** `/__mp_preview/open?env=&port=`: the app at `/` with a cookie for it, else the harness to get one. */
+  async function openEntry(req: IncomingMessage, res: ServerResponse, url: URL) {
+    const env = url.searchParams.get('env') ?? ''
+    const port = Number(url.searchParams.get('port'))
+    if (!/^[A-Za-z0-9_.-]{1,128}$/.test(env) || !Number.isInteger(port) || port < 1 || port > 65535)
+      return page(req, res, 400, 'not a preview')
+    const r = await resolve(req)
+    if (r.ok && r.grant.envId.toLowerCase() === env.toLowerCase() && r.grant.port === port) {
+      res.writeHead(302, { ...baseHeaders(req), location: '/' })
+      return res.end()
+    }
+    if (bounce(req, res, { env, port }, '/')) return
+    return page(req, res, 401, 'open this preview from the harness UI')
+  }
+
   async function exchange(req: IncomingMessage, res: ServerResponse, url: URL) {
     const token = url.searchParams.get('token') ?? ''
     const r = deps.signer.checkToken(token)
@@ -245,14 +383,72 @@ export function createPreviewProxy(deps: PreviewProxyDeps): { server: Server; cl
       return page(req, res, 401, `this preview link ${why}: open the preview again from the harness UI`)
     }
     if (!hostMatches(req, r.grant)) return page(req, res, 403, 'this preview link is for another preview')
-    if (!(await viewerMayPreview(r.grant.contactId))) return page(req, res, 403, 'you may not open previews')
+    if (!(await grantAllowed(r.grant)))
+      return page(req, res, 403, r.grant.shareId ? 'this share has ended or was revoked' : 'you may not open previews')
     const t = await target(r.grant)
     if ('status' in t) return page(req, res, t.status, t.message)
     if (!deps.signer.redeemToken(token).ok) return page(req, res, 401, 'this preview link was already used')
+    // The token never stays in the address bar: the app (or the page the viewer was bounced from) at a clean URL.
+    const next = safeLocalPath(url.searchParams.get('next'))
     const location = r.grant.desktop
       ? `${desktopPath(r.grant.envId, r.grant.port)}${url.searchParams.get('thumbnail') === '1' ? '?thumbnail=1' : ''}`
-      : '/'
-    res.writeHead(302, { ...baseHeaders(req), location, 'set-cookie': cookieHeader(req, r.grant) })
+      : next && !next.startsWith(RESERVED_PREFIX)
+        ? next
+        : '/'
+    const cookies = [
+      cookieHeader(req, r.grant),
+      ...(deps.mode.kind === 'port' && !r.grant.desktop ? [whereCookie(req, r.grant)] : []),
+    ]
+    res.writeHead(302, { ...baseHeaders(req), location, 'set-cookie': cookies })
+    res.end()
+  }
+
+  /**
+   * A public share's key for a cookie of this preview only: rate limited per client, checked by the harness (the
+   * share is public, approved, live, and the key is its own), then the app full-screen at `/`.
+   */
+  async function shareExchange(req: IncomingMessage, res: ServerResponse, url: URL) {
+    const addr = clientOf(req)
+    if (!shareTries.hit(addr)) {
+      res.writeHead(429, { ...baseHeaders(req), 'content-type': 'text/plain; charset=utf-8', 'retry-after': '60' })
+      return res.end('too many tries: wait a minute\n')
+    }
+    const id = url.searchParams.get('id') ?? ''
+    const key = url.searchParams.get('key') ?? ''
+    if (!deps.openPublicShare || !id || !key) return page(req, res, 404, 'not found')
+    const opened = await deps.openPublicShare(id, key)
+    if (!opened.ok) return page(req, res, opened.status, opened.message)
+    const scope: PreviewScope = { envId: opened.envId, port: opened.port, contactId: `share:${id}`, shareId: id }
+    if (!hostMatches(req, scope)) return page(req, res, 403, 'this share link is for another preview')
+    const t = await target(scope)
+    if ('status' in t) return page(req, res, t.status, t.message)
+    res.writeHead(302, { ...baseHeaders(req), location: '/', 'set-cookie': cookieHeader(req, scope) })
+    res.end()
+  }
+
+  /**
+   * A person's own link (`/__mp_preview/s/<share>.<contact>.<key>`): rate limited per client, checked by the harness
+   * (the person is still on the live share, the key is theirs), then a cookie for this preview, in their name, and the
+   * app at `/`: the key never stays in the address bar.
+   */
+  async function personalExchange(req: IncomingMessage, res: ServerResponse, url: URL) {
+    if (!shareTries.hit(clientOf(req))) {
+      res.writeHead(429, { ...baseHeaders(req), 'content-type': 'text/plain; charset=utf-8', 'retry-after': '60' })
+      return res.end('too many tries: wait a minute\n')
+    }
+    const m = /^([A-Za-z0-9_]{1,64})\.([A-Za-z0-9_]{1,64})\.([A-Za-z0-9_-]{16,64})$/.exec(
+      url.pathname.slice(PERSONAL_LINK_PREFIX.length),
+    )
+    if (!m || !deps.openPersonalLink) return page(req, res, 404, 'this link is not valid')
+    const [, shareId, contactId, key] = m as unknown as [string, string, string, string]
+    const opened = await deps.openPersonalLink(shareId, contactId, key)
+    if (!opened.ok) return page(req, res, opened.status, opened.message)
+    const scope: PreviewScope = { envId: opened.envId, port: opened.port, contactId, shareId, link: true }
+    if (!hostMatches(req, scope)) return page(req, res, 403, 'this link is for another preview')
+    const t = await target(scope)
+    if ('status' in t) return page(req, res, t.status, t.message)
+    const cookies = [cookieHeader(req, scope), ...(deps.mode.kind === 'port' ? [whereCookie(req, scope)] : [])]
+    res.writeHead(302, { ...baseHeaders(req), location: '/', 'set-cookie': cookies })
     res.end()
   }
 
@@ -289,7 +485,8 @@ export function createPreviewProxy(deps: PreviewProxyDeps): { server: Server; cl
     }
     const r = await resolveDesktop(req, d.envId, d.port)
     if (!r.ok) {
-      page(req, res, r.status, r.message)
+      if (!(r.bounce && bounce(req, res, { env: d.envId, port: d.port }, `${url.pathname}${url.search}`)))
+        page(req, res, r.status, r.message)
       return true
     }
     res.writeHead(200, {
@@ -376,7 +573,10 @@ export function createPreviewProxy(deps: PreviewProxyDeps): { server: Server; cl
 
   async function proxy(req: IncomingMessage, res: ServerResponse) {
     const r = await resolve(req)
-    if (!r.ok) return page(req, res, r.status, r.message)
+    if (!r.ok) {
+      if (r.bounce && bounce(req, res, whereOf(req), req.url ?? '/')) return
+      return page(req, res, r.status, r.message)
+    }
     deps.onUse?.(r.grant.envId, 0)
     const refresh = r.refresh ? cookieHeader(req, r.grant) : null
     const up = request({
@@ -408,6 +608,18 @@ export function createPreviewProxy(deps: PreviewProxyDeps): { server: Server; cl
     if (url.pathname === PREVIEW_AUTH_PATH) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return page(req, res, 405, 'method not allowed')
       return exchange(req, res, url)
+    }
+    if (url.pathname.startsWith(PERSONAL_LINK_PREFIX)) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return page(req, res, 405, 'method not allowed')
+      return personalExchange(req, res, url)
+    }
+    if (url.pathname === PREVIEW_OPEN_PATH) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return page(req, res, 405, 'method not allowed')
+      return openEntry(req, res, url)
+    }
+    if (url.pathname === PREVIEW_SHARE_PATH) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return page(req, res, 405, 'method not allowed')
+      return shareExchange(req, res, url)
     }
     if (await desktopAsset(req, res, url)) return
     for (const h of deps.reserved ?? []) if (await h(req, res, url)) return
@@ -506,6 +718,9 @@ export function createPreviewProxy(deps: PreviewProxyDeps): { server: Server; cl
   })
   return {
     server,
+    forgetShare(shareId: string) {
+      for (const k of shareCache.keys()) if (k.startsWith(`${shareId}\0`)) shareCache.delete(k)
+    },
     close() {
       agent.destroy()
       for (const t of tunnels) t.destroy()

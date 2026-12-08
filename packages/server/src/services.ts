@@ -13,7 +13,9 @@ import {
   type Clock,
   type EventBus,
   type Hooks,
+  type Json,
   type Logger,
+  NotFoundError,
 } from '@mp/core'
 import { createDirectory, watchesChannel, type Directory, type Employee } from '@mp/directory'
 import { createEvents, createScheduledTasks, type Events, type MpEvent, type ScheduledTasks } from '@mp/events'
@@ -77,6 +79,8 @@ import { DM_FOLLOW_MS, dmFollowSubject } from './integrations/policies.ts'
 import { defineAuthKinds } from './auth/access.ts'
 import type { AuthOptions } from './auth/index.ts'
 import { selfContainer } from './previews/self.ts'
+import { previewsOff, publicPreviewOrigin, publicPreviewUrl } from './previews/origins.ts'
+import { PreviewShares } from './previews/shares.ts'
 import { McpServers } from './mcp-servers/index.ts'
 import { privateEvents, privateSessions, watchDmLinks } from './private-work.ts'
 import { scheduledTaskRecipients } from './schedules/recipients.ts'
@@ -216,6 +220,8 @@ export interface Services {
   integrations: Integrations | null
   /** Explicit feedback on employees' replies: 👍, 👎, saved notes (src/feedback, docs/spec.md#feedback-on-replies). */
   feedback: FeedbackService
+  /** Shares of a port of an environment: `/p/<id>` links (src/previews/shares.ts, docs/spec.md "Sharing a port"). */
+  previewShares: PreviewShares
   /** Shareable artifacts (docs/spec.md#artifacts): their versions' bytes on the files volume, under `artifacts/`. */
   artifacts: Artifacts
   /** Postgres pool, when the store is Postgres. */
@@ -362,6 +368,39 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
   })
   watchDmLinks(bus, sessions, privacy)
+  // Shares of a port (src/previews/shares.ts): env.share and the session's Preview tab.
+  const previewsUp = previewsOff(config, !!containers?.previewTarget) === null
+  const previewShares = new PreviewShares({
+    records,
+    sessions,
+    directory,
+    containers: containers ?? null,
+    clock,
+    logger: logger.child({ component: 'preview-shares' }),
+    publicUrl: config.PUBLIC_URL,
+    publicShares: config.PREVIEW_PUBLIC_SHARES,
+    secretsKey: config.SECRETS_KEY,
+    bus,
+    // The app's own address on the preview origin, for links people open (src/previews/origins.ts).
+    previewOriginOf: (envId, port) => (previewsUp ? publicPreviewOrigin(config, { envId, port }) : null),
+    previewUrlOf: (envId, port) => (previewsUp ? publicPreviewUrl(config, { envId, port }) : null),
+  })
+  /** A share as env.share and env.status see it: its links (keys included: the employee hands them out), people's names. */
+  const shareForModel = async (r: Awaited<ReturnType<PreviewShares['create']>>) => {
+    const v = previewShares.view(r, { withKey: true })
+    if (v.personal)
+      for (const p of v.personal as { contactId: string; name?: string }[]) {
+        const name = (await directory.contacts.get(p.contactId).catch(() => null))?.data.name
+        if (name) p.name = name
+      }
+    return v as unknown as Json
+  }
+  /** A share of this session (NotFoundError for any other's: an employee manages its own sessions' shares). */
+  const ownShare = async (id: string, sessionId: string) => {
+    const r = await previewShares.get(id)
+    if (!r || r.data.sessionId !== sessionId) throw new NotFoundError('share', id)
+    return r
+  }
   const checklists = createChecklists({ records, sessions, clock, bus })
   // Chat attachments live on the files volume too, under `attachments/`, apart from employees' files.
   const attachments = createChatAttachments({
@@ -855,6 +894,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     webhooks,
     integrations: null,
     feedback,
+    previewShares,
     artifacts,
     pool,
     routerSessionFor,
@@ -928,6 +968,27 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         update: (id: string, body: Record<string, unknown>, actor: Actor) => webhooks.update(id, body, actor),
       },
       ...(sandbox ? { sandbox } : {}),
+      // env.share / env.unshare / env.status: shares of a port, as the session's employee (src/previews/shares.ts).
+      previewShares: {
+        create: async (input: {
+          sessionId: string
+          employeeId: string
+          port: number
+          audience?: unknown
+          people?: unknown
+          expiresIn?: unknown
+        }) => shareForModel(await previewShares.create({ ...input, by: { kind: 'employee', id: input.employeeId } })),
+        revoke: async (id: string, sessionId: string, employeeId: string) =>
+          shareForModel(await previewShares.revoke((await ownShare(id, sessionId)).id, `employee:${employeeId}`)),
+        revokePerson: async (id: string, contactId: string, sessionId: string, employeeId: string) =>
+          shareForModel(
+            await previewShares.revokePerson((await ownShare(id, sessionId)).id, contactId, `employee:${employeeId}`),
+          ),
+        list: async (sessionId: string) => Promise.all((await previewShares.forSession(sessionId)).map(shareForModel)),
+        publicAllowed: () => previewShares.publicAllowed,
+      },
+      // The address to post for a running app: the preview's own origin (src/previews/origins.ts).
+      previewUrl: (envId: string, port: number) => (previewsUp ? publicPreviewUrl(config, { envId, port }) : null),
       sshKeyFor: async (employeeId: string) => (await sshPrivateKey({ secrets }, employeeId)) ?? undefined,
       // env.up secrets: the ones an admin allowed for the employee, never the harness's own (src/env-secrets).
       envSecrets: (names: string[], ctx: { employeeId: string; projectId?: string }) => envSecretValues(secrets, names, ctx),
@@ -961,6 +1022,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         ...(o.fileStorage ? {} : { filesDir: config.FILES_DIR }),
         envKeepAliveMax: config.ENV_KEEP_ALIVE_MAX,
         toolsOnDemand: config.TOOLS_ON_DEMAND,
+        // Links the model gets (previews, desktops, shares) are absolute with it.
+        ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
         codeMaxToolCalls: config.CODE_MAX_TOOL_CALLS,
       },
     }

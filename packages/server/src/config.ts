@@ -585,6 +585,11 @@ export const configSchema = z.object({
   /** The live preview listener's port (src/previews). Without PREVIEW_DOMAIN it is also the previews' origin. */
   PREVIEW_PORT: z.coerce.number().int().min(0).max(65535).default(3001),
   /**
+   * Public shares of a port (env.share with audience `public`): a link that opens the app without signing in. Off by
+   * default; when on, each public share still needs an admin's approval (admins' own are approved).
+   */
+  PREVIEW_PUBLIC_SHARES: bool(false),
+  /**
    * Artifacts (src/artifacts): public links, which open without signing in. Off by default; with it on, an admin
    * still approves each artifact's public link.
    */
@@ -774,6 +779,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
       : 'off',
     metricsToken: c.METRICS_TOKEN ? 'set' : 'unset',
     previews: c.PREVIEW_DOMAIN ? { domain: c.PREVIEW_DOMAIN, port: c.PREVIEW_PORT } : { port: c.PREVIEW_PORT },
+    publicShares: c.PREVIEW_PUBLIC_SHARES,
   }
 }
 

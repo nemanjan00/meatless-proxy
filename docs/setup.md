@@ -244,6 +244,7 @@ its working directory, so a chart it saves is a file it can share.
 | `ENV_TERMINAL_IDLE_MINUTES` | `15` | a web terminal without input this long is closed |
 | `ENV_TERMINAL_MAX_SESSIONS` | `2` | the most web terminals open to one environment at once |
 | `DOCKER_DIRECT_NETWORK` | `true` | `false` turns every employee's "Direct network (no proxy)" setting into no network |
+| `PREVIEW_PUBLIC_SHARES` | `false` | `true` allows public shares of a port (`env.share { audience: 'public' }`: no sign-in), each still approved by an admin |
 | `DOCKER_NAME_PREFIX` | `mp-` | prefix of every container and network (and their `mp.deployment` label); give each deployment on one Docker host its own, e.g. `mp-e2e-` |
 | `SANDBOX_ENABLED` | `true` | turn code execution off (it also needs `DOCKER_ENABLED`) |
 | `CODE_MAX_TOOL_CALLS` | 200 | code mode: tool calls one `code.run` cell may make from its code (more are refused with an error the code sees) |

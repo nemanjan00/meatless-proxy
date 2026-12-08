@@ -60,6 +60,7 @@ import { ATTACHMENT_ROUTES, type AttachmentsApi, attachmentsMethods } from './at
 import { NOTIFICATION_ROUTES, type NotificationsApi, notificationsMethods } from './notifications.ts'
 import { ACTIVITY_ROUTES, type ActivityApi, activityMethods } from './activity.ts'
 import { FEEDBACK_ROUTES, type FeedbackApi, feedbackMethods } from './feedback.ts'
+import { PREVIEW_SHARE_ROUTES, type PreviewSharesApi, previewSharesMethods } from './preview-shares.ts'
 import { ARTIFACTS_ROUTES, type ArtifactsApi, artifactsMethods } from './artifacts.ts'
 import { LIMIT_ROUTES, type LimitsApi, limitsMethods } from './limits.ts'
 import { MODEL_ROUTES, type ModelsApi, modelsMethods } from './models.ts'
@@ -191,6 +192,7 @@ export const ROUTES = {
   ...LIMIT_ROUTES,
   ...ACTIVITY_ROUTES,
   ...FEEDBACK_ROUTES,
+  ...PREVIEW_SHARE_ROUTES,
   ...ARTIFACTS_ROUTES,
   ...MODEL_ROUTES,
   ...KNOWLEDGE_ROUTES,
@@ -331,6 +333,7 @@ export interface ApiClient
     LimitsApi,
     ActivityApi,
     FeedbackApi,
+    PreviewSharesApi,
     ArtifactsApi,
     ModelsApi,
     KnowledgeApi,
@@ -814,6 +817,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...limitsMethods(call),
     ...activityMethods(call),
     ...feedbackMethods(call),
+    ...previewSharesMethods(call),
     ...artifactsMethods(call),
     ...modelsMethods(call),
     ...knowledgeMethods(call),

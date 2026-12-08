@@ -306,10 +306,16 @@ describe('desktops on the preview origin', () => {
     expect(csp).toContain(`connect-src 'self' ws://${previewHost()} wss://${previewHost()}`)
     expect(csp).toContain(`frame-ancestors http://127.0.0.1:${t.port}`)
 
-    // Without the cookie, or at another desktop's page, nothing.
-    expect((await rawRequest(pp, path, { host: previewHost() })).status).toBe(401)
-    expect((await rawRequest(pp, desktopPath(deskEnv, DESKTOP_PORTS.control), { host: previewHost(), cookie })).status).toBe(401)
-    expect((await rawRequest(pp, desktopPath(privEnv, DESKTOP_PORTS.view), { host: previewHost(), cookie })).status).toBe(401)
+    // Without the cookie, or at another desktop's page, nothing: a page load is sent to the harness to sign in
+    // (docs/spec.md "Live previews": the bounce), anything else is refused.
+    const notServed = (r: { status: number; headers: Record<string, unknown> }) =>
+      r.status === 401 || (r.status === 302 && /\/previews\/open\?/.test(String(r.headers.location ?? '')))
+    expect(notServed(await rawRequest(pp, path, { host: previewHost() }))).toBe(true)
+    expect((await rawRequest(pp, path, { host: previewHost(), 'sec-fetch-dest': 'iframe' })).status).toBe(401)
+    expect(notServed(await rawRequest(pp, desktopPath(deskEnv, DESKTOP_PORTS.control), { host: previewHost(), cookie }))).toBe(
+      true,
+    )
+    expect(notServed(await rawRequest(pp, desktopPath(privEnv, DESKTOP_PORTS.view), { host: previewHost(), cookie }))).toBe(true)
     // The control page for the requester says so.
     const ctl = await openDesktop(ana.headers, { control: true })
     const ctlPage = await rawRequest(pp, desktopPath(deskEnv, DESKTOP_PORTS.control), {
@@ -332,7 +338,10 @@ describe('desktops on the preview origin', () => {
     const ex = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host })
     const app = setCookieOf(ex.headers, PREVIEW_COOKIE)!.split(';')[0]!
     const asDesktop = `${DESKTOP_COOKIE}=${app.split('=').slice(1).join('=')}`
-    expect((await rawRequest(pp, desktopPath(deskEnv, 5173), { host: previewHost(), cookie: asDesktop })).status).toBe(401)
+    expect(
+      (await rawRequest(pp, desktopPath(deskEnv, 5173), { host: previewHost(), cookie: asDesktop, 'sec-fetch-dest': 'iframe' }))
+        .status,
+    ).toBe(401)
   })
 
   it('serves the viewer script and noVNC’s modules, and nothing outside them', async () => {
