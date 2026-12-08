@@ -552,7 +552,7 @@ export function guard(s: Services, opts: GuardOptions = {}): MiddlewareHandler {
   const failures = new RateLimiter(opts.maxFailures ?? 30, 60_000, () => s.clock.now())
   return async (c, next) => {
     const why = IN_PROCESS.get(c.req.raw)?.refuse?.(c.req.method, c.req.path)
-    if (why) throw new DeniedError(`not available to the assistant: ${why}`)
+    if (why) throw new DeniedError(`not available here: ${why}`)
     const hit = matchRule(rules, c.req.method, c.req.path)
     const need = hit ? (typeof hit.rule.need === 'function' ? hit.rule.need(hit.params) : hit.rule.need) : 'public'
     const hasCredentials = IN_PROCESS.has(c.req.raw) || !!bearerOf(c) || !!getCookie(c, SESSION_COOKIE)

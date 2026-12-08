@@ -1608,6 +1608,10 @@ sessions and runs, and the kill switch.
 - **Only `/api/` paths.** The path is resolved first: `..`, another origin,
   `/mcp` and anything outside `/api/` are refused. Bodies are JSON (no
   multipart uploads).
+- **No credentials.** It never mints them: API and MCP tokens, sign-in
+  links and approving an app's sign-in are refused (by the guard, on the
+  path as routed), so an app's short-lived token never turns into one that
+  outlives it or its revocation.
 - **Stateless.** Each request is answered on its own (JSON responses, no
   session id, no notifications); chat and pushes stay on `/mcp`.
 - **Settings › Admin agent** (admins) documents it in the web UI: a token
