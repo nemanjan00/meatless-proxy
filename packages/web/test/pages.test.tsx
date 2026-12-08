@@ -182,6 +182,8 @@ describe('pages against the mock API', () => {
   it('Settings writes secrets without reading them back', async () => {
     const { data } = renderAt('/settings/secrets')
     await screen.findByTestId('secrets')
+    fireEvent.click(screen.getByRole('button', { name: /Add secret/ }))
+    await screen.findByRole('dialog')
     fireEvent.change(screen.getByLabelText('Secret name'), { target: { value: 'new_token' } })
     fireEvent.change(screen.getByLabelText('Secret value'), { target: { value: 'sk-test' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save secret' }))
