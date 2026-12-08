@@ -203,6 +203,11 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'POST', path: '/api/assistant/*', need: 'member' },
   { method: 'POST', path: '/api/auth/links', need: 'admin' },
 
+  // Keys pasted into messages (src/captured-secrets.ts): names only; the handlers show people the ones they sent,
+  // and only an admin or the sender keeps or deletes one.
+  { method: 'GET', path: '/api/captured-secrets', need: 'viewer' },
+  { method: 'POST', path: '/api/captured-secrets/:id/keep', need: 'viewer' },
+  { method: 'DELETE', path: '/api/captured-secrets/:id', need: 'viewer' },
   // Admin: secrets (even their names), employees, the kill switch, import and export.
   { method: '*', path: '/api/secrets', need: 'admin' },
   { method: '*', path: '/api/secrets/*', need: 'admin' },

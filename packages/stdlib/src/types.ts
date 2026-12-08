@@ -140,10 +140,19 @@ export interface StdlibDeps {
   sshKeyFor?: (employeeId: string) => Promise<string | undefined>
   /**
    * Values of secrets an environment asked for by name (env.up `secrets`), in the employee's (and the
-   * project's) scope. Names the harness keeps for itself (the integrations' tokens, the SSH key) are left
-   * out, like missing ones. Optional: without it environments get no secrets.
+   * project's) scope, and the requester's own (keys they pasted into a message). Names the harness keeps for
+   * itself (the integrations' tokens, the SSH key) are left out, like missing ones. Optional: without it
+   * environments get no secrets.
    */
-  envSecrets?: (names: string[], ctx: { employeeId: string; projectId?: string }) => Promise<Record<string, string>>
+  envSecrets?: (
+    names: string[],
+    ctx: { employeeId: string; projectId?: string; requesterId?: string },
+  ) => Promise<Record<string, string>>
+  /**
+   * Names of the secrets the person the work is for gave the employee themselves (keys pasted into a message,
+   * still pending): env.up may set them on that person's behalf without an admin allowing the name.
+   */
+  ownSecrets?: (ctx: { employeeId: string; requesterId: string }) => Promise<string[]>
   /**
    * Creates a project on a new repository the harness hosts itself (`local:<slug>`), with the employee as a
    * member (`projects.create_local`). Optional: without it that tool isn't registered.

@@ -9,6 +9,7 @@ import { downloadMime, sniffFile } from '@mp/files'
 import type { MpEvent } from '@mp/events'
 import type { SlackIntegration } from '@mp/integration-slack'
 import type { SecretScope as DomainScope } from '@mp/secrets'
+import { ANY_EMPLOYEE, UNKNOWN_SENDER, type CapturedSecret } from '../captured-secrets.ts'
 import { TERMINAL_RUN_STATES, type RunState, type Session } from '@mp/sessions'
 import { matches as matchesAll, normalizeWhere, type Condition, type StoredRecord } from '@mp/store'
 import type { UsageData } from '@mp/usage'
@@ -108,10 +109,14 @@ export async function defaultWebContact(_s: Services): Promise<string> {
   return ''
 }
 
-const toApiScope = (s: DomainScope): Api.SecretScope =>
+/** The scopes the secrets API names: a person's own (`requester`) are captured secrets, with their own API. */
+type ListedScope = Exclude<DomainScope, { type: 'requester' }>
+const listed = <T extends { scope: DomainScope }>(m: T): m is T & { scope: ListedScope } => m.scope.type !== 'requester'
+
+const toApiScope = (s: ListedScope): Api.SecretScope =>
   s.type === 'global' ? { type: 'global' } : s.type === 'tool' ? { type: 'tool', id: s.name } : { type: s.type, id: s.id }
 
-function toDomainScope(type: unknown, id: unknown): DomainScope {
+function toDomainScope(type: unknown, id: unknown): ListedScope {
   if (type === 'global' || type === undefined || type === '') return { type: 'global' }
   if (typeof id !== 'string' || !id) throw new BadRequestError('scope id is required for employee, project and tool scopes')
   if (type === 'employee' || type === 'project') return { type, id }
@@ -1432,7 +1437,8 @@ export function apiRoutes(deps: ApiDeps): Hono {
   // ── Secrets (names only; values are write-only) ──────────────────────────
 
   app.get('/api/secrets', async (c) => {
-    const list = await s.secrets.list()
+    // A person's own keys (pasted into a message, still pending) are listed with the captured secrets below.
+    const list = (await s.secrets.list()).filter(listed)
     return c.json(
       list.map((m) => ({
         name: m.name,
@@ -1449,9 +1455,9 @@ export function apiRoutes(deps: ApiDeps): Hono {
     if (typeof body.value !== 'string' || !body.value) throw new BadRequestError('value is required')
     const scope = toDomainScope(body.scope?.type, body.scope?.id)
     await s.secrets.set(name, body.value, scope, await currentContact(s, c))
-    const meta = (await s.secrets.list()).find(
-      (m) => m.name === name && JSON.stringify(toApiScope(m.scope)) === JSON.stringify(toApiScope(scope)),
-    )
+    const meta = (await s.secrets.list())
+      .filter(listed)
+      .find((m) => m.name === name && JSON.stringify(toApiScope(m.scope)) === JSON.stringify(toApiScope(scope)))
     const at = meta?.updatedAt ?? s.clock.iso()
     return c.json({ name, scope: toApiScope(scope), createdAt: at, updatedAt: at } satisfies Api.SecretInfo)
   })
@@ -1460,6 +1466,54 @@ export function apiRoutes(deps: ApiDeps): Hono {
     const name = requireString(c.req.query('name'), 'name')
     await s.secrets.delete(name, toDomainScope(c.req.query('scopeType'), c.req.query('scopeId')))
     return c.body(null, 204)
+  })
+
+  // ── Keys pasted into messages (src/captured-secrets.ts): never values ─────
+
+  const capturedInfo = async (r: CapturedSecret): Promise<Api.CapturedSecretInfo> => {
+    const d = r.data
+    const employeeId = d.employeeId === ANY_EMPLOYEE ? null : d.employeeId
+    const contactId = d.contactId === UNKNOWN_SENDER ? null : d.contactId
+    const employeeName = employeeId ? (await s.directory.employees.get(employeeId))?.data.name : undefined
+    const contactName = contactId ? (await s.directory.contacts.get(contactId))?.data.name : undefined
+    return {
+      id: r.id,
+      name: d.name,
+      status: d.status,
+      employeeId,
+      ...(employeeName ? { employeeName } : {}),
+      contactId,
+      ...(contactName ? { contactName } : {}),
+      detected: d.detected,
+      source: d.source,
+      shared: d.shared,
+      createdAt: d.createdAt,
+      ...(d.keptAs ? { keptAs: d.keptAs } : {}),
+      ...(d.keptFor ? { keptFor: d.keptFor } : {}),
+      ...(d.decidedAt ? { decidedAt: d.decidedAt } : {}),
+    }
+  }
+  const decider = (c: Context) => ({ contactId: principalOf(c).contactId, admin: principalOf(c).access === 'admin' })
+
+  app.get('/api/captured-secrets', async (c) => {
+    const by = decider(c)
+    const list = await s.capturedSecrets.list(by.admin ? {} : { contactId: by.contactId })
+    return c.json(await Promise.all(list.map(capturedInfo)))
+  })
+
+  app.post('/api/captured-secrets/:id/keep', async (c) => {
+    const body = await jsonBody<{ name?: unknown; employeeId?: unknown }>(c).catch(
+      () => ({}) as { name?: unknown; employeeId?: unknown },
+    )
+    const kept = await s.capturedSecrets.keep(c.req.param('id'), decider(c), {
+      ...(typeof body.name === 'string' && body.name.trim() ? { name: body.name.trim() } : {}),
+      ...(typeof body.employeeId === 'string' && body.employeeId ? { employeeId: body.employeeId } : {}),
+    })
+    return c.json(await capturedInfo(kept))
+  })
+
+  app.delete('/api/captured-secrets/:id', async (c) => {
+    return c.json(await capturedInfo(await s.capturedSecrets.remove(c.req.param('id'), decider(c))))
   })
 
   // ── Employees' SSH keys ─────────────────────────────────────────────────

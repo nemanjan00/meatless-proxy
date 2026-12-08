@@ -18,11 +18,14 @@ export function reservedSecret(name: string): boolean {
   return own.has(name) || name.startsWith('MCP_')
 }
 
-/** The values of the secrets an environment asks for, in the employee's and project's scope, without the reserved ones. */
+/**
+ * The values of the secrets an environment asks for, in the employee's and project's scope (and the requester's
+ * own, keys they pasted into a message), without the reserved ones.
+ */
 export function envSecretValues(
   secrets: Pick<SecretStore, 'resolve'>,
   names: string[],
-  ctx: { employeeId: string; projectId?: string },
+  ctx: { employeeId: string; projectId?: string; requesterId?: string },
 ): Promise<Record<string, string>> {
   const wanted = names.filter((n) => !reservedSecret(n))
   return wanted.length ? secrets.resolve(wanted, { ...ctx, tool: 'env.up' }) : Promise.resolve({})

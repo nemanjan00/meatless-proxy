@@ -249,6 +249,11 @@ export interface ChatOptions {
    * the background. Errors are the caller's to handle: a failure here doesn't fail the post.
    */
   onAttachments?: (message: Message, attachments: Attachment[]) => Promise<void>
+  /**
+   * Screens a message's text before anything stores it (a post or an edit), e.g. to take out a key someone
+   * pasted. The text it returns is the message.
+   */
+  screenText?: (text: string, ctx: { author: Ref; channelId: string }) => Promise<string>
 }
 
 export interface CreateChannelInput {
@@ -511,6 +516,8 @@ export function createChat(opts: ChatOptions): Chat {
         throw new ValidationError('author must be { kind: "contact" | "session", id }')
       const ch = await requireChannel(input.channelId)
       if (ch.data.archived) throw new ConflictError(`channel #${ch.data.name} is archived`)
+      if (opts.screenText && input.text)
+        input = { ...input, text: await opts.screenText(input.text, { author: input.author, channelId: ch.id }) }
       let threadId: string | null = null
       if (input.threadId) {
         const parent = await records.require<MessageData>('message', input.threadId)
@@ -627,6 +634,7 @@ export function createChat(opts: ChatOptions): Chat {
       if (typeof text !== 'string' || !text.trim()) throw new ValidationError('message text is required')
       const msg = await ownMessage(messageId, by)
       if (msg.data.deleted) throw new ConflictError('a deleted message cannot be edited')
+      if (opts.screenText) text = await opts.screenText(text, { author: msg.data.author, channelId: msg.data.channelId })
       const tags = await resolveTags(text)
       const mentions = parseDocLinks(text).map((l) => ({ kind: l.kind, id: l.id }))
       const next = await records.update<MessageData>(
