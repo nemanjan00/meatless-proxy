@@ -2,12 +2,15 @@ import type { AppDetail, AppLogs, AppReleaseView, AppSqlResult, AppStatusView, A
 import {
   Boxes,
   ChevronDown,
+  Check,
   ChevronRight,
   Copy,
+  KeyRound,
   LayoutGrid,
   List,
   Moon,
   MoreHorizontal,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -33,6 +36,7 @@ import { ANY, BarSelect, ConfirmDialog } from '@/components/knowledge-ui.tsx'
 import { Page } from '@/components/page.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { RecordPicker } from '@/components/record-picker.tsx'
+import { RowActions } from '@/components/row-actions.tsx'
 import { SettingsCard, SettingsNote, SettingsRow, SettingsSection } from '@/components/settings-ui.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import {
@@ -753,7 +757,14 @@ function Overview({ app: a, onTab }: { app: AppDetail; onTab(t: Tab): void }) {
               </span>
             </SettingsRow>
             {a.deployBranch && (
-              <SettingsRow label="Deploys on push" hint="A push to this branch deploys a new release">
+              <SettingsRow
+                label="Deploys on push"
+                hint={
+                  a.deployQueued
+                    ? `${a.deployQueued.commit.slice(0, 7)} is waiting to deploy`
+                    : 'Each new commit of this branch deploys a new release'
+                }
+              >
                 <span className="truncate font-mono text-micro text-fg-secondary">{a.deployBranch}</span>
               </SettingsRow>
             )}
@@ -821,7 +832,7 @@ function ReleaseBadge({ status }: { status: AppReleaseView['status'] }) {
 /** A release in one or two lines: the version, what changed, who and when. */
 function ReleaseLine({ release: r, trailing }: { release: AppReleaseView; trailing?: ReactNode }) {
   return (
-    <div className="flex min-w-0 items-start gap-3 px-4 py-3">
+    <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 px-4 py-3 sm:flex-nowrap">
       <span className="mt-px w-7 shrink-0 font-mono text-micro text-fg-tertiary tabular-nums">v{r.version}</span>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
@@ -829,6 +840,15 @@ function ReleaseLine({ release: r, trailing }: { release: AppReleaseView; traili
             {r.commitSubject ?? ('files' in r.source ? 'A snapshot of its files' : 'A release')}
           </span>
           <ReleaseBadge status={r.status} />
+          {r.trigger && (
+            <span
+              className="inline-flex h-5 shrink-0 items-center rounded-full border px-1.5 text-tiny text-fg-tertiary"
+              title={`Deployed on ${r.trigger.kind === 'merge' ? 'a merge into' : 'a push to'} ${r.trigger.branch}${r.trigger.actor ? ` by ${r.trigger.actor}` : ''}`}
+              data-testid="release-auto"
+            >
+              auto
+            </span>
+          )}
         </div>
         <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-micro text-fg-tertiary">
           {r.commit && <span className="font-mono">{r.commit.slice(0, 7)}</span>}
@@ -855,7 +875,7 @@ function ReleaseLine({ release: r, trailing }: { release: AppReleaseView; traili
         </div>
         {r.error && <p className="mt-1 text-micro text-[#eb5757]">{r.error}</p>}
       </div>
-      {trailing}
+      {trailing && <div className="flex w-full justify-end sm:w-auto">{trailing}</div>}
     </div>
   )
 }
@@ -1215,12 +1235,13 @@ function AppSettings({ app: a, onSaved, onDelete }: { app: AppDetail; onSaved(ne
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+      {'repo' in a.source && <AutoDeploy app={a} onSaved={onSaved} />}
       <SettingsSection
-        title="Configuration"
-        description="Values it reads from its environment when it starts. Keys and passwords go in secrets, never here."
+        title="Config vars"
+        description="What it reads from its environment when it starts. A change starts a running app again."
       >
         <SettingsCard>
-          <SettingsRow label="Variables" hint="A name and its value; visible to its maintainers" stacked>
+          <SettingsRow label="Variables" hint="Plain values its maintainers can read. Saved with Save changes." stacked>
             <div className="flex flex-col gap-1.5" data-testid="app-vars">
               {vars.map((v, i) => (
                 <div key={v.key} className="flex min-w-0 items-center gap-1.5">
@@ -1268,8 +1289,15 @@ function AppSettings({ app: a, onSaved, onDelete }: { app: AppDetail; onSaved(ne
             </div>
           </SettingsRow>
           <SettingsRow
-            label="Secrets"
-            hint="Names of secrets it gets as variables; their values stay in Settings → Secrets"
+            label="Secret vars"
+            hint="Keys and tokens for this app only: kept encrypted, never shown again. Saved at once."
+            stacked
+          >
+            <SecretVars app={a} onSaved={onSaved} />
+          </SettingsRow>
+          <SettingsRow
+            label="Shared secrets"
+            hint="Names of company secrets it gets as variables; their values stay in Settings → Secrets"
             htmlFor="app-secrets"
             stacked
           >
@@ -1551,5 +1579,199 @@ function Sharing({ app: a, onSaved }: { app: AppDetail; onSaved(next: AppDetail)
         </SettingsCard>
       </SettingsSection>
     </div>
+  )
+}
+
+/**
+ * Secret config vars (Heroku-style): add one (kept encrypted for this app, never shown again), replace or delete
+ * one, and allow the ones an employee set. Each change is saved at once; a running app starts again with it.
+ */
+function SecretVars({ app: a, onSaved }: { app: AppDetail; onSaved(next: AppDetail): void }) {
+  const api = useApi()
+  const [name, setName] = useState('')
+  const [value, setValue] = useState('')
+  const [replacing, setReplacing] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const run = async (what: string, fn: () => Promise<AppDetail>) => {
+    setBusy(true)
+    try {
+      onSaved(await fn())
+      toast(what)
+      return true
+    } catch (e) {
+      toast.error(errText(e))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  const key = (replacing ?? name).trim()
+  const add = async () => {
+    const ok = await run(`${key} saved${a.status === 'running' ? ': the app starts again with it' : ''}`, () =>
+      api.appConfig(a.id, { secret: { [key]: value } }),
+    )
+    if (ok) {
+      setName('')
+      setValue('')
+      setReplacing(null)
+    }
+  }
+  const vars = a.configSecrets ?? []
+  return (
+    <div className="flex flex-col gap-2" data-testid="app-config-vars">
+      {vars.length > 0 && (
+        <ul className="flex flex-col divide-y rounded-lg border">
+          {vars.map((v) => (
+            <li key={v.name} className="flex min-h-10 min-w-0 items-center gap-2.5 px-3 py-1.5">
+              <KeyRound className={cn('size-3.5 shrink-0', v.status === 'pending' ? 'text-[#fc7840]' : 'text-fg-tertiary')} />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-mono text-micro text-foreground">{v.name}</span>
+                  {v.status === 'pending' && (
+                    <span className="shrink-0 rounded-full bg-[#fc7840]/15 px-1.5 text-tiny font-medium text-[#fc7840]">
+                      Waiting for you
+                    </span>
+                  )}
+                </span>
+                <span className="truncate text-micro text-fg-tertiary" title={formatDateTime(v.setAt)}>
+                  set by {v.setBy.name ?? 'someone'} {agoPhrase(v.setAt)}
+                  {v.from ? ' · from a key pasted in a message' : ''}
+                </span>
+              </span>
+              <span className="hidden font-mono text-micro text-fg-quaternary sm:inline" aria-hidden>
+                ••••••
+              </span>
+              {v.status === 'pending' && (
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={busy}
+                  onClick={() => run(`${v.name} allowed`, () => api.allowAppConfig(a.id, v.name))}
+                >
+                  <Check /> Allow
+                </Button>
+              )}
+              <RowActions
+                label={`Actions for ${v.name}`}
+                actions={[
+                  {
+                    label: 'Replace value',
+                    icon: <Pencil />,
+                    onSelect: () => {
+                      setReplacing(v.name)
+                      setValue('')
+                    },
+                  },
+                  {
+                    label: 'Delete',
+                    icon: <Trash2 />,
+                    destructive: true,
+                    onSelect: () => run(`${v.name} deleted`, () => api.appConfig(a.id, { unset: [v.name] })),
+                  },
+                ]}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <Input
+          id="app-var-name"
+          value={replacing ?? name}
+          disabled={!!replacing}
+          onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))}
+          placeholder="NAME, e.g. OPENAI_API_KEY"
+          aria-label="Secret var name"
+          className="w-full font-mono text-micro sm:w-2/5"
+          autoCapitalize="characters"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+        <Input
+          id="app-var-value"
+          type="password"
+          autoComplete="off"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder={replacing ? `New value of ${replacing}` : 'Value'}
+          aria-label={replacing ? `New value of ${replacing}` : 'Secret var value'}
+          className="min-w-0 flex-1 font-mono text-micro"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              if (value && key) void add()
+            }
+          }}
+        />
+        <Button type="button" size="sm" variant="outline" disabled={busy || !value || !key} onClick={add}>
+          {replacing ? 'Replace' : 'Add'}
+        </Button>
+        {replacing && (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setReplacing(null)}>
+            Cancel
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Deploy on push: from a branch, or only when asked. Saved on its own (it doesn't start the app again). */
+function AutoDeploy({ app: a, onSaved }: { app: AppDetail; onSaved(next: AppDetail): void }) {
+  const api = useApi()
+  const [on, setOn] = useState(!!a.deployBranch)
+  const [branch, setBranch] = useState(a.deployBranch ?? 'main')
+  const [saving, setSaving] = useState(false)
+  const changed = on !== !!a.deployBranch || (on && branch.trim() !== a.deployBranch)
+  const save = async () => {
+    setSaving(true)
+    try {
+      onSaved(await api.appSettings(a.id, { deployBranch: on ? branch.trim() : null }))
+      toast(on ? `Deploys every new commit of ${branch.trim()}` : 'Deploys only when asked')
+    } catch (e) {
+      toast.error(errText(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <SettingsSection
+      title="Deploys"
+      actions={
+        changed && (
+          <Button type="button" size="sm" disabled={saving || (on && !branch.trim())} onClick={save}>
+            Save
+          </Button>
+        )
+      }
+      testId="app-auto-deploy"
+    >
+      <SettingsCard>
+        <SettingsRow
+          label="Auto-deploy from a branch"
+          hint="Each new commit of the branch is deployed: a merge on the project’s page, or a push the git host reports"
+          htmlFor="app-auto-deploy"
+        >
+          <Switch id="app-auto-deploy" checked={on} onCheckedChange={setOn} />
+        </SettingsRow>
+        {on && (
+          <SettingsRow
+            label="Branch"
+            hint={a.deployQueued ? `${a.deployQueued.commit.slice(0, 7)} is waiting to deploy` : undefined}
+            htmlFor="app-deploy-branch"
+          >
+            <Input
+              id="app-deploy-branch"
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              className="w-48 font-mono text-micro"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+          </SettingsRow>
+        )}
+      </SettingsCard>
+    </SettingsSection>
   )
 }

@@ -45,6 +45,7 @@ export const ADMIN_ONLY_TOOLS: readonly string[] = [
   'env.**',
   'code.**',
   'projects.create_local',
+  'projects.import_files',
   'triggers.**',
   'webhooks.**',
   'mcp.**',

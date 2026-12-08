@@ -101,6 +101,8 @@ export interface FallbackContext {
 export const FALLBACK_RULES: Record<string, (event: MpEvent, ctx: FallbackContext) => Promise<boolean> | boolean> = {
   'integration:gitlab': (event, ctx) => gitlabWantsRouter(event.data, ctx.handle('gitlab')),
   'integration:github': (event, ctx) => githubWantsRouter(event.data, ctx.handle('github')),
+  // Deploy on push (src/apps/autodeploy.ts): a failure reaches the maintainer it runs as; a success only sessions that follow the app.
+  apps: (event) => event.data.type === 'app.deploy_failed',
   'integration:linear': async (event, ctx) => {
     const me = { id: ctx.handle('linear'), names: ctx.names }
     return linearWantsRouter(event.data, me, await linearIssueSeen(ctx.records, event, me.id), !!ctx.handle('slack'))

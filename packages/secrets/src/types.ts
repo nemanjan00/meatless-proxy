@@ -10,6 +10,11 @@ export type SecretScope =
    * (in runs they asked for), until it is kept for the employee. `employeeId: '*'`: for any employee.
    */
   | { type: 'requester'; employeeId: string; contactId: string }
+  /**
+   * An app's own secret config vars (docs/spec.md "Apps"): never resolved through any other context, only with
+   * `only` naming this scope, so an app's names can't reach a global or employee secret and vice versa.
+   */
+  | { type: 'app'; id: string }
 
 export interface SecretMeta {
   name: string
@@ -26,6 +31,8 @@ export interface SecretContext {
   tool?: string
   /** The person the work is for: with `employeeId`, their own secrets for that employee apply. */
   requesterId?: string
+  /** Exactly this scope and no other (no fallback to wider ones): an app's config vars, one captured key. */
+  only?: SecretScope
 }
 
 export interface SecretStore {
@@ -65,5 +72,7 @@ export function scopeKey(scope: SecretScope): string {
       return `tool:${scope.name}`
     case 'requester':
       return `requester:${scope.employeeId}:${scope.contactId}`
+    case 'app':
+      return `app:${scope.id}`
   }
 }

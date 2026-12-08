@@ -98,6 +98,31 @@ describe('Apps', () => {
     expect(within(form).getByRole('button', { name: 'Save changes' })).toBeEnabled()
   })
 
+  it('secret config vars: an employee’s waits to be allowed; a new one never shows its value', async () => {
+    renderAt('/apps/lunch-poll?tab=settings')
+    const vars = await screen.findByTestId('app-config-vars')
+    expect(within(vars).getByText('OPENAI_API_KEY')).toBeInTheDocument()
+    expect(within(vars).getByText('Waiting for you')).toBeInTheDocument()
+    fireEvent.click(within(vars).getByRole('button', { name: /Allow/ }))
+    await waitFor(() => expect(within(vars).queryByText('Waiting for you')).toBeNull())
+    fireEvent.change(within(vars).getByRole('textbox', { name: 'Secret var name' }), { target: { value: 'stripe key' } })
+    fireEvent.change(within(vars).getByLabelText('Secret var value'), { target: { value: 'sk-test' } })
+    fireEvent.click(within(vars).getByRole('button', { name: 'Add' }))
+    expect(await within(vars).findByText('STRIPE_KEY')).toBeInTheDocument()
+    expect(vars.textContent).not.toContain('sk-test')
+  })
+
+  it('auto-deploy is its own switch, saved on its own', async () => {
+    renderAt('/apps/lunch-poll?tab=settings')
+    const section = await screen.findByTestId('app-auto-deploy')
+    expect(within(section).getByRole('switch')).toBeChecked()
+    expect(within(section).queryByRole('button', { name: 'Save' })).toBeNull()
+    fireEvent.click(within(section).getByRole('switch'))
+    fireEvent.click(within(section).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(within(section).queryByRole('button', { name: 'Save' })).toBeNull())
+    expect(within(section).getByRole('switch')).not.toBeChecked()
+  })
+
   it('deleting asks in a dialog, never the browser’s confirm', async () => {
     renderAt('/apps/expense-check?tab=settings')
     const form = await screen.findByTestId('app-settings')

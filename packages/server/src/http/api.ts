@@ -111,9 +111,10 @@ export async function defaultWebContact(_s: Services): Promise<string> {
   return ''
 }
 
-/** The scopes the secrets API names: a person's own (`requester`) are captured secrets, with their own API. */
-type ListedScope = Exclude<DomainScope, { type: 'requester' }>
-const listed = <T extends { scope: DomainScope }>(m: T): m is T & { scope: ListedScope } => m.scope.type !== 'requester'
+/** The scopes the secrets API names: a person's own (`requester`) are captured secrets, an app's (`app`) its config vars, each with their own API. */
+type ListedScope = Exclude<DomainScope, { type: 'requester' } | { type: 'app' }>
+const listed = <T extends { scope: DomainScope }>(m: T): m is T & { scope: ListedScope } =>
+  m.scope.type !== 'requester' && m.scope.type !== 'app'
 
 const toApiScope = (s: ListedScope): Api.SecretScope =>
   s.type === 'global' ? { type: 'global' } : s.type === 'tool' ? { type: 'tool', id: s.name } : { type: s.type, id: s.id }

@@ -18,7 +18,12 @@ import { type Records, createRecords } from '@mp/records'
 import { memoryStore } from '@mp/store'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import {
+  APP_AUTO_DEPLOYED,
+  APP_CONFIG_PENDING,
   APP_CHANGED,
+  AUTO_DEPLOYER,
+  type AutoDeployInput,
+  type AutoDeployed,
   APP_LINK_ROLES,
   APPS_OWNER,
   type App,
@@ -67,19 +72,47 @@ describe('apps', () => {
       clock,
       bus,
       config: { domain: 'apps.example.com', healthTimeoutMs: 40, pollMs: 2, instanceId: 'one', ...o },
-      probe: async (t) => !deadPorts.has(t.port),
+      probe: async (t) => {
+        await gate
+        return !deadPorts.has(t.port)
+      },
       sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 2))),
       secretValues: async (names) => {
-        for (const n of names) if (n !== 'API_KEY') throw new DeniedError(`secret ${n} is not allowed`)
+        for (const n of names) if (n !== 'API_KEY' || !allowKey) throw new DeniedError(`secret ${n} is not allowed`)
         return { API_KEY: SECRET }
       },
       readGit: async ({ repo: r, ref }) => {
         if (r !== project) throw new NotFoundError('project', r)
-        const c = repo.get(ref ?? 'main')
+        const c = repo.get(ref ?? 'main') ?? [...repo.values()].find((x) => x.sha === ref)
         if (!c) throw new NotFoundError('ref', ref ?? 'main')
         return { commit: c.sha, subject: c.subject, author: 'Ana <ana@example.com>', files: c.files }
       },
+      // One line of history: a commit is an ancestor of every later one. Unknown commits: can't tell.
+      configSecrets: {
+        set: async (appId, name, value, o) => void configStore.set(`${appId}:${o.pending ? 'pending' : 'set'}:${name}`, value),
+        delete: async (appId, name, o) => void configStore.delete(`${appId}:${o.pending ? 'pending' : 'set'}:${name}`),
+        values: async (appId, names, o) =>
+          Object.fromEntries(
+            names.flatMap((n) => {
+              const v = configStore.get(`${appId}:${o?.pending ? 'pending' : 'set'}:${n}`)
+              return v === undefined ? [] : [[n, v]]
+            }),
+          ),
+      },
+      isAncestor: async (_a, older, newer) => {
+        const i = lineage.indexOf(older)
+        const j = lineage.indexOf(newer)
+        return i < 0 || j < 0 ? null : i <= j
+      },
     })
+  /** The secret store of apps' config vars: `<app>:<set|pending>:<name>` → value. */
+  let configStore = new Map<string, string>()
+  /** Whether API_KEY is allowed for the employee (an admin can take it away). */
+  let allowKey = true
+  /** Health checks wait for this (a deploy held in flight). */
+  let gate: Promise<void> = Promise.resolve()
+  /** The deploy branch's history, oldest first. */
+  let lineage: string[] = []
   let bus: ReturnType<typeof createEventBus>
 
   const write = (path: string, text: string) => files.forEmployee(emp).write(path, text)
@@ -114,6 +147,10 @@ describe('apps', () => {
     bus = createEventBus()
     changes = []
     repo = new Map()
+    gate = Promise.resolve()
+    lineage = []
+    allowKey = true
+    configStore = new Map()
     bus.subscribe(APP_CHANGED, (m) => void changes.push((m.payload as { op: string }).op))
     apps = make()
     await write('/apps/todo/server.js', 'console.log("v1")')
@@ -223,6 +260,27 @@ describe('apps', () => {
       expect(r.app.data.status).toBe('running')
     })
 
+    it('a deploy refused for its secrets changes nothing, and a stored name no longer allowed says how to drop it', async () => {
+      const first = await deploy('todo')
+      const before = await apps.require(first.app.id)
+      await expect(deploy('todo', { secrets: ['API_KEY', 'NOPE'] })).rejects.toBeInstanceOf(DeniedError)
+      const after = await apps.require(first.app.id)
+      expect(after.data).toEqual(before.data)
+      expect(await apps.releases(first.app.id)).toHaveLength(1)
+      // The next deploy without secrets is not refused for the names of the one refused.
+      expect((await deploy('todo')).ok).toBe(true)
+      // A new app refused for its secrets isn't made at all.
+      await expect(deploy('fresh-one', { secrets: ['NOPE'] })).rejects.toBeInstanceOf(DeniedError)
+      expect(await apps.byName('fresh-one')).toBeNull()
+      // Allowed then, not now: a deploy that omits secrets names them and says how to drop them.
+      expect((await deploy('todo', { secrets: ['API_KEY'] })).ok).toBe(true)
+      allowKey = false
+      await expect(deploy('todo')).rejects.toThrow(/API_KEY.*secrets: \[\] for none/)
+      const dropped = await deploy('todo', { secrets: [] })
+      expect(dropped.ok).toBe(true)
+      expect(dropped.app.data.secrets).toEqual([])
+    })
+
     it('keeps secrets out of records and logs: names only, values masked', async () => {
       rt.on((cmd) => cmd[3] === 'mp-start-logs', { stdout: `── start: node server.js\nkey is ${SECRET}\n` })
       const r = await deploy('todo', { secrets: ['API_KEY'] })
@@ -307,6 +365,311 @@ describe('apps', () => {
       const rejected = [x, y].filter((s) => s.status === 'rejected') as PromiseRejectedResult[]
       expect(rejected.length).toBeLessThanOrEqual(1)
       for (const r of rejected) expect(r.reason).toBeInstanceOf(ConflictError)
+    })
+  })
+
+  describe('deploy on push', () => {
+    const sha = (n: number) => n.toString(16).padStart(2, '0').repeat(20)
+    /** A new commit on main (the deploy branch): in the repository and its history. */
+    const push = (n: number, text = `v${n}`) => {
+      commit('main', sha(n), text)
+      repo.set(sha(n), repo.get('main')!)
+      lineage.push(sha(n))
+      return sha(n)
+    }
+    const byAna: AutoDeployInput['trigger'] = { kind: 'merge', branch: 'main', by: { kind: 'contact', id: 'con_ana' } }
+    const tick = () => new Promise((r) => setTimeout(r, 2))
+    let auto: AutoDeployed[]
+
+    /** An app on the project, deployed once by hand, deploying on push from main. */
+    const lunch = async () => {
+      push(1)
+      const r = await apps.deploy({
+        name: 'lunch-poll',
+        employeeId: emp,
+        projectId: project,
+        source: { repo: project, ref: 'main' },
+        start: 'node server.js',
+        deployBranch: 'main',
+        ownerContactId: ana,
+      })
+      expect(r.ok).toBe(true)
+      return r.app
+    }
+    const releases = async (id: string) =>
+      (await apps.releases(id)).map((r) => [r.data.version, r.data.commit, r.data.status, r.data.trigger?.kind ?? 'hand'])
+
+    beforeEach(() => {
+      auto = []
+      bus.subscribe<AutoDeployed>(APP_AUTO_DEPLOYED, (m) => void auto.push(m.payload))
+    })
+
+    it('deploys a new commit of the deploy branch through the release path, and records what started it', async () => {
+      const app = await lunch()
+      const c2 = push(2)
+      const q = await apps.autoDeploy({ appId: app.id, commit: c2, trigger: byAna })
+      expect(q.queued).toBe(true)
+      const r = await q.done
+      expect(r?.ok).toBe(true)
+      expect(r!.release.data).toMatchObject({
+        version: 2,
+        status: 'current',
+        commit: c2,
+        trigger: byAna,
+        createdBy: { kind: 'contact', id: 'con_ana' },
+        source: { repo: project, ref: c2 },
+      })
+      const after = await apps.require(app.id)
+      // The app keeps following its branch, and runs as the maintainer it ran as.
+      expect(after.data).toMatchObject({ source: { repo: project, ref: 'main' }, runAs: emp, currentVersion: 2 })
+      expect(after.data.deployQueued).toBeUndefined()
+      expect(rt.readFile(after.data.envId!, '/app/server.js')).toBe('v2')
+      expect(auto).toEqual([expect.objectContaining({ appId: app.id, commit: c2, ok: true, version: 2 })])
+      // A webhook without a person in the directory: the release says it was deployed on push.
+      const c3 = push(3)
+      const hook = await apps.autoDeploy({
+        appId: app.id,
+        commit: c3,
+        trigger: { kind: 'webhook', branch: 'main', actor: 'ana' },
+      })
+      expect((await hook.done)!.release.data.createdBy).toEqual(AUTO_DEPLOYER)
+    })
+
+    it('leaves out other branches, apps that never had a release, apps from files, and apps with it off', async () => {
+      const app = await lunch()
+      const c2 = push(2)
+      expect(await apps.autoDeploy({ appId: app.id, commit: c2, trigger: { ...byAna, branch: 'dev' } })).toMatchObject({
+        queued: false,
+        reason: expect.stringContaining('from main, not dev'),
+      })
+      const fresh = await apps.create({ name: 'board', employeeId: emp, projectId: project, deployBranch: 'main' })
+      expect((await apps.autoDeploy({ appId: fresh.id, commit: c2, trigger: byAna })).reason).toMatch(/never deployed/)
+      const files = (await deploy('todo')).app
+      await expect(apps.settings(files.id, { deployBranch: 'main' }, admin)).rejects.toBeInstanceOf(ValidationError)
+      await apps.settings(app.id, { deployBranch: null }, asPerson(ana))
+      expect((await apps.autoDeploy({ appId: app.id, commit: c2, trigger: byAna })).reason).toMatch(/off/)
+      await expect(apps.settings(app.id, { deployBranch: '-x' }, admin)).rejects.toBeInstanceOf(ValidationError)
+      await expect(apps.autoDeploy({ appId: app.id, commit: 'main', trigger: byAna })).rejects.toBeInstanceOf(ValidationError)
+      expect(await releases(app.id)).toHaveLength(1)
+    })
+
+    it('deduplicates by commit and never goes back to an older commit than the release serving', async () => {
+      const app = await lunch()
+      expect((await apps.autoDeploy({ appId: app.id, commit: sha(1), trigger: byAna })).reason).toMatch(/already the release/)
+      const c2 = push(2)
+      const c3 = push(3)
+      await (await apps.autoDeploy({ appId: app.id, commit: c3, trigger: byAna })).done
+      // A webhook delivered late (c2 was pushed before c3): nothing to do.
+      const late = await apps.autoDeploy({ appId: app.id, commit: c2, trigger: { ...byAna, kind: 'webhook' } })
+      expect(late).toMatchObject({ queued: false, reason: expect.stringMatching(/older than the release serving/) })
+      // The same push twice (a redelivered webhook) is one release.
+      const c4 = push(4)
+      const [a, b] = await Promise.all([
+        apps.autoDeploy({ appId: app.id, commit: c4, trigger: byAna }),
+        apps.autoDeploy({ appId: app.id, commit: c4.toUpperCase(), trigger: byAna }),
+      ])
+      await Promise.all([a.done, b.done])
+      expect(await apps.autoDeploy({ appId: app.id, commit: c4, trigger: byAna })).toMatchObject({ queued: false })
+      expect(await releases(app.id)).toEqual([
+        [3, c4, 'current', 'merge'],
+        [2, c3, 'previous', 'merge'],
+        [1, sha(1), 'previous', 'hand'],
+      ])
+    })
+
+    it('coalesces a burst: a newer push replaces the one waiting while a deploy builds, one deploy at a time', async () => {
+      const app = await lunch()
+      let open!: () => void
+      gate = new Promise<void>((r) => {
+        open = r
+      })
+      // A deploy by hand holds the slot.
+      push(2)
+      const manual = apps.deploy({ name: 'lunch-poll', employeeId: emp, ref: 'main' })
+      for (let i = 0; i < 100 && !(await apps.require(app.id)).data.deploying; i++) await tick()
+      expect((await apps.require(app.id)).data.deploying).toBeDefined()
+      const c3 = push(3)
+      const c4 = push(4)
+      const q3 = await apps.autoDeploy({ appId: app.id, commit: c3, trigger: byAna })
+      const q4 = await apps.autoDeploy({ appId: app.id, commit: c4, trigger: byAna })
+      expect(q4.superseded).toBe(c3)
+      // An older push arriving now doesn't replace the newer one waiting.
+      expect((await apps.autoDeploy({ appId: app.id, commit: c3, trigger: byAna })).reason).toMatch(/newer commit/)
+      expect((await apps.require(app.id)).data.deployQueued?.commit).toBe(c4)
+      open()
+      await manual
+      await Promise.all([q3.done, q4.done])
+      for (let i = 0; i < 100 && (await apps.require(app.id)).data.currentVersion !== 3; i++) await tick()
+      expect(await releases(app.id)).toEqual([
+        [3, c4, 'current', 'merge'],
+        [2, sha(2), 'previous', 'hand'],
+        [1, sha(1), 'previous', 'hand'],
+      ])
+    })
+
+    it('keeps the old release serving when the new one fails, and says so', async () => {
+      const app = await lunch()
+      const c2 = push(2)
+      deadPorts.add(3000)
+      const r = await (await apps.autoDeploy({ appId: app.id, commit: c2, trigger: byAna })).done
+      expect(r?.ok).toBe(false)
+      const after = await apps.require(app.id)
+      expect(after.data).toMatchObject({ currentVersion: 1, status: 'running' })
+      expect(auto).toEqual([
+        expect.objectContaining({ ok: false, commit: c2, version: 2, error: expect.stringContaining('0.0.0.0') }),
+      ])
+    })
+
+    it('across instances: one deploy per commit, and the newest commit serves in the end', async () => {
+      const app = await lunch()
+      const two = make({ instanceId: 'two' })
+      const c2 = push(2)
+      const c3 = push(3)
+      const rs = await Promise.all([
+        apps.autoDeploy({ appId: app.id, commit: c2, trigger: byAna }),
+        two.autoDeploy({ appId: app.id, commit: c2, trigger: byAna }),
+        two.autoDeploy({ appId: app.id, commit: c3, trigger: byAna }),
+        apps.autoDeploy({ appId: app.id, commit: c3, trigger: byAna }),
+      ])
+      await Promise.all(rs.map((r) => r.done))
+      // Whatever ran where, the queue ends empty: the keeper picks up anything left.
+      for (let i = 0; i < 100 && (await apps.require(app.id)).data.deployQueued; i++) {
+        clock.advance(31_000)
+        await two.keep()
+        await tick()
+      }
+      const list = await releases(app.id)
+      const commits = list.map((r) => r[1])
+      expect(new Set(commits).size).toBe(commits.length)
+      expect(list[0]).toEqual([expect.any(Number), c3, 'current', 'merge'])
+      expect((await apps.require(app.id)).data.deploying).toBeUndefined()
+    })
+
+    it('the keeper deploys a queued commit an instance left behind (it died before deploying it)', async () => {
+      const app = await lunch()
+      const c2 = push(2)
+      await records.update('app', app.id, { deployQueued: { commit: c2, trigger: byAna, at: clock.iso() } })
+      await apps.keep()
+      expect((await apps.require(app.id)).data.currentVersion).toBe(1)
+      clock.advance(31_000)
+      await apps.keep()
+      for (let i = 0; i < 100 && (await apps.require(app.id)).data.currentVersion !== 2; i++) await tick()
+      expect(await releases(app.id)).toEqual([
+        [2, c2, 'current', 'merge'],
+        [1, sha(1), 'previous', 'hand'],
+      ])
+    })
+
+    it('turning it off or moving it to another branch drops what was waiting', async () => {
+      const app = await lunch()
+      await records.update('app', app.id, { deployQueued: { commit: push(2), trigger: byAna, at: clock.iso() } })
+      const next = await apps.settings(app.id, { deployBranch: 'release' }, admin)
+      expect(next.data).toMatchObject({ deployBranch: 'release' })
+      expect(next.data.deployQueued).toBeUndefined()
+      await expect(apps.settings(app.id, { deployBranch: 'main' }, asEmp(other))).rejects.toBeInstanceOf(DeniedError)
+    })
+  })
+
+  describe('config vars', () => {
+    const OPENAI = 'sk-test-config-0123456789'
+    const envOf = (a: App) => rt.envs().find((e) => e.info.id === a.data.envId)!.spec.env ?? {}
+    let pendings: { names: string[] }[]
+    beforeEach(() => {
+      pendings = []
+      bus.subscribe<{ names: string[] }>(APP_CONFIG_PENDING, (m) => void pendings.push(m.payload))
+    })
+
+    it('the owner sets a secret var: kept in the secret store only, injected at start, masked in the logs', async () => {
+      const { app } = await deploy('todo', { ownerContactId: ana })
+      const r = await apps.setConfig(app.id, { secret: { OPENAI_API_KEY: OPENAI } }, asPerson(ana))
+      expect(r).toMatchObject({ pending: [], restarted: true })
+      expect(r.app.data.configSecrets).toEqual({
+        OPENAI_API_KEY: {
+          status: 'set',
+          setBy: { kind: 'contact', id: ana },
+          setAt: expect.any(String),
+          allowedBy: { kind: 'contact', id: ana },
+          allowedAt: expect.any(String),
+        },
+      })
+      // The value is nowhere but the secret store, and in the container it started.
+      expect(JSON.stringify([await apps.require(app.id), ...(await apps.releases(app.id))])).not.toContain(OPENAI)
+      expect(envOf(r.app).OPENAI_API_KEY).toBe(OPENAI)
+      rt.on((cmd) => cmd[3] === 'mp-start-logs', { stdout: `key ${OPENAI}\n` })
+      expect((await apps.logs(app.id)).text).toBe('key [secret]\n')
+      // Unset: the value goes, and the app starts again without it.
+      const off = await apps.setConfig(app.id, { unset: ['OPENAI_API_KEY'] }, asPerson(ana))
+      expect(off.restarted).toBe(true)
+      expect(off.app.data.configSecrets).toBeUndefined()
+      expect(envOf(off.app).OPENAI_API_KEY).toBeUndefined()
+      expect([...configStore.keys()]).toEqual([])
+    })
+
+    it('a maintainer’s secret var waits for the owner to allow it, and isn’t injected until then', async () => {
+      const { app } = await deploy('todo', { ownerContactId: ana })
+      const envBefore = app.data.envId
+      const r = await apps.setConfig(app.id, { secret: { STRIPE_KEY: 'sk-test-stripe-01' } }, asEmp(emp))
+      expect(r).toMatchObject({ pending: ['STRIPE_KEY'], restarted: false })
+      expect(r.app.data.configSecrets?.STRIPE_KEY?.status).toBe('pending')
+      expect(r.app.data.envId).toBe(envBefore)
+      expect(pendings).toEqual([expect.objectContaining({ names: ['STRIPE_KEY'] })])
+      // A restart now still doesn't inject it.
+      expect(envOf(await apps.restart(app.id, asEmp(emp))).STRIPE_KEY).toBeUndefined()
+      // Only the owner and admins allow it; not the maintainer that set it, not another person.
+      await expect(apps.allowConfig(app.id, 'STRIPE_KEY', asEmp(emp))).rejects.toBeInstanceOf(DeniedError)
+      await expect(apps.allowConfig(app.id, 'STRIPE_KEY', asPerson(bo))).rejects.toBeInstanceOf(DeniedError)
+      const allowed = await apps.allowConfig(app.id, 'STRIPE_KEY', asPerson(ana))
+      expect(allowed.data.configSecrets?.STRIPE_KEY).toMatchObject({ status: 'set', allowedBy: { kind: 'contact', id: ana } })
+      expect(envOf(allowed).STRIPE_KEY).toBe('sk-test-stripe-01')
+      expect(configStore.has(`${app.id}:pending:STRIPE_KEY`)).toBe(false)
+      // The caller vouching for it (the owner sent the key): set at once.
+      const vouched = await apps.setConfig(app.id, { secret: { MAPS_KEY: 'k-test-maps' } }, asEmp(emp), {
+        allowed: ['MAPS_KEY'],
+        allowedBy: { kind: 'contact', id: ana },
+        from: { MAPS_KEY: 'GOOGLE_API_KEY' },
+      })
+      expect(vouched.app.data.configSecrets?.MAPS_KEY).toMatchObject({
+        status: 'set',
+        from: 'GOOGLE_API_KEY',
+        setBy: { kind: 'employee', id: emp },
+        allowedBy: { kind: 'contact', id: ana },
+      })
+      expect(envOf(vouched.app).MAPS_KEY).toBe('k-test-maps')
+    })
+
+    it('plain vars one at a time, restarting a running app; only its maintainers, owner and admins', async () => {
+      const { app } = await deploy('todo', { env: { MODE: 'demo', OLD: '1' }, ownerContactId: ana })
+      const r = await apps.setConfig(app.id, { set: { MODE: 'live' }, unset: ['OLD'] }, asEmp(emp))
+      expect(r.restarted).toBe(true)
+      expect(r.app.data.env).toEqual({ MODE: 'live' })
+      expect(envOf(r.app)).toMatchObject({ MODE: 'live' })
+      expect(envOf(r.app).OLD).toBeUndefined()
+      // A plain var replaces a secret one of the same name, and its value goes.
+      await apps.setConfig(app.id, { secret: { TOKEN: 'tok-test-1' } }, admin)
+      const plain = await apps.setConfig(app.id, { set: { TOKEN: 'public' } }, admin)
+      expect(plain.app.data.configSecrets).toBeUndefined()
+      expect([...configStore.keys()]).toEqual([])
+      await expect(apps.setConfig(app.id, { set: { X: '1' } }, asEmp(other))).rejects.toBeInstanceOf(DeniedError)
+      await expect(apps.setConfig(app.id, { secret: { Y: 'v' } }, asPerson(bo))).rejects.toBeInstanceOf(DeniedError)
+      await expect(apps.setConfig(app.id, { secret: { PORT: '1' } }, admin)).rejects.toBeInstanceOf(ValidationError)
+      await expect(apps.setConfig(app.id, { secret: { 'bad-name': '1' } }, admin)).rejects.toBeInstanceOf(ValidationError)
+      await expect(apps.setConfig(app.id, { set: { A: '1' }, unset: ['A'] }, admin)).rejects.toBeInstanceOf(ValidationError)
+      await expect(apps.setConfig(app.id, { secret: { A: '' } }, admin)).rejects.toBeInstanceOf(ValidationError)
+      // A harness secret's name stays the harness secret's.
+      await deploy('todo', { secrets: ['API_KEY'] })
+      await expect(apps.setConfig(app.id, { secret: { API_KEY: 'x' } }, admin)).rejects.toThrow(/harness secret/)
+      // A sleeping app isn't started for it.
+      await apps.sleep(app.id)
+      expect((await apps.setConfig(app.id, { set: { MODE: 'off' } }, admin)).restarted).toBe(false)
+    })
+
+    it('deleting the app deletes its secret vars', async () => {
+      const { app } = await deploy('todo', { ownerContactId: ana })
+      await apps.setConfig(app.id, { secret: { A_KEY: 'a-test' } }, admin)
+      await apps.setConfig(app.id, { secret: { B_KEY: 'b-test' } }, asEmp(emp))
+      expect(configStore.size).toBe(2)
+      await apps.delete(app.id, admin)
+      expect(configStore.size).toBe(0)
     })
   })
 

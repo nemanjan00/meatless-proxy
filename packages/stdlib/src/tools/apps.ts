@@ -29,6 +29,7 @@ const releaseView = (r: AppRelease) => ({
   start: r.data.start,
   port: r.data.port,
   ...(r.data.error ? { error: clip(r.data.error, 500) } : {}),
+  ...(r.data.trigger ? { auto: `deployed on ${r.data.trigger.kind} to ${r.data.trigger.branch}` } : {}),
   createdAt: r.data.createdAt,
 })
 
@@ -47,6 +48,7 @@ const view = (apps: Apps, a: App) => ({
   ...(a.data.healthPath ? { healthPath: a.data.healthPath } : {}),
   env: Object.keys(a.data.env),
   secrets: a.data.secrets,
+  ...(a.data.configSecrets ? { secretVars: Object.entries(a.data.configSecrets).map(([k, v]) => `${k} (${v.status})`) } : {}),
   idleMinutes: a.data.idleMinutes,
   alwaysOn: a.data.alwaysOn,
   ...(a.data.ownerContactId ? { owner: a.data.ownerContactId } : {}),
@@ -128,7 +130,11 @@ export function registerAppTools(kit: Kit, apps: Apps) {
           },
           description: { type: 'string', description: 'One sentence: what it is for.' },
           projectId: { type: 'string', description: 'An existing project to use as its code instead of making one.' },
-          deployBranch: { type: 'string', description: 'The branch that will deploy on push (later). Optional.' },
+          deployBranch: {
+            type: 'string',
+            description:
+              "Deploy on push: each new commit of this branch is deployed once the app has its first release. Default for a new repository: its default branch (main), so a person's merge on the project's page deploys it; for an existing project, none unless given.",
+          },
         },
         required: ['name'],
       },
@@ -154,12 +160,14 @@ export function registerAppTools(kit: Kit, apps: Apps) {
             created = p
           }
           const asked = await whereAskedFor(kit, ctx)
+          // A repository made for it deploys on push from its default branch: people merge there, employees never push it.
+          const deployBranch = str(a.deployBranch) ?? created?.defaultBranch
           const app = await apps.create({
             name,
             employeeId: ctx.employeeId,
             projectId,
             ...(str(a.description) ? { description: str(a.description)! } : {}),
-            ...(str(a.deployBranch) ? { deployBranch: str(a.deployBranch)! } : {}),
+            ...(deployBranch ? { deployBranch } : {}),
             ...(ctx.requesterId ? { ownerContactId: ctx.requesterId } : {}),
             ...(asked ? { sharing: asked.sharing } : {}),
             sessionId: ctx.sessionId,
@@ -169,7 +177,7 @@ export function registerAppTools(kit: Kit, apps: Apps) {
             ...view(apps, app),
             projectId,
             ...(created ? { repository: created.url, defaultBranch: created.defaultBranch } : {}),
-            note: `Created ${name} (not deployed yet). Next: git.checkout { projectId: "${projectId}" }, build it in your environment, git.commit and git.push your branch, then apps.deploy { name: "${name}", ref: <your branch>, start, port }.`,
+            note: `Created ${name} (not deployed yet). Next: git.checkout { projectId: "${projectId}" }, build it in your environment, git.commit and git.push your branch, then apps.deploy { name: "${name}", ref: <your branch>, start, port }.${app.data.deployBranch ? ` After its first release, every new commit of ${app.data.deployBranch} deploys on its own (deploy on push): subscribe to { system: "app", id: "${name}" } to hear how each went.` : ''}`,
           } as unknown as Json
         })
         .then(ok),
@@ -178,7 +186,7 @@ export function registerAppTools(kit: Kit, apps: Apps) {
   kit.tool(
     {
       name: 'apps.deploy',
-      description: `Deploy a server app people use, at a stable address of its own: https://<name>.<apps domain>/. For an app that needs a backend (secrets, external APIs, a database, scheduled work); a page with a database is an artifact instead. ${FLOW_NOTE} Use a project (apps.create); source { files } is only for a throwaway one-off. It runs in its own container: the commit's files at /app, start run there under a supervisor (restarted when it crashes), listening on 0.0.0.0:$PORT (port, default 3000). ${SQLITE_NOTE} Secrets are names an admin allowed you, set as variables when it starts (never put values in env or the code). It sleeps after idleMinutes (default 30) without requests and wakes on the next one in a few seconds, so keep startup quick. Each call is a release: snapshot, start, wait until it answers on its port (or healthPath), switch, stop the old one; if it doesn't answer, it fails with its log and the old release keeps serving. Only an app you maintain. A new app opens for the people where you were asked, its owner (the person you work for) and admins. ${RESPONSIVE_NOTE} Post the url where you were asked.`,
+      description: `Deploy a server app people use, at a stable address of its own: https://<name>.<apps domain>/. For an app that needs a backend (secrets, external APIs, a database, scheduled work); a page with a database is an artifact instead. ${FLOW_NOTE} Use a project (apps.create); source { files } is only for a throwaway one-off. It runs in its own container: the commit's files at /app, start run there under a supervisor (restarted when it crashes), listening on 0.0.0.0:$PORT (port, default 3000). ${SQLITE_NOTE} Its secrets param names company secrets an admin allowed you; keys someone gives you for this app (an API key) are secret config vars, apps.config. Both are set as variables when it starts: never put a key in env, the code, a config file in the repository or your files. It sleeps after idleMinutes (default 30) without requests and wakes on the next one in a few seconds, so keep startup quick. Each call is a release: snapshot, start, wait until it answers on its port (or healthPath), switch, stop the old one; if it doesn't answer, it fails with its log and the old release keeps serving. Only an app you maintain. A new app opens for the people where you were asked, its owner (the person you work for) and admins. ${RESPONSIVE_NOTE} Post the url where you were asked.`,
       effect: 'idempotent',
       params: {
         properties: {
@@ -435,9 +443,91 @@ export function registerAppTools(kit: Kit, apps: Apps) {
 
   kit.tool(
     {
+      name: 'apps.config',
+      description: `An app's config vars (Heroku-style), without a new release; a running app starts again with the change. set / unset: plain variables (not secret). Keys, tokens and passwords are secret config vars, never in code, config files in the repository, or your files: secretFrom { NAME: "<key name>" } uses a key someone pasted into a message to you (you see it as [secret: <key name> …]) by its name, so its value never passes through you; secret { NAME: value } only for a value you got another way. A secret var you set waits for the app's owner (or an admin) to allow it on the app's page, unless the owner sent you that key themselves; it isn't used until then. Values never come back. Only an app you maintain.`,
+      effect: 'idempotent',
+      params: {
+        properties: {
+          name: { type: 'string', description: 'The app.' },
+          set: { type: 'object', description: 'Plain variables to set, NAME: value (not secrets).' },
+          unset: { type: 'array', items: { type: 'string' }, description: 'Variables to remove (plain or secret).' },
+          secretFrom: {
+            type: 'object',
+            description:
+              'Secret vars from keys pasted into messages to you: NAME: "<the key\'s name>", e.g. { "OPENAI_API_KEY": "OPENAI_API_KEY" }.',
+          },
+          secret: { type: 'object', description: 'Secret vars from values you got another way: NAME: value.' },
+        },
+        required: ['name'],
+      },
+    },
+    async (a, ctx) => {
+      const app = await maintained(a.name, ctx)
+      const obj = (v: unknown, what: string): Record<string, string> => {
+        if (v === undefined || v === null) return {}
+        if (typeof v !== 'object' || Array.isArray(v)) throw new ValidationError(`${what} is an object of NAME: value`)
+        return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, String(x)]))
+      }
+      const set = obj(a.set, 'set')
+      const secret = obj(a.secret, 'secret')
+      const fromNames = obj(a.secretFrom, 'secretFrom')
+      // A key that came in a message is used by its name: its value is never passed around.
+      for (const [k, v] of [...Object.entries(secret), ...Object.entries(set)])
+        if (deps.appSecrets?.isCaptured(v))
+          return fail(
+            `the value of ${k} is a key someone pasted into a message: use it by name, secretFrom: { ${k}: "<its name, as in [secret: NAME …]>" }`,
+          )
+      const allowed: string[] = []
+      const from: Record<string, string> = {}
+      for (const [k, captured] of Object.entries(fromNames)) {
+        if (!deps.appSecrets) return fail('keys from messages are not available here: ask the app’s owner to set it on its page')
+        const found = await deps.appSecrets.captured({ employeeId: ctx.employeeId, requesterId: ctx.requesterId }, captured)
+        if (!found)
+          return fail(
+            `there is no key called ${captured} that ${ctx.requesterId ? 'the person you work for' : 'anyone'} sent you (only keys pasted into messages to you, by the person this work is for, still pending): ask for it, or ask the app's owner to set ${k} on its page`,
+          )
+        secret[k] = found.value
+        from[k] = captured
+        // The owner sent the key themselves: that is their approval.
+        if (app.data.ownerContactId && found.senderContactId === app.data.ownerContactId) allowed.push(k)
+      }
+      const unset = Array.isArray(a.unset) ? a.unset.map(String) : []
+      if (!Object.keys(set).length && !unset.length && !Object.keys(secret).length)
+        return fail('nothing to change: set, unset, secretFrom or secret')
+      const r = await apps.setConfig(
+        app.id,
+        {
+          ...(Object.keys(set).length ? { set } : {}),
+          ...(unset.length ? { unset } : {}),
+          ...(Object.keys(secret).length ? { secret } : {}),
+        },
+        me(ctx),
+        {
+          ...(allowed.length ? { allowed, allowedBy: { kind: 'contact', id: app.data.ownerContactId! } } : {}),
+          ...(Object.keys(from).length ? { from } : {}),
+        },
+      )
+      const owner = app.data.ownerContactId ? (await deps.directory.contacts.get(app.data.ownerContactId))?.data.name : undefined
+      return ok({
+        name: r.app.data.name,
+        env: Object.keys(r.app.data.env),
+        secretVars: Object.entries(r.app.data.configSecrets ?? {}).map(([k, v]) => `${k} (${v.status})`),
+        restarted: r.restarted,
+        ...(r.pending.length
+          ? {
+              pending: r.pending,
+              note: `${r.pending.join(', ')} ${r.pending.length === 1 ? 'waits' : 'wait'} for ${owner ?? 'an admin'} to allow ${r.pending.length === 1 ? 'it' : 'them'} on the app's page (they were told); not used until then. Tell them why you need it.`,
+            }
+          : {}),
+      } as unknown as Json)
+    },
+  )
+
+  kit.tool(
+    {
       name: 'apps.share',
       description:
-        "Open an app you maintain to more people, or fewer (unshare: true). with: people (contact ids, @handles, emails), harness channels (#name), Slack channels (slack_channel:C…: their members, checked when they open it), 'company' (everyone signed in) or 'public' (anyone with the address, without signing in: needs the deployment to allow it and an admin's approval). Share only with people who may see what's in it.",
+        "Open an app you maintain to more people, or fewer (unshare: true). with: people (contact ids, @handles, emails), harness channels (#name), Slack channels (slack_channel:C…: their members, checked when they open it), 'company' (everyone signed in) or 'public' (anyone with the address, without signing in: needs the deployment to allow it and an admin's approval). Share only with people who may see what's in it. People sign in once with their company account (don't name a provider such as Slack or Google: the sign-in page shows which).",
       effect: 'idempotent',
       params: {
         properties: {

@@ -46,6 +46,8 @@ export type AlertCondition =
   | 'budget.reached'
   | 'error.rate'
   | 'app.maintainers'
+  | 'app.deploy'
+  | 'app.config'
 
 export interface AlertData extends Record<string, unknown> {
   condition: AlertCondition
@@ -87,6 +89,8 @@ export const alertSchema: KindSchema = {
         'budget.reached',
         'error.rate',
         'app.maintainers',
+        'app.deploy',
+        'app.config',
       ],
       required: true,
     },

@@ -1140,7 +1140,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       people: 'the people listed',
       company: 'everyone in the company who signs in',
       public: 'anyone with the link, without signing in',
-      slack_channel: 'the members of that Slack channel (they sign in once, the first time)',
+      slack_channel: 'the members of that Slack channel (they sign in once, the first time, with their company account)',
     }
     const until = x.expiresAt as string
     return {
@@ -1169,7 +1169,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       {
         name: 'env.share',
         description:
-          "Share a port of your environment like ngrok, when you run something for people (they open the running app full-screen). Default: where you were asked. Asked in a Slack channel, thread or group DM: its members (slack_channel), and you post the plain url there; they sign in once, the first time. Asked in a DM, or anywhere else: the person who asked, with their own link (no sign-in needed) that you send only to them, 1:1. audience: people (the contact ids in people: each gets a personal link, default 7 days), slack_channel (the members of channel, a Slack channel id, default the one you were asked in; 7 days), session (people who can read this session sign in), company (everyone who signs in) or public (no sign-in; only where the deployment allows it, after an admin approves). Post the url exactly as returned, never guess a host, and never a personal link where others read. expiresIn: e.g. '2 hours', '3 days' (default 24 hours, 7 days for people and Slack channels; at most 30 days). The share ends with the environment (env.down) or env.unshare.",
+          "Share a port of your environment like ngrok, when you run something for people (they open the running app full-screen). Default: where you were asked. Asked in a Slack channel, thread or group DM: its members (slack_channel), and you post the plain url there; they sign in once, the first time, with their company account (never say which provider: the sign-in page shows it). Asked in a DM, or anywhere else: the person who asked, with their own link (no sign-in needed) that you send only to them, 1:1. audience: people (the contact ids in people: each gets a personal link, default 7 days), slack_channel (the members of channel, a Slack channel id, default the one you were asked in; 7 days), session (people who can read this session sign in), company (everyone who signs in) or public (no sign-in; only where the deployment allows it, after an admin approves). Post the url exactly as returned, never guess a host, and never a personal link where others read. expiresIn: e.g. '2 hours', '3 days' (default 24 hours, 7 days for people and Slack channels; at most 30 days). The share ends with the environment (env.down) or env.unshare.",
         effect: 'non_idempotent',
         params: {
           properties: {

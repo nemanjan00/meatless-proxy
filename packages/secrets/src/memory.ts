@@ -24,6 +24,7 @@ export function checkSecret(name: string, scope: SecretScope): void {
 
 /** The scopes that apply in a context, most specific first: tool, requester (for this employee, then any), project, employee, global. */
 export function scopesFor(ctx: SecretContext): SecretScope[] {
+  if (ctx.only) return [ctx.only]
   const out: SecretScope[] = []
   if (ctx.tool) out.push({ type: 'tool', name: ctx.tool })
   if (ctx.requesterId) {

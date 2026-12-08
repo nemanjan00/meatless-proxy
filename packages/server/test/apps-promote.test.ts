@@ -195,7 +195,7 @@ describe('moving an app’s repository to a git host', () => {
     expect(moves.items.map((m: any) => [m.data.host, m.data.by])).toEqual([['gitlab', ana.id]])
     // Its releases are unchanged, and the next deploy fetches the same commit from the new host.
     const app = (await t.a.services.apps.byName('lunch-poll'))!
-    expect(app.data.deployBranch ?? null).toBe(null)
+    expect(app.data.deployBranch).toBe('main')
     const again = await tool('apps.deploy', { name: 'lunch-poll', ref: 'mp/meatless/poll' })
     expect(again.release.commit).toBe(sha.slice(0, 12))
     // Nothing left to move.

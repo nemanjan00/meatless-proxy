@@ -174,7 +174,7 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
     about:
       'server apps people use at a stable address that sleep when idle: making one on a project, deploying a commit, logs, reading its database, rolling back',
     tools: ['apps.*'],
-    list: 'apps.create/deploy/list/get/logs/sql/rollback/restart/share',
+    list: 'apps.create/deploy/config/list/get/logs/sql/rollback/restart/share',
   },
   {
     name: 'environments',
@@ -190,9 +190,9 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
   },
   {
     name: 'projects',
-    about: 'branches awaiting review, harness-hosted local projects, procedure details',
+    about: 'branches awaiting review, harness-hosted local projects, importing your files into a project, procedure details',
     tools: ['projects.*', 'directory.*'],
-    list: 'projects.branches/create_local, directory.get_procedure',
+    list: 'projects.branches/create_local/import_files, directory.get_procedure',
   },
   {
     name: 'slack',

@@ -39,6 +39,8 @@ import {
   type AppReleaseData,
   type AppSharing,
   type AppSource,
+  type QueuedDeploy,
+  type ReleaseTrigger,
   APP_LINK_ROLES,
   appReleaseSchema,
   appSchema,
@@ -46,6 +48,11 @@ import {
 
 /** Published on the bus whenever an app changes (status, release, sharing, settings): `{ appId, name, op }`. */
 export const APP_CHANGED = 'app.changed'
+/**
+ * Published on the bus when a deploy on push ends (`AutoDeployed`): the release it made and whether it serves, or a
+ * queued commit that was dropped (`skipped`). The server tells the owner of a failure and makes an event of it.
+ */
+export const APP_AUTO_DEPLOYED = 'app.auto_deployed'
 /** The storage owner holding every release's snapshot: `/<app id>/<release id>/<path>`. Employee ids can't collide. */
 export const APPS_OWNER = 'apps'
 /** Where an app's code is in its container, and where its persistent disk is. */
@@ -135,6 +142,78 @@ export interface AppsDeps {
   probe?(target: PreviewTarget, path: string, strict: boolean): Promise<boolean>
   /** Waits (tests make it instant). Default `setTimeout`. */
   sleep?(ms: number): Promise<void>
+  /**
+   * Whether `older` is `newer` or one of its ancestors in the app's repository (deploy on push never goes back to an
+   * older commit). null when it can't tell (a commit it doesn't have): the commit is deployed then.
+   */
+  isAncestor?(app: App, older: string, newer: string): Promise<boolean | null>
+  /**
+   * Where the values of an app's secret config vars are (the secret store, scoped to the app; a pending one apart).
+   * Without it, secret config vars can't be set.
+   */
+  configSecrets?: ConfigSecretStore
+}
+
+/** The values of apps' secret config vars: write-only from the outside, read only to start a container. */
+export interface ConfigSecretStore {
+  /** `by`: the person who set it (a contact id), or `system`. */
+  set(appId: string, name: string, value: string, o: { pending: boolean; by: string }): Promise<void>
+  delete(appId: string, name: string, o: { pending: boolean }): Promise<void>
+  values(appId: string, names: string[], o?: { pending?: boolean }): Promise<Record<string, string>>
+}
+
+/** `Apps.setConfig`: plain variables set or unset, and secret config vars. */
+export interface ConfigChange {
+  set?: Record<string, string>
+  unset?: string[]
+  secret?: Record<string, string>
+}
+
+export interface ConfigResult {
+  app: App
+  /** Secret config vars waiting for the owner (or an admin) to allow them. */
+  pending: string[]
+  /** Whether the running app started again with the change. */
+  restarted: boolean
+}
+
+/** Published on the bus when an employee set secret config vars that wait for the owner: `{ appId, name, names, by }`. */
+export const APP_CONFIG_PENDING = 'app.config_pending'
+
+/** Caps of an app's config. */
+export const CONFIG_LIMITS = { vars: 100, valueBytes: 64 * 1024 }
+
+/** A push to an app's deploy branch (`Apps.autoDeploy`). */
+export interface AutoDeployInput {
+  appId: string
+  /** The branch's new commit (a full sha). */
+  commit: string
+  trigger: ReleaseTrigger
+}
+
+export interface AutoDeployResult {
+  /** Whether the commit waits to be deployed now (or already did). False: it was not wanted, `reason` says why. */
+  queued: boolean
+  reason?: string
+  /** The commit it replaced in the queue (a newer push supersedes one that hadn't started). */
+  superseded?: string
+  /** Ends when this instance's deploys of the queue are done: the last release, or null (another instance has it). */
+  done: Promise<DeployResult | null>
+}
+
+/** The payload of `APP_AUTO_DEPLOYED`. */
+export interface AutoDeployed {
+  appId: string
+  name: string
+  commit: string
+  trigger: ReleaseTrigger
+  ok: boolean
+  /** The release it made (none when it was dropped before building). */
+  releaseId?: string
+  version?: number
+  error?: string
+  /** Dropped without a release: why (an older commit than the one serving, the branch changed…). */
+  skipped?: string
 }
 
 /** A new app, without a release yet (`apps.create`, or the first `deploy`). */
@@ -205,6 +284,8 @@ export interface AppSettings {
   idleMinutes?: number
   alwaysOn?: boolean
   limits?: Partial<AppLimits>
+  /** Deploy on push from this branch; null or '' turns it off. */
+  deployBranch?: string | null
 }
 
 export interface SharingChange {
@@ -316,6 +397,12 @@ export interface Apps {
   readonly config: AppsConfig
   create(input: CreateInput): Promise<App>
   deploy(input: DeployInput): Promise<DeployResult>
+  /**
+   * Deploy on push: a new commit of the app's `deployBranch`. Queued on the app (a newer push replaces a commit that
+   * hasn't started), deduplicated by commit, never older than the release serving, one deploy at a time across
+   * instances. The deploy is the same release path as `deploy`; it runs in the background (`done`).
+   */
+  autoDeploy(input: AutoDeployInput): Promise<AutoDeployResult>
   get(id: string): Promise<App | null>
   require(id: string): Promise<App>
   /** An app by name (or id). */
@@ -339,6 +426,20 @@ export interface Apps {
   /** When it was last asked for, as far as this instance knows. */
   lastRequest(app: App): string | undefined
   settings(appId: string, s: AppSettings, by: AppActor): Promise<App>
+  /**
+   * Config vars (Heroku-style), a few at a time: plain variables set or unset, secret ones set (values in the secret
+   * store, never in a record or a view). Its owner and admins set secret ones at once; a maintainer's wait for the
+   * owner to allow them (`allowConfig`), unless `o.allowed` names them (the caller vouches: the owner sent the key).
+   * A running app starts again with what changed.
+   */
+  setConfig(
+    appId: string,
+    change: ConfigChange,
+    by: AppActor,
+    o?: { allowed?: string[]; allowedBy?: Ref; from?: Record<string, string> },
+  ): Promise<ConfigResult>
+  /** The owner or an admin allows a pending secret config var: it is injected from the next start (now, if running). */
+  allowConfig(appId: string, name: string, by: AppActor): Promise<App>
   share(appId: string, change: SharingChange, by: AppActor): Promise<App>
   setSharing(appId: string, next: AppSharing, by: AppActor): Promise<App>
   requestPublic(appId: string, by: AppActor): Promise<App>
@@ -500,6 +601,19 @@ export function httpProbe(target: PreviewTarget, path: string, strict: boolean):
 
 const relPath = (p: string) => p.replace(/^\/+/, '')
 
+/** A queued commit being deployed: its claim on the deploy slot. */
+type AutoJob = QueuedDeploy & { releaseId: string }
+
+/** Who made a release deployed on push when nobody in the directory did (a webhook from the git host). */
+export const AUTO_DEPLOYER: Ref = { kind: 'system', id: 'deploy-on-push' }
+
+/** A branch name for `deployBranch` (the same characters as a ref the API takes). */
+export const DEPLOY_BRANCH_RE = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/
+
+/** What a release snapshots: on push, the app's repository at the queued commit (its branch stays the app's source). */
+const releaseSource = (source: AppSource, auto?: AutoJob): AppSource =>
+  auto && 'repo' in source ? { ...source, ref: auto.commit } : source
+
 /**
  * Apps (docs/spec.md "Apps"): small server apps an employee deploys, Heroku-like. Each runs in its own container
  * through the container runtime, with its code from a release snapshot at `/app`, a persistent disk at `/data` that
@@ -564,6 +678,20 @@ export function createApps(deps: AppsDeps): Apps {
     records.update<AppReleaseData>('app_release', id, clean(patch) as Partial<AppReleaseData>)
 
   const stale = (at: string | undefined) => !at || clock.now() - Date.parse(at) > config.claimStaleMs
+
+  /** The values of an app's allowed secret config vars (a pending one is never injected). */
+  async function configValues(a: App): Promise<Record<string, string>> {
+    const names = Object.entries(a.data.configSecrets ?? {})
+      .filter(([, v]) => v.status === 'set')
+      .map(([k]) => k)
+    if (!names.length || !deps.configSecrets) return {}
+    const values = await deps.configSecrets.values(a.id, names)
+    const missing = names.filter((n) => values[n] === undefined)
+    if (missing.length) log.warn('app config vars without a value', { appId: a.id, names: missing })
+    return values
+  }
+
+  const configNameOk = (k: string) => ENV_KEY_RE.test(k) && !RESERVED_ENV.has(k)
 
   const needRuntime = () => {
     if (!rt) throw new UnavailableError('apps need a container runtime, and this deployment has none')
@@ -690,7 +818,11 @@ export function createApps(deps: AppsDeps): Apps {
     rel: AppRelease,
   ): Promise<{ ok: true; envId: string; log: string } | { ok: false; error: string; log: string }> {
     const runtime = needRuntime()
-    const secretValues = app.data.secrets.length && deps.secretValues ? await deps.secretValues(app.data.secrets, app) : {}
+    // The harness secrets it names, then its own secret config vars (allowed ones only): set as variables, masked in logs.
+    const secretValues = {
+      ...(app.data.secrets.length && deps.secretValues ? await deps.secretValues(app.data.secrets, app) : {}),
+      ...(await configValues(app)),
+    }
     const url = service.url(app)
     let build: EnvSpec['build'] | undefined
     if (rel.data.dockerfile) {
@@ -782,7 +914,7 @@ export function createApps(deps: AppsDeps): Apps {
    * Makes `rel` the app's serving release: a new container, its health, then the switch (the old container stops).
    * On failure what ran before keeps running and the release is failed with its log.
    */
-  async function activate(appId: string, rel: AppRelease, opts: { deployClaim?: string }): Promise<DeployResult> {
+  async function activate(appId: string, rel: AppRelease, opts: { deployClaim?: string; auto?: boolean }): Promise<DeployResult> {
     let ok = false
     let started: Awaited<ReturnType<typeof startContainer>> | null = null
     try {
@@ -806,6 +938,7 @@ export function createApps(deps: AppsDeps): Apps {
       })
       changed(app, 'release_failed')
       log.info('app release failed', { appId, version: rel.data.version })
+      if (!opts.auto) kickQueued(app)
       return { app, release: failed, ok: false, created: true }
     }
     const envId = started.envId
@@ -828,7 +961,118 @@ export function createApps(deps: AppsDeps): Apps {
     if (old.envId && old.envId !== envId) await destroy(old.envId)
     changed(app, 'release')
     log.info('app release serving', { appId, version: rel.data.version })
+    if (!opts.auto) kickQueued(app)
     return { app, release, ok, created: true }
+  }
+
+  // ── Deploy on push ───────────────────────────────────────────────────────
+
+  /** Drains in progress on this instance, and apps whose queue changed while one ran (it looks again). */
+  const draining = new Map<string, Promise<DeployResult | null>>()
+  const again = new Set<string>()
+
+  /** A deploy just ended that wasn't the queue's own: the queue goes on (a push came in while it ran). */
+  const kickQueued = (a: App) => {
+    if (a.data.deployQueued) void drain(a.id)
+  }
+
+  const commitOf = async (releaseId: string | undefined) =>
+    releaseId ? (await records.get<AppReleaseData>('app_release', releaseId))?.data.commit : undefined
+
+  /** Why a commit of the deploy branch isn't deployed after all, or null. */
+  async function unwanted(a: App, commit: string, trigger: ReleaseTrigger): Promise<string | null> {
+    if (!a.data.deployBranch) return 'deploy on push is off for this app'
+    if (a.data.deployBranch !== trigger.branch) return `it deploys on push from ${a.data.deployBranch}, not ${trigger.branch}`
+    if (!('repo' in a.data.source)) return 'it deploys from files, not a repository'
+    const current = await commitOf(a.data.currentReleaseId)
+    if (current === commit) return 'that commit is already the release serving'
+    if (current && deps.isAncestor && (await deps.isAncestor(a, commit, current).catch(() => null)) === true)
+      return 'that commit is older than the release serving'
+    return null
+  }
+
+  const autoDeployed = (p: AutoDeployed) => deps.bus?.publish(APP_AUTO_DEPLOYED, p)
+
+  /** Deploys what the app's queue holds, until it is empty or another deploy has the slot (it drains after). */
+  function drain(appId: string): Promise<DeployResult | null> {
+    const inflight = draining.get(appId)
+    if (inflight) {
+      again.add(appId)
+      return inflight
+    }
+    const p = (async () => {
+      let last: DeployResult | null = null
+      for (let round = 0; round < 50; round++) {
+        again.delete(appId)
+        const r = await deployQueued(appId)
+        if (r === 'retry') continue
+        if (r && r !== 'idle') last = r
+        if (r === 'idle' && !again.has(appId)) break
+      }
+      return last
+    })()
+      .catch((e) => {
+        log.warn('deploy on push failed', { appId, err: errorMessage(e) })
+        return null
+      })
+      .finally(() => draining.delete(appId))
+    draining.set(appId, p)
+    return p
+  }
+
+  /** One queued commit: takes it (compare-and-swap with the deploy slot) and deploys it. */
+  async function deployQueued(appId: string): Promise<DeployResult | 'idle' | 'retry'> {
+    const a = await records.get<AppData>('app', appId)
+    const q = a?.data.deployQueued
+    if (!a || !q) return 'idle'
+    if (a.data.deploying && !stale(a.data.deploying.at)) return 'idle'
+    const why = await unwanted(a, q.commit, q.trigger)
+    if (why) {
+      let dropped = false
+      await put(appId, (d) => {
+        if (d.deployQueued?.commit !== q.commit) return null
+        delete d.deployQueued
+        dropped = true
+        return d
+      })
+      if (dropped) {
+        log.info('queued deploy dropped', { appId, commit: q.commit, why })
+        autoDeployed({ appId, name: a.data.name, commit: q.commit, trigger: q.trigger, ok: false, skipped: why })
+      }
+      return 'retry'
+    }
+    const releaseId = newId('apr', clock.now())
+    let taken: QueuedDeploy | undefined
+    await put(appId, (d) => {
+      taken = undefined
+      if ((d.deploying && !stale(d.deploying.at)) || !d.deployQueued) return null
+      taken = d.deployQueued
+      delete d.deployQueued
+      d.deploying = { releaseId, by: config.instanceId, at: clock.iso() }
+      return d
+    })
+    if (!taken) return 'retry'
+    const job = taken
+    log.info('deploying on push', { appId, commit: job.commit, trigger: job.trigger.kind })
+    let r: DeployResult
+    try {
+      r = await deployWith({ name: a.data.name, employeeId: a.data.runAs }, { releaseId, ...job })
+    } catch (e) {
+      log.warn('deploy on push failed', { appId, commit: job.commit, err: errorMessage(e) })
+      autoDeployed({ appId, name: a.data.name, commit: job.commit, trigger: job.trigger, ok: false, error: errorMessage(e) })
+      return 'retry'
+    }
+    autoDeployed({
+      appId,
+      name: a.data.name,
+      commit: job.commit,
+      trigger: job.trigger,
+      ok: r.ok,
+      releaseId: r.release.id,
+      version: r.release.data.version,
+      ...(r.ok ? {} : { error: r.release.data.error ?? 'the release failed' }),
+    })
+    return r
   }
 
   async function findByCallKey(key: string | undefined): Promise<DeployResult | null> {
@@ -875,6 +1119,238 @@ export function createApps(deps: AppsDeps): Apps {
     }
   }
 
+  /**
+   * The secrets a deploy will start with, checked as the employee it will run as: the ones given, else the ones the
+   * app has. A stored name that isn't allowed (any more) is refused with how to drop it, not silently kept or removed.
+   */
+  async function checkSecretsFor(existing: App | null, input: DeployInput, given: string[] | undefined) {
+    const names = given ?? existing?.data.secrets ?? []
+    if (!names.length || !deps.secretValues) return
+    const runAs = input.person && existing ? existing.data.runAs : input.employeeId
+    const probe = {
+      ...(existing ?? { id: `new:${input.name}`, version: 0 }),
+      data: { ...(existing?.data ?? { name: input.name }), runAs, secrets: names },
+    } as App
+    try {
+      await deps.secretValues(names, probe)
+    } catch (e) {
+      if (given !== undefined || !existing) throw e
+      const why = `${errorMessage(e)}. ${existing.data.name} has them from an earlier deploy: deploy with the secrets still allowed (secrets: [] for none) to drop them`
+      throw isMpError(e, 'denied') ? new DeniedError(why) : new ValidationError(why)
+    }
+  }
+
+  /** A release (`deploy`), or one taken from the deploy-on-push queue (`auto`: the slot is claimed already). */
+  async function deployWith(input: DeployInput, auto?: AutoJob): Promise<DeployResult> {
+    const again = await findByCallKey(input.callKey)
+    if (again) return again
+    if (auto) return deployCommit(input, auto)
+    const by: AppActor = input.person
+      ? { ref: { kind: 'contact', id: input.person.contactId }, ...(input.person.admin ? { admin: true } : {}) }
+      : { ref: { kind: 'employee', id: input.employeeId } }
+    const existing = await records.getByKey<AppData>('app', String(input.name))
+    if (existing && !mayOperate(existing, by)) throw notOperator(existing, 'deploy')
+    if (!existing && input.person) throw new NotFoundError('app', input.name)
+    if (input.source !== undefined) {
+      const bad = invalidSource(input.source)
+      if (bad) throw new ValidationError(bad)
+    }
+    if (input.deployBranch !== undefined && !DEPLOY_BRANCH_RE.test(input.deployBranch))
+      throw new ValidationError('deployBranch is a branch name')
+    const env = input.env !== undefined ? checkEnv(input.env) : undefined
+    const secrets = input.secrets !== undefined ? checkSecrets(input.secrets) : undefined
+    const port = input.port !== undefined ? checkPort(input.port) : undefined
+    const healthPath = input.healthPath !== undefined ? checkHealthPath(input.healthPath) : undefined
+    const idleMinutes = input.idleMinutes !== undefined ? checkIdle(input.idleMinutes) : undefined
+    const limits =
+      input.limits !== undefined
+        ? checkLimits(input.limits, existing?.data.limits ?? { memoryMb: config.memoryMb, cpus: config.cpus })
+        : undefined
+    if (input.start !== undefined) {
+      const bad = invalidStart([input.start])
+      if (bad.length) throw new ValidationError(bad[0]!.replace('each start command', 'start'))
+    }
+    if (
+      input.dockerfile !== undefined &&
+      (typeof input.dockerfile !== 'string' || input.dockerfile.includes('..') || input.dockerfile.startsWith('/'))
+    )
+      throw new ValidationError('dockerfile is a path in the source, e.g. Dockerfile')
+    // Secrets that can't be had are refused before anything is written: a refused deploy changes nothing.
+    await checkSecretsFor(existing, input, secrets)
+    let app: App
+    if (!existing) {
+      if (!input.source && !input.projectId)
+        throw new ValidationError(
+          'a new app needs a source: a project ({ repo: <project id>, ref }) or { files: "/apps/<name>" }',
+        )
+      if (!input.start) throw new ValidationError('a new app needs start: the command that serves it, e.g. "node server.js"')
+      try {
+        app = await service.create({
+          name: input.name,
+          employeeId: input.employeeId,
+          ...(input.description ? { description: input.description } : {}),
+          ...(input.ownerContactId ? { ownerContactId: input.ownerContactId } : {}),
+          ...(input.projectId ? { projectId: input.projectId } : {}),
+          ...(input.deployBranch ? { deployBranch: input.deployBranch } : {}),
+          ...(input.source ? { source: input.source } : {}),
+          ...(input.sharing ? { sharing: input.sharing } : {}),
+          ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+          ...(input.actor ? { actor: input.actor } : {}),
+        })
+      } catch (e) {
+        // Made at the same moment: deploy to it (or be refused) as an existing app.
+        if (isMpError(e, 'conflict') && (await records.getByKey<AppData>('app', input.name))) return service.deploy(input)
+        throw e
+      }
+    } else app = existing
+    // The release's settings: what was given, else what the app has.
+    const releaseId = newId('apr', clock.now())
+    await claimDeploy(app.id, releaseId)
+    return build(app, input, releaseId, by, {
+      ...(env ? { env } : {}),
+      ...(secrets ? { secrets } : {}),
+      ...(port !== undefined ? { port } : {}),
+      ...(input.healthPath !== undefined ? { healthPath: healthPath ?? '' } : {}),
+      ...(idleMinutes !== undefined ? { idleMinutes } : {}),
+      ...(limits ? { limits } : {}),
+    })
+  }
+
+  /** The deploy-on-push path: the app as it is, at the queued commit (its slot is claimed already). */
+  async function deployCommit(input: DeployInput, auto: AutoJob): Promise<DeployResult> {
+    const app = await requireApp(input.name)
+    return build(app, input, auto.releaseId, { ref: { kind: 'employee', id: app.data.runAs } }, {}, auto)
+  }
+
+  /** What was checked before the slot was claimed. */
+  interface Checked {
+    env?: Record<string, string>
+    secrets?: string[]
+    port?: number
+    /** '': no health path any more. */
+    healthPath?: string
+    idleMinutes?: number
+    limits?: AppLimits
+  }
+
+  /** Makes the release (the slot is claimed with `releaseId`): its settings, snapshot, container and switch. */
+  async function build(
+    first: App,
+    input: DeployInput,
+    releaseId: string,
+    by: AppActor,
+    c: Checked,
+    auto?: AutoJob,
+  ): Promise<DeployResult> {
+    let app = first
+    const now = clock.iso()
+    const { env, secrets, port, idleMinutes, limits } = c
+    const healthPath = c.healthPath || undefined
+    let rel: AppRelease
+    try {
+      app = await put(
+        app.id,
+        (d) => {
+          if (input.source) d.source = input.source
+          else if (input.ref !== undefined && 'repo' in d.source) d.source = { ...d.source, ref: input.ref }
+          if (input.image !== undefined) {
+            d.image = input.image
+            delete d.dockerfile
+          }
+          if (input.profile !== undefined) d.profile = input.profile
+          if (input.dockerfile !== undefined) {
+            d.dockerfile = input.dockerfile
+            delete d.image
+          }
+          if (input.start) d.start = input.start
+          if (port !== undefined) d.port = port
+          if (c.healthPath !== undefined) {
+            if (healthPath) d.healthPath = healthPath
+            else delete d.healthPath
+          }
+          if (env) d.env = env
+          if (secrets) d.secrets = secrets
+          if (idleMinutes !== undefined) d.idleMinutes = idleMinutes
+          if (limits) d.limits = limits
+          if (input.network) d.network = input.network
+          if (input.description) d.description = input.description.slice(0, 500)
+          if (input.deployBranch !== undefined) d.deployBranch = input.deployBranch
+          // An employee deploying: its network and secrets are what the app runs with from now on.
+          if (!input.person && !auto) d.runAs = input.employeeId
+          d.version += 1
+          if (d.status === 'new') d.status = 'deploying'
+          return d
+        },
+        input.actor,
+      )
+      // On push nothing checked them before (a deploy by hand did, before writing anything): fail before building.
+      if (auto && app.data.secrets.length && deps.secretValues) await deps.secretValues(app.data.secrets, app)
+      rel = await records.create<AppReleaseData>(
+        'app_release',
+        clean({
+          appId: app.id,
+          version: app.data.version,
+          status: 'building',
+          source: releaseSource(app.data.source, auto),
+          ...(app.data.image ? { image: app.data.image } : {}),
+          ...(app.data.dockerfile ? { dockerfile: app.data.dockerfile } : {}),
+          start: app.data.start,
+          port: app.data.port,
+          ...(app.data.healthPath ? { healthPath: app.data.healthPath } : {}),
+          createdBy: auto
+            ? (auto.trigger.by ?? AUTO_DEPLOYER)
+            : input.person
+              ? by.ref
+              : { kind: 'employee', id: input.employeeId },
+          ...(auto ? { trigger: auto.trigger } : {}),
+          ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+          ...(input.runId ? { runId: input.runId } : {}),
+          ...(input.callKey ? { callKey: input.callKey } : {}),
+          createdAt: now,
+        } satisfies AppReleaseData),
+        { id: releaseId, key: releaseKey(app.id, app.data.version), ...(input.actor ? { actor: input.actor } : {}) },
+      )
+    } catch (e) {
+      await put(app.id, (d) => {
+        if (d.deploying?.releaseId !== releaseId) return null
+        delete d.deploying
+        if (!d.currentReleaseId) {
+          d.status = 'failed'
+          d.statusReason = errorMessage(e).slice(0, 500)
+        }
+        return d
+      }).catch(() => undefined)
+      throw e
+    }
+    try {
+      const snap = await snapshot(app.data, releaseSource(app.data.source, auto))
+      await storeSnapshot(app.id, rel.id, snap.files)
+      rel = await setRelease(rel.id, {
+        ...('commit' in snap && snap.commit ? { commit: snap.commit } : {}),
+        ...('subject' in snap && snap.subject ? { commitSubject: String(snap.subject).slice(0, 300) } : {}),
+        ...('author' in snap && snap.author ? { commitAuthor: String(snap.author).slice(0, 200) } : {}),
+        snapshot: snapshotHash(snap.files),
+        files: snap.files.length,
+        size: snap.files.reduce((n, f) => n + f.bytes.length, 0),
+      })
+    } catch (e) {
+      const failed = await setRelease(rel.id, { status: 'failed', error: errorMessage(e), finishedAt: clock.iso() })
+      const after = await put(app.id, (d) => {
+        if (d.deploying?.releaseId !== releaseId) return null
+        delete d.deploying
+        if (!d.currentReleaseId) {
+          d.status = 'failed'
+          d.statusReason = `release ${failed.data.version} failed: ${errorMessage(e)}`.slice(0, 500)
+        }
+        return d
+      })
+      changed(after, 'release_failed')
+      if (!auto) kickQueued(after)
+      return { app: after, release: failed, ok: false, created: true }
+    }
+    return activate(app.id, rel, { deployClaim: releaseId, ...(auto ? { auto: true } : {}) })
+  }
+
   const service: Apps = {
     config,
 
@@ -885,7 +1361,7 @@ export function createApps(deps: AppsDeps): Apps {
         const bad = invalidSource(input.source)
         if (bad) throw new ValidationError(bad)
       }
-      if (input.deployBranch !== undefined && !/^[A-Za-z0-9._/-]{1,200}$/.test(input.deployBranch))
+      if (input.deployBranch !== undefined && !DEPLOY_BRANCH_RE.test(input.deployBranch))
         throw new ValidationError('deployBranch is a branch name')
       const now = clock.iso()
       const source: AppSource = input.source ?? (input.projectId ? { repo: input.projectId } : { files: `/apps/${input.name}` })
@@ -929,164 +1405,40 @@ export function createApps(deps: AppsDeps): Apps {
       return app
     },
 
-    async deploy(input) {
-      const again = await findByCallKey(input.callKey)
-      if (again) return again
-      const by: AppActor = input.person
-        ? { ref: { kind: 'contact', id: input.person.contactId }, ...(input.person.admin ? { admin: true } : {}) }
-        : { ref: { kind: 'employee', id: input.employeeId } }
-      const existing = await records.getByKey<AppData>('app', String(input.name))
-      if (existing && !mayOperate(existing, by)) throw notOperator(existing, 'deploy')
-      if (!existing && input.person) throw new NotFoundError('app', input.name)
-      if (input.source !== undefined) {
-        const bad = invalidSource(input.source)
-        if (bad) throw new ValidationError(bad)
-      }
-      const env = input.env !== undefined ? checkEnv(input.env) : undefined
-      const secrets = input.secrets !== undefined ? checkSecrets(input.secrets) : undefined
-      const port = input.port !== undefined ? checkPort(input.port) : undefined
-      const healthPath = input.healthPath !== undefined ? checkHealthPath(input.healthPath) : undefined
-      const idleMinutes = input.idleMinutes !== undefined ? checkIdle(input.idleMinutes) : undefined
-      const limits =
-        input.limits !== undefined
-          ? checkLimits(input.limits, existing?.data.limits ?? { memoryMb: config.memoryMb, cpus: config.cpus })
-          : undefined
-      if (input.start !== undefined) {
-        const bad = invalidStart([input.start])
-        if (bad.length) throw new ValidationError(bad[0]!.replace('each start command', 'start'))
-      }
-      if (
-        input.dockerfile !== undefined &&
-        (typeof input.dockerfile !== 'string' || input.dockerfile.includes('..') || input.dockerfile.startsWith('/'))
-      )
-        throw new ValidationError('dockerfile is a path in the source, e.g. Dockerfile')
-      let app: App
-      if (!existing) {
-        if (!input.source && !input.projectId)
-          throw new ValidationError(
-            'a new app needs a source: a project ({ repo: <project id>, ref }) or { files: "/apps/<name>" }',
-          )
-        if (!input.start) throw new ValidationError('a new app needs start: the command that serves it, e.g. "node server.js"')
-        try {
-          app = await service.create({
-            name: input.name,
-            employeeId: input.employeeId,
-            ...(input.description ? { description: input.description } : {}),
-            ...(input.ownerContactId ? { ownerContactId: input.ownerContactId } : {}),
-            ...(input.projectId ? { projectId: input.projectId } : {}),
-            ...(input.deployBranch ? { deployBranch: input.deployBranch } : {}),
-            ...(input.source ? { source: input.source } : {}),
-            ...(input.sharing ? { sharing: input.sharing } : {}),
-            ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-            ...(input.actor ? { actor: input.actor } : {}),
-          })
-        } catch (e) {
-          // Made at the same moment: deploy to it (or be refused) as an existing app.
-          if (isMpError(e, 'conflict') && (await records.getByKey<AppData>('app', input.name))) return service.deploy(input)
-          throw e
-        }
-      } else app = existing
-      const now = clock.iso()
-      // The release's settings: what was given, else what the app has.
-      const releaseId = newId('apr', clock.now())
-      await claimDeploy(app.id, releaseId)
-      let rel: AppRelease
-      try {
-        app = await put(
-          app.id,
-          (d) => {
-            if (input.source) d.source = input.source
-            else if (input.ref !== undefined && 'repo' in d.source) d.source = { ...d.source, ref: input.ref }
-            if (input.image !== undefined) {
-              d.image = input.image
-              delete d.dockerfile
-            }
-            if (input.profile !== undefined) d.profile = input.profile
-            if (input.dockerfile !== undefined) {
-              d.dockerfile = input.dockerfile
-              delete d.image
-            }
-            if (input.start) d.start = input.start
-            if (port !== undefined) d.port = port
-            if (input.healthPath !== undefined) {
-              if (healthPath) d.healthPath = healthPath
-              else delete d.healthPath
-            }
-            if (env) d.env = env
-            if (secrets) d.secrets = secrets
-            if (idleMinutes !== undefined) d.idleMinutes = idleMinutes
-            if (limits) d.limits = limits
-            if (input.network) d.network = input.network
-            if (input.description) d.description = input.description.slice(0, 500)
-            if (input.deployBranch !== undefined) d.deployBranch = input.deployBranch
-            // An employee deploying: its network and secrets are what the app runs with from now on.
-            if (!input.person) d.runAs = input.employeeId
-            d.version += 1
-            if (d.status === 'new') d.status = 'deploying'
-            return d
-          },
-          input.actor,
-        )
-        // Secrets that can't be had fail here, before anything is built.
-        if (app.data.secrets.length && deps.secretValues) await deps.secretValues(app.data.secrets, app)
-        rel = await records.create<AppReleaseData>(
-          'app_release',
-          clean({
-            appId: app.id,
-            version: app.data.version,
-            status: 'building',
-            source: app.data.source,
-            ...(app.data.image ? { image: app.data.image } : {}),
-            ...(app.data.dockerfile ? { dockerfile: app.data.dockerfile } : {}),
-            start: app.data.start,
-            port: app.data.port,
-            ...(app.data.healthPath ? { healthPath: app.data.healthPath } : {}),
-            createdBy: input.person ? by.ref : { kind: 'employee', id: input.employeeId },
-            ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-            ...(input.runId ? { runId: input.runId } : {}),
-            ...(input.callKey ? { callKey: input.callKey } : {}),
-            createdAt: now,
-          } satisfies AppReleaseData),
-          { id: releaseId, key: releaseKey(app.id, app.data.version), ...(input.actor ? { actor: input.actor } : {}) },
-        )
-      } catch (e) {
-        await put(app.id, (d) => {
-          if (d.deploying?.releaseId !== releaseId) return null
-          delete d.deploying
-          if (!d.currentReleaseId) {
-            d.status = 'failed'
-            d.statusReason = errorMessage(e).slice(0, 500)
-          }
-          return d
-        }).catch(() => undefined)
-        throw e
-      }
-      try {
-        const snap = await snapshot(app.data, app.data.source)
-        await storeSnapshot(app.id, rel.id, snap.files)
-        rel = await setRelease(rel.id, {
-          ...('commit' in snap && snap.commit ? { commit: snap.commit } : {}),
-          ...('subject' in snap && snap.subject ? { commitSubject: String(snap.subject).slice(0, 300) } : {}),
-          ...('author' in snap && snap.author ? { commitAuthor: String(snap.author).slice(0, 200) } : {}),
-          snapshot: snapshotHash(snap.files),
-          files: snap.files.length,
-          size: snap.files.reduce((n, f) => n + f.bytes.length, 0),
-        })
-      } catch (e) {
-        const failed = await setRelease(rel.id, { status: 'failed', error: errorMessage(e), finishedAt: clock.iso() })
-        const after = await put(app.id, (d) => {
-          if (d.deploying?.releaseId !== releaseId) return null
-          delete d.deploying
-          if (!d.currentReleaseId) {
-            d.status = 'failed'
-            d.statusReason = `release ${failed.data.version} failed: ${errorMessage(e)}`.slice(0, 500)
-          }
-          return d
-        })
-        changed(after, 'release_failed')
-        return { app: after, release: failed, ok: false, created: true }
-      }
-      return activate(app.id, rel, { deployClaim: releaseId })
+    deploy: (input) => deployWith(input),
+
+    async autoDeploy({ appId, commit, trigger }) {
+      const none = (reason: string): AutoDeployResult => ({ queued: false, reason, done: Promise.resolve(null) })
+      if (typeof commit !== 'string' || !/^[0-9a-f]{7,64}$/i.test(commit)) throw new ValidationError('commit is a commit sha')
+      const sha = commit.toLowerCase()
+      const a = await requireApp(appId)
+      if (!a.data.version) return none('it was never deployed: its first release is deployed by hand')
+      const why = await unwanted(a, sha, trigger)
+      if (why) return none(why)
+      const q = a.data.deployQueued
+      if (q?.commit === sha) return { queued: true, reason: 'already waiting to be deployed', done: drain(a.id) }
+      if (a.data.deploying && !stale(a.data.deploying.at) && (await commitOf(a.data.deploying.releaseId)) === sha)
+        return none('that commit is being deployed now')
+      if (q && deps.isAncestor && (await deps.isAncestor(a, sha, q.commit).catch(() => null)) === true)
+        return none('a newer commit is already waiting to be deployed')
+      let superseded: string | undefined
+      let wanted = true
+      await put(a.id, (d) => {
+        superseded = undefined
+        wanted = d.deployBranch === trigger.branch
+        if (!wanted || d.deployQueued?.commit === sha) return null
+        superseded = d.deployQueued?.commit
+        d.deployQueued = { commit: sha, trigger: clean(trigger), at: clock.iso() }
+        return d
+      })
+      if (!wanted) return none('deploy on push was turned off meanwhile')
+      log.info('deploy on push queued', {
+        appId: a.id,
+        commit: sha,
+        trigger: trigger.kind,
+        ...(superseded ? { superseded } : {}),
+      })
+      return { queued: true, ...(superseded ? { superseded } : {}), done: drain(a.id) }
     },
 
     get: async (id) => (await records.get<AppData>('app', id)) ?? null,
@@ -1208,6 +1560,13 @@ export function createApps(deps: AppsDeps): Apps {
       const secrets = s.secrets !== undefined ? checkSecrets(s.secrets) : undefined
       const idle = s.idleMinutes !== undefined ? checkIdle(s.idleMinutes) : undefined
       const limits = s.limits !== undefined ? checkLimits(s.limits, app.data.limits) : undefined
+      const branch = s.deployBranch === null ? '' : s.deployBranch
+      if (branch !== undefined) {
+        if (typeof branch !== 'string' || (branch !== '' && !DEPLOY_BRANCH_RE.test(branch)))
+          throw new ValidationError('deployBranch is a branch name, or empty to turn deploy on push off')
+        if (branch && !('repo' in app.data.source))
+          throw new ValidationError('deploy on push needs a repository source: this app deploys from files')
+      }
       if (secrets?.length && deps.secretValues) await deps.secretValues(secrets, app)
       const next = await put(appId, (d) => {
         if (env) d.env = env
@@ -1216,6 +1575,13 @@ export function createApps(deps: AppsDeps): Apps {
         if (limits) d.limits = limits
         if (s.alwaysOn !== undefined) d.alwaysOn = s.alwaysOn === true
         if (s.description !== undefined) d.description = String(s.description).slice(0, 500)
+        if (branch === '') {
+          delete d.deployBranch
+          delete d.deployQueued
+        } else if (branch !== undefined) {
+          if (d.deployBranch !== branch) delete d.deployQueued
+          d.deployBranch = branch
+        }
         return d
       })
       changed(next, 'settings')
@@ -1223,6 +1589,122 @@ export function createApps(deps: AppsDeps): Apps {
       const restartNeeded = !!(env || secrets || limits) && next.data.status === 'running'
       if (restartNeeded) return service.restart(next.id, by)
       return next
+    },
+
+    async setConfig(appId, change, by, o = {}) {
+      const app = await requireApp(appId)
+      if (!mayOperate(app, by)) throw notOperator(app, 'change the config of')
+      if (!change || typeof change !== 'object') throw new ValidationError('config is { set?, unset?, secret? }')
+      const set = change.set !== undefined ? checkEnv(change.set) : {}
+      if (change.unset !== undefined && (!Array.isArray(change.unset) || change.unset.some((k) => typeof k !== 'string')))
+        throw new ValidationError('unset is a list of variable names')
+      const unset = uniq(change.unset ?? [])
+      const secret: Record<string, string> = {}
+      if (change.secret !== undefined) {
+        if (!change.secret || typeof change.secret !== 'object' || Array.isArray(change.secret))
+          throw new ValidationError('secret is an object of NAME: value')
+        for (const [k, v] of Object.entries(change.secret)) {
+          if (!configNameOk(k))
+            throw new ValidationError(`bad variable name: ${k}${RESERVED_ENV.has(k) ? ' (set by the harness)' : ''}`)
+          if (typeof v !== 'string' || !v) throw new ValidationError(`${k} needs a value`)
+          if (Buffer.byteLength(v) > CONFIG_LIMITS.valueBytes) throw new ValidationError(`${k} is longer than 64 KB`)
+          secret[k] = v
+        }
+      }
+      const secretNames = Object.keys(secret)
+      const both = Object.keys(set).filter((k) => k in secret || unset.includes(k))
+      if (both.length || secretNames.some((k) => unset.includes(k)))
+        throw new ValidationError(
+          `a variable is set or unset once per call: ${[...both, ...secretNames.filter((k) => unset.includes(k))].join(', ')}`,
+        )
+      const harness = [...Object.keys(set), ...secretNames].filter((k) => app.data.secrets.includes(k))
+      if (harness.length)
+        throw new ValidationError(
+          `${harness.join(', ')} ${harness.length === 1 ? 'is a harness secret' : 'are harness secrets'} of this app: set them under another name, or drop them from secrets`,
+        )
+      if (unset.some((k) => typeof k !== 'string' || !ENV_KEY_RE.test(k))) throw new ValidationError('unset names variables')
+      if (secretNames.length && !deps.configSecrets) throw new UnavailableError('secret config vars are not available here')
+      const had = app.data.configSecrets ?? {}
+      const names = new Set([...Object.keys(app.data.env), ...Object.keys(had), ...Object.keys(set), ...secretNames])
+      for (const k of unset) names.delete(k)
+      if (names.size > CONFIG_LIMITS.vars) throw new ValidationError(`an app has at most ${CONFIG_LIMITS.vars} config vars`)
+      // Owners and admins set secret ones at once; a maintainer's wait for them, unless the caller vouches for them.
+      const direct = isManager(app, by)
+      const pendingOf = (k: string) => !direct && !(o.allowed ?? []).includes(k)
+      const who = by.ref.kind === 'contact' ? by.ref.id : 'system'
+      // Values first (a record never points at a value that isn't there), then the record.
+      for (const k of secretNames) {
+        await deps.configSecrets!.set(app.id, k, secret[k]!, { pending: pendingOf(k), by: who })
+        if (!pendingOf(k)) await deps.configSecrets!.delete(app.id, k, { pending: true })
+      }
+      // A variable replaced by one of the other kind, or unset, takes its value with it.
+      for (const k of [...unset, ...Object.keys(set)])
+        if (had[k] && deps.configSecrets) {
+          await deps.configSecrets.delete(app.id, k, { pending: false })
+          await deps.configSecrets.delete(app.id, k, { pending: true })
+        }
+      const now = clock.iso()
+      const next = await put(appId, (d) => {
+        const vars = { ...(d.configSecrets ?? {}) }
+        for (const [k, v] of Object.entries(set)) {
+          d.env[k] = v
+          delete vars[k]
+        }
+        for (const k of unset) {
+          delete d.env[k]
+          delete vars[k]
+        }
+        for (const k of secretNames) {
+          delete d.env[k]
+          const pending = pendingOf(k)
+          vars[k] = {
+            status: pending ? 'pending' : 'set',
+            setBy: by.ref,
+            setAt: now,
+            ...(o.from?.[k] ? { from: o.from[k] } : {}),
+            ...(!pending ? { allowedBy: direct ? by.ref : (o.allowedBy ?? by.ref), allowedAt: now } : {}),
+          }
+        }
+        if (Object.keys(vars).length) d.configSecrets = vars
+        else delete d.configSecrets
+        return d
+      })
+      changed(next, 'config')
+      const pending = secretNames.filter(pendingOf)
+      if (pending.length) {
+        deps.bus?.publish(APP_CONFIG_PENDING, { appId: next.id, name: next.data.name, names: pending, by: by.ref })
+        log.info('app config vars wait to be allowed', { appId: next.id, names: pending })
+      }
+      // What a container starts with changed: a running app starts again with it.
+      const injected =
+        Object.keys(set).length > 0 ||
+        unset.some((k) => k in app.data.env || had[k]?.status === 'set') ||
+        secretNames.some((k) => !pendingOf(k))
+      if (injected && next.data.status === 'running') return { app: await service.restart(next.id, by), pending, restarted: true }
+      return { app: next, pending, restarted: false }
+    },
+
+    async allowConfig(appId, name, by) {
+      const app = await requireApp(appId)
+      if (!isManager(app, by)) throw new DeniedError(`only its owner and admins allow config vars of ${app.data.name}`)
+      const v = app.data.configSecrets?.[name]
+      if (!v) throw new NotFoundError('config var', name)
+      if (v.status !== 'pending') return app
+      if (!deps.configSecrets) throw new UnavailableError('secret config vars are not available here')
+      const value = (await deps.configSecrets.values(app.id, [name], { pending: true }))[name]
+      if (value === undefined) throw new NotFoundError('value of config var', name)
+      await deps.configSecrets.set(app.id, name, value, { pending: false, by: by.ref.kind === 'contact' ? by.ref.id : 'system' })
+      await deps.configSecrets.delete(app.id, name, { pending: true })
+      const now = clock.iso()
+      const next = await put(appId, (d) => {
+        const cur = d.configSecrets?.[name]
+        if (cur?.status !== 'pending') return null
+        d.configSecrets![name] = { ...cur, status: 'set', allowedBy: by.ref, allowedAt: now }
+        return d
+      })
+      changed(next, 'config')
+      log.info('app config var allowed', { appId: next.id, name })
+      return next.data.status === 'running' ? service.restart(next.id, by) : next
     },
 
     async share(appId, change, by) {
@@ -1297,8 +1779,12 @@ export function createApps(deps: AppsDeps): Apps {
       const app = await requireApp(appId)
       const lines = Math.max(1, Math.min(2000, o.lines ?? 200))
       if (o.version === undefined && app.data.envId && app.data.status === 'running' && rt) {
-        const values =
-          app.data.secrets.length && deps.secretValues ? await deps.secretValues(app.data.secrets, app).catch(() => ({})) : {}
+        const values = {
+          ...(app.data.secrets.length && deps.secretValues
+            ? await deps.secretValues(app.data.secrets, app).catch(() => ({}))
+            : {}),
+          ...(await configValues(app).catch(() => ({}))),
+        }
         const text = maskSecrets(await startLogs(rt, app.data.envId, lines).catch(() => ''), values)
         return { text, live: true, ...(app.data.currentVersion ? { version: app.data.currentVersion } : {}) }
       }
@@ -1320,6 +1806,12 @@ export function createApps(deps: AppsDeps): Apps {
           .catch((e) => log.warn('could not remove an app disk', { appId, err: errorMessage(e) }))
       }
       await storage.delete(APPS_OWNER, `/${app.id}`, { recursive: true }).catch(() => undefined)
+      // Its secret config vars go with it.
+      for (const k of Object.keys(app.data.configSecrets ?? {}))
+        for (const pending of [false, true])
+          await deps.configSecrets
+            ?.delete(app.id, k, { pending })
+            .catch((e) => log.warn('could not delete an app config var', { appId, err: errorMessage(e) }))
       for (const r of await service.releases(app.id)) await records.delete('app_release', r.id)
       await records.delete('app', app.id, {
         cascade: true,
@@ -1484,6 +1976,13 @@ export function createApps(deps: AppsDeps): Apps {
             out.reconciled.push(a.id)
           }
           const fresh = await requireApp(a.id)
+          // A queued push nobody is deploying (the instance that queued it died, or a deploy ended elsewhere).
+          if (
+            fresh.data.deployQueued &&
+            !(fresh.data.deploying && !stale(fresh.data.deploying.at)) &&
+            clock.now() - Date.parse(fresh.data.deployQueued.at) > 30_000
+          )
+            void drain(fresh.id)
           if (fresh.data.alwaysOn) {
             if (fresh.data.currentReleaseId && fresh.data.status !== 'running' && !fresh.data.deploying) {
               await service.wake(fresh.id)

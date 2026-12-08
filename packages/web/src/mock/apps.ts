@@ -68,6 +68,7 @@ function seed(now: number, h: MockAppsHelpers): MockApp[] {
     port: 3000,
     env: { NODE_ENV: 'production' },
     secrets: [],
+    configSecrets: [],
     limits: { memoryMb: 512, cpus: 1 },
     network: { kind: 'proxy', allow: ['registry.npmjs.org'] },
     releases: [],
@@ -83,17 +84,33 @@ function seed(now: number, h: MockAppsHelpers): MockApp[] {
         description: 'Vote for where the team eats on Fridays.',
         projectId: PRO.portal,
         projectName: name('project', PRO.portal, 'Customer portal'),
-        deployBranch: 'mp/support/lunch-poll',
+        deployBranch: 'main',
         version: 4,
         currentVersion: 3,
         lastRequestAt: new Date(now - 4 * MIN).toISOString(),
         startedAt: new Date(now - 2 * HOUR).toISOString(),
         envId: 'mp-app-lunch-poll-3-a1b2c3',
         secrets: ['SLACK_WEBHOOK_URL'],
+        configSecrets: [
+          {
+            name: 'OPENAI_API_KEY',
+            status: 'set',
+            setBy: { kind: 'contact', id: CON.ana, name: name('contact', CON.ana, 'Ana Novak') },
+            setAt: new Date(now - 3 * HOUR).toISOString(),
+          },
+          {
+            name: 'MAPS_KEY',
+            status: 'pending',
+            setBy: { kind: 'employee', id: EMP.support, name: name('employee', EMP.support, 'Support Bot') },
+            setAt: new Date(now - 25 * MIN).toISOString(),
+          },
+        ],
         access: { level: 'company', label: 'Everyone signed in' },
         sharing: { contacts: [], channels: [], company: true },
         releases: [
           release(4, 'failed', now - 30 * MIN, 'poll: closing time per office', {
+            trigger: { kind: 'merge', branch: 'main' },
+            createdBy: { kind: 'contact', id: CON.ana, name: name('contact', CON.ana, 'Ana Novak') },
             error: 'nothing answered on port 3000 within 120s: does it listen on 0.0.0.0:3000 (PORT)?',
           }),
           release(3, 'current', now - 2 * HOUR, 'poll: results chart'),
@@ -276,6 +293,30 @@ export function createMockAppsApi(h: MockAppsHelpers): AppsApi {
         ...(body.alwaysOn !== undefined ? { alwaysOn: body.alwaysOn } : {}),
         ...(body.limits ? { limits: { ...a.detail.limits, ...body.limits } } : {}),
         ...(body.description !== undefined ? { description: body.description } : {}),
+        ...(body.deployBranch !== undefined ? { deployBranch: body.deployBranch || undefined } : {}),
+      })
+    },
+    appConfig: (id, body) => {
+      const a = find(id)
+      const env = { ...a.detail.env, ...(body.set ?? {}) }
+      for (const k of body.unset ?? []) delete env[k]
+      const at = new Date().toISOString()
+      const kept = a.detail.configSecrets.filter((v) => !(body.unset ?? []).includes(v.name) && !(v.name in (body.secret ?? {})))
+      const added = Object.keys(body.secret ?? {}).map((name) => ({
+        name,
+        status: 'set' as const,
+        setBy: { kind: 'contact', id: CON.ana, name: h.nameOf('contact', CON.ana) ?? 'Ana Novak' },
+        setAt: at,
+      }))
+      return touch(a, { env, configSecrets: [...kept, ...added].sort((x, y) => x.name.localeCompare(y.name)) })
+    },
+    allowAppConfig: (id, name) => {
+      const a = find(id)
+      const at = new Date().toISOString()
+      return touch(a, {
+        configSecrets: a.detail.configSecrets.map((v) =>
+          v.name === name ? { ...v, status: 'set' as const, allowedBy: { kind: 'contact', id: CON.ana }, allowedAt: at } : v,
+        ),
       })
     },
     shareApp: (id, body) =>
