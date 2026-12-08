@@ -32,6 +32,7 @@ import { type ReactNode, Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { AssistantPanel } from '@/components/assistant-panel.tsx'
 import { CommandMenu } from '@/components/command-menu.tsx'
+import { InstallAppMenuItem } from '@/components/install-app.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import {
   DropdownMenu,
@@ -63,12 +64,13 @@ import {
 } from '@/components/ui/sidebar.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useIsMobile } from '@/hooks/use-mobile.ts'
-import { useData, useLiveStatus } from '@/lib/api.tsx'
+import { useApi, useData, useLiveStatus } from '@/lib/api.tsx'
 import { AssistantProvider, useAssistant } from '@/lib/assistant.tsx'
 import { FeaturesProvider } from '@/lib/features.tsx'
 import { useAuth } from '@/lib/auth.tsx'
 import { useEmployees } from '@/lib/employees.tsx'
 import { NotificationsProvider, useNotifications } from '@/lib/notifications.tsx'
+import { disablePush } from '@/lib/pwa.ts'
 import { NAV_SHORTCUTS } from '@/lib/shortcuts.ts'
 import { PageErrorBoundary } from '@/components/page-error.tsx'
 import { THEME_TOGGLE_ATTR, useTheme } from '@/lib/theme.tsx'
@@ -225,6 +227,7 @@ function ThemeToggle() {
 /** The signed-in person, in the sidebar footer: their access, their API tokens, and signing out. */
 function UserMenu() {
   const { me, signOut } = useAuth()
+  const api = useApi()
   const navigate = useNavigate()
   if (!me) return null
   return (
@@ -256,8 +259,11 @@ function UserMenu() {
             API tokens
           </NavLink>
         </DropdownMenuItem>
+        <InstallAppMenuItem />
         <DropdownMenuItem
           onSelect={async () => {
+            // This browser stops getting their push notifications: the next person to sign in here mustn't see them.
+            await disablePush(api).catch(() => {})
             await signOut()
             navigate('/login', { replace: true })
           }}

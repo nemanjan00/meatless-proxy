@@ -282,6 +282,10 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'POST', path: '/api/chat/read', need: 'viewer' },
   { method: 'POST', path: '/api/inbox/read', need: 'viewer' },
   { method: 'PUT', path: '/api/me/notifications', need: 'viewer' },
+  // Push notifications on this device (src/push): your own subscriptions only.
+  { method: 'POST', path: '/api/me/push-subscriptions', need: 'viewer' },
+  { method: 'DELETE', path: '/api/me/push-subscriptions', need: 'viewer' },
+  { method: 'POST', path: '/api/me/push-subscriptions/test', need: 'viewer' },
   { method: 'POST', path: '/api/chat/*', need: 'member' },
   { method: 'PATCH', path: '/api/chat/*', need: 'member' },
   { method: 'DELETE', path: '/api/chat/*', need: 'member' },

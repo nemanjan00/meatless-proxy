@@ -72,6 +72,8 @@ HIDDEN_KINDS.add('preview_share')
 for (const k of ARTIFACT_RECORD_KINDS) HIDDEN_KINDS.add(k)
 // The dashboard assistant's prepared changes are the person's own (src/assistant).
 HIDDEN_KINDS.add('assistant_change')
+// A person's push subscriptions hold their browser's push keys (src/push): theirs alone, through /api/me/push-subscriptions.
+HIDDEN_KINDS.add('push_subscription')
 HIDDEN_KINDS.add('assistant_ask')
 // Proposals have their own admin API (src/proposals): a member must not approve one by editing its record.
 HIDDEN_KINDS.add('proposal')

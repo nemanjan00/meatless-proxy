@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
 import { afterEach, describe, expect, it } from 'vitest'
+import { contentSecurityPolicy } from '../src/auth/headers.ts'
 import { serveWeb } from '../src/http/static.ts'
 
 const dirs: string[] = []
@@ -17,6 +18,8 @@ function web() {
   writeFileSync(join(dir, 'index.html'), '<!doctype html><title>vegan</title>')
   writeFileSync(join(dir, 'assets', 'now-abc.js'), 'export const x = 1')
   writeFileSync(join(dir, 'version.json'), '{"version":"abc"}\n')
+  writeFileSync(join(dir, 'sw.js'), 'self.addEventListener("fetch", () => {})')
+  writeFileSync(join(dir, 'manifest.webmanifest'), '{"name":"vegan"}')
   const app = new Hono()
   expect(serveWeb(app, dir)).toBe(true)
   return app
@@ -43,5 +46,35 @@ describe('the web build', () => {
     const res = await web().request('/version.json')
     expect(res.headers.get('cache-control')).toBe('no-store')
     expect(await res.json()).toEqual({ version: 'abc' })
+  })
+
+  it('serves the service worker and the manifest revalidated on every load, the worker for the whole origin', async () => {
+    const app = web()
+    const sw = await app.request('/sw.js')
+    expect([
+      sw.status,
+      sw.headers.get('content-type'),
+      sw.headers.get('cache-control'),
+      sw.headers.get('service-worker-allowed'),
+    ]).toEqual([200, 'text/javascript; charset=utf-8', 'no-cache', '/'])
+    const manifest = await app.request('/manifest.webmanifest')
+    expect([manifest.headers.get('content-type'), manifest.headers.get('cache-control')]).toEqual([
+      'application/manifest+json',
+      'no-cache',
+    ])
+  })
+
+  it('answers a missing service worker with a 404, never the page as JavaScript', async () => {
+    const app = web()
+    rmSync(join(dirs.at(-1)!, 'sw.js'))
+    const res = await app.request('/sw.js')
+    expect(res.status).toBe(404)
+    expect(await res.text()).not.toContain('<title>')
+  })
+
+  it('lets the page register its worker and read its manifest from our origin only', () => {
+    const csp = contentSecurityPolicy({ PUBLIC_URL: 'https://vegan.example.com' })
+    expect(csp).toContain("worker-src 'self'")
+    expect(csp).toContain("manifest-src 'self'")
   })
 })

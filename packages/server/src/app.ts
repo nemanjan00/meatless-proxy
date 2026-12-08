@@ -29,6 +29,8 @@ import { sendError } from './http/util.ts'
 import { LiveHub, NowTracker } from './live.ts'
 import { ChatActivity, chatActivityRoutes } from './chat-activity.ts'
 import { notificationPrefsRoutes } from './notification-prefs.ts'
+import { PushService } from './push/index.ts'
+import { pushRoutes } from './push/routes.ts'
 import { HarnessMcpServer } from './mcp-server.ts'
 import { AdminMcpServer } from './admin-mcp.ts'
 import { type Assistant, registerAssistant } from './assistant/index.ts'
@@ -88,6 +90,8 @@ export interface App {
   app: Hono
   services: Services
   live: LiveHub
+  /** Web Push to people's devices (src/push). */
+  push: PushService
   /** Who is working on each chat thread (src/chat-activity.ts). */
   activity: ChatActivity
   mcp: HarnessMcpServer
@@ -164,6 +168,9 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   // Who is working on each chat thread (src/chat-activity.ts), before the live hub that forwards it.
   const activity = new ChatActivity(services)
   const live = new LiveHub(services)
+  // Web Push: inbox items to the devices people turned it on for, with every tab closed (src/push).
+  const push = new PushService(services, overrides.push)
+  const stopPush = push.start()
   const mcp = new HarnessMcpServer(services)
   let boundPort: number | null = null
   const previews = createPreviews(services, { harnessPort: () => boundPort })
@@ -261,6 +268,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', scheduleRoutes(services, auth.visibility)) // scheduled tasks and follow-ups (src/schedules)
   app.route('/', knowledgeRoutes(services, auth.visibility)) // Memory, Skills and People (src/knowledge)
   app.route('/', notificationPrefsRoutes(services))
+  app.route('/', pushRoutes(push)) // push notifications on a person's devices (src/push)
   // The dashboard assistant is behind a feature flag (src/features.ts); /api/docs (the Docs page) is not.
   app.use('/api/assistant', requireFeature(services, 'assistant'))
   app.use('/api/assistant/*', requireFeature(services, 'assistant'))
@@ -289,6 +297,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
     app,
     services,
     live,
+    push,
     activity,
     mcp,
     adminMcp,
@@ -315,6 +324,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         stopAvatars = services.integrations?.avatars.start() ?? null
       }
       environments.start()
+      // The VAPID keys exist from the first start, generated when they aren't configured (src/push).
+      void push.keys().catch((err) => log.warn('web push keys unavailable', { err: errorMessage(err) }))
       if (opts.http === false) return { port: null }
       const port = opts.port ?? config.PORT
       const started = await new Promise<ServerType>((resolve, reject) => {
@@ -336,6 +347,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
       stopping ??= (async () => {
         log.info('shutting down')
         live.close()
+        stopPush()
         idleStopper.stop()
         keeper.stop()
         terminals.close()

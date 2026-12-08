@@ -584,6 +584,19 @@ export const configSchema = z.object({
   ),
   /** Slack's OpenID issuer (default https://slack.com): only for testing against a stand-in. */
   SLACK_SIGNIN_ISSUER: url(['http:', 'https:']),
+  // ── Web Push (src/push) ──
+  /**
+   * The VAPID key pair push notifications are signed with (base64url, as `web-push generate-vapid-keys` prints them):
+   * both, or neither. Without them the first start generates a pair and keeps it as the global secrets
+   * `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`. Changing the pair drops every device's subscription.
+   */
+  VAPID_PUBLIC_KEY: optStr,
+  VAPID_PRIVATE_KEY: optStr,
+  /** Who push services contact about our pushes: a `mailto:` or `https:` URL. Default: `mailto:` ADMIN_EMAIL, else PUBLIC_URL. */
+  VAPID_SUBJECT: optStr.refine(
+    (v) => v === undefined || /^(mailto:.+@.+|https:\/\/.+)$/.test(v),
+    'must be a mailto: or https: URL, e.g. mailto:ops@example.com',
+  ),
   /** A bearer token that may read `/metrics` (besides admins). */
   METRICS_TOKEN: optStr.refine((v) => v === undefined || v.length >= 16, 'must be at least 16 characters'),
   /** Domain of live previews (`<env>-<port>.<PREVIEW_DOMAIN>`): the only origins the UI may frame. */
@@ -709,6 +722,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     issues.push(`Sign in with Slack: set all of ${slack.join(', ')}, or none (missing ${slack.filter((k) => !c[k]).join(', ')})`)
   if (slack.every((k) => c[k]) && !c.PUBLIC_URL)
     issues.push('Sign in with Slack: needs PUBLIC_URL (its redirect URL is <PUBLIC_URL>/auth/slack/callback)')
+  if (!!c.VAPID_PUBLIC_KEY !== !!c.VAPID_PRIVATE_KEY)
+    issues.push('VAPID: set both VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY, or neither')
   const badEgress = c.DEFAULT_EGRESS.filter((e) => !parseEgressEntry(e))
   if (badEgress.length) issues.push(`DEFAULT_EGRESS: not hostname globs: ${badEgress.join(', ')}`)
   if (c.PREVIEW_PUBLIC_URL && c.PUBLIC_URL && new URL(c.PREVIEW_PUBLIC_URL).hostname === new URL(c.PUBLIC_URL).hostname)

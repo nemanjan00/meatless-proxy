@@ -94,6 +94,8 @@ first by a small built-in loader; variables already set win.
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URL` | none | Optional sign-in with an identity provider: all four or none. The redirect URL is `<PUBLIC_URL>/auth/oidc/callback` |
 | `OIDC_HOSTED_DOMAIN` | none | With the four above: only accounts of this Google Workspace domain sign in (a bare domain, e.g. `example.com`) |
 | `SLACK_SIGNIN_CLIENT_ID`, `SLACK_SIGNIN_CLIENT_SECRET`, `SLACK_SIGNIN_TEAM_ID` | none | Optional "Sign in with Slack": a Slack app's client id and secret and the workspace's team id (`T…`), all three or none; needs `PUBLIC_URL` (the redirect URL is `<PUBLIC_URL>/auth/slack/callback`). See [docs/setup.md](../../docs/setup.md#sign-in-with-slack) |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | generated | The Web Push key pair (base64url), both or neither. Without them the first start generates a pair and keeps it in the secret store, scoped to the tool `vegan.push`. See [docs/setup.md](../../docs/setup.md#installing-the-app-and-push-notifications) |
+| `VAPID_SUBJECT` | `mailto:<ADMIN_EMAIL>` | Who push services contact about our pushes: `mailto:` or `https:` |
 | `METRICS_TOKEN` | none | A bearer token (16+ characters) that may read `/metrics`, besides admins |
 | `PREVIEW_DOMAIN` | none | Live previews' domain: each preview is `<env>-<port>.<PREVIEW_DOMAIN>` (needs `PUBLIC_URL`, wildcard DNS and a wildcard certificate), and the UI may frame `https://*.<PREVIEW_DOMAIN>` and nothing else. See [Live previews](#live-previews) |
 | `PREVIEW_PORT` | `3001` | The preview listener. Without `PREVIEW_DOMAIN` it is the previews' (and artifacts') origin (the harness's host on this port); with it, the reverse proxy sends `*.<PREVIEW_DOMAIN>` here. `0` turns previews and artifacts off |
@@ -179,6 +181,17 @@ Exactly the routes of `@mp/api` (`ROUTES`), plus:
   (`src/notification-prefs.ts`): the signed-in person's own notification preferences (viewers too), one
   `notification_prefs` record keyed by the contact id, defaults until changed; unknown fields and wrong types are 400.
   `inbox_state` and `notification_prefs` are hidden from the records API.
+- Web Push (`src/push`, docs/spec.md "Install and push"): `GET /api/me/push` → `{ publicKey, devices }`,
+  `POST /api/me/push-subscriptions` (the browser's `PushSubscription.toJSON()` plus `device`; the endpoint must be a
+  browser push service over https; 201), `DELETE /api/me/push-subscriptions { endpoint }` (your own only) and
+  `POST /api/me/push-subscriptions/test { endpoint? }` → `{ sent }`. One `push_subscription` record per browser
+  (keyed by a hash of its endpoint; hidden from the records API). `PushService` follows the bus like the live hub
+  (`chat.message`, `run.state`, new proposals), asks `PersonInbox` whether each event is an item for each person with
+  push on, and sends it (`web-push`; tests pass `overrides.push.send`) unless the channel is muted; 404 and 410
+  delete the subscription. The VAPID keys come from `VAPID_*`, else the secret store (scope `tool:vegan.push`), else
+  the first start generates them there. The web build is served with `/sw.js` and `/manifest.webmanifest` at
+  `no-cache` (the worker also gets `Service-Worker-Allowed: /`), and the CSP has `worker-src 'self'` and
+  `manifest-src 'self'`.
 - `POST /api/employees/:id/ssh-key` → `{ employeeId, publicKey }`: rotates the employee's SSH keypair (admins).
 - The employee page's routes (`@mp/api` `SETUP_ROUTES`, served by `src/setup`, see [Employees and guided
   setup](#employees-and-guided-setup)): `POST /api/employees`, `GET /api/employees/:id/ssh-key`,

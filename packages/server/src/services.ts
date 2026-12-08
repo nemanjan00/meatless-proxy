@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { createChat, createChatAttachments, type Chat, type ChatAttachments, type ImageDescriber } from '@mp/chat'
 import { createChecklists, type Checklists } from '@mp/checklists'
+import type { PushOptions } from './push/index.ts'
 import type { ContainerRuntime } from '@mp/containers'
 import { dockerRuntime } from '@mp/containers-docker'
 import {
@@ -144,6 +145,8 @@ export interface AppOverrides {
   auth?: AuthOptions
   /** OAuth for MCP clients: rate limits, for tests (src/oauth). */
   oauth?: OAuthRoutesOptions
+  /** Web Push: how a push is sent (tests pass a fake; default the `web-push` package, src/push). */
+  push?: PushOptions
   /** How public skill sources are read. Default: GitHub (tests pass `fakeSkillSource`). */
   skillFetcher?: SkillSourceFetcher
   /** Runs after the services are wired and before bootstrap: register extra tools or hooks. */

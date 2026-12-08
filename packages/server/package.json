@@ -52,6 +52,10 @@
     "hono": "^4.13.10",
     "ioredis": "^6.0.0",
     "pg": "^8.23.0",
+    "web-push": "^4.0.0",
     "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/web-push": "^3.6.4"
   }
 }

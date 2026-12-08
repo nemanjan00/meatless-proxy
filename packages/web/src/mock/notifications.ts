@@ -95,14 +95,28 @@ export function createMockNotifier(db: MockDb, emit: Emit, contactId: string = C
   return notifier
 }
 
-/** `GET/PUT /api/me/notifications` over one in-memory record. */
+/** A made-up VAPID public key (65 bytes, base64url): the mock never pushes. */
+export const MOCK_VAPID_PUBLIC_KEY = `B${'A'.repeat(86)}`
+
+/** `GET/PUT /api/me/notifications` over one in-memory record, and push subscriptions kept in memory. */
 export function createMockNotificationsApi(ctx: { delay: <T>(v: T) => Promise<T> }): NotificationsApi {
   let prefs: NotificationPrefs = structuredClone(DEFAULT_NOTIFICATION_PREFS)
+  const devices = new Set<string>()
   return {
     notificationPrefs: () => ctx.delay(prefs),
     setNotificationPrefs: (patch) => {
       prefs = { ...prefs, ...patch, mutedChannels: [...new Set(patch.mutedChannels ?? prefs.mutedChannels)] }
       return ctx.delay(prefs)
     },
+    pushConfig: () => ctx.delay({ publicKey: MOCK_VAPID_PUBLIC_KEY, devices: devices.size }),
+    addPushSubscription: (sub) => {
+      devices.add(sub.endpoint)
+      return ctx.delay({ ok: true as const })
+    },
+    removePushSubscription: (endpoint) => {
+      devices.delete(endpoint)
+      return ctx.delay({ ok: true as const })
+    },
+    testPush: (endpoint) => ctx.delay({ sent: endpoint ? (devices.has(endpoint) ? 1 : 0) : devices.size }),
   }
 }
