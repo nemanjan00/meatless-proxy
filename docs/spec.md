@@ -2358,7 +2358,10 @@ count).
   restart, the idle stop, or the environment gone: checked on every use too).
   The preview listener re-checks a share-made cookie on use (its verdict is
   cached for 5 seconds, and forgotten at once when a share is revoked,
-  approved or ended), so ending a share ends its cookies.
+  approved or ended), so ending a share ends its cookies. Open sockets (hot
+  reload, a desktop) are checked again too: at once when their share changes,
+  and every 30 seconds for everyone, so a revoked share or a viewer who lost
+  access doesn't keep a socket the request that opened it no longer would.
 - **Separation holds.** The preview origin still never receives the harness
   cookie, the harness still refuses requests on or from preview origins (`/p/`
   and `/previews/open` included), and share keys are only ever exchanged on the
