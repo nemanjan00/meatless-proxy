@@ -19,7 +19,10 @@ import {
   scheduledTaskDedupeKey,
   scheduledTaskEvent,
   scheduledTaskId,
+  MAX_TASK_OCCURRENCES,
+  nextFirings,
   taskName,
+  taskOccurrences,
   zonedTime,
 } from '../src/index.ts'
 
@@ -410,5 +413,66 @@ describe('task names', () => {
     const fired = scheduledTaskEvent(renamed, '2026-09-30T09:00:00.000Z')
     expect(fired.text).toContain(`(Scheduled task ${renamed.id} "Deploy queue check", every weekday 09:00 UTC`)
     expect(fired.payload).toMatchObject({ name: 'Deploy queue check' })
+  })
+})
+
+describe('occurrences for a calendar', () => {
+  const P = Date.parse
+  const base = { timezone: 'Europe/Belgrade', done: false, enabled: true, lastScheduledAt: '2026-01-01T00:00:00.000Z' }
+  const now = P('2026-01-01T00:00:00Z')
+  const cron = (c: string, extra: Partial<typeof base> = {}) => ({ ...base, ...extra, when: { type: 'cron' as const, cron: c } })
+
+  it('expands a recurring task in its time zone, across a daylight-saving change, like the scheduler', () => {
+    // Europe/Belgrade moves to summer time on 2027-03-28: 09:00 is 08:00Z before and 07:00Z after.
+    const daily = taskOccurrences(cron('0 9 * * *'), P('2027-03-26T00:00:00Z'), P('2027-03-30T00:00:00Z'), now)
+    expect(daily).toEqual({
+      at: ['2027-03-26T08:00:00.000Z', '2027-03-27T08:00:00.000Z', '2027-03-28T07:00:00.000Z', '2027-03-29T07:00:00.000Z'],
+      truncated: false,
+    })
+    // 02:30 doesn't exist that night: it fires at the first moment after (03:30 summer time), once.
+    const skipped = taskOccurrences(cron('30 2 * * *'), P('2027-03-27T00:00:00Z'), P('2027-03-30T00:00:00Z'), now)
+    expect(skipped.at).toEqual(['2027-03-27T01:30:00.000Z', '2027-03-28T01:30:00.000Z', '2027-03-29T00:30:00.000Z'])
+    // 02:30 happens twice on 2026-10-25: it fires once.
+    const repeated = taskOccurrences(cron('30 2 * * *'), P('2026-10-24T00:00:00Z'), P('2026-10-27T00:00:00Z'), now)
+    expect(repeated.at).toEqual(['2026-10-24T00:30:00.000Z', '2026-10-25T00:30:00.000Z', '2026-10-26T01:30:00.000Z'])
+    // The same slots the scheduler's own math gives.
+    const sched = { cron: '30 2 * * *', timezone: 'Europe/Belgrade' }
+    expect(repeated.at).toEqual(
+      nextFirings(sched, P('2026-10-24T00:00:00Z'), P('2026-10-27T00:00:00Z')).map((d) => d.toISOString()),
+    )
+  })
+
+  it('counts from the start of the range, but never before now or the last slot handled', () => {
+    const range = [P('2026-10-05T00:00:00Z'), P('2026-10-08T00:00:00Z')] as const
+    const utc = { timezone: 'UTC' }
+    // `from` itself is included, `to` isn't.
+    expect(taskOccurrences(cron('0 0 * * *', utc), ...range, now).at).toEqual([
+      '2026-10-05T00:00:00.000Z',
+      '2026-10-06T00:00:00.000Z',
+      '2026-10-07T00:00:00.000Z',
+    ])
+    expect(taskOccurrences(cron('0 0 * * *', utc), ...range, P('2026-10-06T12:00:00Z')).at).toEqual(['2026-10-07T00:00:00.000Z'])
+    const handled = cron('0 0 * * *', { ...utc, lastScheduledAt: '2026-10-06T00:00:00.000Z' })
+    expect(taskOccurrences(handled, ...range, now).at).toEqual(['2026-10-07T00:00:00.000Z'])
+    // Paused: the slots it would fire at if resumed (resuming starts from now).
+    expect(taskOccurrences({ ...handled, enabled: false }, ...range, now).at).toHaveLength(3)
+  })
+
+  it('caps a dense task and says so; one-offs, finished tasks and bad input', () => {
+    const minutely = taskOccurrences(cron('* * * * *'), P('2026-10-05T00:00:00Z'), P('2026-10-12T00:00:00Z'), now)
+    expect(minutely.at).toHaveLength(MAX_TASK_OCCURRENCES)
+    expect(minutely.truncated).toBe(true)
+    const hour = [P('2026-10-05T00:00:00Z'), P('2026-10-05T01:00:00Z')] as const
+    expect(taskOccurrences(cron('* * * * *'), ...hour, now, 60).truncated).toBe(false)
+    expect(taskOccurrences(cron('* * * * *'), ...hour, now, 59)).toMatchObject({ truncated: true })
+
+    const range = [P('2026-10-05T00:00:00Z'), P('2026-10-08T00:00:00Z')] as const
+    const once = { ...base, when: { type: 'once' as const, at: '2026-10-06T14:00:00.000Z' } }
+    expect(taskOccurrences(once, ...range, now).at).toEqual(['2026-10-06T14:00:00.000Z'])
+    expect(taskOccurrences(once, P('2026-10-07T00:00:00Z'), range[1], now).at).toEqual([])
+    expect(taskOccurrences({ ...once, done: true }, ...range, now).at).toEqual([])
+    expect(taskOccurrences(cron('0 9 * * *', { done: true }), ...range, now).at).toEqual([])
+    expect(taskOccurrences(cron('0 9 * * *'), range[1], range[0], now).at).toEqual([])
+    expect(taskOccurrences(cron('nope'), ...range, now).at).toEqual([])
   })
 })

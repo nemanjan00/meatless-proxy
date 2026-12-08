@@ -1,19 +1,23 @@
 import type * as Api from '@mp/api'
+import { MAX_OCCURRENCE_RANGE_DAYS, runOutcome } from '@mp/api'
 import { DeniedError, NotFoundError, UnavailableError, ValidationError, errorMessage } from '@mp/core'
 import {
   checkTimeZone,
   checkWhen,
   describeWhen,
   formatLocal,
+  MAX_TASK_OCCURRENCES,
   nextFirings,
+  SCHEDULED_TASK_FIRED,
   scheduledTaskId,
   taskName,
+  taskOccurrences,
   type ScheduledTask,
   type ScheduledTaskPatch,
   type TaskRun,
   type TaskRunState,
 } from '@mp/events'
-import { SessionTopics, TERMINAL_RUN_STATES, type RunStateChanged } from '@mp/sessions'
+import { RUN_KIND, type RunData, SessionTopics, TERMINAL_RUN_STATES, type RunStateChanged } from '@mp/sessions'
 import type { ScheduleService, WhenInput } from '@mp/stdlib'
 import { type Context, Hono } from 'hono'
 import type { GuardContext } from '../auth/guard.ts'
@@ -33,6 +37,10 @@ export { scheduledTaskRecipients } from './recipients.ts'
  * as its runs move (`trackScheduledRuns`).
  */
 
+/** The most firings the calendar reads for a range: beyond it the oldest are shown, which is enough for six weeks. */
+const MAX_RANGE_FIRINGS = 5000
+/** Runs are looked up by the firings that started them, this many at a time. */
+const RUN_LOOKUP_CHUNK = 200
 const MANAGE_DENIED = 'only admins and the person who asked for it can change a scheduled task'
 const OUTPUT_CHARS = 500
 const SYSTEM = { type: 'system' as const, id: 'schedules' }
@@ -268,6 +276,89 @@ export function scheduleRoutes(s: Services, vis: ChatVisibility): Hono {
         ? [when.at]
         : nextFirings({ cron: when.cron, timezone }, now, now + 400 * 86_400_000, 5).map((d) => d.toISOString())
     return c.json({ when, timezone, description: describeWhen(when, timezone), next } satisfies Api.SchedulePreview)
+  })
+
+  /**
+   * The calendar: when each visible task is still to fire in `[from, to)` (expanded from its cron in its time
+   * zone by the scheduler's own math, capped per task), and its firings in the range with what became of them
+   * (one query for the `scheduled_task.fired` events, one per 200 of them for the runs they started).
+   */
+  app.get('/api/schedules/occurrences', async (c) => {
+    const q = c.req.query()
+    const from = Date.parse(requireString(q.from, 'from'))
+    const to = Date.parse(requireString(q.to, 'to'))
+    if (Number.isNaN(from) || Number.isNaN(to)) throw new BadRequestError('from and to must be ISO times')
+    if (!(to > from)) throw new BadRequestError('to must be after from')
+    if (to - from > MAX_OCCURRENCE_RANGE_DAYS * 86_400_000)
+      throw new BadRequestError(`the range must be at most ${MAX_OCCURRENCE_RANGE_DAYS} days`)
+    const now = s.clock.now()
+    let tasks = await s.scheduledTasks.list(q.employeeId ? { employeeId: q.employeeId } : {})
+    if (q.taskId) tasks = tasks.filter((t) => t.id === q.taskId)
+    const shown: ScheduledTask[] = []
+    for (const t of tasks) if (await visible(c, t)) shown.push(t)
+    const byId = new Map(shown.map((t) => [t.id, t]))
+
+    // Firings in the range: the events the scheduler ingested, and the runs they started.
+    const events = shown.length
+      ? (
+          await s.rawEvents.query({
+            source: 'schedule',
+            type: SCHEDULED_TASK_FIRED,
+            since: new Date(from).toISOString(),
+            until: new Date(to).toISOString(),
+            limit: MAX_RANGE_FIRINGS,
+          })
+        ).filter((e) => byId.has(scheduledTaskId(e.data) ?? ''))
+      : []
+    const runByEvent = new Map<string, { id: string; data: RunData }>()
+    for (let i = 0; i < events.length; i += RUN_LOOKUP_CHUNK) {
+      const ids = events.slice(i, i + RUN_LOOKUP_CHUNK).map((e) => e.id)
+      const runs = await s.records.query<RunData>(RUN_KIND, { where: [{ field: 'cause.eventId', op: 'in', value: ids }] })
+      for (const r of runs.items)
+        if (r.data.cause.eventId && !runByEvent.has(r.data.cause.eventId)) runByEvent.set(r.data.cause.eventId, r)
+    }
+    const runs = new Map<string, Api.ScheduleRunMark[]>()
+    const add = (taskId: string, mark: Omit<Api.ScheduleRunMark, 'outcome'>) => {
+      const at = Date.parse(mark.at)
+      if (!(at >= from && at < to)) return
+      const list = runs.get(taskId) ?? []
+      if (list.length < MAX_TASK_OCCURRENCES) list.push({ ...mark, outcome: runOutcome(mark.state) })
+      runs.set(taskId, list)
+    }
+    for (const e of events) {
+      const task = byId.get(scheduledTaskId(e.data)!)!
+      const payload = (e.data.payload ?? {}) as { at?: unknown; manual?: unknown }
+      const at = typeof payload.at === 'string' ? payload.at : e.data.receivedAt
+      const run = runByEvent.get(e.id)
+      // A follow-up's firing may go to a run's inbox: the task's last run says which.
+      const last = task.data.lastRun?.eventId === e.id ? task.data.lastRun : undefined
+      const state: Api.ScheduleRunState = run
+        ? (run.data.state as Api.ScheduleRunState)
+        : (last?.state ?? (e.data.routed ? 'cancelled' : 'queued'))
+      const runId = run?.id ?? last?.runId
+      const sessionId = run?.data.sessionId ?? last?.sessionId
+      add(task.id, {
+        at,
+        state,
+        ...(runId ? { runId } : {}),
+        ...(sessionId ? { sessionId } : {}),
+        ...(payload.manual === true ? { manual: true } : {}),
+      })
+    }
+    // A one-off missed while the harness was down never fired: its last run says so.
+    for (const t of shown) {
+      const last = t.data.lastRun
+      if (last && !last.eventId && last.state === 'missed') add(t.id, { at: last.at, state: 'missed' })
+    }
+
+    const items: Api.ScheduleTaskOccurrences[] = []
+    for (const t of shown) {
+      const occ = taskOccurrences(t.data, from, to, now)
+      const marks = (runs.get(t.id) ?? []).sort((a, b) => a.at.localeCompare(b.at))
+      if (!occ.at.length && !marks.length) continue
+      items.push({ taskId: t.id, occurrences: occ.at, truncated: occ.truncated, runs: marks })
+    }
+    return c.json({ from: new Date(from).toISOString(), to: new Date(to).toISOString(), items } satisfies Api.ScheduleOccurrences)
   })
 
   app.get('/api/schedules', async (c) => {

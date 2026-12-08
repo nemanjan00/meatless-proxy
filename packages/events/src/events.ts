@@ -134,6 +134,8 @@ export interface EventQuery {
   subjectKey?: string
   /** ISO timestamp: events received at or after it. */
   since?: string
+  /** ISO timestamp: events received before it. */
+  until?: string
   limit?: number
 }
 
@@ -645,6 +647,7 @@ export function createEvents(opts: EventsOptions): Events {
       if (q.routed !== undefined) where.push({ field: 'routed', op: 'eq', value: q.routed })
       if (q.subjectKey !== undefined) where.push({ field: 'subjectKey', op: 'eq', value: q.subjectKey })
       if (q.since !== undefined) where.push({ field: 'receivedAt', op: 'gte', value: q.since })
+      if (q.until !== undefined) where.push({ field: 'receivedAt', op: 'lt', value: q.until })
       return (
         await records.query<EventData>('event', {
           where,
