@@ -5576,6 +5576,26 @@ first and says what it does; resuming doesn't ask.
   opened from history and watched live. Every session can be opened and read in
   full: messages, tool calls with their inputs and outputs, container logs, and
   git changes.
+- **Chat in a session's history.** A Slack or Telegram message that reached
+  the session reads as a chat message, not as the event text the model got:
+  the writer's picture (their contact's, when a contact has that handle) and
+  name, the conversation (`#billing`, DM), whether it's in a thread, the time,
+  and the text with its formatting (Slack mrkdwn: bold, italic, strike, code,
+  code blocks, quotes, lists, links, mentions and channels by name, common
+  `:emoji:`; Telegram text as written), files as chips, a shared message as a
+  quote, and **Open in Slack** when the workspace is known. An untrusted event
+  keeps its **untrusted** mark (and **context only** when no answer is
+  expected). What the employee posted in Slack or Telegram (a post, reply,
+  edit or upload that succeeded) reads as its own message, on the right in its
+  colour with its avatar; an uploaded image is previewed from its files, and
+  a reaction is an emoji pill on the message it's on. A call that failed or is
+  still running stays a tool call. **Details** shows the event as the model
+  read it, and **Tool call** the call itself. Messages of one thread (or one
+  DM) that follow each other are drawn as one conversation; the history keeps
+  its order, with tool calls, reasoning and notes between them as before.
+  The rendering is read from the history alone (the event header and the call's
+  arguments and result); the mrkdwn renderer is shared (`lib/mrkdwn.tsx`), and
+  it never puts message text into the page as HTML.
 - **Sessions list.** Every session, in status tabs (All, Live, Ongoing, Done)
   and grouped by status, employee or fork tree. A filter bar narrows it by
   employee, project (sessions linked to it, except by a passing mention),

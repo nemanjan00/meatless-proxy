@@ -157,7 +157,17 @@ The app is dense, like Linear's app. The layout follows its patterns:
   schema) and its links, edited inline.
 - **Session view:** the history is a timeline of entries (messages, tool calls
   collapsed to one line, summaries and pointers marked). The fork tree is in a
-  side panel, and threads and usage are in tabs.
+  side panel, and threads and usage are in tabs. Slack and Telegram messages
+  in it are chat bubbles (14 px): a person's on the left on bg level 1 with
+  their 24 px picture, the employee's on the right on the accent tint with a
+  border of indigo at 30 %, each with a 12 px radius (4 px at the corner by
+  the avatar). Above the bubble, in `micro`: the name, the conversation (a
+  `hash` or `user` icon), "thread", the time in text quaternary, badges, the
+  open-in-app icon and a **Details** / **Tool call** toggle (a chevron, text
+  quaternary). Files are 28 px chips with their file icon; reactions are
+  20 px pills (accent tint when the employee reacted). A message continuing
+  the thread above it has a small dot on the rail instead of the source icon,
+  and no conversation label.
 - **Assistant sidebar** (`⌘J` / `Ctrl J`, or the ✨ button at the right of
   every page header): the [dashboard assistant](spec.md#the-dashboard-assistant)
   in a resizable panel on the right (380 px by default, 300–640 px), a
