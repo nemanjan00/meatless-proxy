@@ -188,6 +188,37 @@ describe('identity resolver', () => {
     expect((await w.link('slack', 'U40'))?.data).toMatchObject({ status: 'linked', contactId: dana.id })
   })
 
+  it('never links by name a contact who can sign in, or someone from outside: an admin decides', async () => {
+    // A name is the user's own choice: linking by it would hand them this contact's sign-in (Sign in with Slack).
+    const lee = await w.directory.contacts.create({
+      name: 'Lee Example',
+      handles: [{ system: 'gitlab', id: 'lee' }],
+      source: 'gitlab',
+      access: 'admin',
+    } as never)
+    f.users.set('U43', { handle: { system: 'slack', id: 'U43' }, email: 'someone@example.com', name: 'Lee Example' })
+    expect(await w.resolver.resolve(integration, f.lookup, { system: 'slack', id: 'U43' })).toEqual({ name: 'Lee Example' })
+    const after = (await w.directory.contacts.require(lee.id)).data
+    expect(after.handles).toEqual([{ system: 'gitlab', id: 'lee' }])
+    expect(after.email).toBeUndefined()
+    expect((await w.link('slack', 'U43'))?.data).toMatchObject({ status: 'suggested', suggestedContactId: lee.id })
+
+    const kai = await w.directory.contacts.create({
+      name: 'Kai Example',
+      handles: [{ system: 'gitlab', id: 'kai' }],
+      source: 'gitlab',
+      access: 'none',
+    } as never)
+    f.users.set('U44', {
+      handle: { system: 'slack', id: 'U44' },
+      email: 'kai@partner.example',
+      name: 'Kai Example',
+      outside: 'guest',
+    })
+    await w.resolver.resolve(integration, f.lookup, { system: 'slack', id: 'U44' })
+    expect((await w.directory.contacts.require(kai.id)).data.email).toBeUndefined()
+  })
+
   it('records a Slack guest or someone from another organisation as outside the company', async () => {
     f.users.set('U41', {
       handle: { system: 'slack', id: 'U41' },

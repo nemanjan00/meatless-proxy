@@ -133,6 +133,16 @@ describe('assistant sidebar', () => {
     expect(confirm).toHaveBeenCalledTimes(1)
   })
 
+  it('shows the whole request on the card, query included', async () => {
+    await renderAt('/now')
+    await openPanel()
+    await ask('forget the wiki secret')
+    const card = await within(panel()!).findByTestId('assistant-change', {}, { timeout: 8000 })
+    expect(within(card).getByTestId('assistant-change-request')).toHaveTextContent(
+      'DELETE /api/secrets?name=WIKI_TOKEN&scopeType=global',
+    )
+  })
+
   it('shows a question it asked an employee for you, with the thread and the reply', async () => {
     await renderAt('/now')
     await openPanel()

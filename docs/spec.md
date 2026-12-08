@@ -1632,6 +1632,10 @@ sessions and runs, and the kill switch.
 - **Only `/api/` paths.** The path is resolved first: `..`, another origin,
   `/mcp` and anything outside `/api/` are refused. Bodies are JSON (no
   multipart uploads).
+- **No credentials.** It never mints them: API and MCP tokens, sign-in
+  links and approving an app's sign-in are refused (by the guard, on the
+  path as routed), so an app's short-lived token never turns into one that
+  outlives it or its revocation.
 - **Stateless.** Each request is answered on its own (JSON responses, no
   session id, no notifications); chat and pushes stay on `/mcp`.
 - **Settings › Admin agent** (admins) documents it in the web UI: a token
@@ -1723,6 +1727,10 @@ When an event's actor handle (`slack:<id>`, `telegram:<user id>`, `gitlab:<usern
    showing up in a second system: the handle and the email are added to it.
    (Live, every colleague who first appeared in GitLab, which often has no
    public email, stayed anonymous in Slack until an admin linked them.)
+   Never when that contact can sign in (an access other than `none`) or the
+   user is from outside the company: a name is the user's own choice, and the
+   link would hand them that contact's sign-in (Sign in with Slack trusts the
+   handle). Those are suggestions too.
    Otherwise, **same name only**: a person with exactly that name (or display
    name) and no handle in that system yet may be the same person, or not. The
    harness doesn't guess: it records a **suggestion** for an admin, and the
@@ -2571,6 +2579,11 @@ being built.
     point, `<preview origin>/__mp_preview/open?env=&port=`, and the origin
     remembers the last preview it showed in `mp_preview_where` (not a
     credential, only where to bounce; `mp_*`, so the app never sees it).
+  - **No service workers on a shared origin.** A service worker answers for
+    every page under its scope, tokens and keys in their URLs included. In port
+    mode one origin serves every preview, desktop and artifact, so the listener
+    refuses every service worker script (`Service-Worker: script`) there; in
+    domain mode only under the reserved `/__mp_preview/` prefix.
 - The session page shows the preview in a frame next to the history. It
   reloads as the employee changes the code, and it's marked with which commit
   is running.
@@ -2626,7 +2639,10 @@ count).
   restart, the idle stop, or the environment gone: checked on every use too).
   The preview listener re-checks a share-made cookie on use (its verdict is
   cached for 5 seconds, and forgotten at once when a share is revoked,
-  approved or ended), so ending a share ends its cookies.
+  approved or ended), so ending a share ends its cookies. Open sockets (hot
+  reload, a desktop) are checked again too: at once when their share changes,
+  and every 30 seconds for everyone, so a revoked share or a viewer who lost
+  access doesn't keep a socket the request that opened it no longer would.
 - **Separation holds.** The preview origin still never receives the harness
   cookie, the harness still refuses requests on or from preview origins (`/p/`
   and `/previews/open` included), and share keys are only ever exchanged on the
@@ -5262,8 +5278,11 @@ All of these update live over the WebSocket.
   (admins and themselves), **Sign-in link**, and **Deactivate** / **Reactivate**
   (admins, with a confirmation).
 - Everyone reads the directory; members edit people's profiles (not AI
-  employees or agents); admins add people, change access, send sign-in links
-  and deactivate; admins and the person decide on suggestions about them. The
+  employees or agents), but not someone else's email or handles: those are
+  how a person signs in and who they are in integrations, so only admins and
+  the person themself change them (on the generic records API, admins only,
+  and only admins add or delete contacts there); admins add people, change
+  access, send sign-in links and deactivate; admins and the person decide on suggestions about them. The
   API is `GET/POST /api/people`, `GET/PATCH /api/people/:id`, `POST
   /api/people/:id/{sign-in-link,deactivate,reactivate}` and `POST
   /api/people/:id/suggestions/:suggestionId/{accept,reject}`.
@@ -5385,17 +5404,23 @@ them, HR included for new employees and changes to them
     other method only **prepares a change** (record kind `assistant_change`,
     not in the records API): it is refused at once when the route needs more
     access than the person has, and otherwise shown as a card with the
-    assistant's summary, the request and **Confirm** / **Cancel**. Confirming
+    assistant's summary, the whole request (method, path and query, never
+    cut, and the body) and **Confirm** / **Cancel**. Confirming
     applies it as the person, once (a second confirmation, or a cancel racing
     it, is a 409); a change nobody decided within 30 minutes expires. The
     assistant hears how it went. `POST /api/assistant/changes/:id/confirm`
     and `…/cancel` are the person's own; anyone else gets a 404.
   - Some routes are closed to it even when the person may use them:
-    credentials (API tokens, sign-in links, preview tokens), routes that take
-    or return secret values (setting a secret, an integration's secrets, a
-    new or rotated webhook), import and export, and its own routes (it never
-    confirms its own changes). String fields that look like secrets
-    (`token`, `password`, `apiKey`, …) are redacted from what it reads.
+    credentials (API tokens, sign-in links, preview and desktop tokens,
+    artifact tokens, a port's shares with their keys and personal links),
+    routes that take or return secret values (setting a secret, an
+    integration's secrets, a new or rotated webhook), import and export, and
+    its own routes (it never confirms its own changes). They are checked on
+    the path as the API routes it, after decoding (`/api/aut%68` is
+    `/api/auth`), both when the change is prepared and by the guard itself
+    on every request the assistant makes; a path whose escapes change it is
+    refused. String fields that look like secrets (`token`, `password`,
+    `apiKey`, …) are redacted from what it reads.
   - `assistant.ask_employee { employee, question, new_topic?, thread_id?,
     wait_seconds? }` asks an AI employee (by `@handle`, name or id) for the
     person, the way they would in [harness chat](#harness-chat): through
