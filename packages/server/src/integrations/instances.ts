@@ -26,7 +26,12 @@ export interface IntegrationInstance {
   /** The API base URL in use, when the spec has one configured (not a secret). */
   baseUrl?: string
   /** Calls a tool through the instance's MCP client. Output is parsed JSON when the text is JSON. */
-  callTool(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ output: Json; isError: boolean }>
+  callTool(
+    tool: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+    timeoutMs?: number,
+  ): Promise<{ output: Json; isError: boolean }>
   /** Tool definitions from the MCP server. */
   listTools(): Promise<IntegrationToolInfo[]>
   close(): Promise<void>
@@ -163,11 +168,11 @@ export function createInstance(
     hasToken: !!values[spec.tokenSecret],
     hasWebhookSecret: !!values[spec.webhookSecret],
     ...(baseUrl ? { baseUrl } : {}),
-    async callTool(tool, args, signal) {
+    async callTool(tool, args, signal, timeoutMs) {
       const c = await connect()
       try {
         const res = await c.callTool({ name: tool, arguments: args }, undefined, {
-          timeout: REQUEST_TIMEOUT_MS,
+          timeout: timeoutMs ?? REQUEST_TIMEOUT_MS,
           ...(signal ? { signal } : {}),
         })
         const r = res as { content?: unknown; structuredContent?: unknown; isError?: unknown }

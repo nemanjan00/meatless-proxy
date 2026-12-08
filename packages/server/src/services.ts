@@ -466,6 +466,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
           logger: logger.child({ component: 'sandbox' }),
           ...(config.FILES_VOLUME ? { filesVolume: config.FILES_VOLUME } : {}),
           user: config.SANDBOX_USER,
+          maxTimeoutMs: config.CODE_MAX_TIMEOUT_S * 1000,
           limits: { cpus: config.SANDBOX_CPUS, memoryMb: config.SANDBOX_MEMORY_MB, pids: config.SANDBOX_PIDS },
           // No project: the employee's own list, its direct network, or DEFAULT_EGRESS.
           egress: async (id) => {
@@ -825,6 +826,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     compactKeep: config.CONTEXT_COMPACT_KEEP,
     contextBoundaryAt: config.CONTEXT_BOUNDARY_AT,
     toolResultMaxChars: config.TOOL_RESULT_MAX_CHARS,
+    toolTimeoutMs: Math.round(config.TOOL_TIMEOUT_S * 1000),
     // A scheduled task's own session (continuing runs) is compacted before a run once it grows past a size.
     compactBeforeRun: (run, session) =>
       config.TASK_COMPACT_TOKENS > 0 && run.data.mode === 'continuing' && typeof session.data.meta?.scheduledTaskId === 'string'

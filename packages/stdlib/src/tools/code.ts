@@ -2,7 +2,7 @@ import { errorMessage } from '@mp/core'
 import { LANGUAGES, type Language, type Sandbox } from '@mp/sandbox'
 import type { SessionData } from '@mp/sessions'
 import { DEFAULT_CODE_MAX_TOOL_CALLS, cellTools } from '../code-mode.ts'
-import { fail, ok, type Kit } from '../kit.ts'
+import { fail, ok, TOOL_TIMEOUT_GRACE_MS, type Kit } from '../kit.ts'
 
 const ENDED: readonly SessionData['status'][] = ['done', 'abandoned']
 
@@ -13,6 +13,7 @@ export interface CodeToolOptions {
 
 export function registerCodeTools(kit: Kit, sandbox: Sandbox, o: CodeToolOptions = {}): void {
   const maxCalls = o.maxToolCalls ?? DEFAULT_CODE_MAX_TOOL_CALLS
+  const { defaultMs, maxMs } = sandbox.timeouts
   kit.tool(
     {
       name: 'code.run',
@@ -21,13 +22,17 @@ export function registerCodeTools(kit: Kit, sandbox: Sandbox, o: CodeToolOptions
         "Your tools are callable from the code as `tools`: Python `rows = tools.fs.read(path='/a.json')`, Node `await tools.fs.read({ path: '/a.json' })` (an MCP tool mcp.<server>.<tool> as tools.<server>.<tool> or tools.mcp.<server>.<tool>); the value is the tool's output (JSON parsed), a failure raises tools.ToolError. tools.search('words') finds tools, tools.describe('name') shows one's arguments. " +
         'For 3+ data calls, joins, aggregation or exporting data to a file, write ONE code.run that calls the tools, saves what people need under /work/files (e.g. /work/files/tmp/out.csv) and returns a short summary, not the rows: tool results inside code never enter your context. ' +
         'Code may call read tools and write your own files; tools that change anything else (posting, docs, tickets, MCP writes) need allowWrites: true, and session, proposal and HR tools only work called directly. ' +
-        "The working directory is /work/files: your own files (the same ones as fs.*), so read inputs there and save outputs there to keep them (e.g. plt.savefig('chart.png')), then attach them to a chat message or fs.share them. /work/files in code.run is your filesystem root: /work/files/a.txt is /a.txt for fs.* and attachments; files_changed lists both (path and sandboxPath). Files shared with you are under /work/shared/<owner>/… (read-only unless shared for writing). Python has numpy, pandas, sympy and matplotlib. No network unless the deployment allows some hosts. A timeout (default 30 s, at most 300 s) restarts the kernel and loses its state; fresh: true runs in a throwaway kernel.",
+        `The working directory is /work/files: your own files (the same ones as fs.*), so read inputs there and save outputs there to keep them (e.g. plt.savefig('chart.png')), then attach them to a chat message or fs.share them. /work/files in code.run is your filesystem root: /work/files/a.txt is /a.txt for fs.* and attachments; files_changed lists both (path and sandboxPath). Files shared with you are under /work/shared/<owner>/… (read-only unless shared for writing). Python has numpy, pandas, sympy and matplotlib. No network unless the deployment allows some hosts. ` +
+        `A timeout (default ${defaultMs / 1000} s, at most ${maxMs / 1000} s) restarts the kernel and loses its state; fresh: true runs in a throwaway kernel. ` +
+        'Long data jobs (several slow searches or many pages): set timeoutMs to fit, and write partial results to a file as you go (append each batch to /work/files/tmp/…), so a timeout loses nothing already fetched.',
       effect: 'non_idempotent',
+      // The cell's own timeout ends it; the runner's limit is only a backstop.
+      timeoutMs: maxMs + TOOL_TIMEOUT_GRACE_MS,
       params: {
         properties: {
           language: { type: 'string', enum: [...LANGUAGES] },
           code: { type: 'string' },
-          timeoutMs: { type: 'number', description: 'Default 30000, at most 300000.' },
+          timeoutMs: { type: 'number', description: `Default ${defaultMs}, at most ${maxMs}.` },
           fresh: { type: 'boolean', description: 'Run in a new, throwaway kernel instead of this session’s.' },
           allowWrites: {
             type: 'boolean',

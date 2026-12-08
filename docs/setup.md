@@ -387,6 +387,7 @@ its working directory, so a chart it saves is a file it can share.
 | `SANDBOX_ENABLED` | `true` | turn code execution off (it also needs `DOCKER_ENABLED`) |
 | `CODE_MAX_TOOL_CALLS` | 200 | code mode: tool calls one `code.run` cell may make from its code (more are refused with an error the code sees) |
 | `CODE_MAX_TOOL_CALLS_PER_RUN` | 1000 | code mode: tool calls from code per run, all cells together |
+| `CODE_MAX_TIMEOUT_S` | 900 | the longest `timeoutMs` a `code.run` cell may ask for (the default stays 30 s) |
 | `SANDBOX_CPUS`, `SANDBOX_MEMORY_MB`, `SANDBOX_PIDS` | 1, 1024, 256 | limits per employee's container |
 | `SANDBOX_IDLE_MINUTES` | 15 | idle kernels, then containers, are stopped |
 | `FILES_DIR` | `<DATA_DIR>/files` | where employee files live, one directory per employee |
@@ -467,6 +468,7 @@ pieces. A run whose context can't be made to fit pauses with the reason.
 | `CONTEXT_BOUNDARY_AT` | 30 | percent of the window that finished earlier requests must take, when a new request starts, for the model to be told it can collapse each whole; requests it keeps the harness collapses after its next turn, keeping each request and its final reply (`0`: never) |
 | `CONTEXT_COMPACT_KEEP` | 0.15 | share of the window an automatic compaction keeps verbatim (`0`: summarise everything) |
 | `TOOL_RESULT_MAX_CHARS` | 20000 | longer tool results are stored in full and kept as a preview (`0`: never) |
+| `TOOL_TIMEOUT_S` | 120 | how long one tool call (direct or from code) may take before it ends with a "timed out" error, unless the tool declares its own limit (`code.run`, `env.exec`, `env.up`, `git.checkout`, `git.sync`, `git.push`; `sessions.wait` has none); `0`: no default limit |
 | `TOOLS_ON_DEMAND` | `true` | sessions are offered their everyday tools and load the rest with `tools.find` / `tools.load` (or by calling one), which roughly halves the fixed overhead of every model call; `false` offers every tool, every call |
 
 ## Limits and budgets

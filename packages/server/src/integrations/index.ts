@@ -266,7 +266,7 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
                     output: { error: `${spec.label} isn't set up for this employee: set the ${spec.tokenSecret} secret` },
                     isError: true,
                   }
-                const r = await instance.callTool(t.name, (args ?? {}) as Record<string, unknown>, ctx.signal)
+                const r = await instance.callTool(t.name, (args ?? {}) as Record<string, unknown>, ctx.signal, ctx.timeoutMs)
                 return r.isError ? { output: r.output, isError: true } : { output: r.output }
               }),
           ),

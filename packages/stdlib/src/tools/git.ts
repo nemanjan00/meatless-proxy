@@ -19,7 +19,19 @@ import {
 } from '@mp/git'
 import type { Session } from '@mp/sessions'
 import type { ToolContext, ToolResult } from '@mp/tools'
-import { Roles, clip, envOf, fail, ok, str, worktreesOf, type Kit, type RefWorktreeMeta, type WorktreeMeta } from '../kit.ts'
+import {
+  GIT_NETWORK_TIMEOUT_MS,
+  Roles,
+  clip,
+  envOf,
+  fail,
+  ok,
+  str,
+  worktreesOf,
+  type Kit,
+  type RefWorktreeMeta,
+  type WorktreeMeta,
+} from '../kit.ts'
 import type { StdlibDeps, WorktreeFs } from '../types.ts'
 import { INSTRUCTIONS_NOTE, nestedInstructions, rootInstructions, type AgentInstructions } from '../agent-instructions.ts'
 import { safeRelPath } from '../worktree-fs.ts'
@@ -422,6 +434,8 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
   kit.tool(
     {
       name: 'git.checkout',
+      // The first checkout clones the repository: a big one takes minutes.
+      timeoutMs: GIT_NETWORK_TIMEOUT_MS,
       description:
         "Get your own checkout of a project repository: a worktree of the local mirror on a new branch of your own (from the default branch or ref). Calling it again returns the existing checkout and doesn't switch it: to read another branch use projects.read_file { ref }, or env.up { repos: [{ project, ref }] } for a read-only copy of it in an environment. Edit with git.write_file, then git.commit and git.push; changes reach production only through a pull request. Without access to the repository, read it through the git host's tools (e.g. mcp.gitlab.get_file or mcp.github.get_file) and ask an admin to add your account to the project.",
       effect: 'idempotent',
@@ -612,6 +626,7 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
   kit.tool(
     {
       name: 'git.sync',
+      timeoutMs: GIT_NETWORK_TIMEOUT_MS,
       description:
         'Bring new commits into your branch: fetches, then merges (never rebases) your own branch from the remote if it moved (pushed from elsewhere), then your base branch (the default branch, or the ref you checked out from). Merge commits are by you. Your branch stays pushable with a normal git.push. Needs no uncommitted changes. On conflicts the merge is left in progress with conflict markers in the files: fix them, then git.commit; abort: true backs out (git merge --abort).',
       effect: 'idempotent',
@@ -690,6 +705,7 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
   kit.tool(
     {
       name: 'git.push',
+      timeoutMs: GIT_NETWORK_TIMEOUT_MS,
       description:
         "Push your branch to the remote so you can open a pull request (with the task system or git host tools). Only your own branches can be pushed; protected branches (main, releases) never. For a project hosted by the harness (a local project) there's no pull request: a person merges the branch in the web UI.",
       effect: 'idempotent',

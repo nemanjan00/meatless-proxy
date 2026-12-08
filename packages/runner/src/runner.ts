@@ -3,6 +3,7 @@ import {
   defineHook,
   errorMessage,
   isMpError,
+  LimitError,
   silentLogger,
   systemClock,
   type Clock,
@@ -62,6 +63,34 @@ import {
 import { createImageResolver, VISION_TAG, type LoadedImage } from './images.ts'
 
 export const RUNS_QUEUE = 'runs'
+
+/** How long a tool call may take, unless its definition says otherwise (`TOOL_TIMEOUT_S`). */
+export const DEFAULT_TOOL_TIMEOUT_MS = 120_000
+
+/** A tool call's time limit in ms, or undefined for none: the tool's own `timeoutMs`, else the runner's default. */
+export function toolTimeoutOf(def: Pick<ToolDefinition, 'timeoutMs'>, defaultMs: number): number | undefined {
+  if (def.timeoutMs === 'none') return undefined
+  const ms = typeof def.timeoutMs === 'number' && def.timeoutMs > 0 ? def.timeoutMs : defaultMs
+  return ms > 0 ? ms : undefined
+}
+
+/**
+ * The result of a call that ran out of time. A non-idempotent call may or may not have happened (like a call
+ * interrupted by a restart), so the model is told to check before trying again.
+ */
+export function timedOutResult(def: Pick<ToolDefinition, 'name' | 'effect'>, ms: number): ToolResult {
+  const secs = ms % 1000 === 0 ? ms / 1000 : Math.round(ms / 100) / 10
+  const after: Record<string, Json> =
+    def.effect === 'non_idempotent'
+      ? {
+          uncertain: true,
+          note: 'It may or may not have happened. Check (e.g. read the thread or search for the ticket) before trying again.',
+        }
+      : def.effect === 'idempotent'
+        ? { note: 'Safe to try again, with a smaller request if it keeps taking this long.' }
+        : { note: 'Nothing was changed. Try again with a smaller request (fewer items, a narrower search).' }
+  return { output: { error: `${def.name} timed out after ${secs} s`, code: 'timeout', ...after }, isError: true }
+}
 
 /** How much more room the summary call of an automatic compaction gets when its first answer hit the limit. */
 const SUMMARY_RETRY_FACTOR = 2
@@ -256,6 +285,12 @@ export interface RunnerOptions {
    * a preview (head and tail) with a pointer (`TOOL_RESULT_MAX_CHARS`). Default 20000; 0 turns it off.
    */
   toolResultMaxChars?: number
+  /**
+   * How long one tool call may take, direct or from code, before it ends with a "timed out" error and its signal is
+   * aborted (`TOOL_TIMEOUT_S`), unless the tool declares its own `timeoutMs`. A hung tool can't hold a run. Default
+   * 120000; 0 turns the default off (tools that declare one keep it).
+   */
+  toolTimeoutMs?: number
 }
 
 /** Limits of one run. Missing fields fall back to the runner's options. */
@@ -296,6 +331,7 @@ export function createRunner(opts: RunnerOptions): Runner {
   const maxSteps = opts.maxSteps ?? 150
   const maxFinishBlocks = opts.maxFinishBlocks ?? 5
   const maxNestedCalls = opts.maxNestedCalls ?? 1000
+  const toolTimeoutMs = opts.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS
   const noLimits: RunLimits = {}
   const limitsOf = async (run: Run, session: Session): Promise<RunLimits> =>
     opts.limitsFor ? await opts.limitsFor(run, session) : noLimits
@@ -801,6 +837,12 @@ export function createRunner(opts: RunnerOptions): Runner {
       )
     }
     const redact = createRedactor(Object.values(secretValues))
+    // The call's own signal: aborted with the caller's, or when the call runs out of time.
+    const limitMs = toolTimeoutOf(def, toolTimeoutMs)
+    const ac = new AbortController()
+    const forward = () => ac.abort(a.signal.reason)
+    if (a.signal.aborted) forward()
+    else a.signal.addEventListener('abort', forward, { once: true })
     const ctx: ToolContext = {
       employeeId: session.data.employeeId,
       sessionId: session.id,
@@ -809,7 +851,8 @@ export function createRunner(opts: RunnerOptions): Runner {
       idempotencyKey: a.idempotencyKey,
       ...(currentRequester(run) ? { requesterId: currentRequester(run) } : {}),
       secrets: secretValues,
-      signal: a.signal,
+      signal: ac.signal,
+      ...(limitMs ? { timeoutMs: limitMs } : {}),
       logger: a.logger.child({ tool: name }),
       clock,
       emit,
@@ -819,12 +862,30 @@ export function createRunner(opts: RunnerOptions): Runner {
     const shownArgs = redact((args ?? {}) as Json)
     emit('tool.called', { ...where, args: shownArgs })
     let result: ToolResult
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      result = await tools.execute(name, args, ctx)
+      const running = tools.execute(name, args, ctx)
+      if (!limitMs) result = await running
+      else {
+        // A tool that ignores its signal can't hold the run: the call ends at the limit whatever the handler does.
+        const outOfTime = new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), limitMs)
+        })
+        const first = await Promise.race([running, outOfTime])
+        if (first === 'timeout') {
+          running.catch(() => {})
+          ac.abort(new LimitError(`${name} timed out after ${limitMs} ms`))
+          a.logger.warn('a tool call timed out', { tool: name, callId, timeoutMs: limitMs })
+          result = timedOutResult(def, limitMs)
+        } else result = first
+      }
     } catch (err) {
       if (isMpError(err, 'unavailable')) throw err
       if (a.nestedIn && a.signal.aborted) throw err
       result = { output: { error: errorMessage(err), ...(isMpError(err) ? { code: err.code } : {}) }, isError: true }
+    } finally {
+      clearTimeout(timer)
+      a.signal.removeEventListener('abort', forward)
     }
     result = await hooks
       .transform(afterToolCall, { run, session, tool: def, result, args, ...(a.nestedIn ? { nestedIn: a.nestedIn } : {}) })

@@ -25,6 +25,12 @@ export interface ToolDefinition {
    * tools few employees should have, e.g. the HR tools, which every employee on `**` would otherwise get.
    */
   optIn?: boolean
+  /**
+   * How long one call may take before the runner ends it with a "timed out" error (and aborts its signal), in ms,
+   * when it differs from the runner's default (`TOOL_TIMEOUT_S`): longer for tools with a time limit of their own
+   * (code.run, env.exec), `'none'` for tools that only steer the run and return at once (sessions.wait).
+   */
+  timeoutMs?: number | 'none'
 }
 
 /** Everything a handler gets besides its arguments. */
@@ -41,6 +47,11 @@ export interface ToolContext {
   /** Injected secret values, by variable name. Never put these in outputs. */
   secrets: Record<string, string>
   signal: AbortSignal
+  /**
+   * The call's time limit in ms (the tool's `timeoutMs`, else the runner's default), when it has one: `signal`
+   * aborts when it runs out. For tools that pass a timeout on (an MCP request).
+   */
+  timeoutMs?: number
   logger: Logger
   clock: Clock
   /** Publishes a bus message (the runner wires this to the event bus). */

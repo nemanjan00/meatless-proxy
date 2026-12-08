@@ -353,6 +353,12 @@ Every tool is registered with an **effect class**:
   key `<run>:<step>:<call>.<n>`. The `code.run` that made them is
   non-idempotent: after a crash in the middle of a cell it is marked
   uncertain, with the calls its code had already made listed, never re-run.
+- **Timeouts.** Every tool call has a time limit (`TOOL_TIMEOUT_S`, 120 s,
+  unless the tool declares its own; see the spec's tool registry). At the
+  limit the call's signal is aborted and the call ends with a "timed out"
+  error without waiting for the handler. A non-idempotent call that timed out
+  is uncertain, like one cut off by a crash: the result says it may or may not
+  have happened, and the model checks before retrying.
 - Transient failures are retried with backoff. After the retry limit, the step
   fails, the model sees the error, and it decides what to do.
 

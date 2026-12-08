@@ -594,6 +594,8 @@ export function registerSessionTools(kit: Kit): void {
   kit.tool(
     {
       name: 'sessions.wait',
+      // It only suspends the run (the wait itself happens outside the call).
+      timeoutMs: 'none',
       description:
         "Wait until the given runs finish (mode all, or any), optionally with a timeout: this run is suspended and resumes with their outputs, and each one's structured result (sessions.finish { result }) as is (if they are already done, you get the results right away). Or, with delivery: true instead of runIds, wait for the next reply or event delivered to this session (e.g. the answer to a question asked with mcp.slack.ask); anything that already arrived answers at once. Nothing is lost while you wait; replies and events are delivered afterwards.",
       effect: 'read',

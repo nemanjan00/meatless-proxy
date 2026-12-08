@@ -12,7 +12,8 @@ export const LABEL_SANDBOX = 'mp.sandbox'
 export const LABEL_MOUNTS = 'mp.sandbox.mounts'
 
 export const DEFAULT_TIMEOUT_MS = 30_000
-export const MAX_TIMEOUT_MS = 5 * 60_000
+/** The longest a cell may run unless the deployment says otherwise (`CODE_MAX_TIMEOUT_S`): cells that call slow tools need minutes. */
+export const MAX_TIMEOUT_MS = 15 * 60_000
 export const DEFAULT_IDLE_MS = 15 * 60_000
 /** Characters kept per output stream (and for the result). */
 export const DEFAULT_MAX_OUTPUT = 20_000
@@ -45,6 +46,8 @@ export interface SandboxOptions {
    * A change recreates the container at its next idle run.
    */
   egress?: string[] | ((employeeId: string) => Promise<SandboxNetwork> | SandboxNetwork)
+  /** The longest timeout a cell may ask for (`CODE_MAX_TIMEOUT_S`). Default `MAX_TIMEOUT_MS` (15 minutes). */
+  maxTimeoutMs?: number
   /** Kernels (and then containers) unused this long are stopped. Default 15 minutes. */
   idleMs?: number
   /** How often idle kernels are looked for. Default one minute; 0 turns the timer off (call `reapIdle`). */
@@ -62,7 +65,7 @@ export interface RunRequest {
   sessionId: string
   language: Language
   code: string
-  /** Default 30 s, at most 5 min. */
+  /** Default 30 s, at most the sandbox's `maxTimeoutMs` (15 min). */
   timeoutMs?: number
   /** Run in a throwaway kernel: nothing from earlier cells, nothing kept. */
   fresh?: boolean
@@ -92,6 +95,8 @@ export interface RunResult {
 }
 
 export interface Sandbox {
+  /** A cell's default and longest timeout, in ms. */
+  readonly timeouts: { defaultMs: number; maxMs: number }
   /** How files get into sandboxes: mounted from the files volume, or copied. */
   mode(): Promise<'mount' | 'copy'>
   run(req: RunRequest): Promise<RunResult>
@@ -174,6 +179,7 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
   const user = opts.user ?? '1000:1000'
   const idleMs = opts.idleMs ?? DEFAULT_IDLE_MS
   const maxOutput = opts.maxOutputChars ?? DEFAULT_MAX_OUTPUT
+  const maxTimeoutMs = Math.max(1000, opts.maxTimeoutMs ?? MAX_TIMEOUT_MS)
   const boxes = new Map<string, BoxState>()
   const kernels = new Map<string, KernelState>()
   const bySession = lockMap()
@@ -321,6 +327,7 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
   }
 
   const sandbox: Sandbox = {
+    timeouts: { defaultMs: DEFAULT_TIMEOUT_MS, maxMs: maxTimeoutMs },
     async mode() {
       return (await getWorkspace()).mode
     },
@@ -329,7 +336,7 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
       if (!LANGUAGES.includes(req.language)) throw new ValidationError(`language must be one of ${LANGUAGES.join(', ')}`)
       if (typeof req.code !== 'string') throw new ValidationError('code must be a string')
       if (!runtime.spawn) throw new UnavailableError('this container runtime cannot run code')
-      const timeoutMs = Math.min(Math.max(1000, Math.round(req.timeoutMs ?? DEFAULT_TIMEOUT_MS)), MAX_TIMEOUT_MS)
+      const timeoutMs = Math.min(Math.max(1000, Math.round(req.timeoutMs ?? DEFAULT_TIMEOUT_MS)), maxTimeoutMs)
       // One cell at a time per session, like a notebook.
       return bySession(req.sessionId, async () => {
         const started = clock.now()

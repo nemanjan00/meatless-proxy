@@ -738,6 +738,22 @@ standard library tools and every tool of every connected MCP server.
 | `schema`       | the tool's input schema                                  |
 | `effect class` | read, idempotent or non-idempotent ([execution model](execution.md#side-effects)) |
 | `secrets`      | the secret variables it needs injected                   |
+| `timeoutMs`    | how long one call may take, when the default doesn't fit (below) |
+
+- **Every call has a time limit.** A tool call, made by the model or from
+  code, ends after `TOOL_TIMEOUT_S` (120 s) unless the tool declares its own
+  limit: longer for tools with a timeout of their own (`code.run` and
+  `env.exec`: their longest timeout plus a minute, so their own limit ends
+  them first), for `env.up` (30 min: pulling or building images) and for
+  `git.checkout`, `git.sync` and `git.push` (15 min: clones and fetches of big
+  repositories); none for `sessions.wait`, which only suspends the run. When
+  the limit runs out, the call's signal is aborted (tools that honour it stop;
+  an MCP request carries the limit as its own timeout) and the call ends at
+  once with an error, `<tool> timed out after N s` (`code: timeout`),
+  whatever the handler does, so a hung tool never holds a run. A
+  non-idempotent call that timed out is marked `uncertain` with the same note
+  as after a restart: it may or may not have happened, check before trying
+  again. `TOOL_TIMEOUT_S=0` turns the default off (declared limits stay).
 
 #### Whitelist and blacklist per employee
 
@@ -3808,9 +3824,12 @@ hand.
   cells may use top-level `await`; Node cells run in a `vm` context with
   top-level `await`. Output is capped (20,000 characters per stream) with a
   note saying how much was cut.
-- **Timeouts.** Default 30 s, at most 5 min. A cell that runs out of time is
-  killed with its kernel, and the result says the state was lost. `fresh:
-  true` runs in a throwaway kernel. Kernels stop after 15 minutes idle and when
+- **Timeouts.** Default 30 s, at most 15 min (`CODE_MAX_TIMEOUT_S`): cells
+  that call slow tools from code need minutes. A cell that runs out of time is
+  killed with its kernel, and the result says the state was lost. The
+  description tells the model, for long data jobs, to set `timeoutMs` and to
+  write partial results to a file as it goes, so a timeout loses nothing
+  already fetched. `fresh: true` runs in a throwaway kernel. Kernels stop after 15 minutes idle and when
   their session ends.
 - **Files.** The working directory is `/work/files`: the employee's own files,
   the same ones as `fs.*`. A chart saved there (`plt.savefig('chart.png')`) is
@@ -3906,7 +3925,9 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   `CODE_MAX_TOOL_CALLS` (200) per cell and `CODE_MAX_TOOL_CALLS_PER_RUN`
   (1000) per run (`run.data.nestedCalls`); calls over either are refused with
   an error the code sees. Calls run one at a time. The cell's timeout covers
-  them, and a cell that ends aborts a call still running. The result says how
+  them, and a cell that ends aborts a call still running. Each call also has
+  its own [time limit](#tool-registry): one that runs out raises
+  `tools.ToolError` ("timed out after N s") and the cell goes on. The result says how
   many calls the cell made (`tool_calls`) and how many failed
   (`tool_errors`).
 - **Recorded beside the history.** Each call is a `tool_result` entry of its
@@ -4373,6 +4394,8 @@ defaults, set by environment variables and changed by admins in
 | runs working at once, per employee (more wait in the queue) | 8 |
 | model calls per run | 150 (`MAX_STEPS`) |
 | tool calls from code per `code.run` cell, and per run | 200 and 1000 (`CODE_MAX_TOOL_CALLS`, `CODE_MAX_TOOL_CALLS_PER_RUN`) |
+| time one tool call may take, unless the tool declares its own limit | 120 s (`TOOL_TIMEOUT_S`, [tool registry](#tool-registry)) |
+| longest timeout of a `code.run` cell | 15 minutes (`CODE_MAX_TIMEOUT_S`) |
 | wall-clock time a run works | 60 minutes |
 | tokens per employee per day | 5 million |
 | cost per employee per day | off (it needs prices) |
@@ -4394,7 +4417,8 @@ defaults, set by environment variables and changed by admins in
   budget only counts models that have a price.
 - **Wall clock** counts the time a run spends working: waiting for children,
   a timer, a person or a place in the queue doesn't count. It's checked
-  between steps, so a tool call in progress is never cut off.
+  between steps, so a tool call in progress is never cut off by it (each
+  call has its own [time limit](#tool-registry)).
 - **Runs at once** are capped when a run would start: a run over the cap
   stays queued and starts when another of the employee's runs stops working.
   Depth and fan-out are checked when a fork or loop is created; a loop that
