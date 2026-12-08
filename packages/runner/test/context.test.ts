@@ -477,6 +477,8 @@ describe('oversized tool results', () => {
     expect((await h.runner.execute(run.id)).status).toBe('completed')
     // Each tool ran once: the pointer counts as the big call's result.
     expect(dumps).toBe(1)
+    // The run counts it, for Usage → Activity's hints.
+    expect((await h.sessions.requireRun(run.id)).data.offloaded).toBe(1)
 
     // The second model call saw the preview, as the answer to the big call, next to the small result.
     const second = h.model.calls[1]!.messages
@@ -927,5 +929,78 @@ describe('the context near its limit', () => {
     const notes = (await h.sessions.runHistory(run.id)).filter((e) => e.meta.contextNote !== undefined)
     expect(notes).toHaveLength(1)
     expect((await h.sessions.requireRun(run.id)).data.context!.tokens).toBeGreaterThan(1000)
+  })
+})
+
+describe('compacting a long-lived session before a run', () => {
+  /** Grows the context three times in the first run, then answers every later call at once. */
+  const script = (summary: () => string | Error = () => 'SUMMARY: earlier runs, the ids') => {
+    let main = 0
+    return (req: ModelRequest) => {
+      if (isSummaryCall(req)) return summary()
+      main++
+      return main <= 3 ? callTools([{ name: 'grow', id: `call_g${main}` }]) : reply(`answer ${main}`)
+    }
+  }
+  const opts = (only: { id: string }) => ({
+    contextWindow: () => 200_000,
+    compactAt: 85,
+    contextNotes: [],
+    contextBoundaryAt: 0,
+    toolResultMaxChars: 0,
+    compactBeforeRun: (_run: unknown, session: { id: string }) => (session.id === only.id ? 1500 : undefined),
+  })
+
+  it("compacts before the first model call once the session is over the size, though far below the window's threshold", async () => {
+    const target = { id: '' }
+    const h = harness(script(), opts(target))
+    withGrow(h, 3000)
+    const compacted: Record<string, unknown>[] = []
+    h.bus.subscribe(ContextTopics.compacted, (m) => void compacted.push(m.payload as Record<string, unknown>))
+    const s = await h.session(['grow'])
+    target.id = s.id
+    // The first run starts small: nothing to compact, though it grows past the size as it works.
+    const r1 = await h.start(s.id, 'first firing', 'continuing')
+    expect((await h.runner.execute(r1.id)).status).toBe('completed')
+    expect(h.model.calls.filter(isSummaryCall)).toHaveLength(0)
+    // The next run would re-read all of it at every call: it is compacted before its first one.
+    const r2 = await h.start(s.id, 'second firing', 'continuing')
+    expect((await h.runner.execute(r2.id)).status).toBe('completed')
+    expect(h.model.calls.filter(isSummaryCall)).toHaveLength(1)
+    expect(compacted).toEqual([expect.objectContaining({ runId: r2.id, automatic: true, beforeRun: true })])
+    const main = h.model.calls.filter((c) => !isSummaryCall(c)).at(-1)!
+    const text = JSON.stringify(main.messages)
+    expect(text).toContain('SUMMARY: earlier runs, the ids')
+    expect(text).toContain('second firing')
+    expect(text).not.toContain('x'.repeat(3000))
+    // The compacted history is the session's from now on.
+    const history = await h.sessions.history(s.id)
+    expect(history.some((e) => e.kind === 'summary' && e.meta.automatic === true)).toBe(true)
+  })
+
+  it('leaves other sessions of the same size alone, and carries on when the summary fails', async () => {
+    const other = { id: 'ses_none' }
+    const h = harness(script(), opts(other))
+    withGrow(h, 3000)
+    const s = await h.session(['grow'])
+    await h.runner.execute((await h.start(s.id, 'one', 'continuing')).id)
+    await h.runner.execute((await h.start(s.id, 'two', 'continuing')).id)
+    expect(h.model.calls.filter(isSummaryCall)).toHaveLength(0)
+
+    const target = { id: '' }
+    const f = harness(
+      script(() => new Error('provider hiccup')),
+      opts(target),
+    )
+    withGrow(f, 3000)
+    const failed: unknown[] = []
+    f.bus.subscribe(ContextTopics.compactFailed, (m) => void failed.push(m.payload))
+    const s2 = await f.session(['grow'])
+    target.id = s2.id
+    await f.runner.execute((await f.start(s2.id, 'one', 'continuing')).id)
+    const r = await f.start(s2.id, 'two', 'continuing')
+    expect((await f.runner.execute(r.id)).status).toBe('completed')
+    expect(failed).toEqual([expect.objectContaining({ runId: r.id, error: 'provider hiccup' })])
+    expect((await f.sessions.history(s2.id)).some((e) => e.kind === 'summary')).toBe(false)
   })
 })

@@ -4,8 +4,11 @@ import { memoryStore } from '@mp/store'
 import { describe, expect, it } from 'vitest'
 import {
   SCHEDULED_TASK_FIRED,
+  checkModelName,
   checkTaskName,
   cleanTaskName,
+  defaultSessionMode,
+  previousOutcome,
   createEvents,
   createScheduledTasks,
   describeCron,
@@ -366,6 +369,121 @@ describe('scheduled tasks', () => {
     await tasks.remove(a.id)
     expect(await tasks.get(a.id)).toBeNull()
     await expect(tasks.require(a.id)).rejects.toThrow(/not found/)
+  })
+})
+
+describe('session mode and model per task', () => {
+  it('a new task that fires more often than daily gets a fresh session by default; daily, weekly and one-offs continue', () => {
+    const mode = (when: { type: 'cron'; cron: string } | { type: 'once'; at: string }, tz = BG) =>
+      defaultSessionMode(when, tz, NOW)
+    expect(mode({ type: 'cron', cron: '0 * * * *' })).toBe('fresh')
+    expect(mode({ type: 'cron', cron: '*/30 * * * *' })).toBe('fresh')
+    // Twice a day, and only on weekdays: still more often than daily.
+    expect(mode({ type: 'cron', cron: '0 9,17 * * 1-5' })).toBe('fresh')
+    expect(mode({ type: 'cron', cron: '0 9 * * *' })).toBe('continue')
+    expect(mode({ type: 'cron', cron: '0 9 * * 1-5' })).toBe('continue')
+    expect(mode({ type: 'cron', cron: '0 16 * * 5' })).toBe('continue')
+    expect(mode({ type: 'once', at: iso(NOW + HOUR) })).toBe('continue')
+    // A daily task across the autumn daylight-saving change (a 25-hour day) is still daily.
+    expect(defaultSessionMode({ type: 'cron', cron: '0 9 * * *' }, BG, Date.UTC(2026, 9, 22))).toBe('continue')
+    // An unreadable schedule never fires: nothing to choose.
+    expect(mode({ type: 'cron', cron: 'nope' })).toBe('continue')
+  })
+
+  it('creates with that default unless a mode is given; follow-ups always continue', async () => {
+    const { tasks } = await setup()
+    const base = { instruction: 'Check the queue', employeeId: EMP, timezone: BG }
+    const hourly = await tasks.create({ ...base, when: { type: 'cron', cron: '0 * * * *' } })
+    expect(hourly.data.sessionMode).toBe('fresh')
+    const kept = await tasks.create({ ...base, when: { type: 'cron', cron: '0 * * * *' }, sessionMode: 'continue' })
+    expect(kept.data.sessionMode).toBe('continue')
+    const daily = await tasks.create({ ...base, when: { type: 'cron', cron: '0 9 * * *' } })
+    expect(daily.data.sessionMode).toBe('continue')
+    // A task stored before the default changed keeps its mode: an update without sessionMode leaves it.
+    const changed = await tasks.update(kept.id, { when: { type: 'cron', cron: '*/15 * * * *' } })
+    expect(changed.data.sessionMode).toBe('continue')
+    expect((await tasks.update(kept.id, { sessionMode: 'fresh' })).data.sessionMode).toBe('fresh')
+    const note = await tasks.create({
+      ...base,
+      kind: 'follow_up',
+      sessionId: SES,
+      when: { type: 'once', at: iso(NOW + HOUR) },
+      sessionMode: 'fresh',
+    })
+    expect(note.data.sessionMode).toBe('continue')
+  })
+
+  it('pins a model, changes and unpins it; follow-ups and bad names are refused', async () => {
+    const { tasks } = await setup()
+    const base = { instruction: 'Digest', employeeId: EMP, when: { type: 'cron' as const, cron: '0 9 * * *' } }
+    const t = await tasks.create({ ...base, model: '  small-model ' })
+    expect(t.data.model).toBe('small-model')
+    expect((await tasks.create(base)).data.model).toBeUndefined()
+    expect((await tasks.update(t.id, { model: 'big-model' })).data.model).toBe('big-model')
+    const unpinned = await tasks.update(t.id, { model: null })
+    expect(unpinned.data.model).toBeUndefined()
+    expect('model' in unpinned.data).toBe(false)
+    // Unpinning a task without one changes nothing.
+    expect((await tasks.update(t.id, { model: null })).version).toBe(unpinned.version)
+    await expect(tasks.create({ ...base, model: 'two words' })).rejects.toThrow(/without spaces/)
+    await expect(tasks.update(t.id, { model: '' })).rejects.toThrow(/model must be/)
+    await expect(tasks.update(t.id, { model: 'x'.repeat(201) })).rejects.toThrow(ValidationError)
+    expect(() => checkModelName(42)).toThrow(/model must be/)
+    const note = await tasks.create({ ...base, kind: 'follow_up', sessionId: SES, when: { type: 'once', at: iso(NOW + HOUR) } })
+    await expect(tasks.update(note.id, { model: 'small-model' })).rejects.toThrow(/follow-up/)
+    // A follow-up created with a model doesn't keep it: it runs in its session's.
+    const note2 = await tasks.create({
+      ...base,
+      kind: 'follow_up',
+      sessionId: SES,
+      when: { type: 'once', at: iso(NOW + HOUR) },
+      model: 'small-model',
+    })
+    expect(note2.data.model).toBeUndefined()
+  })
+
+  it('a fresh firing carries only how the previous run ended; a continuing one carries nothing', async () => {
+    const { tasks } = await setup()
+    const at = iso(NOW + HOUR)
+    const t = await tasks.create({
+      instruction: 'Pull the new signups and post the count',
+      employeeId: EMP,
+      when: { type: 'cron', cron: '0 * * * *' },
+      timezone: BG,
+      sessionId: SES,
+    })
+    expect(t.data.sessionMode).toBe('fresh')
+    // The first firing has no previous run.
+    expect(scheduledTaskEvent(t, at).text).not.toContain('Previous run')
+    const ran = await tasks.recordRun(t.id, {
+      at: iso(NOW),
+      eventId: 'evt_1',
+      runId: 'run_1',
+      sessionId: 'ses_fork1',
+      state: 'completed',
+      output: `12 new signups since 10:00.\n\nPosted in #growth. ${'detail '.repeat(200)}`,
+    })
+    const text = scheduledTaskEvent(ran!, at).text!
+    expect(text.split('\n')[0]).toBe('Pull the new signups and post the count')
+    expect(text).toContain(
+      'Previous run (Tue 2026-09-29 11:00 Europe/Belgrade, completed): 12 new signups since 10:00. Posted in #growth.',
+    )
+    expect(text).toContain('read more of the previous one in session ses_fork1')
+    // Clipped: the whole output never comes along.
+    expect(text.length).toBeLessThan(2000)
+    // The same task in continue mode remembers in its session instead.
+    const cont = await tasks.update(t.id, { sessionMode: 'continue' })
+    expect(scheduledTaskEvent(cont, at).text).not.toContain('Previous run')
+  })
+
+  it('describes a previous run that failed, was missed or is still queued', () => {
+    expect(previousOutcome(undefined, BG)).toEqual([])
+    expect(previousOutcome({ at: iso(NOW), state: 'queued' }, BG)).toEqual([])
+    const failed = previousOutcome({ at: iso(NOW), state: 'failed', output: 'the query timed out' }, BG)
+    expect(failed[1]).toBe('Previous run (Tue 2026-09-29 11:00 Europe/Belgrade, failed): the query timed out')
+    expect(failed[2]).not.toContain('session')
+    const missed = previousOutcome({ at: 'garbled', state: 'missed' }, 'UTC')
+    expect(missed[1]).toBe('Previous run (garbled, missed).')
   })
 })
 

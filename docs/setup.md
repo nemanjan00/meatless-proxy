@@ -45,6 +45,8 @@ an employee.
 | `GITHUB_TOKEN` | — | a GitHub token for reading public skill sources with a higher rate limit (a global `GITHUB_TOKEN` secret works too) |
 | `TASK_NAMES` | `model` | scheduled tasks and follow-ups made without a name: `model` names them with one short call, `off` takes the instruction's first line (also the fallback when the call fails) |
 | `TASK_NAME_MODEL` | `ROUTER_MODEL`, else `MODEL` | the model that names scheduled tasks, on the same provider |
+| `TASK_DEFAULT_MODEL` | the usual model | the model of [scheduled tasks](spec.md#scheduled-tasks) that don't pin one (same provider); `router` means `ROUTER_MODEL`. Cheaper for simple recurring jobs, weaker for ones that reason over a lot of data |
+| `TASK_COMPACT_TOKENS` | `50000` | a scheduled task that keeps one session compacts it before a run whose context is over this many tokens (`0`: never) |
 | `DREAMING_ENABLED` / `DREAMING_CRON` | `true` / `0 3 * * *` | dreaming: nightly memory maintenance per employee ([spec](spec.md#dreaming)) |
 | `DREAMING_MODEL` | `TASK_NAME_MODEL`, else `ROUTER_MODEL`, else `MODEL` | the model of dreaming's review calls (and of the review summary) |
 | `DREAMING_MAX_MEMORIES` / `DREAMING_MAX_TOKENS` / `DREAMING_BATCH_SIZE` | `400` / `150000` / `40` | caps of one dreaming run, and memories per call; a capped run is continued by the next |

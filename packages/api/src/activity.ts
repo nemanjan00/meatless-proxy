@@ -89,6 +89,61 @@ export interface UsageActivity {
   sources: ActivitySource[]
   /** Runs started per bucket, split by source key. */
   series: UsageSeries
+  /** What a run costs, per person, employee and scheduled task, with outliers flagged. */
+  runCosts?: ActivityRunCosts
+}
+
+/** Tokens and cost per run of a group of runs: the runs with usage in the period. */
+export interface RunCostStats {
+  runs: number
+  tokens: number
+  costUsd: number
+  avgTokens: number
+  /** 95th percentile (nearest rank). */
+  p95Tokens: number
+  avgCostUsd: number
+  p95CostUsd: number
+}
+
+/** A group whose runs cost far more than the deployment's usual run, and what seems to make them so. */
+export interface RunCostOutlier {
+  /** Average tokens per run ÷ the deployment median. */
+  times: number
+  /** Short reasons, e.g. "Large context: about 180k tokens at each run's last model call". */
+  hints: string[]
+}
+
+export interface ActivityRunCost extends RunCostStats {
+  id: string
+  name: string
+  /** The dashboard assistant (employees only). */
+  assistant?: true
+  outlier?: RunCostOutlier
+}
+
+/** A scheduled task's runs: its own session and the sessions forked from it (fresh firings, subtasks). */
+export interface ActivityTaskCost extends RunCostStats {
+  taskId: string
+  name: string
+  employee: { id: string; name: string }
+  /** In words, with the time zone. */
+  schedule: string
+  sessionMode: 'continue' | 'fresh'
+  model: string | null
+  enabled: boolean
+  lastRun: { at: string; state: string } | null
+  outlier?: RunCostOutlier
+}
+
+export interface ActivityRunCosts {
+  /** Median tokens per run over every run with usage in the period. */
+  medianTokens: number
+  /** A group is an outlier when its average is over this many times the median. */
+  outlierFactor: number
+  /** Most cost first. */
+  people: ActivityRunCost[]
+  employees: ActivityRunCost[]
+  tasks: ActivityTaskCost[]
 }
 
 /** The routes of this section (merged into `ROUTES`). */

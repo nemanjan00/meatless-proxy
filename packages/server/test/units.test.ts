@@ -67,7 +67,9 @@ describe('config', () => {
       compactKeep: 0.15,
       boundaryAt: 30,
       toolResultMaxChars: 5000,
+      taskCompactTokens: 50_000,
     })
+    expect(describeConfig(loadConfig({ TASK_COMPACT_TOKENS: '0' })).context).toMatchObject({ taskCompactTokens: 'off' })
     expect(() => loadConfig({ MODEL_CONTEXT_TOKENS: '10' })).toThrow(/MODEL_CONTEXT_TOKENS/)
     expect(() => loadConfig({ CONTEXT_COMPACT_AT: '120' })).toThrow(/CONTEXT_COMPACT_AT/)
   })

@@ -211,6 +211,8 @@ export interface RunData extends Record<string, unknown> {
   committed?: { as: 'full' | 'summary'; at: string; entryId: string | null }
   /** The size of the run's context at its latest model call (set by the runner). */
   context?: RunContextSize
+  /** Tool results too long for the context that the runner kept as previews in this run (set by the runner). */
+  offloaded?: number
 }
 
 /** Options of `Sessions.rewind`: give at most one of `keepFrom` and `keepAfter`. */

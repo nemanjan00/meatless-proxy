@@ -67,7 +67,7 @@ export function registerScheduleTools(kit: Kit): void {
     {
       name: 'schedule.create',
       description:
-        'Schedule work for later: an instruction you carry out once (at a time, or in a while) or on a schedule, such as a reminder for Friday or "every weekday at 09:00, triage new issues". Give exactly one of at, in, every or cron; times are read in the company time zone unless you give timezone. Each firing starts a run with the instruction in the task\'s own session, which remembers earlier runs (session: "fresh" gives each run a clean one), and reports where report says (by default here, in this conversation). Tell the person what you scheduled. To come back to your current work later, use sessions.follow_up instead. Returns the task with its next run.',
+        'Schedule work for later: an instruction you carry out once (at a time, or in a while) or on a schedule, such as a reminder for Friday or "every weekday at 09:00, triage new issues". Give exactly one of at, in, every or cron; times are read in the company time zone unless you give timezone. Each firing starts a run with the instruction; a task that fires more often than daily gets a fresh session each time (carrying only how the previous run ended), a rarer one keeps one session that remembers earlier runs (set session to choose), and reports where report says (by default here, in this conversation). Tell the person what you scheduled. To come back to your current work later, use sessions.follow_up instead. Returns the task with its next run.',
       effect: 'idempotent',
       params: {
         properties: {
@@ -82,7 +82,7 @@ export function registerScheduleTools(kit: Kit): void {
             type: 'string',
             enum: ['continue', 'fresh'],
             description:
-              'continue (default): every run in the same session, which remembers the earlier ones. fresh: a clean fork each time.',
+              'continue: every run in the same session, which remembers the earlier ones (and grows: every run re-reads it). fresh: a clean session each time, told only how the previous run ended. Default: fresh when it fires more often than daily, else continue.',
           },
           graceSeconds: {
             type: 'number',
@@ -152,7 +152,7 @@ export function registerScheduleTools(kit: Kit): void {
     {
       name: 'schedule.update',
       description:
-        'Change one of your scheduled tasks or follow-ups: its name, its instruction (or note), when (one of at, in, every, cron; a new time re-arms a one-off that already ran), timezone, report, or pause and resume it with enabled.',
+        'Change one of your scheduled tasks or follow-ups: its name, its instruction (or note), when (one of at, in, every, cron; a new time re-arms a one-off that already ran), timezone, report, session (continue or fresh), or pause and resume it with enabled.',
       effect: 'idempotent',
       params: {
         properties: {
@@ -162,7 +162,11 @@ export function registerScheduleTools(kit: Kit): void {
           ...whenProps,
           report: reportProp,
           enabled: { type: 'boolean', description: 'false pauses it; true resumes it (slots missed meanwhile are skipped).' },
-          session: { type: 'string', enum: ['continue', 'fresh'] },
+          session: {
+            type: 'string',
+            enum: ['continue', 'fresh'],
+            description: 'continue: one session that remembers earlier runs. fresh: a clean session per run.',
+          },
         },
         required: ['id'],
       },
@@ -189,7 +193,7 @@ export function registerScheduleTools(kit: Kit): void {
       }
       if (a.session !== undefined) patch.sessionMode = a.session
       if (!Object.keys(patch).length)
-        return fail('nothing to change: give name, instruction, a time, timezone, report or enabled')
+        return fail('nothing to change: give name, instruction, a time, timezone, report, session or enabled')
       return ok(view(await s.update(t.id, patch, kit.actor(ctx))))
     },
   )

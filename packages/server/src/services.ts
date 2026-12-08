@@ -49,7 +49,7 @@ import { postgresStore, runMigrations } from '@mp/store-postgres'
 import { createToolRegistry, registerMcpTools, type ToolLists, type ToolRegistry } from '@mp/tools'
 import { createUsage, type UsageService } from '@mp/usage'
 import pg from 'pg'
-import { cacheMarkersOn, contextWindowFor, type Config } from './config.ts'
+import { cacheMarkersOn, contextWindowFor, taskDefaultModel, type Config } from './config.ts'
 import { imageLoader, resolveVision, type VisionSettings } from './attachments.ts'
 import { webSummarizer } from './web-summary.ts'
 import { taskNamer } from './schedules/names.ts'
@@ -587,6 +587,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       scheduledTaskRecipients(scheduledTasks, {
         sessions,
         toolsetFor: async (employeeId) => tools.allowed(await toolListsFor(employeeId)).map((t) => t.name),
+        ...(taskDefaultModel(config) ? { defaultModel: taskDefaultModel(config) } : {}),
         logger: logger.child({ component: 'schedules' }),
       }),
       dmFollower,
@@ -719,6 +720,11 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     compactKeep: config.CONTEXT_COMPACT_KEEP,
     contextBoundaryAt: config.CONTEXT_BOUNDARY_AT,
     toolResultMaxChars: config.TOOL_RESULT_MAX_CHARS,
+    // A scheduled task's own session (continuing runs) is compacted before a run once it grows past a size.
+    compactBeforeRun: (run, session) =>
+      config.TASK_COMPACT_TOKENS > 0 && run.data.mode === 'continuing' && typeof session.data.meta?.scheduledTaskId === 'string'
+        ? config.TASK_COMPACT_TOKENS
+        : undefined,
   })
 
   const control = createControl({

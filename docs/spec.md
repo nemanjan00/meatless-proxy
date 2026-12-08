@@ -3222,11 +3222,46 @@ session later.
 - **Its session.** Creating a task creates its own session: the employee
   prompt, the employee's full toolset, a `requested_by` link to the requester,
   and a subscription to the report thread, so replies there come back to it.
-  By default every firing is a **continuing** run in that one session, so a
-  recurring task remembers its earlier runs ("since last week…").
-  `sessionMode: fresh` forks the session for each firing instead, for work
-  where history only gets in the way. A follow-up runs in the session that left
-  it.
+  A firing runs in one of two **session modes**:
+  - **continue**: a continuing run in that one session, so a recurring task
+    remembers its earlier runs ("since last week…"). Its replies in the report
+    thread come back to it.
+  - **fresh**: a new fork of the session per firing, starting from the task's
+    base context (the employee prompt and the firing's instruction), not the
+    earlier runs. The firing carries one short paragraph instead: when the
+    previous run was, how it ended, the start of its final answer (600
+    characters at most) and the session to read more in. For work where
+    history only gets in the way, and for frequent tasks, where it is
+    expensive: every model call of a continuing run re-reads every earlier run
+    (live, an hourly task that pulled large query results into one continuing
+    session cost about ten times as much per run as other work).
+
+  A **new** task that fires more often than daily (the shortest gap among its
+  next firings is under 24 hours) defaults to `fresh`; daily and rarer tasks
+  and one-offs default to `continue`. The default is chosen when the task is
+  made and stored: tasks made before it keep their mode until the person who
+  asked or an admin changes it (`schedule.update { session }`, the API's
+  `sessionMode`, the edit dialog's **Session**). A follow-up runs in the
+  session that left it.
+- **Compacting a long-lived session.** A continuing task's own session is
+  compacted before a run once its context is over `TASK_COMPACT_TOKENS`
+  (estimated; default 50,000, `0` turns it off), with the runner's automatic
+  compaction (its summary call, kept tail and the line in the session
+  document; see [CONTEXT.md](../CONTEXT.md)), so a daily task's history
+  doesn't grow without end. A failed summary leaves the history as it was and
+  the run goes on.
+- **Model per task.** A task can pin the model its runs use (the API's and
+  the edit dialog's **Model**, a [model picker](#model-calls); `null` unpins
+  it); follow-ups run on their session's. An unpinned task runs on
+  `TASK_DEFAULT_MODEL` when it is set (`router` means `ROUTER_MODEL`), else on
+  the usual model. The model is set on the task's session at each firing, so
+  a change applies from the next run, and a fresh fork copies it. Trade-offs:
+  a cheaper model suits simple recurring jobs (a digest, a check, a count) and
+  cuts their cost several times; it reasons worse over a lot of data, follows
+  long instructions less reliably and may call tools worse, so a task that
+  analyses or writes for people is better pinned to the usual model. The task
+  view shows the pin (`model`) and what an unpinned task runs on
+  (`defaultModel`).
 - **New tools.** At each firing the task's session gets the tools the employee
   has gained since it was made (a new integration tool, a newly connected MCP
   server), so a daily task isn't stuck with the tools of the day it was set
@@ -3258,7 +3293,7 @@ session later.
 |--------------------|--------------------------------------------------------------|
 | schedule.create    | `{ instruction, name?, at? \| in? \| every? \| cron?, timezone?, report?, session? }`: schedule work for later |
 | schedule.list      | the employee's tasks and follow-ups, in words, with next and last run |
-| schedule.update    | rename it; change the instruction, time, time zone or report; pause and resume |
+| schedule.update    | rename it; change the instruction, time, time zone, report or session mode; pause and resume |
 | schedule.cancel    | delete one                                                   |
 | schedule.run_now   | run a task now                                               |
 | sessions.follow_up | `{ in \| at, note, name? }`: come back to this session later |
@@ -4321,9 +4356,22 @@ All of these update live over the WebSocket.
     `schedule`, …, from the event that started the run; subtasks, manual and
     other runs by their cause) with the events received from each, and runs
     over time by source.
-  A run counts in the period it started. Deliveries only noted into a
-  session's history (no model call) don't count as runs. Tables are sortable
-  and show the top 10, with what the rest add up to and "Show all".
+  - **Cost per run**: tokens and cost per run, on average and at the 95th
+    percentile, per **scheduled task** (runs, tokens per run, p95, cost per
+    run, total cost, last run; a task's runs are those in its own session and
+    in the sessions forked from it), per person and per employee, from the
+    usage ledger grouped by run (most cost first). A group whose runs average
+    over three times the deployment's median run (and that has at least two
+    runs) is marked, with a short why from its runs: a large context at each
+    run's last model call (`run.context`; "long-lived" when several runs
+    continue the same session, with the hint that a fresh session per firing
+    would start small), many model calls per run compared with the usual, or
+    tool results too long for the context that were kept as previews (counted
+    on the run, `run.offloaded`).
+  A run counts in the period it started (cost per run: the runs with usage in
+  the period). Deliveries only noted into a session's history (no model call)
+  don't count as runs. Tables are sortable and show the top 10, with what the
+  rest add up to and "Show all".
 
 #### Employees
 

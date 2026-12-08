@@ -65,8 +65,15 @@ export interface ScheduledTask {
   requester: { id: string; name: string } | null
   /** Where its runs happen: the task's own session, or the session a follow-up wakes. */
   session: { id: string; title: string; slug: string } | null
-  /** `continue`: every run in the same session; `fresh`: a new fork of it each time. */
+  /**
+   * `continue`: every run in the same session, which remembers the earlier ones; `fresh`: a new fork of it each
+   * time, told only how the previous run ended. New tasks that fire more often than daily default to `fresh`.
+   */
   sessionMode: 'continue' | 'fresh'
+  /** The model the task pins for its runs, or null. */
+  model: string | null
+  /** What an unpinned task of this deployment runs on (`TASK_DEFAULT_MODEL`), or null: the usual model. */
+  defaultModel: string | null
   report: ScheduleReportTarget | null
   lastRun: ScheduleLastRun | null
   fired: number
@@ -93,7 +100,10 @@ export interface ScheduleCreateBody {
   timezone?: string
   /** Where it reports: a harness chat thread or channel. Default: nowhere (the result is kept on the task). */
   report?: { threadId?: string; channelId?: string }
+  /** Default: `fresh` when it fires more often than daily, else `continue`. */
   sessionMode?: 'continue' | 'fresh'
+  /** Pins the model its runs use. */
+  model?: string
 }
 
 /** `PATCH /api/schedules/:id`. */
@@ -105,6 +115,8 @@ export interface SchedulePatchBody {
   timezone?: string
   enabled?: boolean
   sessionMode?: 'continue' | 'fresh'
+  /** Pins a model; `null` unpins it. */
+  model?: string | null
   /** `null` removes it. */
   report?: { threadId?: string; channelId?: string } | null
 }

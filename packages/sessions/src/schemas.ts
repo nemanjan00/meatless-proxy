@@ -94,6 +94,7 @@ export const runSchema: KindSchema = {
     { name: 'stepsFrom', type: 'number' },
     { name: 'committed', type: 'json' },
     { name: 'context', type: 'json' },
+    { name: 'offloaded', type: 'number', description: 'Tool results kept as previews in this run.' },
   ],
 }
 

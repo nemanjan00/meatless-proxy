@@ -503,6 +503,13 @@ sequenceDiagram
   on. Only an outage stops it, to be retried.
 - **By the model:** `sessions.compact { summary }`, which the 80% instruction
   offers as an alternative to collapsing.
+- **Before a run, at a size** (`compactBeforeRun`): a session that every run
+  re-reads can be compacted before a run's first model call once it is over a
+  number of tokens, far below 85% of the window. The server uses it for a
+  scheduled task's own session (`TASK_COMPACT_TOKENS`, 50k): an hourly task
+  that continued one session re-read every earlier run at every call, so each
+  of its runs cost several times the usual one. The same summary call, kept
+  tail and record; the `context.compacted` event says `beforeRun`.
 
 ### Run modes
 
@@ -521,5 +528,6 @@ history. An ephemeral run (router, triggers) leaves the session as it was.
 | `CONTEXT_BOUNDARY_AT` | 30 | percent of the window finished earlier requests must take for the note at a new request and the harness's collapse after it; 0 turns both off |
 | `CONTEXT_COMPACT_KEEP` | 0.15 | share of the window an automatic compaction keeps verbatim; 0 summarises everything |
 | `TOOL_RESULT_MAX_CHARS` | 20000 | automatic offload of big results; 0 turns it off |
+| `TASK_COMPACT_TOKENS` | 50000 | a scheduled task's continuing session is compacted before a run over this size; 0 turns it off |
 
 The 8,000-token summary limit is a runner option (`compactSummaryMaxTokens`).
