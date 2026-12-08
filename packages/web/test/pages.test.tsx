@@ -35,7 +35,11 @@ describe('pages against the mock API', () => {
 
   it('Sessions groups rows by status and filters', async () => {
     renderAt('/sessions')
-    const rows = await screen.findAllByTestId('session-row')
+    // Only what's being worked on loads at first; the rest is one click away.
+    const working = (await screen.findAllByTestId('session-row')).length
+    fireEvent.click(await screen.findByTestId('show-idle-sessions'))
+    await waitFor(() => expect(screen.getAllByTestId('session-row').length).toBeGreaterThan(working))
+    const rows = screen.getAllByTestId('session-row')
     expect(rows.length).toBeGreaterThan(15)
     expect(screen.getByRole('heading', { name: /Running/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Contexts' }))

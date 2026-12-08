@@ -242,6 +242,8 @@ export interface SessionListQuery {
   projectId?: string
   /** Only sessions for this person (a `requested_by` link, or a run they requested). */
   requesterId?: string
+  /** Only sessions being worked on now: a run queued, running, suspended or paused, or waiting on something. */
+  live?: boolean
   /** Only sessions from this origin. */
   origin?: SessionStartedFrom
   /** Default `activity`. */

@@ -4585,7 +4585,12 @@ page says what happened with a **Reload** button instead of going blank.
   of its runs), started from (a chat thread, a procedure, a trigger or
   integration, a router hand-off, another session, by hand, or router contexts)
   and text. Router contexts replaced by a newer router (role `router-retired`)
-  are hidden unless asked for. The employee filter starts from the employee
+  are hidden unless asked for. Only the sessions being worked on load at
+  first (`GET /api/sessions?live=true`: a run queued, running, suspended or
+  paused, or waiting on something), kept live; idle and finished ones load,
+  50 at a time with "Load more", only after **Show idle and finished
+  sessions** (`?idle=1`, kept in the URL; the Done and Contexts tabs show
+  them outright). The employee filter starts from the employee
   switcher; the page's own choice wins while it's set and doesn't change the
   switcher. Sort by recent activity (the default: the latest run's change or the
   session's, newest first), newest, oldest or title. Rows in every group follow
