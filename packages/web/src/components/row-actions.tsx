@@ -31,8 +31,19 @@ export interface RowAction {
  * buttons with an icon and a label (aligned at the end of the row); on a phone, one ⋯ button that opens a menu
  * with all of them. `label` names the row for screen readers ("Actions for Nightly report").
  */
-export function RowActions({ actions, label, className }: { actions: RowAction[]; label: string; className?: string }) {
-  const mobile = useIsMobile()
+export function RowActions({
+  actions,
+  label,
+  className,
+  menu,
+}: {
+  actions: RowAction[]
+  label: string
+  className?: string
+  /** Always the ⋯ menu, wide screens too (rows with several quiet actions, like a secret's). */
+  menu?: boolean
+}) {
+  const mobile = useIsMobile() || !!menu
   const shown = actions.filter(Boolean)
   if (!shown.length) return null
   const stop = (e: { stopPropagation(): void }) => e.stopPropagation()
