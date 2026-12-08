@@ -11,6 +11,7 @@ import { type ReactNode, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { type DataColumn, DataTable } from '@/components/data-table.tsx'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
+import { FeedbackActivity } from '@/components/feedback.tsx'
 import { SectionTitle } from '@/components/page.tsx'
 import { AssistantMark } from '@/components/people.tsx'
 import { RunCosts } from '@/components/run-costs.tsx'
@@ -361,6 +362,7 @@ export function ActivityView({ range }: { range: (typeof ACTIVITY_RANGES)[number
       />
       <RunCosts data={a.runCosts} />
       <ResponseTimesSection range={range.key} />
+      <FeedbackActivity range={range.key} />
       <section data-testid="activity-sources">
         <SectionTitle className="mb-2">Sources</SectionTitle>
         <div className="rounded-xl border bg-card px-2">

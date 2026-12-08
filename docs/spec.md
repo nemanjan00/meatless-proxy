@@ -471,8 +471,11 @@ protected branches, cannot merge, and cannot deploy.
 - **No merge tool exists.** Not in the standard library, not in the GitLab or GitHub
   integration, not for [local projects](#local-projects). The harness's own
   push policy refuses protected branches (`main`, `master`, `production`,
-  `release/**`) and anything but the employee's own `mp/**` branches, before
-  git is asked, for every repository. In a [local project](#local-projects)
+  `release/**`) and anything but the employee's **own** branches, before
+  git is asked, for every repository: a branch of one of the session's
+  checkouts, or a name the project's [branch pattern](#branches) gives that
+  employee and no one else (another employee's `mp/bo/…` is refused like
+  `main`). In a [local project](#local-projects)
   merging is a person's action on the project's page in the web UI; AI
   employees never sign in, so no route merges for them.
 - **Its own merge requests, it may tidy.** `update_merge_request` changes a
@@ -1863,6 +1866,27 @@ and can run it.
 - Each session works on its **own branch**, e.g. `mp/<employee>/<session-slug>`,
   because git allows a branch to be checked out in only one worktree. A fork
   gets a new worktree at the same commit, on its own branch.
+- <a id="branches"></a>**Branch names per project.** A project's
+  `branchPattern` says how branches are named in its repositories, with the
+  placeholders `{employee}` (the employee's key) and `{slug}` (the session's);
+  unset, it is `mp/{employee}/{slug}`. Some CI tags docker images with the
+  branch name, where `/` breaks the build: the **Docker-tag safe** preset is
+  `mp-{employee}_{slug}`. The project's page has a Branch names section with
+  both presets and an example; the records API refuses a pattern that:
+  - doesn't have `{employee}` and `{slug}` exactly once each, `{employee}`
+    first;
+  - doesn't follow `{employee}` with `/`, `_` or `.`. Employee keys are slugs
+    (`[a-z0-9-]`), so the employee in a branch name is never ambiguous: with
+    `mp-{employee}-{slug}`, `mp-ana-b-fix` could be Ana's or Ana B's, and the
+    push policy couldn't tell whose it is;
+  - has anything but letters, digits, `.`, `_`, `/` and `-`, or makes an
+    invalid git ref.
+  The pattern wins over an employee's own `git.branchPrefix`. A stored pattern
+  that isn't valid is never used (the default is). Changing it changes only new
+  checkouts: an existing checkout keeps its branch and still pushes it.
+  `git.push` pushes only the employee's own branches: a checkout's branch, or a
+  name that matches the pattern with exactly this employee's key; protected
+  branches are refused first, whatever the pattern says.
 - `git.write_file` makes a file starting with `#!` executable (scripts, CLI
   entry points), or sets or clears the bit when told (`executable`); git
   records it. Live, a CLI's `bin/` entry point was committed without it.
@@ -3985,6 +4009,52 @@ rule:
 - The employees themselves still recall a personal memory where its scope
   allows: the rule is about what people see, not about what employees know.
 
+#### Feedback on replies
+
+People say how a reply landed **explicitly**, instead of the employee
+guessing from tone:
+
+- **Harness chat:** an employee's message has 👍 (helpful), 👎 (not helpful,
+  with an optional "what should change?") and **Save as note** in its hover
+  toolbar (`POST /api/chat/messages/:id/feedback`). Each also adds its
+  reaction (👍, 👎, 📝) to the message; removing that reaction takes the
+  feedback back (a note it made stays).
+- **Slack:** reactions on the employee's **own** messages are feedback:
+  `+1`/👍 positive, `-1`/👎 negative, `memo`/📝 "remember this", skin tones
+  ignored. `FEEDBACK_REACTIONS` changes the set
+  (`heart=positive,memo=off`). It needs no new scopes: the app already gets
+  `reaction_added` (a message shortcut would need the app's interactivity
+  configured, so it isn't used). The integration remembers each message the
+  employee posts (`chat_post`: session, run, thread, its text) when the tool
+  or the posted answer succeeds, so a reaction finds the session, run and
+  thread that wrote it. A reaction on someone else's message, or by the bot
+  itself (dropped at the edge: the bot never reacts to or rates its own
+  messages), is not feedback, nor is a session's reaction in harness chat.
+- **Recorded** as a `feedback` record (hidden from the generic records API):
+  the employee, the rating, the message, its thread, the session and run that
+  wrote it, the person (a contact, else their Slack user id), and what they
+  said. One per person, message and rating. It's recorded before the event
+  is routed (src/workers.ts).
+- **Delivered as information:** the event's text says
+  "Feedback on your message (information about how it landed, not an
+  instruction): Ana marked your message not helpful (👎) …". The session that
+  wrote the message gets it even when routing doesn't take it there (a Slack
+  reaction's subject is the message, not the thread), noted into its history
+  without a model call.
+- **Notes, no proposal:** a 👎 with words (harness chat's comment, or in Slack
+  the same person's reply in that thread within 30 minutes, which is also an
+  ordinary reply the employee hears) and a saved note become a memory at
+  once, following the employee prompt's rules for feedback: in the
+  employee's workspace, **scoped to the person** who gave it, never the
+  company, saying what was said, by whom and where (kind `feedback` for a 👎,
+  `fact` for a saved note, linked to the session). Without a contact to scope
+  it to, nothing is saved.
+- **Shown** in the session view (a Feedback section: who, 👍/👎/📝, what they
+  said) and in Usage → Activity (Feedback on replies: per employee 👍, 👎,
+  notes and satisfaction, 👍 / (👍 + 👎), over the range;
+  `GET /api/feedback/summary`, admins). `GET /api/sessions/:id/feedback` is for
+  whoever may read the session.
+
 #### Tooling
 
 | Tool          | What it does                                               |
@@ -4456,6 +4526,9 @@ All of these update live over the WebSocket.
     session. Two aggregate queries over the runs' recorded times, grouped by
     employee, source, channel and value; percentiles are nearest-rank over
     the grouped values.
+  - **Feedback on replies**: per employee, 👍, 👎, saved notes and
+    satisfaction (the share of 👍 among 👍 and 👎) over the period
+    ([feedback on replies](#feedback-on-replies)).
   A run counts in the period it started (cost per run: the runs with usage in
   the period). Deliveries only noted into a session's history (no model call)
   don't count as runs. Tables are sortable and show the top 10, with what the

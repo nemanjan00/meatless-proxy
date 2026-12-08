@@ -59,6 +59,7 @@ import type { WebhookCreate, WebhookInfo, WebhookPatch, WebhookWithSecret } from
 import { ATTACHMENT_ROUTES, type AttachmentsApi, attachmentsMethods } from './attachments.ts'
 import { NOTIFICATION_ROUTES, type NotificationsApi, notificationsMethods } from './notifications.ts'
 import { ACTIVITY_ROUTES, type ActivityApi, activityMethods } from './activity.ts'
+import { FEEDBACK_ROUTES, type FeedbackApi, feedbackMethods } from './feedback.ts'
 import { LIMIT_ROUTES, type LimitsApi, limitsMethods } from './limits.ts'
 import { MODEL_ROUTES, type ModelsApi, modelsMethods } from './models.ts'
 import { KNOWLEDGE_ROUTES, type KnowledgeApi, knowledgeMethods } from './knowledge.ts'
@@ -188,6 +189,7 @@ export const ROUTES = {
   ...NOTIFICATION_ROUTES,
   ...LIMIT_ROUTES,
   ...ACTIVITY_ROUTES,
+  ...FEEDBACK_ROUTES,
   ...MODEL_ROUTES,
   ...KNOWLEDGE_ROUTES,
   ...ENVIRONMENT_ROUTES,
@@ -326,6 +328,7 @@ export interface ApiClient
     ChatActivityApi,
     LimitsApi,
     ActivityApi,
+    FeedbackApi,
     ModelsApi,
     KnowledgeApi,
     EnvironmentsApi,
@@ -807,6 +810,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...notificationsMethods(call),
     ...limitsMethods(call),
     ...activityMethods(call),
+    ...feedbackMethods(call),
     ...modelsMethods(call),
     ...knowledgeMethods(call),
     ...environmentsMethods(call),

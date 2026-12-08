@@ -278,6 +278,7 @@ within two minutes is told so instead of posting it again.
 |----------|---------|--------------|
 | `IMAGE_DESCRIBE` | `view` | saved image descriptions, one model call per image, reused everywhere: `view` describes an image on its first look, `upload` in the background when it's posted, `off` never (needs vision) |
 | `IMAGE_DESCRIBE_MODEL` | `MODEL` | the model that describes images, on the same provider |
+| `FEEDBACK_REACTIONS` | | reactions on an employee's own message that are feedback, over the defaults (`+1`/👍 positive, `-1`/👎 negative, `memo`/📝 note): `name=positive\|negative\|note\|off` pairs, e.g. `heart=positive,memo=off` |
 | `CHAT_ATTACHMENT_MAX_BYTES` | 10 MB | per attached file or image |
 | `CHAT_ATTACHMENTS_PER_MESSAGE` | 10 | attachments per message |
 

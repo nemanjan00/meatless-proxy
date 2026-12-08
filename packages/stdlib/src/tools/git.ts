@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { ConflictError, NotFoundError, ValidationError, type Json } from '@mp/core'
+import { ConflictError, DeniedError, NotFoundError, ValidationError, type Json } from '@mp/core'
 import {
   assertPushAllowed,
+  branchFromPattern,
+  branchOwnedBy,
+  branchPatternGlob,
+  effectiveBranchPattern,
   isLocalRepoUrl,
+  type PushPolicy,
   localBranchSubject,
   localRepoSlug,
   mirrorKey,
@@ -25,13 +30,60 @@ const repoProp = {
   description: 'Which checkout: its key (host/path), or a project id. Optional when the session has only one.',
 }
 
-/** The branch a session works on: `<prefix>/<session slug>`. */
-export function branchFor(
-  employee: { key: string | null; data: { name: string; git?: { branchPrefix?: string } } },
-  slug: string,
-) {
-  const prefix = (employee.data.git?.branchPrefix || `mp/${employee.key ?? employee.data.name.toLowerCase()}`).replace(/\/+$/, '')
-  return `${prefix}/${slug}`
+type BranchEmployee = { key: string | null; data: { name: string; git?: { branchPrefix?: string } } }
+type BranchProject = { data: { branchPattern?: unknown } } | null | undefined
+
+/** The employee's key in branch names: its record key, else its name as a slug. */
+const branchKey = (employee: BranchEmployee) =>
+  employee.key ||
+  employee.data.name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') ||
+  'employee'
+
+/** An employee's own branch prefix (`git.branchPrefix`), without trailing slashes. */
+const prefixOf = (employee: BranchEmployee) => employee.data.git?.branchPrefix?.replace(/\/+$/, '') || undefined
+
+/**
+ * The branch a session works on. A project's `branchPattern` (docs/spec.md#branches) wins; else the employee's own
+ * `git.branchPrefix` (`<prefix>/<slug>`); else the default pattern, `mp/<employee>/<slug>`.
+ */
+export function branchFor(employee: BranchEmployee, slug: string, project?: BranchProject) {
+  const prefix = prefixOf(employee)
+  if (!project?.data.branchPattern && prefix) return `${prefix}/${slug}`
+  return branchFromPattern(effectiveBranchPattern(project?.data.branchPattern), branchKey(employee), slug)
+}
+
+/**
+ * Whether a branch is the employee's own, so it may push it (a hard limit, docs/spec.md#hard-limits): the branch of
+ * one of the session's checkouts (made for it by git.checkout, whatever pattern was in force then), or a name the
+ * project's pattern (else the employee's prefix, else the default pattern) gives this employee and no one else.
+ */
+export function ownsBranch(
+  employee: BranchEmployee,
+  branch: string,
+  o: { project?: BranchProject; checkouts?: string[] } = {},
+): boolean {
+  const name = branch.replace(/^refs\/heads\//, '')
+  if (o.checkouts?.includes(name)) return true
+  const prefix = prefixOf(employee)
+  if (!o.project?.data.branchPattern && prefix) return name.startsWith(`${prefix}/`) && name.length > prefix.length + 1
+  return branchOwnedBy(effectiveBranchPattern(o.project?.data.branchPattern), branchKey(employee), name)
+}
+
+/**
+ * The push policy for one push of an employee's, once `ownsBranch` said the branch is its own: the deployment's
+ * protected branches, and only that branch and the employee's own pattern (the git layer checks both again).
+ */
+export function ownPushPolicy(base: PushPolicy, employee: BranchEmployee, branch: string, project?: BranchProject): PushPolicy {
+  const name = branch.replace(/^refs\/heads\//, '')
+  const prefix = prefixOf(employee)
+  const own =
+    !project?.data.branchPattern && prefix
+      ? `${prefix}/**`
+      : branchPatternGlob(effectiveBranchPattern(project?.data.branchPattern), branchKey(employee))
+  return { protected: base.protected, allow: [name, own] }
 }
 
 export function worktreeFor(session: Session, repo: string | undefined): WorktreeMeta {
@@ -216,7 +268,7 @@ export async function checkoutRepo(
   const existing = worktreesOf(session).find((w) => w.key === key)
   if (existing) return { w: existing, existing: true, projectName: project.data.name }
   const emp = await kit.employee(ctx.employeeId)
-  const branch = branchFor(emp, session.data.slug)
+  const branch = branchFor(emp, session.data.slug, project)
   const path = join(deps.config.worktreesRoot, session.id, key)
   const fetched = await fetchFor(kit, git, repo.url, ctx.employeeId, project.data.name)
   if ('failure' in fetched) return { failure: fetched.failure! }
@@ -646,12 +698,21 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
     async (a, ctx) => {
       const w = await worktree(ctx, a.repo)
       const branch = str(a.branch) ?? w.branch
-      assertPushAllowed(branch, deps.config.pushPolicy)
+      // Protected branches first, whoever's they look like; then ownership: only the employee's own branches.
+      assertPushAllowed(branch, { protected: deps.config.pushPolicy.protected, allow: ['**'] })
+      const emp = await kit.employee(ctx.employeeId)
+      const project = await deps.directory.projects.get(w.projectId)
+      const checkouts = worktreesOf(await deps.sessions.require(ctx.sessionId)).map((x) => x.branch)
+      if (!ownsBranch(emp, branch, { project, checkouts }))
+        throw new DeniedError(
+          `pushing to ${branch} is not allowed: it isn't one of your branches. You push only your own (${w.branch}, or another name the project's branch pattern gives you), never someone else's.`,
+        )
+      const policy = ownPushPolicy(deps.config.pushPolicy, emp, branch, project)
       const st = await git.status(w.path)
       if (st.merging) return fail(`can't push while a merge is in progress. ${MERGE_GUIDANCE}`, { conflicts: st.conflicts })
       const slug = localRepoSlug(w.url)
       try {
-        await git.push(w.path, branch, deps.config.pushPolicy, slug ? undefined : await gitAuthFor(deps, ctx.employeeId))
+        await git.push(w.path, branch, policy, slug ? undefined : await gitAuthFor(deps, ctx.employeeId))
       } catch (err) {
         if (err instanceof ConflictError) {
           const behind = /rejected|fast-forward|fetch first/.test(err.message)

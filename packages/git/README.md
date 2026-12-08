@@ -31,6 +31,11 @@ The git port (L1): a local cache of remotes, worktrees per session, commits and 
 - `assertPushAllowed(branch, policy)`: throws `DeniedError` for protected branches, branches not in `allow`, and invalid
   names (anything that could smuggle a refspec such as `mp/x:main`).
 - `isValidBranchName(name)`.
+- Branch patterns (`src/branch-pattern.ts`, docs/spec.md#branches): `DEFAULT_BRANCH_PATTERN` (`mp/{employee}/{slug}`),
+  `DOCKER_SAFE_BRANCH_PATTERN` (`mp-{employee}_{slug}`), `invalidBranchPattern` (why a pattern is unusable: both
+  placeholders once, `{employee}` first and followed by `/`, `_` or `.`, a valid ref), `effectiveBranchPattern` (the
+  default for a missing or invalid one), `branchFromPattern`, `branchOwnedBy(pattern, employeeKey, branch)` (whose a
+  branch is, from the name alone) and `branchPatternGlob` (the employee's own branches as a push-policy glob).
 - Local repositories (`src/local.ts`, docs/spec.md#local-projects): `LocalRepos`, the port for the harness's own bare
   repositories (`create` with an empty first commit on `main`, `branches` ahead/behind the default branch, `compare`,
   `merge` fast-forward or merge commit with conflicts as a `ConflictError` listing `details.files`, `deleteBranch`,
@@ -50,7 +55,8 @@ The git port (L1): a local cache of remotes, worktrees per session, commits and 
 
 ## Tests
 
-`test/git.test.ts`: mirrorKey (including traversal attempts), assertPushAllowed, and the fake. `test/ssh.test.ts`: keypairs
+`test/git.test.ts`: mirrorKey (including traversal attempts), assertPushAllowed, and the fake. `test/branch-pattern.test.ts`:
+valid and refused patterns, ownership (an employee whose key starts like another's), the glob with protected branches. `test/ssh.test.ts`: keypairs
 parse back, have a fixed structure, sign and verify, and (when `ssh-keygen` is installed) `ssh-keygen -y` reproduces the
 public key; the fake's auth recording. Keys are generated at test time; none are committed.
 

@@ -1,5 +1,5 @@
-import type { ApiRef, Message } from '@mp/api'
-import { MessageSquare, MoreHorizontal, Pencil, SmilePlus, Trash2 } from 'lucide-react'
+import type { ApiRef, FeedbackRating, Message } from '@mp/api'
+import { BookmarkPlus, MessageSquare, MoreHorizontal, Pencil, SmilePlus, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { AttachmentGrid } from '@/components/chat-attachments.tsx'
 import { Markdown } from '@/components/markdown.tsx'
@@ -46,6 +46,61 @@ export interface MessageActions {
   react(m: Message, emoji: string, on: boolean): void
   edit(m: Message, text: string): Promise<void>
   remove(m: Message): void
+  /**
+   * Feedback on an employee's message (docs/spec.md#feedback-on-replies): 👍, 👎 with what was wrong, or save it
+   * as a note. Without it, employees' messages get no feedback actions.
+   */
+  feedback?(m: Message, rating: FeedbackRating, comment?: string): Promise<void>
+}
+
+/** 👎 with an optional "what was wrong": it is posted as your reply in the thread and kept as a note about you. */
+function ThumbsDownButton({ onSend }: { onSend(comment: string): Promise<void> }) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const send = async () => {
+    setBusy(true)
+    try {
+      await onSend(text.trim())
+      setText('')
+      setOpen(false)
+    } catch {
+      // The caller said what went wrong; the text stays for another try.
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="icon-xs" aria-label="Not helpful">
+          <ThumbsDown />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 p-2" data-testid="feedback-negative">
+        <Textarea
+          value={text}
+          autoFocus
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault()
+              if (!busy) void send()
+            }
+          }}
+          placeholder="What should change? (optional)"
+          aria-label="What should change"
+          className="min-h-16 text-small"
+        />
+        <div className="mt-1.5 flex items-center gap-2 text-micro text-fg-quaternary">
+          <span className="min-w-0 flex-1">Posted in the thread and kept as a note about you.</span>
+          <Button size="xs" onClick={() => void send()} disabled={busy}>
+            Send
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 function ReactionPicker({ onPick }: { onPick(emoji: string): void }) {
@@ -219,6 +274,17 @@ export function MessageItem({
           data-testid="message-toolbar"
         >
           <ReactionPicker onPick={(e) => actions.react(m, e, !chips.find((c) => c.emoji === e)?.mine)} />
+          {actions.feedback && d.author.type !== 'person' && (
+            <>
+              <Button variant="ghost" size="icon-xs" aria-label="Helpful" onClick={() => void actions.feedback!(m, 'positive')}>
+                <ThumbsUp />
+              </Button>
+              <ThumbsDownButton onSend={(comment) => actions.feedback!(m, 'negative', comment || undefined)} />
+              <Button variant="ghost" size="icon-xs" aria-label="Save as note" onClick={() => void actions.feedback!(m, 'note')}>
+                <BookmarkPlus />
+              </Button>
+            </>
+          )}
           {onOpenThread && (
             <Button variant="ghost" size="icon-xs" aria-label="Reply in thread" onClick={onOpenThread}>
               <MessageSquare />

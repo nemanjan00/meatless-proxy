@@ -106,7 +106,10 @@ export const beforeToolCall = defineHook<RunContext & { tool: ToolDefinition; ar
 )
 
 /** After each tool call: transform the result (redaction, trimming). */
-export const afterToolCall = defineHook<RunContext & { tool: ToolDefinition; result: ToolResult }, never>('runner.afterToolCall')
+export const afterToolCall = defineHook<
+  RunContext & { tool: ToolDefinition; result: ToolResult /** The call's arguments, as the model gave them. */; args?: unknown },
+  never
+>('runner.afterToolCall')
 
 /**
  * Before a run finishes. `{ block }` sends the message back to the model and
@@ -811,7 +814,7 @@ export function createRunner(opts: RunnerOptions): Runner {
       if (isMpError(err, 'unavailable')) throw err
       result = { output: { error: errorMessage(err), ...(isMpError(err) ? { code: err.code } : {}) }, isError: true }
     }
-    result = await hooks.transform(afterToolCall, { run, session, tool: def, result }).then((x) => x.result)
+    result = await hooks.transform(afterToolCall, { run, session, tool: def, result, args }).then((x) => x.result)
     const output = redact(result.output)
     emit('tool.result', { runId: run.id, sessionId: session.id, callId: call.id, step, name, isError: !!result.isError })
     return {

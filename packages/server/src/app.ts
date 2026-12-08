@@ -19,6 +19,7 @@ import { mcpServerRoutes } from './http/mcp-servers.ts'
 import { limitRoutes } from './http/limits.ts'
 import { usageActivityRoutes } from './http/usage-activity.ts'
 import { responseTimesRoutes } from './http/response-times.ts'
+import { feedbackRoutes } from './feedback/routes.ts'
 import { triggerFlowRoutes } from './http/trigger-flow.ts'
 import { modelRoutes } from './http/models.ts'
 import { featureRoutes, requireFeature } from './http/features.ts'
@@ -237,6 +238,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', limitRoutes(services)) // Settings → Limits and Pricing (src/http/limits.ts)
   app.route('/', usageActivityRoutes(services)) // Usage → Activity (src/http/usage-activity.ts)
   app.route('/', responseTimesRoutes(services)) // Usage → Activity, response times (src/http/response-times.ts)
+  app.route('/', feedbackRoutes(services)) // 👍, 👎 and notes on employees' replies (src/feedback)
   app.route('/', triggerFlowRoutes(services, auth.visibility)) // the Triggers page's counts (src/http/trigger-flow.ts)
   app.route('/', modelRoutes(services)) // the provider's models, for the model pickers (src/http/models.ts)
   app.route('/', chatAttachmentRoutes(services, auth.visibility))

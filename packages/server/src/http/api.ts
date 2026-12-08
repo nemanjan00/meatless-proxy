@@ -4,6 +4,7 @@ import type { Message as DomainMessage } from '@mp/chat'
 import type { Checklist as DomainChecklist } from '@mp/checklists'
 import { ConflictError, DeniedError, NotFoundError, ValidationError, errorMessage, isMpError, type Json } from '@mp/core'
 import { invalidNetwork, projectRoleProblem } from '@mp/directory'
+import { invalidBranchPattern } from '@mp/git'
 import { downloadMime, sniffFile } from '@mp/files'
 import type { MpEvent } from '@mp/events'
 import type { SlackIntegration } from '@mp/integration-slack'
@@ -57,6 +58,9 @@ HIDDEN_KINDS.add('identity_link')
 HIDDEN_KINDS.add('scheduled_task')
 // Webhooks have their own admin API (src/webhooks), which checks their auth and rules.
 HIDDEN_KINDS.add('webhook')
+// Feedback has its own API (src/feedback/routes.ts): who rated what is for the session's readers and admins.
+HIDDEN_KINDS.add('feedback')
+HIDDEN_KINDS.add('chat_post')
 // The dashboard assistant's prepared changes are the person's own (src/assistant).
 HIDDEN_KINDS.add('assistant_change')
 HIDDEN_KINDS.add('assistant_ask')
@@ -159,6 +163,11 @@ export function apiRoutes(deps: ApiDeps): Hono {
 
   /** An employee's network setting is checked here too: the generic records API bypasses the directory. */
   const checkNetwork = (kind: string, data: Record<string, unknown>) => {
+    // A project's branch pattern must keep whose a branch is provable (the push policy depends on it).
+    if (kind === 'project' && 'branchPattern' in data && data.branchPattern !== null && data.branchPattern !== '') {
+      const bad = invalidBranchPattern(data.branchPattern)
+      if (bad) throw new ValidationError(bad)
+    }
     if (kind !== 'employee' || !('network' in data) || data.network === null) return
     const bad = invalidNetwork(data.network)
     if (bad) throw new ValidationError(bad)
@@ -1109,7 +1118,11 @@ export function apiRoutes(deps: ApiDeps): Hono {
     if (emoji === undefined && c.req.header('content-type')?.includes('json'))
       emoji = (await jsonBody<{ emoji?: unknown }>(c)).emoji
     await messageOr404(c.req.param('id'), c)
-    return c.json(await views().message(await s.chat.unreact(c.req.param('id'), emojiOf(emoji), await me(c))))
+    const msg = await s.chat.unreact(c.req.param('id'), emojiOf(emoji), await me(c))
+    // Taking back a 👍, 👎 or 📝 takes back that feedback (src/feedback); a note it made stays.
+    const rating = s.feedback.ratingOf(emojiOf(emoji))
+    if (rating) await s.feedback.withdraw({ system: 'mp', id: msg.id }, `contact:${me_(c)}`, rating)
+    return c.json(await views().message(msg))
   })
 
   app.post('/api/chat/read', async (c) => {

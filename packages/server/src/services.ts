@@ -64,6 +64,7 @@ import { limitDefaults, PricingStore, runLimitsFor } from './limits.ts'
 import { loadStdlib, type StdlibModule } from './stdlib.ts'
 import { employeeGit, type EmployeeGit } from './git-store.ts'
 import { createIntegrations, type Integrations, type IntegrationsOptions } from './integrations/index.ts'
+import { createFeedback, type FeedbackService } from './feedback/index.ts'
 import { defineSshFields, ensureSshKey, sshPrivateKey } from './ssh.ts'
 import { envSecretValues } from './env-secrets.ts'
 import { routerKeeps, routerToolset } from './provision.ts'
@@ -212,6 +213,8 @@ export interface Services {
   webhooks: Webhooks
   /** The first-party integrations (Slack, Linear, GitLab, GitHub, Telegram), null when none is enabled. */
   integrations: Integrations | null
+  /** Explicit feedback on employees' replies: 👍, 👎, saved notes (src/feedback, docs/spec.md#feedback-on-replies). */
+  feedback: FeedbackService
   /** Postgres pool, when the store is Postgres. */
   pool: pg.Pool | null
   /** The employee's router session, or the default router. */
@@ -586,6 +589,18 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     return out
   }
 
+  // Explicit feedback on employees' replies (src/feedback): recorded before an event is routed (src/workers.ts).
+  const feedback = createFeedback({
+    records,
+    chat,
+    sessions,
+    directory,
+    memory,
+    clock,
+    logger: logger.child({ component: 'feedback' }),
+    reactions: config.FEEDBACK_REACTIONS,
+  })
+
   const router = createRouter({
     events: rawEvents,
     sessions,
@@ -610,8 +625,9 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     // An employee with its own webhook secret for an integration (e.g. its own Slack app) gets its own copy of
     // every event there, so its sessions skip other employees' copies.
     hasOwnCopies,
-    // Chat events show the saved descriptions of their images (made after the event was stored).
-    prepareEvent: describedEvent(attachments),
+    // Chat events show the saved descriptions of their images (made after the event was stored), and a feedback
+    // reaction on an employee's message says what it is, as information (src/feedback).
+    prepareEvent: async (event) => feedback.annotate(await describedEvent(attachments)(event)),
     // Employees in a chat thread (their sessions posted in it, or it tagged them, e.g. an alert) hear a person's
     // untagged follow-up there.
     watchersOf,
@@ -822,6 +838,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     mcpServers: null,
     webhooks,
     integrations: null,
+    feedback,
     pool,
     routerSessionFor,
     toolListsFor,
