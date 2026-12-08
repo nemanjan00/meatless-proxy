@@ -177,6 +177,11 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'GET', path: '/api/sessions/:id/history', need: 'guest', check: guestReadableSession },
   { method: 'GET', path: '/api/sessions/:id/runs', need: 'guest', check: guestReadableSession },
   { method: 'GET', path: '/api/runs/:id/history', need: 'guest', check: guestReadableRun },
+  // An artifact shared with them (named, their channels, a Slack channel they're in, the company): its page, a token to
+  // open it, and its page's runtime calls as themselves. The handlers answer 404 for anything not shared with them.
+  { method: 'GET', path: '/api/artifacts/:id', need: 'guest' },
+  { method: 'POST', path: '/api/artifacts/:id/open', need: 'guest' },
+  { method: 'POST', path: '/api/artifacts/:id/rpc', need: 'guest' },
 
   // Your own sign-in and tokens (tokens for others: admins, checked by the handler).
   { method: 'GET', path: '/api/auth/tokens', need: 'viewer' },
@@ -306,7 +311,6 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'GET', path: '/api/previews/shares', need: 'admin' },
   // Artifacts (src/artifacts): opening one is a token for yourself (viewers too: the handler checks it's shared with
   // you); sharing is for members (the handler: admins and the person it was made for); deleting for admins.
-  { method: 'POST', path: '/api/artifacts/:id/open', need: 'viewer' },
   { method: 'PUT', path: '/api/artifacts/:id/sharing', need: 'member' },
   { method: 'POST', path: '/api/artifacts/:id/public', need: 'member' },
   { method: 'DELETE', path: '/api/artifacts/:id', need: 'admin' },

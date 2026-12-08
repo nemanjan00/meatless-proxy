@@ -17,9 +17,14 @@ import { type FileStorage, type FilesService, basename, employeePath, sha256Hex 
 import type { Records } from '@mp/records'
 import type { Actor, Ref } from '@mp/store'
 import { type ArtifactViewer, type ViewFacts, canManageArtifact, canViewArtifact, isPublic } from './access.ts'
+import { mergeCapabilities, normalizeCapabilities } from './capabilities.ts'
+import { KIT_DIR } from './kit.ts'
+import { type ArtifactRuntime, createArtifactRuntime } from './runtime.ts'
+import { type TemplateType, prepareTemplate, templateType } from './templates/index.ts'
 import { artifactMime, artifactPath, kindOfEntry } from './paths.ts'
 import {
   type Artifact,
+  type ArtifactCapabilities,
   type ArtifactData,
   type ArtifactFile,
   type ArtifactKind,
@@ -76,6 +81,19 @@ export interface PublishInput {
   files?: SourceFile[]
   /** The file the artifact opens at, when it isn't `index.html`, `index.md` or the one file. */
   entry?: string
+  /**
+   * A type the harness supplies the page for (`data`, `doc`, `sheet`, `slides`, `form`, or an alias like `dashboard`),
+   * filled from `content` (or `markdown`, or the file at `path`); `html` (the default) is the employee's own page.
+   */
+  type?: string
+  /** The type's data: Markdown, a JSON spec (object or text), CSV text or rows. */
+  content?: unknown
+  /** The type's options (sheet `{ columns, key, editable }`, data `{ live }`, slides `{ aspect }`, …). */
+  options?: Record<string, unknown>
+  /** What the page may do at run time (docs/spec.md#artifact-runtime): `{ db?, viewer?, files?, ask? }`. */
+  capabilities?: unknown
+  /** Who may open a new artifact besides the requester and admins: where it was asked (a channel, a Slack channel). */
+  sharing?: Partial<ArtifactSharing>
   sessionId?: string
   runId?: string
   requesterId?: string
@@ -108,6 +126,8 @@ export interface SharingChange {
 export interface Artifacts {
   readonly storage: FileStorage
   readonly limits: ArtifactLimits
+  /** What pages may do at run time: their database, viewers' stores, uploads and questions. */
+  readonly runtime: ArtifactRuntime
   /** Whether this deployment allows public links at all (`ARTIFACTS_PUBLIC_LINKS`). */
   readonly publicLinks: boolean
   publish(input: PublishInput): Promise<PublishResult>
@@ -164,6 +184,18 @@ interface Collected {
 }
 
 const uniq = (xs: string[]) => [...new Set(xs)]
+
+/** The sharing of a new artifact: where it was asked, when the publisher says. */
+function initialSharing(s: Partial<ArtifactSharing> | undefined): ArtifactSharing {
+  const strs = (x: unknown) => (Array.isArray(x) ? uniq(x.filter((i): i is string => typeof i === 'string' && !!i)) : [])
+  const slack = strs(s?.slackChannels)
+  return {
+    contacts: strs(s?.contacts),
+    channels: strs(s?.channels),
+    company: s?.company === true,
+    ...(slack.length ? { slackChannels: slack } : {}),
+  }
+}
 const textBytes = (s: string) => new TextEncoder().encode(s)
 const versionKey = (artifactId: string, n: number) => `${artifactId}:${n}`
 
@@ -185,6 +217,7 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
   const limits: ArtifactLimits = { ...DEFAULT_ARTIFACT_LIMITS, ...deps.limits }
   const publicLinks = deps.publicLinks ?? false
   defineArtifactKinds(records)
+  const runtime = createArtifactRuntime({ records, storage, clock, ...(deps.bus ? { bus: deps.bus } : {}) })
 
   const base = deps.publicUrl ? deps.publicUrl.replace(/\/+$/, '') : ''
   const link = (id: string) => `${base}/a/${encodeURIComponent(id)}`
@@ -221,15 +254,33 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
 
   const isDirError = (e: unknown) => isMpError(e, 'validation') && /directory/i.test(errorMessage(e))
 
-  async function collect(
-    input: PublishInput,
-  ): Promise<{ items: Collected[]; entry: string; kind: ArtifactKind; source?: string }> {
+  /** The type to publish: a template type, or null for the employee's own page (`html`, or none). */
+  const typeOf = (input: PublishInput): TemplateType | null => {
+    if (input.type === undefined || input.type === null || input.type === '') return null
+    const t = String(input.type).trim().toLowerCase()
+    if (t === 'html' || t === 'page' || t === 'file') return null
+    const tt = templateType(t)
+    if (!tt) throw new ValidationError(`type ${input.type} is not one of data, doc, sheet, slides, form or html`)
+    return tt
+  }
+
+  async function collect(input: PublishInput): Promise<{
+    items: Collected[]
+    entry: string
+    kind: ArtifactKind
+    source?: string
+    capabilities?: ArtifactCapabilities
+  }> {
+    const tt = typeOf(input)
+    if (tt) return collectTemplate(input, tt)
+    if (input.content !== undefined)
+      throw new ValidationError('content is for a type (data, doc, sheet, slides, form): give html, markdown or path')
     const sources = [input.html !== undefined, input.markdown !== undefined, input.path !== undefined].filter(Boolean).length
     if (sources !== 1) throw new ValidationError('give exactly one of html, markdown or path')
     const items = new Map<string, Uint8Array>()
     const budget = { files: 0 }
     const put = (rel: string, bytes: Uint8Array) => {
-      const p = artifactPath(rel)
+      const p = reservedCheck(artifactPath(rel))
       if (!items.has(p) && ++budget.files > limits.maxFiles)
         throw new LimitError(`an artifact has at most ${limits.maxFiles} files`)
       if (bytes.length > limits.maxFileBytes)
@@ -282,7 +333,73 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
     const total = [...items.values()].reduce((n, b) => n + b.length, 0)
     if (total > limits.maxBytes) throw new LimitError(`this artifact is ${total} bytes: at most ${limits.maxBytes} bytes`)
     const kind = input.markdown !== undefined ? 'markdown' : input.html !== undefined ? 'html' : kindOfEntry(entry)
-    return { items: [...items].map(([path, bytes]) => ({ path, bytes })), entry, kind, ...(source ? { source } : {}) }
+    const capabilities = normalizeCapabilities(input.capabilities)
+    return {
+      items: [...items].map(([path, bytes]) => ({ path, bytes })),
+      entry,
+      kind,
+      ...(source ? { source } : {}),
+      ...(capabilities ? { capabilities } : {}),
+    }
+  }
+
+  /** `_kit/` (the design kit) and `_mp/` (the runtime) are the harness's in every version. */
+  const reservedCheck = (p: string) => {
+    if (p === KIT_DIR || p.startsWith(`${KIT_DIR}/`) || p === '_mp' || p.startsWith('_mp/'))
+      throw new ValidationError(`${p}: ${KIT_DIR}/ and _mp/ are reserved for the harness (the design kit and the runtime)`)
+    return p
+  }
+
+  /** A typed artifact: its data checked and stored by the type, plus supporting files (images, …). */
+  async function collectTemplate(input: PublishInput, tt: TemplateType) {
+    if (input.html !== undefined) throw new ValidationError(`html is for your own page: a ${tt} takes content (or path)`)
+    const given = [input.content !== undefined, input.markdown !== undefined, input.path !== undefined].filter(Boolean)
+    if (given.length !== 1) throw new ValidationError(`a ${tt} takes exactly one of content, markdown or path`)
+    let content: unknown = input.content ?? input.markdown
+    let fileName: string | undefined
+    let source: string | undefined
+    if (input.path !== undefined) {
+      const p = employeePath(input.path)
+      source = p
+      fileName = basename(p)
+      const bytes = await readSource(input.employeeId, p)
+      if (bytes.length > limits.maxFileBytes)
+        throw new LimitError(`${p} is ${bytes.length} bytes: a file of an artifact is at most ${limits.maxFileBytes} bytes`)
+      content = /\.(xlsx|xlsm|xls|ods)$/i.test(fileName) ? bytes : new TextDecoder().decode(bytes)
+    }
+    const prepared = prepareTemplate(tt, {
+      content,
+      ...(fileName ? { fileName } : {}),
+      ...(input.options ? { options: input.options } : {}),
+    })
+    const items = new Map<string, Uint8Array>()
+    for (const f of prepared.files) items.set(reservedCheck(artifactPath(f.path)), f.bytes)
+    for (const f of input.files ?? []) {
+      const from = typeof f === 'string' ? f : f.path
+      if (typeof from !== 'string' || !from.trim()) throw new ValidationError('each of files is a path or { path, as }')
+      const as = reservedCheck(
+        artifactPath(typeof f === 'string' ? basename(employeePath(f)) : (f.as ?? basename(employeePath(f.path)))),
+      )
+      if (items.has(as)) throw new ValidationError(`${as} is the ${tt}'s own file: name yours differently`)
+      if (items.size >= limits.maxFiles) throw new LimitError(`an artifact has at most ${limits.maxFiles} files`)
+      const bytes = await readSource(input.employeeId, from)
+      if (bytes.length > limits.maxFileBytes)
+        throw new LimitError(`${as} is ${bytes.length} bytes: a file of an artifact is at most ${limits.maxFileBytes} bytes`)
+      items.set(as, bytes)
+    }
+    for (const b of items.values())
+      if (b.length > limits.maxFileBytes)
+        throw new LimitError(`this ${tt} is ${b.length} bytes: a file of an artifact is at most ${limits.maxFileBytes} bytes`)
+    const total = [...items.values()].reduce((n, b) => n + b.length, 0)
+    if (total > limits.maxBytes) throw new LimitError(`this artifact is ${total} bytes: at most ${limits.maxBytes} bytes`)
+    const capabilities = mergeCapabilities(prepared.capabilities, normalizeCapabilities(input.capabilities))
+    return {
+      items: [...items].map(([path, bytes]) => ({ path, bytes })),
+      entry: prepared.entry,
+      kind: prepared.kind as ArtifactKind,
+      ...(source ? { source } : {}),
+      ...(capabilities ? { capabilities } : {}),
+    }
   }
 
   const dirOf = (artifactId: string, versionId: string) => `/${artifactId}/${versionId}`
@@ -413,6 +530,7 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
   const service: Artifacts = {
     storage,
     limits,
+    runtime,
     publicLinks,
 
     async publish(input) {
@@ -425,7 +543,7 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
       if (!title) throw new ValidationError('a new artifact needs a title')
       if (title.length > 200) throw new ValidationError('the title is at most 200 characters')
       const description = input.description?.trim() || existing?.data.description
-      const { items, entry, kind, source } = await collect(input)
+      const { items, entry, kind, source, capabilities } = await collect(input)
       const size = items.reduce((n, i) => n + i.bytes.length, 0)
 
       if (!existing) {
@@ -450,6 +568,7 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
                 ...(input.runId ? { runId: input.runId } : {}),
                 ...(input.callKey ? { callKey: input.callKey } : {}),
                 ...(source ? { source } : {}),
+                ...(capabilities ? { capabilities } : {}),
                 createdAt: now,
               },
               { id: versionId, key: versionKey(artifactId, 1), ...(input.actor ? { actor: input.actor } : {}) },
@@ -469,7 +588,8 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
                 entry,
                 size,
                 files: manifest.length,
-                sharing: { contacts: [], channels: [], company: false },
+                sharing: initialSharing(input.sharing),
+                ...(capabilities ? { capabilities } : {}),
                 createdAt: now,
                 updatedAt: now,
               },
@@ -510,6 +630,7 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
                 ...(input.runId ? { runId: input.runId } : {}),
                 ...(input.callKey ? { callKey: input.callKey } : {}),
                 ...(source ? { source } : {}),
+                ...(capabilities ? { capabilities } : {}),
                 createdAt: now,
               },
               { id: versionId, key: versionKey(cur.id, n), ...(input.actor ? { actor: input.actor } : {}) },
@@ -526,6 +647,8 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
                 entry,
                 size,
                 files: manifest.length,
+                // A version declares what it may do: one without capabilities has none.
+                capabilities: (capabilities ?? {}) as ArtifactCapabilities,
                 updatedAt: now,
               },
               { expectedVersion: cur.version, ...(input.actor ? { actor: input.actor } : {}) },
@@ -666,6 +789,9 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
         for (const v of versions) await tx.delete('artifact_version', v.id, actor ? { actor } : {})
         await tx.delete('artifact', a.id, actor ? { actor } : {})
       })
+      await runtime
+        .drop(a.id)
+        .catch((e) => log.warn('could not remove artifact data', { artifactId: a.id, err: errorMessage(e) }))
       await storage.delete(ARTIFACTS_OWNER, `/${a.id}`, { recursive: true }).catch((e) => {
         if (!isMpError(e, 'not_found')) log.warn('could not remove artifact files', { artifactId: a.id, err: errorMessage(e) })
       })

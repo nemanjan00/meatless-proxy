@@ -163,9 +163,10 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
   },
   {
     name: 'artifacts',
-    about: 'your published artifacts: listing them, reading one back to change it',
+    about:
+      "your published artifacts: listing them, reading one back to change it, their data (form answers, a tracker's rows), answering their questions, the page guide",
     tools: ['artifacts.*'],
-    list: 'artifacts.list/get',
+    list: 'artifacts.list/get/data/answer/guide',
   },
   {
     name: 'environments',

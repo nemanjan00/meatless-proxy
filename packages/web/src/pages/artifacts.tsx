@@ -3,7 +3,18 @@ import { Download, ExternalLink, LayoutGrid, Share2, Trash2 } from 'lucide-react
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
-import { AccessLabel, ArtifactFrame, ArtifactIcon, ShareDialog, Updated, useArtifactActions } from '@/components/artifacts.tsx'
+import {
+  AccessLabel,
+  ArtifactDataSection,
+  ArtifactFrame,
+  ArtifactIcon,
+  ArtifactThumb,
+  CapabilityChips,
+  KindBadge,
+  ShareDialog,
+  Updated,
+  useArtifactActions,
+} from '@/components/artifacts.tsx'
 import { CopyButton } from '@/components/copy.tsx'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
@@ -16,6 +27,8 @@ import { useAuth } from '@/lib/auth.tsx'
 import { formatDateTime, pluralize } from '@/lib/format.ts'
 
 const ALL = 'all'
+/** How often the artifact page checks for a new version. */
+const ARTIFACT_POLL_MS = 20_000
 
 const human = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`
@@ -80,23 +93,33 @@ export function ArtifactsPage() {
           }
         />
       ) : (
-        <ul className="py-1" data-testid="artifact-list">
+        <ul
+          className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-3 2xl:grid-cols-4"
+          data-testid="artifact-list"
+        >
           {shown.map((a) => (
-            <li key={a.id}>
-              <Link to={`/a/${a.id}`} className="flex h-12 items-center gap-3 px-6 hover:bg-level-1" data-testid="artifact-row">
-                <ArtifactIcon kind={a.kind} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-fg-secondary">{a.title}</span>
-                  {a.description && <span className="block truncate text-micro text-fg-tertiary">{a.description}</span>}
+            <li key={a.id} className="min-w-0">
+              <Link
+                to={`/a/${a.id}`}
+                className="group flex h-full flex-col overflow-hidden rounded-xl border bg-level-1 transition-quick hover:border-[var(--fg-quaternary)]"
+                data-testid="artifact-row"
+              >
+                <span className="relative block border-b">
+                  <ArtifactThumb kind={a.kind} id={a.id} />
+                  <KindBadge kind={a.kind} className="absolute top-2 left-2" />
+                  <span className="absolute top-2 right-2 rounded-sm bg-level-1/80 px-1 text-tiny text-fg-tertiary">
+                    v{a.version}
+                  </span>
                 </span>
-                <AccessLabel access={a.access} className="hidden max-w-56 sm:inline-flex" />
-                <span className="hidden w-36 min-w-0 items-center gap-1.5 text-micro text-fg-tertiary md:flex">
-                  <EmployeeAvatar name={a.ownerName} id={a.ownerEmployeeId} className="size-4" />
-                  <span className="truncate">{a.ownerName}</span>
-                </span>
-                <span className="w-8 text-right text-micro text-fg-quaternary">v{a.version}</span>
-                <span className="w-12 text-right">
-                  <Updated iso={a.updatedAt} />
+                <span className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5">
+                  <span className="truncate text-mini font-medium text-foreground">{a.title}</span>
+                  {a.description && <span className="line-clamp-2 text-micro text-fg-tertiary">{a.description}</span>}
+                  <span className="mt-auto flex min-w-0 items-center gap-2 pt-1 text-micro text-fg-tertiary">
+                    <EmployeeAvatar name={a.ownerName} id={a.ownerEmployeeId} className="size-4" />
+                    <span className="min-w-0 truncate">{a.ownerName}</span>
+                    <AccessLabel access={a.access} className="ml-auto max-w-40" />
+                    <Updated iso={a.updatedAt} />
+                  </span>
                 </span>
               </Link>
             </li>
@@ -118,6 +141,13 @@ export function ArtifactPage() {
   const [sharing, setSharing] = useState(false)
   // biome-ignore lint/correctness/useExhaustiveDependencies: another artifact starts at its latest version
   useEffect(() => setVersion(undefined), [id])
+  // A version published while you look at it: checked every 20 s while the page is visible (the frame then reloads).
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') reload()
+    }, ARTIFACT_POLL_MS)
+    return () => clearInterval(t)
+  }, [reload])
   const shownVersion = version ?? data?.version
   const actions = useArtifactActions(id, version)
 
@@ -192,12 +222,16 @@ export function ArtifactPage() {
       className="flex flex-col lg:flex-row"
     >
       <div className="flex min-h-[60svh] min-w-0 flex-1 flex-col p-3">
-        <ArtifactFrame artifact={a} {...(shownVersion ? { version: shownVersion } : {})} className="min-h-0 w-full flex-1" />
+        <ArtifactFrame artifact={a} {...(version ? { version } : {})} latest={a.version} className="min-h-0 w-full flex-1" />
       </div>
       <aside
         className="flex w-full shrink-0 flex-col gap-4 border-t px-4 py-4 lg:w-[280px] lg:border-t-0 lg:border-l"
         data-testid="artifact-properties"
       >
+        <span className="flex flex-wrap items-center gap-1.5">
+          <KindBadge kind={a.kind} />
+          <CapabilityChips capabilities={a.capabilities} />
+        </span>
         {a.description && <p className="text-mini text-fg-secondary">{a.description}</p>}
         <dl className="grid grid-cols-[88px_1fr] gap-x-2 gap-y-1.5 text-mini">
           <dt className="text-fg-tertiary">Made by</dt>
@@ -255,6 +289,7 @@ export function ArtifactPage() {
             </ul>
           </section>
         )}
+        <ArtifactDataSection artifact={a} />
         {a.history.length > 0 && (
           <section className="flex flex-col gap-1" data-testid="sharing-history">
             <SectionTitle>Sharing</SectionTitle>

@@ -1,10 +1,10 @@
-import { artifactIdOfLink, artifactLinksIn, type Me, type Message } from '@mp/api'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { type ArtifactRpc, artifactIdOfLink, artifactLinksIn, type Me, type Message } from '@mp/api'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { App } from '../src/app.tsx'
-import { ARTIFACT_FRAME_SANDBOX } from '../src/components/artifacts.tsx'
+import { ARTIFACT_FRAME_SANDBOX, ArtifactFrame } from '../src/components/artifacts.tsx'
 import { MessageItem } from '../src/components/chat-message.tsx'
 import { TooltipProvider } from '../src/components/ui/tooltip.tsx'
 import { DataProvider } from '../src/lib/api.tsx'
@@ -28,6 +28,7 @@ const as = (access: Me['access']) => (data: Layer) => {
 }
 
 const DASHBOARD = mockId('art', 1)
+const FORM = mockId('art', 7)
 
 describe('artifact links', () => {
   it('finds artifact ids in links and text', () => {
@@ -46,7 +47,7 @@ describe('the Artifacts gallery', () => {
   it('lists title, owner, updated and who can see, and filters', async () => {
     renderAt('/artifacts')
     const rows = await screen.findAllByTestId('artifact-row')
-    expect(rows).toHaveLength(3)
+    expect(rows).toHaveLength(7)
     const first = rows[0]!
     expect(within(first).getByText('Support dashboard, week 41')).toBeInTheDocument()
     expect(within(first).getByText('Billing Bot')).toBeInTheDocument()
@@ -59,6 +60,126 @@ describe('the Artifacts gallery', () => {
     await userEvent.type(screen.getByLabelText('Filter artifacts'), 'zzz')
     expect(screen.getByText('Nothing matches.')).toBeInTheDocument()
   })
+})
+
+describe('the gallery cards', () => {
+  it('show a type badge and a generated thumbnail for each kind', async () => {
+    renderAt('/artifacts')
+    const rows = await screen.findAllByTestId('artifact-row')
+    const badges = rows.map((r) => within(r).getByTestId('kind-badge').textContent)
+    expect(badges).toEqual(['Page', 'Document', 'File', 'Data', 'Sheet', 'Slides', 'Form'])
+    for (const r of rows) expect(within(r).getByTestId('artifact-thumb')).toBeInTheDocument()
+    expect(within(rows[6]!).getByRole('img', { name: 'Form thumbnail' })).toBeInTheDocument()
+  })
+})
+
+describe('the runtime bridge in the frame', () => {
+  const send = (source: MessageEventSource | null, data: unknown, origin = 'null') =>
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', { data, source, origin }))
+    })
+
+  it('relays only its own page’s messages, for its own artifact, and answers the page', async () => {
+    const calls: { id: string; rpc: ArtifactRpc }[] = []
+    renderAt(`/a/${FORM}`, (data) => {
+      const rpc = data.api.artifactRpc.bind(data.api)
+      data.api.artifactRpc = (async (id: string, call: ArtifactRpc) => {
+        calls.push({ id, rpc: call })
+        return rpc(id, call)
+      }) as typeof data.api.artifactRpc
+    })
+    const frame = (await screen.findByTestId('artifact-frame')) as HTMLIFrameElement
+    const win = frame.contentWindow!
+    const posted = vi.spyOn(win, 'postMessage').mockImplementation(() => {})
+
+    // Another window (a popup, another frame) is ignored, whatever it asks.
+    await send(window, { vegan: 1, id: 'x1', op: 'hello' })
+    // A different origin than the opaque page is ignored too.
+    await send(win, { vegan: 1, id: 'x2', op: 'hello' }, 'https://evil.example.com')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(calls).toEqual([])
+
+    await send(win, { vegan: 1, id: 'h1', op: 'hello', args: { artifactId: 'art_OTHER' } })
+    await waitFor(() => expect(posted).toHaveBeenCalledWith(expect.objectContaining({ vegan: 1, id: 'h1', ok: true }), '*'))
+    expect(calls).toEqual([{ id: FORM, rpc: { op: 'hello', args: { artifactId: 'art_OTHER' } } }])
+    const hello = posted.mock.calls.find(([m]) => (m as { id?: string }).id === 'h1')![0] as { result: { viewer: unknown } }
+    expect(hello.result.viewer).toMatchObject({ name: 'Ana Novak' })
+    // After hello, the page learns the theme.
+    expect(posted).toHaveBeenCalledWith(expect.objectContaining({ vegan: 1, event: 'theme' }), '*')
+
+    await send(win, { vegan: 1, id: 'q1', op: 'db.query', args: { collection: 'submissions' } })
+    await waitFor(() => expect(posted).toHaveBeenCalledWith(expect.objectContaining({ id: 'q1', ok: true }), '*'))
+    const q = posted.mock.calls.find(([m]) => (m as { id?: string }).id === 'q1')![0] as { result: { docs: unknown[] } }
+    expect(q.result.docs).toHaveLength(3)
+
+    // A malformed request gets an error, and never reaches the API.
+    const before = calls.length
+    await send(win, { vegan: 1, id: 'b1', op: 'db.set', args: { collection: 'submissions', value: 'nope' } })
+    await waitFor(() =>
+      expect(posted).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'b1', ok: false, error: expect.objectContaining({ code: 'bad_request' }) }),
+        '*',
+      ),
+    )
+    expect(calls.length).toBe(before)
+
+    // An API refusal reaches the page as an error.
+    await send(win, { vegan: 1, id: 'f1', op: 'files.list' })
+    await waitFor(() =>
+      expect(posted).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'f1', ok: false, error: expect.objectContaining({ code: 'denied' }) }),
+        '*',
+      ),
+    )
+  })
+})
+
+describe('a new version while the frame shows the latest', () => {
+  it('asks the page for its state, reloads it, and hands the state to the new page', async () => {
+    const data = createMockDataLayer({ now: Date.now() })
+    let opens = 0
+    const open = data.api.openArtifact.bind(data.api)
+    data.api.openArtifact = async (id, body) => {
+      opens++
+      return open(id, body)
+    }
+    const art = { id: FORM, title: 'Team offsite sign-up', viewable: true }
+    const ui = (latest: number) => (
+      <MemoryRouter>
+        <DataProvider value={data}>
+          <ArtifactFrame artifact={art} latest={latest} />
+        </DataProvider>
+      </MemoryRouter>
+    )
+    const { rerender } = render(ui(1))
+    const frame = (await screen.findByTestId('artifact-frame')) as HTMLIFrameElement
+    const win = frame.contentWindow!
+    const posted = vi.spyOn(win, 'postMessage').mockImplementation((m: unknown) => {
+      const msg = m as { event?: string; id?: string }
+      // The page answers the host's snapshot request.
+      if (msg.event === 'hot.snapshot')
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { vegan: 1, id: msg.id, op: 'hot.snapshot', args: { data: { step: 2 } } },
+            source: win,
+            origin: 'null',
+          }),
+        )
+    })
+    window.dispatchEvent(new MessageEvent('message', { data: { vegan: 1, id: 'h1', op: 'hello' }, source: win, origin: 'null' }))
+    await waitFor(() => expect(posted).toHaveBeenCalledWith(expect.objectContaining({ id: 'h1', ok: true }), '*'))
+    expect(opens).toBe(1)
+    rerender(ui(2))
+    await waitFor(() => expect(opens).toBe(2), { timeout: 5000 })
+    expect(posted).toHaveBeenCalledWith(expect.objectContaining({ event: 'hot.snapshot' }), '*')
+    // The reloaded page says hello: it gets the state it had.
+    const now = (screen.getByTestId('artifact-frame') as HTMLIFrameElement).contentWindow!
+    const posted2 = now === win ? posted : vi.spyOn(now, 'postMessage').mockImplementation(() => {})
+    window.dispatchEvent(new MessageEvent('message', { data: { vegan: 1, id: 'h2', op: 'hello' }, source: now, origin: 'null' }))
+    await waitFor(() =>
+      expect(posted2).toHaveBeenCalledWith(expect.objectContaining({ event: 'hot.data', data: { step: 2 } }), '*'),
+    )
+  }, 10_000)
 })
 
 describe('an artifact', () => {
@@ -119,6 +240,56 @@ describe('an artifact', () => {
     })
     await screen.findByTestId('artifact-frame')
     expect(screen.queryByRole('button', { name: /Share/ })).not.toBeInTheDocument()
+  })
+
+  it('shows its capabilities, and its data to managers: a form’s submissions as a table with a CSV download', async () => {
+    renderAt(`/a/${FORM}`)
+    await screen.findByTestId('artifact-frame')
+    const props = screen.getByTestId('artifact-properties')
+    const chips = within(props).getByTestId('capability-chips')
+    expect(within(chips).getByText('Database')).toBeInTheDocument()
+    expect(within(chips).getByText('Questions')).toBeInTheDocument()
+    const data = within(props).getByTestId('artifact-data')
+    await userEvent.click(within(data).getByRole('button', { name: /submissions/ }))
+    const dialog = await screen.findByTestId('collection-dialog')
+    const table = await within(dialog).findByTestId('collection-table')
+    expect(within(table).getByText('Dana Ruiz', { selector: 'td[title]' })).toBeInTheDocument()
+    expect(within(table).getAllByRole('row')).toHaveLength(4)
+    expect(within(table).getByText('diet')).toBeInTheDocument()
+    const csv = within(dialog).getByRole('link', { name: /Download CSV/ })
+    expect(decodeURIComponent(csv.getAttribute('href')!)).toContain('Bo Park')
+  })
+
+  it('the share dialog says what the page may do, and offers personal links when there are some', async () => {
+    renderAt(`/a/${FORM}`, (data) => {
+      const get = data.api.artifact.bind(data.api)
+      data.api.artifact = async (id) => {
+        const a = await get(id)
+        return {
+          ...a,
+          sharing: {
+            ...a.sharing,
+            contacts: a.sharing.contacts.map((c) => ({ ...c, link: `https://mp.example.com/a/${id}?k=test` })),
+          },
+        }
+      }
+    })
+    await screen.findByTestId('artifact-frame')
+    await userEvent.click(screen.getByRole('button', { name: /Share/ }))
+    const dialog = await screen.findByTestId('share-dialog')
+    expect(within(dialog).getByTestId('share-capabilities').textContent).toMatch(/Viewers can save data to it/)
+    expect(within(dialog).getByRole('button', { name: /Copy personal link for/ })).toBeInTheDocument()
+  })
+
+  it('a page without capabilities has no chips, data or capability line', async () => {
+    renderAt(`/a/${DASHBOARD}`)
+    await screen.findByTestId('artifact-frame')
+    expect(screen.queryByTestId('capability-chips')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('artifact-data')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Share/ }))
+    const dialog = await screen.findByTestId('share-dialog')
+    expect(within(dialog).queryByTestId('share-capabilities')).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /Copy personal link/ })).not.toBeInTheDocument()
   })
 
   it('an artifact you may not see says so', async () => {

@@ -1,15 +1,20 @@
+import { createHash } from 'node:crypto'
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
+import type { ArtifactRpc } from '@mp/api'
 import {
   type Artifact,
   type ArtifactVersion,
   type Artifacts,
+  KIT_DIR,
   artifactPath,
   extensionOf,
+  kitAsset,
   renderFilePage,
-  renderMarkdownPage,
   renderTablePage,
+  renderTemplatePage,
+  wrapHtmlPage,
 } from '@mp/artifacts'
-import { errorMessage, isMpError, type Logger } from '@mp/core'
+import { errorMessage, isMpError, type Logger, type MpError } from '@mp/core'
 import { downloadMime, isImageMime } from '@mp/files'
 import type { PreviewMode } from '../previews/origins.ts'
 import { splitHost } from '../previews/origins.ts'
@@ -21,6 +26,10 @@ export const ARTIFACT_PREFIX = '/__mp_preview/artifacts/'
 export const ARTIFACT_OPEN_PATH = `${ARTIFACT_PREFIX}open`
 /** The DNS label of the artifacts origin in domain mode: `artifacts.<PREVIEW_DOMAIN>` (no `-<port>`, so never a preview). */
 export const ARTIFACTS_LABEL = 'artifacts'
+/** A version's runtime endpoint, relative to its path: the SDK's fallback when no harness viewer frames the page. */
+export const ARTIFACT_RPC_PATH = '_mp/rpc'
+/** The most a runtime call's body may be (a file upload, base64). */
+const MAX_RPC_BODY = 15 * 1024 * 1024
 
 /** The host artifacts are served at in domain mode, or null (port mode: the preview origin itself). */
 export const artifactsHost = (mode: PreviewMode) => (mode.kind === 'domain' ? `${ARTIFACTS_LABEL}.${mode.domain}` : null)
@@ -34,18 +43,25 @@ export const ARTIFACT_SANDBOX = 'allow-scripts allow-popups allow-popups-to-esca
 
 /**
  * The CSP of an artifact response (docs/spec.md#artifacts). `base` is the version's own path (`<origin>/…/v/<path
- * token>/`): an HTML page loads scripts, styles, images, fonts and media from there and from `cdns` only, and may fetch
- * its own files (its data) but nothing else: no network. Pages the harness renders (Markdown, tables, file pages) and
- * every other file run no script at all. Only the harness UI may frame it.
+ * token>/`):
+ *
+ * - `html`: the employee's page loads scripts, styles, images, fonts and media from there (the design kit at
+ *   `_kit/` included) and from `cdns` only, and may fetch its own files and its runtime endpoint but nothing else.
+ * - `template`: the pages the harness renders (types, Markdown, tables, file pages) run only the kit's scripts
+ *   (`<base>_kit/`): nothing of the content is ever a script, and no inline script runs.
+ * - `static`: every other file, no script at all.
+ *
+ * Only the harness UI may frame it.
  */
 export function artifactCsp(opts: {
   base: string
   cdns: string[]
   frameAncestor: string | null
-  page: 'html' | 'static'
+  page: 'html' | 'template' | 'static'
 }): string {
   const fa = `frame-ancestors ${opts.frameAncestor ?? "'none'"}`
   const cdn = opts.cdns.length ? ` ${opts.cdns.join(' ')}` : ''
+  const kit = `${opts.base}${KIT_DIR}/`
   if (opts.page === 'static')
     return [
       "default-src 'none'",
@@ -56,6 +72,23 @@ export function artifactCsp(opts: {
       "base-uri 'none'",
       fa,
       'sandbox allow-popups allow-popups-to-escape-sandbox allow-downloads',
+    ].join('; ')
+  if (opts.page === 'template')
+    return [
+      "default-src 'none'",
+      `script-src ${kit} 'wasm-unsafe-eval'`,
+      `style-src ${kit} 'unsafe-inline'`,
+      `img-src ${opts.base} data: blob:`,
+      `font-src ${kit} data:`,
+      `media-src ${opts.base} data: blob:`,
+      `connect-src ${opts.base}`,
+      'worker-src blob:',
+      "frame-src 'none'",
+      "object-src 'none'",
+      "form-action 'none'",
+      "base-uri 'none'",
+      fa,
+      `sandbox ${ARTIFACT_SANDBOX}`,
     ].join('; ')
   return [
     "default-src 'none'",
@@ -75,6 +108,9 @@ export function artifactCsp(opts: {
   ].join('; ')
 }
 
+/** Who a runtime call on the artifact origin comes from: the viewer of a signed path, or someone with a public link. */
+export type OriginCaller = { kind: 'viewer'; contactId: string } | { kind: 'public'; id: string }
+
 export interface ArtifactServeDeps {
   artifacts: Artifacts
   signer: ArtifactSigner
@@ -89,12 +125,33 @@ export interface ArtifactServeDeps {
   secure: (req: IncomingMessage) => boolean
   /** Whether this signed-in viewer may open the artifact now (and may sign in at all). */
   mayView: (artifact: Artifact, contactId: string) => Promise<boolean>
+  /** A runtime call of a page opened on the artifact origin (`<version path>/_mp/rpc`). */
+  rpc?: (artifact: Artifact, caller: OriginCaller, call: ArtifactRpc) => Promise<unknown>
+  /** The employee's name, for a page's byline. */
+  authorName?: (employeeId: string) => Promise<string | undefined>
+  /** The client's address (for public callers' rate limits), `x-forwarded-for` with TRUST_PROXY. */
+  clientAddress?: (req: IncomingMessage) => string
   logger: Logger
 }
 
 const encodePath = (p: string) => p.split('/').map(encodeURIComponent).join('/')
 const fileName = (p: string) => p.split('/').pop() ?? p
 const safeName = (n: string) => n.replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'file'
+/** The kit's URL relative to a file at `path` of the version: `_kit/`, `../_kit/`, … */
+const kitBaseFor = (path: string) => `${'../'.repeat(path.split('/').length - 1)}${KIT_DIR}/`
+
+/** The kinds the harness renders a page for from their entry file. */
+const TEMPLATE_KINDS = new Set(['data', 'doc', 'sheet', 'slides', 'form'])
+
+const STATUS: Record<string, number> = {
+  validation: 422,
+  bad_request: 400,
+  denied: 403,
+  not_found: 404,
+  conflict: 409,
+  limit: 429,
+  unavailable: 503,
+}
 
 /**
  * The artifact routes of the preview listener:
@@ -102,9 +159,9 @@ const safeName = (n: string) => n.replace(/[^\w.\- ]+/g, '_').slice(0, 120) || '
  * - `GET /__mp_preview/artifacts/open?token=` exchanges a token (minted by the harness for a signed-in viewer who
  *   may see the artifact) for a path, and redirects to the version's page there.
  * - `GET /__mp_preview/artifacts/v/<path token>/<file>` serves a file of that version, after checking the viewer may
- *   still see it.
+ *   still see it. `<file>` under `_kit/` is the design kit; `POST …/_mp/rpc` is the page's runtime as that viewer.
  * - `GET /__mp_preview/artifacts/p/<public token>/<file>` serves the current version of an artifact an admin made
- *   public, while the deployment allows public links.
+ *   public, while the deployment allows public links (its runtime takes only what a collection opens to the public).
  *
  * Nothing here reads or sets a cookie. Returns false for paths that aren't artifacts'.
  */
@@ -149,10 +206,35 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
     redirect(req, res, `${ARTIFACT_PREFIX}v/${path}/${encodePath(version.data.entry)}${r.grant.download ? '?download=1' : ''}`)
   }
 
+  /** A file of the design kit, the same under every version's path. */
+  function serveKit(req: IncomingMessage, res: ServerResponse, rest: string): boolean {
+    const name = rest.slice(KIT_DIR.length + 1)
+    const asset = name && !name.includes('..') ? kitAsset(name) : null
+    if (!asset) {
+      plain(req, res, 404, `${KIT_DIR}/${name} is not part of the design kit`)
+      return true
+    }
+    const buf = Buffer.from(asset.bytes.buffer, asset.bytes.byteOffset, asset.bytes.byteLength)
+    res.writeHead(200, {
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'content-type': asset.mime,
+      'content-length': buf.length,
+      'content-security-policy': "default-src 'none'; sandbox",
+      'cache-control': 'private, max-age=3600',
+      // Fonts and module scripts are fetched in CORS mode by an opaque origin (`null`).
+      'access-control-allow-origin': '*',
+      'cross-origin-resource-policy': 'cross-origin',
+    })
+    res.end(req.method === 'HEAD' ? undefined : buf)
+    return true
+  }
+
   async function serveFile(
     req: IncomingMessage,
     res: ServerResponse,
     url: URL,
+    a: Artifact,
     version: ArtifactVersion,
     base: string,
     rest: string,
@@ -164,6 +246,7 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
     } catch {
       return plain(req, res, 400, 'not a file of this artifact')
     }
+    if (path === KIT_DIR || path.startsWith(`${KIT_DIR}/`)) return void serveKit(req, res, path)
     let got: Awaited<ReturnType<Artifacts['readFile']>>
     try {
       got = await deps.artifacts.readFile(version, path)
@@ -194,40 +277,126 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
       res.end(req.method === 'HEAD' ? undefined : buf)
     }
     const staticCsp = artifactCsp({ base, cdns: [], frameAncestor, page: 'static' })
+    const templateCsp = artifactCsp({ base, cdns: [], frameAncestor, page: 'template' })
+    const html = (body: string) => send('text/html; charset=utf-8', body, templateCsp)
     if (url.searchParams.get('download') === '1')
       return send(downloadMime(file.mime), bytes, staticCsp, {
         'content-disposition': `attachment; filename="${safeName(fileName(path))}"`,
       })
+    const raw = url.searchParams.get('raw') === '1'
     const ext = extensionOf(path)
     const isEntry = path === version.data.entry
     const title = isEntry ? version.data.title : fileName(path)
-    if ((ext === 'md' || ext === 'markdown') && url.searchParams.get('raw') !== '1')
-      return send('text/html; charset=utf-8', renderMarkdownPage(new TextDecoder().decode(bytes), { title }), staticCsp)
-    if (isEntry && version.data.kind === 'file' && url.searchParams.get('raw') !== '1') {
+    const kitBase = kitBaseFor(path)
+    const capabilities = a.data.capabilities && Object.keys(a.data.capabilities).length ? a.data.capabilities : undefined
+    const ctx = async () => {
+      const author = await deps.authorName?.(a.data.ownerEmployeeId).catch(() => undefined)
+      return {
+        title,
+        ...(version.data.description ? { description: version.data.description } : {}),
+        ...(author ? { author } : {}),
+        date: version.data.createdAt,
+        version: version.data.version,
+        kitBase,
+        entryName: fileName(path),
+        ...(capabilities ? { capabilities } : {}),
+        downloadHref: `${encodeURIComponent(fileName(path))}?download=1`,
+      }
+    }
+    const text = () => new TextDecoder().decode(bytes)
+    if (!raw && isEntry && TEMPLATE_KINDS.has(version.data.kind))
+      return html(renderTemplatePage(version.data.kind, text(), await ctx()))
+    if (!raw && (ext === 'md' || ext === 'markdown')) return html(renderTemplatePage('markdown', text(), await ctx()))
+    if (!raw && isEntry && version.data.kind === 'file') {
       const name = fileName(path)
       const downloadHref = `${encodeURIComponent(name)}?download=1`
-      if (ext === 'csv' || ext === 'tsv')
-        return send(
-          'text/html; charset=utf-8',
-          renderTablePage(new TextDecoder().decode(bytes), { title, name, downloadHref }),
-          staticCsp,
-        )
-      return send(
-        'text/html; charset=utf-8',
+      if (ext === 'csv' || ext === 'tsv') return html(renderTablePage(text(), { title, name, downloadHref, kitBase }))
+      return html(
         renderFilePage({
           title,
           name,
           size: file.size,
           mime: file.mime,
           downloadHref,
+          kitBase,
           ...(isImageMime(file.mime) ? { imageSrc: `${encodeURIComponent(name)}?raw=1` } : {}),
         }),
-        staticCsp,
       )
     }
-    const html = file.mime.startsWith('text/html')
-    return send(file.mime, bytes, html ? artifactCsp({ base, cdns: deps.cdns, frameAncestor, page: 'html' }) : staticCsp)
+    if (file.mime.startsWith('text/html')) {
+      // The employee's page: body-only HTML gets the skeleton, and a page that declared capabilities the SDK.
+      const page = raw ? text() : wrapHtmlPage(text(), { title, kitBase, ...(capabilities ? { capabilities } : {}) })
+      return send(file.mime, page, artifactCsp({ base, cdns: deps.cdns, frameAncestor, page: 'html' }))
+    }
+    return send(file.mime, bytes, staticCsp)
   }
+
+  // ── The runtime on the artifact origin ───────────────────────────────────
+
+  const json = (req: IncomingMessage, res: ServerResponse, status: number, body: unknown) => {
+    const buf = Buffer.from(JSON.stringify(body))
+    res.writeHead(status, {
+      ...baseHeaders(req),
+      'content-type': 'application/json; charset=utf-8',
+      'content-length': buf.length,
+      // The page is an opaque origin: its requests come from `null`. Nothing here uses cookies.
+      'access-control-allow-origin': '*',
+    })
+    res.end(buf)
+  }
+
+  async function readBody(req: IncomingMessage): Promise<string | null> {
+    const chunks: Buffer[] = []
+    let n = 0
+    for await (const c of req) {
+      n += (c as Buffer).length
+      if (n > MAX_RPC_BODY) return null
+      chunks.push(c as Buffer)
+    }
+    return Buffer.concat(chunks).toString('utf8')
+  }
+
+  async function runtimeCall(req: IncomingMessage, res: ServerResponse, a: Artifact, caller: OriginCaller) {
+    if (!deps.rpc) return json(req, res, 404, { error: { code: 'not_found', message: 'no runtime here' } })
+    const text = await readBody(req)
+    if (text === null) return json(req, res, 413, { error: { code: 'limit', message: 'the call is too big' } })
+    let body: { op?: unknown; args?: unknown }
+    try {
+      body = JSON.parse(text)
+    } catch {
+      return json(req, res, 400, { error: { code: 'validation', message: 'the body is JSON: { op, args }' } })
+    }
+    if (!body || typeof body !== 'object' || typeof body.op !== 'string')
+      return json(req, res, 400, { error: { code: 'validation', message: 'the body is JSON: { op, args }' } })
+    try {
+      const result = await deps.rpc(a, caller, { op: body.op, args: body.args ?? {} } as ArtifactRpc)
+      return json(req, res, 200, { result: result ?? null })
+    } catch (e) {
+      const code = (e as MpError).code
+      const status = typeof code === 'string' ? (STATUS[code] ?? 500) : 500
+      if (status === 500) log.error('artifact runtime call failed', { artifactId: a.id, err: errorMessage(e) })
+      return json(req, res, status, {
+        error: { code: status === 500 ? 'internal' : code, message: status === 500 ? 'internal error' : errorMessage(e) },
+      })
+    }
+  }
+
+  const preflight = (req: IncomingMessage, res: ServerResponse) => {
+    res.writeHead(204, {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'POST',
+      'access-control-allow-headers': 'content-type',
+      'access-control-max-age': '600',
+      'cache-control': 'no-store',
+    })
+    res.end()
+  }
+
+  const publicId = (req: IncomingMessage) =>
+    `pub_${createHash('sha256')
+      .update(deps.clientAddress?.(req) ?? req.socket.remoteAddress ?? 'unknown')
+      .digest('base64url')
+      .slice(0, 16)}`
 
   async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
     if (!url.pathname.startsWith(ARTIFACT_PREFIX)) return false
@@ -236,7 +405,12 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
       plain(req, res, 404, 'not found')
       return true
     }
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const isRpc = url.pathname.endsWith(`/${ARTIFACT_RPC_PATH}`)
+    if (isRpc && req.method === 'OPTIONS') {
+      preflight(req, res)
+      return true
+    }
+    if (isRpc ? req.method !== 'POST' : req.method !== 'GET' && req.method !== 'HEAD') {
       plain(req, res, 405, 'method not allowed')
       return true
     }
@@ -262,7 +436,9 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
           plain(req, res, 404, 'this link is not public, or no longer')
           return true
         }
-        await serveFile(req, res, url, await deps.artifacts.version(a.id), base, rest)
+        if (rest === ARTIFACT_RPC_PATH) await runtimeCall(req, res, a, { kind: 'public', id: publicId(req) })
+        else if (isRpc) plain(req, res, 404, 'not found')
+        else await serveFile(req, res, url, a, await deps.artifacts.version(a.id), base, rest)
         return true
       }
       const r = deps.signer.checkPath(token!)
@@ -280,12 +456,20 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
         plain(req, res, 404, 'this artifact is gone, or not shared with you')
         return true
       }
+      if (rest === ARTIFACT_RPC_PATH) {
+        await runtimeCall(req, res, a, { kind: 'viewer', contactId: r.grant.contactId })
+        return true
+      }
+      if (isRpc) {
+        plain(req, res, 404, 'not found')
+        return true
+      }
       const version = await deps.artifacts.version(a.id, r.grant.version).catch(() => null)
       if (!version) {
         plain(req, res, 404, 'this version of the artifact is gone')
         return true
       }
-      await serveFile(req, res, url, version, base, rest)
+      await serveFile(req, res, url, a, version, base, rest)
     } catch (e) {
       log.error('artifact request failed', { err: errorMessage(e) })
       if (!res.headersSent) plain(req, res, 500, 'internal error')

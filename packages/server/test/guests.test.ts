@@ -13,7 +13,18 @@ import { cookiesOf, testApp, type TestApp } from './helpers.ts'
  */
 
 /** The only API routes a guest may call: adding one here is a decision, not a side effect. */
-const GUEST_ROUTES = ['me', 'logout', 'sharedWithMe', 'getSession', 'sessionHistory', 'sessionRuns', 'runHistory']
+const GUEST_ROUTES = [
+  'me',
+  'logout',
+  'sharedWithMe',
+  'getSession',
+  'sessionHistory',
+  'sessionRuns',
+  'runHistory',
+  'artifact',
+  'openArtifact',
+  'artifactRpc',
+]
 
 const compiled = compileRules(GUARD_RULES)
 
@@ -224,6 +235,48 @@ describe('a guest sign-in when it rotates', () => {
     expect(again.body.access).toBe('guest')
     const recs = await t.a.services.records.query('auth_session', { where: { contactId: id } })
     expect(recs.items.every((r) => r.data.guest === true)).toBe(true)
+  })
+})
+
+describe('a guest and artifacts', () => {
+  it('opens and answers an artifact shared with them, as themselves; nothing else', async () => {
+    const t = await testApp({ workers: false })
+    try {
+      const s = t.a.services
+      const guestId = (await s.directory.contacts.create({ name: 'Gia Example', kind: 'person', access: 'none' } as never)).id
+      const guest = await guestHeaders(t, guestId)
+      const employeeId = (await s.directory.employees.byHandle('meatless'))!.id
+      const form = {
+        fields: [{ name: 'name', type: 'text', required: true }],
+      }
+      const shared = await s.artifacts.publish({ employeeId, title: 'Sign-up', type: 'form', content: form })
+      const other = await s.artifacts.publish({ employeeId, title: 'Not yours', type: 'form', content: form })
+      await s.artifacts.share(shared.artifact.id, { add: { contacts: [guestId] } }, { kind: 'employee', id: employeeId })
+      expect((await t.req('GET', `/api/artifacts/${shared.artifact.id}`, undefined, guest)).status).toBe(200)
+      expect((await t.req('GET', `/api/artifacts/${other.artifact.id}`, undefined, guest)).status).toBe(404)
+      const ok = await t.req(
+        'POST',
+        `/api/artifacts/${shared.artifact.id}/rpc`,
+        { op: 'db.set', args: { collection: 'submissions', value: { name: 'Gia' } } },
+        guest,
+      )
+      expect(ok.status).toBe(200)
+      expect(ok.body.result).toMatchObject({ id: guestId, createdBy: { id: guestId, name: 'Gia Example' } })
+      const no = await t.req(
+        'POST',
+        `/api/artifacts/${other.artifact.id}/rpc`,
+        { op: 'db.set', args: { collection: 'submissions', value: { name: 'Gia' } } },
+        guest,
+      )
+      expect(no.status).toBe(404)
+      // The gallery and every answer stay for people with an access.
+      expect((await t.req('GET', '/api/artifacts', undefined, guest)).status).toBe(403)
+      expect((await t.req('GET', `/api/artifacts/${shared.artifact.id}/collections/submissions`, undefined, guest)).status).toBe(
+        403,
+      )
+    } finally {
+      await t.close()
+    }
   })
 })
 

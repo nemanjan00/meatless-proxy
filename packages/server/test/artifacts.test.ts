@@ -317,27 +317,33 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
     expect(got.output.versions.map((v: any) => v.version)).toEqual([2, 1])
   })
 
-  it('renders Markdown and CSV as static pages; downloads are attachments', async () => {
+  it('renders Markdown and CSV as kit pages that run only the kit; downloads are attachments', async () => {
     const md = await w.tool('artifacts.publish', {
       title: 'Notes',
       markdown: '# Notes\n\n<script>x()</script>\n\n| a |\n|---|\n| 1 |',
     })
     const page = await get((await open(ana.headers, md.output.id)).res.headers.location!)
-    expect(page.body).toContain('<h1>Notes</h1>')
-    expect(page.body).toContain('<table>')
-    expect(page.body).not.toContain('<script>')
+    expect(page.body).toContain('Notes')
+    expect(page.body).toContain('<table')
+    expect(page.body).not.toContain('<script>x()')
+    expect(page.body).toContain('&lt;script&gt;')
+    // Every script tag is the kit's, or inert data.
+    for (const tag of page.body.match(/<script[^>]*>/g) ?? [])
+      expect(tag).toMatch(/src="(?:\.\.\/)*_kit\/|type="application\/json"/)
     const csp = page.headers['content-security-policy'] as string
-    expect(csp).not.toContain('script-src')
-    expect(csp).toMatch(/sandbox allow-popups/)
-    expect(csp).not.toContain('allow-scripts')
+    const base = `http://127.0.0.1:${pp}${(await open(ana.headers, md.output.id)).res.headers.location!.replace(/index\.md$/, '')}`
+    expect(csp).toMatch(/script-src \S+\/_kit\/ 'wasm-unsafe-eval';/)
+    expect(csp).not.toContain("'unsafe-inline' 'unsafe-eval'")
+    expect(base).toContain('/__mp_preview/artifacts/v/')
 
     await t.a.services.files.write(w.employee.id, '/exports/people.csv', 'name,team\nAna,Design\n<b>Bo</b>,Ops\n')
     const csv = await w.tool('artifacts.publish', { title: 'People', path: '/exports/people.csv' })
     expect(csv.output.kind).toBe('file')
     const loc = (await open(ana.headers, csv.output.id)).res.headers.location!
     const table = await get(loc)
-    expect(table.body).toContain('<th>name</th>')
+    expect(table.body).toContain('name')
     expect(table.body).toContain('&lt;b&gt;Bo&lt;/b&gt;')
+    expect(table.body).not.toContain('<b>Bo</b>')
     const dl = await get(`${loc}?download=1`)
     expect(dl.headers['content-disposition']).toBe('attachment; filename="people.csv"')
     expect(dl.body).toBe('name,team\nAna,Design\n<b>Bo</b>,Ops\n')
@@ -353,9 +359,10 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
   it('public links stay off unless the deployment allows them', async () => {
     expect((await api(ana.headers, 'POST', `/api/artifacts/${reportId}/public`, { action: 'request' })).status).toBe(403)
     expect((await t.req('POST', `/api/artifacts/${reportId}/public`, { action: 'approve' })).status).toBe(403)
-    // Anonymous visitors of the link get the web UI (and sign in).
+    // Anonymous visitors of the link sign in first (with Slack when it's set up), then come back to it.
     const r = await t.a.app.request(`http://${harnessHost()}/a/${reportId}`, { headers: { host: harnessHost() } })
-    expect(r.status).not.toBe(302)
+    expect(r.status).toBe(302)
+    expect(r.headers.get('location')).toMatch(/^\/auth\/signin\?next=%2Fa%2Fart_\w+&provider=slack$/)
   })
 
   it('deleting is for admins', async () => {
@@ -415,7 +422,10 @@ describe('public artifact links', () => {
 
     expect((await asAna('POST', `/api/artifacts/${id}/public`, { action: 'revoke' })).status).toBe(200)
     expect((await rawRequest(pp, page.headers.location!, { host: url.host })).status).toBe(404)
-    expect((await t.a.app.request(`http://${host}/a/${id}`, { headers: { host } })).status).not.toBe(302)
+    // No longer public: someone not signed in is sent to sign in, and comes back to it.
+    const signin = await t.a.app.request(`http://${host}/a/${id}`, { headers: { host } })
+    expect(signin.status).toBe(302)
+    expect(signin.headers.get('location')).toBe(`/auth/signin?next=%2Fa%2F${id}&provider=slack`)
     const actions = (await asAna('GET', `/api/artifacts/${id}`)).body.history.map((h: any) => h.action)
     expect(actions).toEqual(['public_requested', 'public_approved', 'public_revoked'])
   })

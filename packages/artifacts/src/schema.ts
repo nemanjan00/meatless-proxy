@@ -1,12 +1,15 @@
+import type { ArtifactCapabilities, ArtifactKind } from '@mp/api'
 import type { KindSchema } from '@mp/core'
 import type { Ref, StoredRecord } from '@mp/store'
 
+export type { ArtifactCapabilities, ArtifactKind } from '@mp/api'
+
 /**
- * What an artifact is: an HTML page (served as is, in a sandbox), a Markdown document (rendered to a styled page), or
- * a file (a CSV shown as a table, an image, anything else as a download page).
+ * What an artifact is: a type the harness supplies a page for (`data`, `doc`, `sheet`, `slides`, `form`: the employee
+ * gives data), an HTML page (served as is, in a sandbox), a Markdown document (rendered like a doc), or a file (a CSV
+ * shown as a sheet, an image, anything else as a download page).
  */
-export type ArtifactKind = 'html' | 'markdown' | 'file'
-export const ARTIFACT_KINDS: readonly ArtifactKind[] = ['html', 'markdown', 'file']
+export const ARTIFACT_KINDS: readonly ArtifactKind[] = ['html', 'markdown', 'file', 'data', 'doc', 'sheet', 'slides', 'form']
 
 /**
  * Who besides the requester and admins may open an artifact: people (contact ids), the members of harness chat
@@ -64,6 +67,8 @@ export interface ArtifactData extends Record<string, unknown> {
   files: number
   sharing: ArtifactSharing
   public?: ArtifactPublic
+  /** What its page may do at run time (the current version's declaration). */
+  capabilities?: ArtifactCapabilities
   createdAt: string
   updatedAt: string
 }
@@ -84,6 +89,8 @@ export interface ArtifactVersionData extends Record<string, unknown> {
   callKey?: string
   /** Where its content came from, e.g. `/reports/q3/` in the employee's files. Information only. */
   source?: string
+  /** What the page may do at run time, as declared when this version was published. */
+  capabilities?: ArtifactCapabilities
   createdAt: string
 }
 export type ArtifactVersion = StoredRecord<ArtifactVersionData>
@@ -134,6 +141,7 @@ export const artifactSchema: KindSchema = {
     { name: 'files', type: 'number', required: true },
     { name: 'sharing', type: 'json', required: true, description: '{ contacts, channels, company, slackChannels? }' },
     { name: 'public', type: 'json', description: '{ requestedAt, requestedBy, approvedAt, approvedBy, token }' },
+    { name: 'capabilities', type: 'json', description: 'What the page may do at run time: { db?, viewer?, files?, ask? }' },
     { name: 'createdAt', type: 'timestamp', required: true },
     { name: 'updatedAt', type: 'timestamp', required: true },
   ],
@@ -157,6 +165,7 @@ export const artifactVersionSchema: KindSchema = {
     { name: 'runId', type: 'ref', ref: 'run' },
     { name: 'callKey', type: 'string' },
     { name: 'source', type: 'string' },
+    { name: 'capabilities', type: 'json' },
     { name: 'createdAt', type: 'timestamp', required: true },
   ],
 }
@@ -180,4 +189,11 @@ export const artifactSharingSchema: KindSchema = {
 }
 
 /** The record kinds of this package (all hidden from the generic records API: they have their own). */
-export const ARTIFACT_RECORD_KINDS = ['artifact', 'artifact_version', 'artifact_sharing'] as const
+export const ARTIFACT_RECORD_KINDS = [
+  'artifact',
+  'artifact_version',
+  'artifact_sharing',
+  'artifact_doc',
+  'artifact_upload',
+  'artifact_ask',
+] as const

@@ -1,9 +1,15 @@
 import {
   ApiRequestError,
   type ArtifactAccessSummary,
+  type ArtifactAsk,
+  type ArtifactAuthor,
+  type ArtifactCapabilities,
   type ArtifactDetail,
+  type ArtifactDoc,
+  type ArtifactRpc,
   type ArtifactSharingInput,
   type ArtifactsApi,
+  type ArtifactUpload,
   type ArtifactVersionItem,
 } from '@mp/api'
 import { CHN, CON, EMP, SES, mockId } from './data.ts'
@@ -18,6 +24,14 @@ export interface MockArtifactsHelpers {
 
 const SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals'
 const HOUR = 3_600_000
+
+/** A plain made-up page for the kinds the harness draws (the mock has no artifact origin and no kit). */
+function plainPage(title: string, kind: string, version: number): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>
+body{margin:0;font:14px/1.5 system-ui,sans-serif;background:#fff;color:#282a30;padding:28px}
+h1{font-size:22px;margin:0 0 4px}.meta{color:#6f6e77}</style></head>
+<body><h1>${title}</h1><div class="meta">A ${kind} artifact · version ${version} · made-up content for the demo</div></body></html>`
+}
 
 /** A made-up dashboard page with an inline SVG bar chart: what the frame shows in mock mode. */
 function dashboard(title: string, version: number): string {
@@ -45,6 +59,14 @@ table{border-collapse:collapse;margin-top:16px}td,th{border:1px solid #e9e8ea;pa
 interface Row {
   detail: ArtifactDetail
   sharing: ArtifactSharingInput
+}
+
+/** What a page's runtime stored in the mock: documents by collection, viewer stores, questions, uploads. */
+interface Runtime {
+  db: Map<string, Map<string, ArtifactDoc>>
+  viewer: Map<string, unknown>
+  asks: ArtifactAsk[]
+  files: (ArtifactUpload & { base64: string })[]
 }
 
 /** Artifacts in the mock: a dashboard with versions, a Markdown report and a CSV export, by made-up employees. */
@@ -91,6 +113,7 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
     versions: ArtifactVersionItem[]
     sharing: ArtifactSharingInput
     ago: number
+    capabilities?: ArtifactCapabilities
   }): Row => {
     const id = mockId('art', o.n)
     const v = o.versions[0]!
@@ -112,6 +135,7 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
       updatedAt: iso(o.ago),
       access: { level: 'private', people: 0, channels: 0, label: '' },
       link: `/a/${id}`,
+      ...(o.capabilities ? { capabilities: o.capabilities } : {}),
       versions: o.versions.map((x) => ({ ...x, title: o.title })),
       sharing: { contacts: [], channels: [], company: false },
       public: { enabled: true },
@@ -131,7 +155,81 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
       company: r.sharing.company,
     }
     r.detail.access = access(r)
+    if (r.detail.capabilities) {
+      const rt = runtime(r.detail.id)
+      r.detail.data = {
+        collections: [...rt.db].map(([name, docs]) => ({ name, docs: docs.size })),
+        files: rt.files.length,
+        asks: {
+          pending: rt.asks.filter((a) => a.status === 'pending').length,
+          answered: rt.asks.filter((a) => a.status === 'answered').length,
+        },
+        bytes: [...rt.db.values()].reduce(
+          (n, m) => n + [...m.values()].reduce((k, d) => k + JSON.stringify(d.value).length, 0),
+          0,
+        ),
+      }
+    }
   }
+
+  const runtimes = new Map<string, Runtime>()
+  const runtime = (id: string): Runtime => {
+    let r = runtimes.get(id)
+    if (!r) {
+      r = { db: new Map(), viewer: new Map(), asks: [], files: [] }
+      runtimes.set(id, r)
+    }
+    return r
+  }
+  const meAuthor = (): ArtifactAuthor => ({ kind: 'contact', id: h.me.id, name: h.me.name })
+  const seedDoc = (
+    artifactId: string,
+    collection: string,
+    id: string,
+    value: Record<string, unknown>,
+    by: ArtifactAuthor,
+    ago: number,
+  ) => {
+    const rt = runtime(artifactId)
+    const col = rt.db.get(collection) ?? new Map<string, ArtifactDoc>()
+    rt.db.set(collection, col)
+    col.set(id, {
+      id,
+      collection,
+      value,
+      version: 1,
+      createdAt: iso(ago),
+      updatedAt: iso(ago),
+      createdBy: by,
+      updatedBy: by,
+      mine: by.id === h.me.id,
+    })
+  }
+  const FORM_ID = mockId('art', 7)
+  seedDoc(
+    FORM_ID,
+    'submissions',
+    CON.ana,
+    { name: 'Ana Novak', diet: 'Vegetarian', nights: 2, notes: 'Arriving Friday evening' },
+    { kind: 'contact', id: CON.ana, name: 'Ana Novak' },
+    5 * HOUR,
+  )
+  seedDoc(
+    FORM_ID,
+    'submissions',
+    CON.bob,
+    { name: 'Bo Park', diet: 'No restrictions', nights: 3, notes: '' },
+    { kind: 'contact', id: CON.bob, name: 'Bo Park' },
+    3 * HOUR,
+  )
+  seedDoc(
+    FORM_ID,
+    'submissions',
+    mockId('con', 4),
+    { name: 'Dana Ruiz', diet: 'Vegan', nights: 2, notes: 'Needs a ground-floor room' },
+    { kind: 'contact', id: mockId('con', 4), name: 'Dana Ruiz' },
+    1 * HOUR,
+  )
 
   const rows: Row[] = [
     make({
@@ -172,7 +270,54 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
       sharing: { contacts: [CON.bob], channels: [], company: false },
       ago: 4 * 24 * HOUR,
     }),
+    make({
+      n: 4,
+      title: 'Acme revenue, Q3',
+      description: 'Revenue, churn and new accounts by month, with where each number came from.',
+      kind: 'data',
+      owner: EMP.billing,
+      versions: versions(2, 'data.json', [['data.json', 3100, 'application/json; charset=utf-8']], 6 * HOUR),
+      sharing: { contacts: [], channels: [], company: true },
+      ago: 6 * HOUR,
+    }),
+    make({
+      n: 5,
+      title: 'Lunch orders',
+      description: 'Who ordered what this week; edit your own row.',
+      kind: 'sheet',
+      owner: EMP.billing,
+      versions: versions(1, 'sheet.json', [['sheet.json', 5200, 'application/json; charset=utf-8']], 20 * HOUR),
+      sharing: { contacts: [], channels: [CHN.billing], company: false },
+      ago: 20 * HOUR,
+      capabilities: { db: { collections: { cells: {} } }, viewer: {} },
+    }),
+    make({
+      n: 6,
+      title: 'Onboarding deck',
+      description: 'The first-week walkthrough for new support people.',
+      kind: 'slides',
+      owner: EMP.infra,
+      versions: versions(1, 'slides.md', [['slides.md', 4100, 'text/markdown; charset=utf-8']], 2 * 24 * HOUR),
+      sharing: { contacts: [], channels: [], company: true },
+      ago: 2 * 24 * HOUR,
+    }),
+    make({
+      n: 7,
+      title: 'Team offsite sign-up',
+      description: 'Dates, diet and nights: one answer per person.',
+      kind: 'form',
+      owner: EMP.billing,
+      versions: versions(1, 'form.json', [['form.json', 1400, 'application/json; charset=utf-8']], 8 * HOUR),
+      sharing: { contacts: [CON.bob], channels: [], company: false },
+      ago: 8 * HOUR,
+      capabilities: {
+        db: { collections: { submissions: { perViewer: true, visibility: 'own', notify: true } } },
+        viewer: {},
+        ask: {},
+      },
+    }),
   ]
+  for (const r of rows) sync(r)
   const find = (id: string) => {
     const r = rows.find((x) => x.detail.id === id)
     if (!r) throw new ApiRequestError(404, 'not_found', `artifact ${id} not found`)
@@ -223,7 +368,9 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
       const html =
         r.detail.kind === 'html'
           ? dashboard(r.detail.title, v)
-          : dashboard(r.detail.title, v).replace(/<script>.*<\/script>/s, '')
+          : r.detail.kind === 'markdown' || r.detail.kind === 'file'
+            ? dashboard(r.detail.title, v).replace(/<script>.*<\/script>/s, '')
+            : plainPage(r.detail.title, r.detail.kind, v)
       return h.delay({
         url: `data:text/html;charset=utf-8,${encodeURIComponent(html)}`,
         origin: 'null',
@@ -257,6 +404,158 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
       }
       sync(r)
       return h.delay(copy(r))
+    },
+    async artifactRpc<T>(id: string, call: ArtifactRpc): Promise<T> {
+      const r = find(id)
+      const caps = r.detail.capabilities ?? {}
+      const rt = runtime(id)
+      const need = (k: keyof ArtifactCapabilities) => {
+        if (!caps[k]) throw new ApiRequestError(403, 'denied', `this artifact did not declare ${k}`)
+      }
+      const a = (call.args ?? {}) as Record<string, unknown>
+      const col = (name: unknown) => {
+        const n = String(name)
+        let m = rt.db.get(n)
+        if (!m) {
+          m = new Map()
+          rt.db.set(n, m)
+        }
+        return m
+      }
+      const out = (v: unknown) => {
+        sync(r)
+        return h.delay(v as T)
+      }
+      switch (call.op) {
+        case 'hello':
+          return out({
+            artifact: { id, title: r.detail.title, version: r.detail.version },
+            capabilities: caps,
+            ...(caps.viewer ? { viewer: { id: h.me.id, name: h.me.name } } : {}),
+          })
+        case 'db.get':
+          need('db')
+          return out(col(a.collection).get(String(a.id)) ?? null)
+        case 'db.query': {
+          need('db')
+          const docs = [...col(a.collection).values()].filter((d) => !a.since || d.updatedAt > String(a.since))
+          return out({ docs: docs.slice(0, Number(a.limit ?? 100)) })
+        }
+        case 'db.set':
+        case 'db.update': {
+          need('db')
+          const m = col(a.collection)
+          const docId = String(a.id ?? mockId('doc', Math.floor(Math.random() * 1e6)))
+          const prev = m.get(docId)
+          if (call.op === 'db.update' && !prev) throw new ApiRequestError(404, 'not_found', `no document ${docId}`)
+          if (a.ifVersion !== undefined && (prev?.version ?? 0) !== a.ifVersion)
+            throw new ApiRequestError(409, 'conflict', 'the document changed: read it again')
+          const now = new Date().toISOString()
+          const value =
+            call.op === 'db.update' ? { ...prev?.value, ...(a.patch as object) } : (a.value as Record<string, unknown>)
+          const d: ArtifactDoc = {
+            id: docId,
+            collection: String(a.collection),
+            value,
+            version: (prev?.version ?? 0) + 1,
+            createdAt: prev?.createdAt ?? now,
+            updatedAt: now,
+            createdBy: prev?.createdBy ?? meAuthor(),
+            updatedBy: meAuthor(),
+            mine: prev ? prev.mine : true,
+          }
+          m.set(docId, d)
+          return out(d)
+        }
+        case 'db.delete':
+          need('db')
+          return out({ deleted: col(a.collection).delete(String(a.id)) })
+        case 'viewer.get':
+          need('viewer')
+          return out(rt.viewer.get(String(a.key)) ?? null)
+        case 'viewer.set':
+          need('viewer')
+          rt.viewer.set(String(a.key), a.value)
+          return out({ ok: true })
+        case 'viewer.delete':
+          need('viewer')
+          rt.viewer.delete(String(a.key))
+          return out({ ok: true })
+        case 'viewer.keys':
+          need('viewer')
+          return out([...rt.viewer.keys()])
+        case 'files.upload': {
+          need('files')
+          const f = {
+            id: mockId('upl', rt.files.length + 1),
+            name: String(a.name),
+            type: String(a.type),
+            size: Math.floor((String(a.base64).length * 3) / 4),
+            createdAt: new Date().toISOString(),
+            by: meAuthor(),
+            mine: true,
+            base64: String(a.base64),
+          }
+          rt.files.push(f)
+          const { base64: _b, ...info } = f
+          return out(info)
+        }
+        case 'files.list':
+          need('files')
+          return out(rt.files.map(({ base64: _b, ...info }) => info))
+        case 'files.get': {
+          need('files')
+          const f = rt.files.find((x) => x.id === a.id)
+          if (!f) throw new ApiRequestError(404, 'not_found', 'no such file')
+          const { base64, ...info } = f
+          return out({ info, base64 })
+        }
+        case 'ask.create': {
+          need('ask')
+          const q: ArtifactAsk = {
+            id: mockId('ask', rt.asks.length + 1),
+            question: String(a.question),
+            status: 'pending',
+            createdAt: new Date().toISOString(),
+            by: meAuthor(),
+          }
+          rt.asks.push(q)
+          // The mock employee answers after a moment.
+          setTimeout(() => {
+            q.status = 'answered'
+            q.answer = 'Made-up answer from the mock employee.'
+            q.answeredAt = new Date().toISOString()
+          }, 1500)
+          return out(q)
+        }
+        case 'ask.get': {
+          need('ask')
+          const q = rt.asks.find((x) => x.id === a.id)
+          if (!q) throw new ApiRequestError(404, 'not_found', 'no such question')
+          return out({ ...q })
+        }
+        case 'ask.list':
+          need('ask')
+          return out(rt.asks.map((q) => ({ ...q })))
+      }
+      throw new ApiRequestError(400, 'bad_request', 'unknown op')
+    },
+    async artifactCollection(id, name) {
+      find(id)
+      return h.delay({ docs: [...(runtime(id).db.get(name)?.values() ?? [])].map((d) => ({ ...d })) })
+    },
+    collectionCsvUrl(id, name) {
+      const docs = [...(runtime(id).db.get(name)?.values() ?? [])]
+      const cols = [...new Set(docs.flatMap((d) => Object.keys(d.value)))]
+      const q = (v: unknown) => {
+        const t = v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)
+        return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t
+      }
+      const lines = [
+        [...cols, 'by', 'updatedAt'].map(q).join(','),
+        ...docs.map((d) => [...cols.map((c) => d.value[c]), d.updatedBy?.name ?? '', d.updatedAt].map(q).join(',')),
+      ]
+      return `data:text/csv;charset=utf-8,${encodeURIComponent(lines.join('\n'))}`
     },
     async deleteArtifact(id) {
       const i = rows.findIndex((x) => x.detail.id === id)

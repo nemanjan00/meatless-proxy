@@ -837,7 +837,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...feedbackMethods(call),
     ...previewSharesMethods(call),
     ...oauthMethods(call),
-    ...artifactsMethods(call),
+    ...artifactsMethods(call, base),
     ...modelsMethods(call),
     ...knowledgeMethods(call),
     ...environmentsMethods(call),
