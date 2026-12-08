@@ -22,10 +22,11 @@ import { type ChatVisibility, PRIVATE_TITLE, type Viewer, redactSession } from '
 import type { Services } from '../services.ts'
 import { rotateSshKey } from '../ssh.ts'
 import { lineage } from './lineage.ts'
+import { EventEnricher, filterConditions, noiseConditions, outcomeConditions, readFilters } from './event-explore.ts'
 import { querySessionList, sessionOrigins } from './session-list.ts'
 import { bytesOf, contentDisposition, employeeFiles, fileBytes } from './files-access.ts'
 import { canReadWorkRecord, privateWorkFilter, visibleEventsPage, visibleLineage, visibleTree } from './private-views.ts'
-import { BadRequestError, boolParam, intParam, isoParam, jsonBody, requireString } from './util.ts'
+import { BadRequestError, boolParam, intParam, jsonBody, requireString } from './util.ts'
 import {
   Views,
   actorOf,
@@ -869,37 +870,20 @@ export function apiRoutes(deps: ApiDeps): Hono {
 
   app.get('/api/events', async (c) => {
     const q = c.req.query()
+    if (q.noise !== undefined && q.noise !== 'hide') throw new BadRequestError('noise must be hide')
     // The chat DM rule; integration DMs are handled by `visibleEventsPage` (a `private` marker).
     const hiddenDms = [...(await vis.hiddenChannels(me_(c)))]
     const where: Condition[] = hiddenDms.length ? [{ field: 'payload.channelId', op: 'nin', value: hiddenDms }] : []
-    if (q.source) where.push({ field: 'source', op: 'eq', value: q.source })
-    if (q.type) where.push({ field: 'type', op: 'eq', value: q.type })
-    if (q.subject) where.push({ field: q.subject.includes(':') ? 'subjectKey' : 'subject.id', op: 'eq', value: q.subject })
-    if (q.triggerId) where.push({ field: 'routing.triggerIds', op: 'contains', value: q.triggerId })
-    if (q.since) where.push({ field: 'receivedAt', op: 'gte', value: isoParam(q.since, 'since') })
-    if (q.until) where.push({ field: 'receivedAt', op: 'lt', value: isoParam(q.until, 'until') })
-    if (q.routed === 'true') where.push({ field: 'routed', op: 'eq', value: true })
-    else if (q.routed === 'false') where.push({ field: 'routed', op: 'eq', value: false })
-    else if (q.routed === 'unmatched')
-      // The fallback router gets an event only when no rule did (see `isUnmatched`), so one fallback delivery says it.
-      where.push(
-        { field: 'routed', op: 'eq', value: true },
-        { field: 'routing.deliveries', op: 'contains', value: { reason: 'fallback' } },
-      )
-    else if (q.routed === 'matched')
-      // Delivered by a rule: its first delivery has a reason, and that isn't the fallback (which comes alone).
-      where.push(
-        { field: 'routed', op: 'eq', value: true },
-        { field: 'routing.deliveries.0.reason', op: 'exists', value: true },
-        { field: 'routing.deliveries.0.reason', op: 'ne', value: 'fallback' },
-      )
-    else if (q.routed === 'nowhere')
-      where.push({ field: 'routed', op: 'eq', value: true }, { field: 'routing.deliveries', op: 'eq', value: [] })
-    else if (q.routed) throw new BadRequestError('routed must be true, false, matched, unmatched or nowhere')
+    where.push(
+      ...(await filterConditions(s.records.store.records, readFilters(q))),
+      ...outcomeConditions(q.routed),
+      ...(q.noise === 'hide' ? noiseConditions(q.routed) : []),
+    )
     const limit = intParam(q.limit, 'limit', 50, 500, 1)
     const offset = intParam(q.offset, 'offset', 0)
     const page = await visibleEventsPage(s, viewer(c), where, limit, offset, q.q?.trim() || undefined)
-    return c.json({ items: page.items.map(mapEvent), total: page.total } satisfies Api.Page<Api.ApiEvent>)
+    const enrich = new EventEnricher(views(), vis, viewer(c))
+    return c.json({ items: await enrich.events(page.items), total: page.total } satisfies Api.Page<Api.ApiEvent>)
   })
 
   app.get('/api/events/:id', async (c) => {
@@ -920,10 +904,12 @@ export function apiRoutes(deps: ApiDeps): Hono {
     }
     const shownRuns = []
     for (const r of all.values()) if (await vis.canReadRun(viewer(c), r as never)) shownRuns.push(r)
+    const enrich = new EventEnricher(views(), vis, viewer(c))
     return c.json({
-      event: mapEvent(e),
+      event: await enrich.event(e),
       deliveries: views().deliveries(e),
       runs: shownRuns as Api.Run[],
+      names: await enrich.names(s, e),
     } satisfies Api.EventDetail)
   })
 

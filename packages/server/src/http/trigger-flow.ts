@@ -240,7 +240,7 @@ export interface SubscriptionSummaryOptions {
 }
 
 /** The ids of a kind's records matching `where`, from an aggregate (no records loaded). */
-async function idsOf(records: RecordStore, kind: string, where: Condition[]): Promise<string[]> {
+export async function idsOf(records: RecordStore, kind: string, where: Condition[]): Promise<string[]> {
   const rows = await records.aggregate(kind, { where, groupBy: ['id'] })
   return rows.flatMap((r) => (typeof r.group[0] === 'string' ? [r.group[0]] : []))
 }

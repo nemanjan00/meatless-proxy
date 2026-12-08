@@ -5081,6 +5081,48 @@ it easy to see what is happening, and why:
   `sessionIds`, `system`, `active`, `q`, `limit` and `offset`), so the page
   loads no more than a page of records however busy the deployment is. Empty
   sections say what they are for and how data gets there.
+- **Events.** Everything that came in, where it went and why, over the last
+  24 hours, 7 days or 30 days. Every filter is in the URL (`range`,
+  `outcome`, `source`, `type`, `employee`, `q`, `subject`, `at`,
+  `group=thread`, `sort=busy`, `noise=1`, `event`, `page`):
+  - A **summary strip** of counts per outcome, each a filter: every event,
+    handled by a session (a subscription or a tag), fired a trigger, went to
+    a router (nothing matched), delivered to nobody, waiting to be routed.
+  - A **volume chart**: events per hour (per day over 30 days), stacked by
+    source (the four busiest, then "other"). A bar narrows the list to that
+    hour or day; a source in the legend filters by it.
+  - **Filters**: a search over the whole event, the source, the event type,
+    the employee whose session handled it (its first delivery's session),
+    and a subject (a thread, an issue, a merge request).
+  - A **dense list**, a page of 50 at a time: when, the source's icon, the
+    type, who sent it (a person, an employee, a bot), the text on one line,
+    its subject, and where it went (the employee and session that took it, a
+    router, nobody, or waiting). `j` and `k` move through it, `Escape`
+    closes the panel.
+  - **By thread**: one row per subject with its event count, a bar of its
+    outcomes, its newest event and its kinds of events, newest activity or
+    most events first; a row opens to its newest events, and "All N events"
+    narrows the list to it.
+  - **Noise** (reactions, and what was delivered to nobody: employees' own
+    replies, people talking among themselves) is hidden unless asked for,
+    with how much is hidden; inside one subject everything shows.
+  - Selecting an event (`?event=`) opens its **panel** (a sheet on phones):
+    who and when, the full text, its subject, where it went in words (the
+    outcome, why: which trigger, subscription or tag, or why nobody got it,
+    and each delivery with its session, employee and what it did: started a
+    run, went to an inbox, woke a run, was skipped), the runs it caused, the
+    other events of its thread, the payload (folded; untrusted, secret-looking
+    values hidden), and a link to its lineage.
+
+  The counts come from the store's aggregate queries
+  (`GET /api/events/summary?range=&source=&type=&subject=&employeeId=&q=`:
+  totals and noise per outcome, the series, and every source and type as the
+  filters' choices; `GET /api/events/groups?…list filters…&sort=latest|count&limit=&offset=`:
+  a page of subjects with their counts and newest event). `GET /api/events`
+  also takes `routed=trigger|session`, `employeeId`, `noise=hide` and
+  `subject=none`, and each listed event says who sent it (`who`) and which
+  sessions took it (`handledBy`); `GET /api/events/:id` adds the names its
+  routing refers to (`names`). Nothing loads more than a page of events.
 - **Schedules.** Every [scheduled task](#scheduled-tasks) and pending
   follow-up, grouped upcoming, paused and finished: its name first, the
   instruction faint beside it, the employee, the schedule in words ("every

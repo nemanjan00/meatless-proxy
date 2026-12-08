@@ -100,9 +100,11 @@ const isNull = (v: unknown) => v === undefined || v === null
 export function aggregateRecords(records: StoredRecord<any>[], q: AggregateQuery = {}): AggregateRow[] {
   const conds = normalizeWhere(q.where)
   const groupBy = (q.groupBy ?? []).map(groupFieldOf)
+  const text = q.text?.toLowerCase()
   const groups = new Map<string, { row: AggregateRow; seen: Map<string, Set<string>>; nums: Map<string, number> }>()
   for (const r of records) {
     if (!matches(r, conds)) continue
+    if (text && !JSON.stringify(r.data).toLowerCase().includes(text)) continue
     const group = groupBy.map(({ field, prefix }) => {
       const v = fieldValue(r, field)
       if (isNull(v)) return null

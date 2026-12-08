@@ -430,6 +430,7 @@ export class Views {
         expectedToAct: d.expectedToAct,
         ...(d.outcome.runId ? { runId: d.outcome.runId } : {}),
         inbox: d.outcome.type === 'inbox' || d.outcome.type === 'woke',
+        reason: d.reason,
         outcome: d.outcome.type,
         ...(d.outcome.reason ? { skipped: d.outcome.reason } : {}),
       },

@@ -66,7 +66,8 @@ import { createMockFeedbackApi } from './feedback.ts'
 import { createMockPreviewSharesApi } from './preview-shares.ts'
 import { createMockOAuthApi } from './oauth.ts'
 import { createMockArtifactsApi } from './artifacts.ts'
-import { createMockTriggersApi, firedTriggers, mockOutcome as routedOutcome } from './triggers.ts'
+import { createMockTriggersApi } from './triggers.ts'
+import { createMockEventsApi, filterMockEvents, mockEnricher } from './events.ts'
 import { createMockLimitsApi } from './limits.ts'
 import { createMockEnvironmentsApi } from './environments.ts'
 import { createMockSchedulesApi } from './schedules.ts'
@@ -207,6 +208,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
     const e = get<EmployeeData>('employee', id)
     return { id, name: e?.data.name ?? id }
   }
+  const eventsApi = createMockEventsApi({ db, delay, get, all }, employeeSummary)
   const sessionRuns = (sessionId: string) =>
     all<RunData>('run')
       .filter((r) => r.data.sessionId === sessionId)
@@ -906,27 +908,10 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
     },
 
     listEvents: (q = {}) => {
-      const fired = q.triggerId ? firedTriggers(all) : null
-      const needle = q.q?.trim().toLowerCase()
-      let items = all<EventData>('event').filter(
-        (e) =>
-          (!q.source || e.data.source === q.source) &&
-          (!q.type || e.data.type === q.type) &&
-          (!q.subject || e.data.subject?.ref === q.subject) &&
-          (!q.since || e.data.receivedAt >= q.since) &&
-          (!q.until || e.data.receivedAt < q.until) &&
-          (!fired || (fired.get(e.id) ?? []).includes(q.triggerId!)) &&
-          (!needle || JSON.stringify(e.data).toLowerCase().includes(needle)) &&
-          (q.routed === undefined ||
-            (q.routed === 'true' && e.data.routed) ||
-            (q.routed === 'false' && !e.data.routed) ||
-            (q.routed === 'unmatched' && routedOutcome(e.data) === 'unmatched') ||
-            (q.routed === 'nowhere' && routedOutcome(e.data) === 'nowhere') ||
-            (q.routed === 'matched' && routedOutcome(e.data) === 'matched')),
-      )
-      items = items.sort((a, b) => b.data.receivedAt.localeCompare(a.data.receivedAt))
+      const items = filterMockEvents({ db, delay, get, all }, q)
       const off = q.offset ?? 0
-      return delay({ items: items.slice(off, off + (q.limit ?? 100)), total: items.length })
+      const enrich = mockEnricher({ db, delay, get, all }, employeeSummary)
+      return delay({ items: items.slice(off, off + (q.limit ?? 100)).map(enrich.event), total: items.length })
     },
     getEvent: (id) => {
       const e = get<EventData>('event', id)
@@ -935,7 +920,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
       const runs = deliveries
         .map((d) => (d.data.runId ? get<RunData>('run', d.data.runId) : undefined))
         .filter((r) => r !== undefined)
-      return delay({ event: e, deliveries, runs: [...new Map(runs.map((r) => [r.id, r])).values()] })
+      return delay(eventsApi.eventDetail(e, { event: e, deliveries, runs: [...new Map(runs.map((r) => [r.id, r])).values()] }))
     },
     ingestEvent: (body) => {
       const key = body.dedupeKey ?? `${body.source}:${JSON.stringify(body.payload)}`
@@ -1409,6 +1394,8 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
     }),
     // The Triggers page's counts: the flow and the subscription summary (./triggers.ts).
     ...createMockTriggersApi({ db, delay, get, all }),
+    eventSummary: eventsApi.eventSummary,
+    eventGroups: eventsApi.eventGroups,
     // The provider's models, for the model pickers (./models.ts).
     ...createMockModelsApi({ delay }),
 

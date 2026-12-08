@@ -9,6 +9,7 @@
  * knows about. Unknown fields (schema extensions) are allowed everywhere.
  */
 import type { ChatAttachment } from './attachments.ts'
+import type { EventActor, EventHandler, EventNames } from './events.ts'
 
 /** Any JSON value. */
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
@@ -601,6 +602,10 @@ export interface EventData extends Record<string, unknown> {
    * e.g. a session's own message, which the router never delivers back to it.
    */
   deliveries?: number
+  /** In event lists (`GET /api/events`, `/api/events/groups`, `/api/events/:id`): who caused it. */
+  who?: EventActor
+  /** In event lists: the sessions it was delivered to, with their employees. */
+  handledBy?: EventHandler[]
 }
 export type ApiEvent = ApiRecord<EventData>
 
@@ -615,6 +620,12 @@ export interface DeliveryData extends Record<string, unknown> {
   /** The run it started, or the run whose inbox it went into. */
   runId?: string
   inbox: boolean
+  /** The router's own reason, finer than `rule` (e.g. `member` or `thread_participant`). */
+  reason?: string
+  /** What the delivery did: `started`, `inbox`, `woke`, `skipped`… */
+  outcome?: string
+  /** Why it was skipped. */
+  skipped?: string
 }
 export type Delivery = ApiRecord<DeliveryData>
 
@@ -623,6 +634,8 @@ export interface EventDetail {
   event: ApiEvent
   deliveries: Delivery[]
   runs: Run[]
+  /** The sessions, triggers and subscriptions its routing names (servers before the Events page redesign leave it out). */
+  names?: EventNames
 }
 
 /** Kind `trigger`: routes new events of a source and type into a context. */

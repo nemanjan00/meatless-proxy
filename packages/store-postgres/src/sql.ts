@@ -205,7 +205,7 @@ export function aggregateSql(table: string, kind: string, q: AggregateQuery, p: 
   for (const [i, f] of (q.distinct ?? []).entries()) {
     cols.push(`count(distinct nullif(${fieldExpr(f, p)}, 'null'::jsonb))::int8 as d${i}`)
   }
-  const where = whereSql(kind, q.where, p)
+  const where = whereSql(kind, q.where, p, q.text)
   const group = groupBy.length ? ` group by ${groupBy.map((_, i) => i + 1).join(', ')}` : ''
   // Without groupBy, an aggregate over no rows still returns one row: `having` drops it, like the in-memory store.
   return `select ${cols.join(', ')} from ${table} r where ${where}${group}${groupBy.length ? '' : ' having count(*) > 0'}`
