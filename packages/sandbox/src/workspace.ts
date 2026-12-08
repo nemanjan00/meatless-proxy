@@ -42,8 +42,16 @@ export interface Workspace {
   attached(box: Box): Promise<void>
   /** Before a cell: brings the files up to date in the sandbox and remembers what they were. */
   before(box: Box): Promise<unknown>
-  /** After a cell: what changed since `before`, written back to storage where needed. */
-  after(box: Box, snapshot: unknown, actor?: Actor): Promise<{ changes: FileChange[]; notes: string[] }>
+  /**
+   * After a cell: what changed since `before`, written back to storage where needed. `elsewhere` names paths
+   * something else changed meanwhile (another session, a tool): they're still listed, but not announced again.
+   */
+  after(
+    box: Box,
+    snapshot: unknown,
+    actor?: Actor,
+    elsewhere?: (path: string) => boolean,
+  ): Promise<{ changes: FileChange[]; notes: string[] }>
   /** The container is gone: forget what was copied into it. */
   forget(employeeId: string): void
 }
@@ -159,12 +167,13 @@ export function mountWorkspace(opts: WorkspaceOptions & { volume: string }): Wor
       return { grants, stamps: await stampTrees(files, box.employeeId, grants, (g) => g.data.permission === 'write') }
     },
 
-    async after(box, snapshot, actor) {
+    async after(box, snapshot, actor, elsewhere) {
       const snap = snapshot as { grants: Share[]; stamps: Map<string, Stamp> }
       const after = await stampTrees(files, box.employeeId, snap.grants, (g) => g.data.permission === 'write')
       const notes: string[] = []
       const changes = cap(diff(snap.stamps, after), opts.maxChanges, notes)
       for (const c of changes) {
+        if (elsewhere?.(c.path)) continue
         const o = ownerOf(box.employeeId, c.path)
         files.notifyChanged({
           ownerEmployeeId: o.owner,

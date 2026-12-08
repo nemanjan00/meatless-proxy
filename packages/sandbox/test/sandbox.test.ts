@@ -33,6 +33,7 @@ async function setup(o: { mount?: boolean; subpaths?: boolean; sandbox?: Partial
     clock,
     logger: log,
     reapIntervalMs: 0,
+    bus,
     ...(o.mount ? { filesVolume: 'mp-files' } : {}),
     ...o.sandbox,
   })
@@ -471,6 +472,39 @@ describe('files, mounted from the volume', () => {
     ])
     // Nothing is copied in mount mode.
     expect(t.rt.envs()[0]!.files.has('/work/files/chart.png')).toBe(false)
+  })
+
+  it('tells the cell’s own changes from ones something else made meanwhile, and announces those only once', async () => {
+    const t = await setup({ mount: true })
+    const running = t.run('write("mine.txt", "m"); sleep(150)')
+    await new Promise((r) => setTimeout(r, 40))
+    // Another session writes a file while the cell runs; this session's own tool call (code mode) counts as the cell's.
+    await t.files.write(t.me, '/theirs.txt', 'x', { actor: { type: 'session', id: 'ses_2' } })
+    await t.files.write(t.me, '/via-tool.txt', 'y', { actor: { type: 'session', id: 'ses_1' } })
+    const r = await running
+    expect(r.files_changed.map((c) => c.path)).toEqual(['/mine.txt', '/via-tool.txt'])
+    expect(r.changed_meanwhile).toEqual([
+      {
+        path: '/theirs.txt',
+        sandboxPath: '/work/files/theirs.txt',
+        change: 'created',
+        size: 1,
+        note: 'changed meanwhile by something else (another session or a tool), not by this cell',
+      },
+    ])
+    await t.bus.idle()
+    expect(t.changes.filter((c) => c.path === '/theirs.txt')).toHaveLength(1)
+    // A later cell doesn't carry them over.
+    const next = await t.run('write("again.txt", "a")')
+    expect(next.files_changed.map((c) => c.path)).toEqual(['/again.txt'])
+    expect(next.changed_meanwhile).toBeUndefined()
+  })
+
+  it('clamps a cell to the deployment’s longest timeout, and says what it is', async () => {
+    const t = await setup({ sandbox: { maxTimeoutMs: 2000 } })
+    expect(t.sandbox.timeouts).toEqual({ defaultMs: 30_000, maxMs: 2000 })
+    const r = await t.run('hang()', { timeoutMs: 60_000 })
+    expect(r.error).toMatch(/timed out after 2 s/)
   })
 
   it('recreates the container when shares change, saying so', async () => {

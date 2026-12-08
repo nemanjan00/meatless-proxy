@@ -3815,7 +3815,7 @@ hand.
 
 | Tool        | What it does |
 |-------------|--------------|
-| code.run    | `{ language: 'python' \| 'node', code, timeoutMs?, fresh?, allowWrites? }` → `{ stdout, stderr, result?, error?, files_changed, duration_ms, tool_calls?, tool_errors? }`. Non-idempotent. |
+| code.run    | `{ language: 'python' \| 'node', code, timeoutMs?, fresh?, allowWrites? }` → `{ stdout, stderr, result?, error?, files_changed, changed_meanwhile?, duration_ms, tool_calls?, tool_errors? }`. Non-idempotent. |
 | code.reset  | restart this session's kernel for a language (or both). Idempotent. |
 
 - **Like a notebook.** Each session has one long-lived kernel per language.
@@ -3840,7 +3840,12 @@ hand.
   times), and `file.changed` is published for each. Each change is
   `{ path, sandboxPath, change, size?, note? }`: `path` in the fs-tools form
   (`/ipwatch.sh`, `/shared/<owner>/…`), the form attachments and `fs.*` take,
-  and `sandboxPath` as code sees it (`/work/files/ipwatch.sh`).
+  and `sandboxPath` as code sees it (`/work/files/ipwatch.sh`). A file that
+  something else changed while the cell ran (another session's cell or tool,
+  a person; anything the files service announced with another actor than
+  this session) isn't the cell's work: it is listed under `changed_meanwhile`
+  instead, with a note saying so, and not announced again. The cell's own
+  calls from code (`tools.fs.write`) count as its own.
 - **Mounted or copied.** With the files volume (`FILES_VOLUME`) and Docker
   Engine 26+, the sandbox mounts only this employee's directory of the volume
   (a volume subpath) at `/work/files`, and each share's path at

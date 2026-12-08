@@ -467,6 +467,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
           ...(config.FILES_VOLUME ? { filesVolume: config.FILES_VOLUME } : {}),
           user: config.SANDBOX_USER,
           maxTimeoutMs: config.CODE_MAX_TIMEOUT_S * 1000,
+          bus,
           limits: { cpus: config.SANDBOX_CPUS, memoryMb: config.SANDBOX_MEMORY_MB, pids: config.SANDBOX_PIDS },
           // No project: the employee's own list, its direct network, or DEFAULT_EGRESS.
           egress: async (id) => {

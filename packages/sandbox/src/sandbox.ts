@@ -1,7 +1,16 @@
 import { createHash } from 'node:crypto'
-import { UnavailableError, ValidationError, errorMessage, silentLogger, systemClock, type Clock, type Logger } from '@mp/core'
+import {
+  UnavailableError,
+  ValidationError,
+  errorMessage,
+  silentLogger,
+  systemClock,
+  type Clock,
+  type EventBus,
+  type Logger,
+} from '@mp/core'
 import type { ContainerRuntime, EnvSpec } from '@mp/containers'
-import type { FilesService } from '@mp/files'
+import { FILE_CHANGED, type FileChanged, type FilesService } from '@mp/files'
 import type { Actor } from '@mp/store'
 import { Kernel, LANGUAGES, type CellOutcome, type CellTools, type Language } from './kernel.ts'
 import { FILES_DIR, copyWorkspace, mountWorkspace, type Box, type FileChange, type Workspace } from './workspace.ts'
@@ -32,6 +41,11 @@ export interface SandboxOptions {
   image: string
   clock?: Clock
   logger?: Logger
+  /**
+   * The bus the files service publishes `file.changed` on: changes made during a cell by anything but that cell's
+   * session (another session's cell or tool, a person) are told apart from the cell's own (`changed_meanwhile`).
+   */
+  bus?: EventBus
   /**
    * The named volume that holds the files storage's root (`<volume>/<employeeId>/…`), for mount mode.
    * Without it, or when the runtime can't mount volume subpaths, files are copied in and out.
@@ -88,6 +102,11 @@ export interface RunResult {
   error?: string
   /** Files in /work/files (and write shares) the cell created, changed or deleted. */
   files_changed: FileChange[]
+  /**
+   * Files that changed during the cell, but by something else (another session, a tool call outside this cell, a
+   * person): not this cell's work.
+   */
+  changed_meanwhile?: FileChange[]
   duration_ms: number
   /** The kernel's state was lost (timeout, crash, restart). */
   state_lost?: boolean
@@ -351,8 +370,23 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
           let kernel: Kernel
           if (fresh) kernel = await Kernel.start(runtime, box.envId, req.language, { workdir: FILES_DIR, maxChars: maxOutput })
           else ({ kernel, lost } = await kernelFor(box, req, notes))
-          const snapshot = await syncLock(req.employeeId, () => ws.before(box))
-          const outcome = await kernel.run(req.code, timeoutMs, req.signal, req.tools)
+          // Changes something else makes meanwhile (anything announced by another actor than this cell's session).
+          const elsewhere = new Set<string>()
+          const stopWatching = opts.bus?.subscribe<FileChanged>(FILE_CHANGED, (m) => {
+            const c = m.payload
+            if (req.actor && c.actor?.type === req.actor.type && c.actor.id === req.actor.id) return
+            const prefix = c.ownerEmployeeId === box.employeeId ? '' : `/shared/${c.ownerEmployeeId}`
+            elsewhere.add(`${prefix}${c.path}`)
+            if (c.from) elsewhere.add(`${prefix}${c.from}`)
+          })
+          let snapshot: unknown
+          let outcome: CellOutcome
+          try {
+            snapshot = await syncLock(req.employeeId, () => ws.before(box))
+            outcome = await kernel.run(req.code, timeoutMs, req.signal, req.tools)
+          } finally {
+            stopWatching?.()
+          }
           if (fresh) await kernel.kill()
           else if (outcome.kind !== 'done') {
             lost = true
@@ -361,8 +395,14 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
             const k = kernels.get(kernelKey(req.sessionId, req.language))
             if (k) k.lastUsed = clock.now()
           }
-          const synced = await syncLock(req.employeeId, () => ws.after(box, snapshot, req.actor))
+          const synced = await syncLock(req.employeeId, () => ws.after(box, snapshot, req.actor, (p) => elsewhere.has(p)))
           notes.push(...synced.notes)
+          // A skipped change is what this cell tried (e.g. a delete kept because the file changed outside).
+          const byOthers = (c: FileChange) => c.change !== 'skipped' && elsewhere.has(c.path)
+          const own = synced.changes.filter((c) => !byOthers(c))
+          const meanwhile = synced.changes
+            .filter(byOthers)
+            .map((c) => ({ ...c, note: 'changed meanwhile by something else (another session or a tool), not by this cell' }))
           const f = outcome.kind === 'done' ? outcome.frame : undefined
           const stdout = `${f?.stdout ?? ''}${outcome.rawStdout}`
           const stderr = `${f?.stderr ?? ''}${outcome.rawStderr}`
@@ -374,7 +414,8 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
             stderr: truncate(stderr, maxOutput, stderrTotal),
             ...(f?.result !== undefined ? { result: truncate(f.result, maxOutput, f.resultTotal) } : {}),
             ...(error ? { error } : {}),
-            files_changed: synced.changes,
+            files_changed: own,
+            ...(meanwhile.length ? { changed_meanwhile: meanwhile } : {}),
             duration_ms: clock.now() - started,
             ...(lost ? { state_lost: true } : {}),
             ...(notes.length ? { notes } : {}),
