@@ -167,6 +167,67 @@ and a Stop button.
 The app container manages project environments as sibling containers through
 the host's Docker socket, so run it on a host dedicated to it.
 
+## Apps
+
+[Apps](spec.md#apps) are the server apps employees deploy for people, each at
+`https://<name>.<APPS_DOMAIN>/`, sleeping when nobody uses them. They are
+served by the same preview listener as live previews, on origins of their own.
+
+- **`APPS_DOMAIN`** (e.g. `apps.example.com`) needs **wildcard DNS**
+  (`*.apps.example.com` → the host) and a **wildcard certificate** for
+  `*.apps.example.com`, which only an ACME **DNS-01** challenge gives (the same
+  resolver as for `PREVIEW_DOMAIN`, see above): on the reverse proxy, route the
+  host rule ``HostRegexp(`^[a-z0-9-]+\.apps\.example\.com$`)`` to the preview
+  listener's port (`PREVIEW_PORT`, 3001), with `tls.certresolver` set to the
+  DNS-01 resolver, `tls.domains[0].main=apps.example.com` and
+  `tls.domains[0].sans=*.apps.example.com`. Keep `PUBLIC_URL` on a host outside
+  it (startup refuses a `PUBLIC_URL` under `APPS_DOMAIN`). Without
+  `APPS_DOMAIN` apps still run, but have no address.
+- **Sign-in.** A person opening an app without its cookie is sent to the
+  harness to sign in (Google in one click with `OIDC_*`, or Slack) and back.
+- **Settings.** `APPS_MAX_RUNNING` (10: the least recently used app sleeps to
+  make room), `APPS_MEMORY_MB` (512), `APPS_IDLE_MINUTES` (30),
+  `APPS_DEFAULT_IMAGE` (`node:22`), `APPS_PUBLIC` (false: with it on, an admin
+  still approves each public app).
+- **Images.** Apps run their own images, and `apps.sql` and backups use a
+  short-lived `python:3.12-alpine` helper with the app's disk: pull it once
+  (`docker pull python:3.12-alpine`) on hosts without network to Docker Hub.
+- **Disks** are Docker volumes named `<DOCKER_NAME_PREFIX>vol-app-<id>`, kept
+  until the app is deleted.
+
+### Backing up apps
+
+Each app's state is on its disk, SQLite by default. Copy them all, consistently,
+from the host's nightly script:
+
+```sh
+docker compose exec app npm run apps:backup -- --out /data/backups/apps
+# one app: --app lunch-poll (repeatable)
+```
+
+Each app lands in `<out>/<name>/`, replaced each run (keep older copies with
+your own rotation): SQLite databases through SQLite's online backup (a
+consistent copy while the app writes, without its `-wal` and `-shm` files),
+every other file as it is, and a `manifest.json` (release, file count, bytes).
+`/data` in the example is the app container's data volume; point `--out` at a
+directory the host's backup picks up. It exits 1 when any app failed (the
+others are still copied).
+
+### Moving a repository to GitLab or GitHub
+
+Apps start on a repository the harness hosts. Its owner (or the project's
+owners and leads, or an admin) can move it to GitLab or GitHub from the
+project's page: the harness creates the repository with the **deployment's**
+token and pushes every branch and tag. Set one, as a **global** secret
+(Settings → Secrets):
+
+| Host | Secret (falls back to) | Needs |
+|------|------------------------|-------|
+| GitLab (`GITLAB_BASE_URL`, default gitlab.com) | `GITLAB_REPOS_TOKEN` (`GITLAB_HOOKS_TOKEN`) | the `api` scope, as a Maintainer (or Owner) of the group |
+| GitHub (`GITHUB_BASE_URL`, default api.github.com) | `GITHUB_REPOS_TOKEN` (`GITHUB_HOOKS_TOKEN`) | classic: `repo` (and `admin:org` for an organisation); fine-grained: Administration and Contents, read and write |
+
+A token without the scope gets an error that says which one it needs.
+
 ## Behind a reverse proxy
 
 Rate limits and audit records key on the client's address. Behind a reverse

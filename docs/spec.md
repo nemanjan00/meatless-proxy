@@ -2299,6 +2299,24 @@ and work that has no GitLab project yet.
   already merge there.
 - **Browsing.** A **Files** tab browses `main` read-only (binary and very large
   files are named, not shown).
+- **Moving it to GitLab or GitHub** (`POST /api/projects/:id/local/promote
+  { host, namespace, name?, visibility }`, "Move to GitLab/GitHub" on the
+  project's page, linked from its apps): admins, the project's owners and
+  leads, and the owner of an app built from it. The harness creates an empty
+  repository there with the **deployment's** token (`GITLAB_REPOS_TOKEN` /
+  `GITHUB_REPOS_TOKEN`, global, else the hooks token; never an employee's),
+  pushes the whole history, every branch and tag, with the token in an
+  `Authorization` header for that one command (never in a URL or stored),
+  switches the project's repository to it (ssh `url` and https `httpUrl`),
+  keeps the local repository as `previousUrl` (read-only: nothing merges or
+  pushes there any more) until an admin removes it, and records the move
+  (`repository_move`). Apps built from the project keep their releases and
+  `deployBranch`; their next deploy fetches from the host. Employees keep the
+  hard limit there too: their own branches and merge requests, never a
+  protected branch. A token that can't create repositories gets the exact
+  scope it needs (GitLab: `api` as a Maintainer of the group; GitHub: `repo`,
+  or Administration and Contents read and write). No tool does it: an employee
+  can only suggest it to the owner.
 - **Attaching a remote later** (admins): **Attach a remote** (`POST
   /api/projects/:id/local/remote { url, httpUrl?, employeeId? }`) pushes every
   branch and tag to a new, empty repository on a git host, with the chosen
@@ -2316,6 +2334,7 @@ and work that has no GitLab project yet.
 | `GET /api/projects/:id/local`, `…/compare?branch=`, `…/tree?path=`, `…/file?path=` | everyone signed in |
 | `POST /api/projects/:id/local/merge`, `…/branches/delete` | admins, the project's leads, owners, backups and reviewers |
 | `POST /api/projects/:id/local/remote` | admins |
+| `POST /api/projects/:id/local/promote` | admins, the project's owners and leads, the owner of an app built from it |
 
 #### Agent instructions in repositories
 
@@ -2541,7 +2560,9 @@ a preview, say. Only two things in an environment outlive it:
   prompt: for an app people keep using, put its code in `/files/<app>` or a
   repository.
 
-To keep such an app up:
+For an app people keep using, **deploy it as an [app](#apps)**: a stable
+address, releases, a disk that lasts, and it sleeps when idle. What follows
+keeps an environment's own processes up while the employee works:
 
 - **`env.up { start: ["cd /files/todo-app && node server.js"] }`** runs each
   command in the background after the environment starts and after every
@@ -2886,9 +2907,8 @@ Open questions:
   others (Podman, Kubernetes, remote runners)?
 - Is one egress proxy shared by all environments (with per-environment
   allowlists), or does each environment get its own?
-- Should kept-alive apps get a stable address of their own, beyond the
-  preview origin's per-environment one (which changes when the environment is
-  made anew)?
+- ~~Should kept-alive apps get a stable address of their own?~~ Yes:
+  [apps](#apps).
 - Housekeeping beyond idle environments (pruning worktrees and unused mirrors, dropping old
   ephemeral run entries) is left for later.
 
@@ -3736,6 +3756,166 @@ Open questions:
 - Editing a doc together in place (an editor in the page), comments, a
   design canvas, a design system type and a whiteboard.
 - A live channel for new versions and database changes instead of polling.
+
+### Apps
+
+An **app** is a small server app people use, Heroku-like: a lunch poll, an
+expense checker, a tracker with a backend. It runs in a container of its own,
+has a **stable address**, `https://<name>.<APPS_DOMAIN>/`, keeps its state on a
+**disk of its own**, and **sleeps when nobody uses it** (scale to zero).
+Records `app` and `app_release` (`@mp/apps`); serving in `@mp/server`
+(`src/apps`).
+
+- **A project is its code, an environment is where it is developed, the app
+  is where it runs.** `apps.create { name }` makes a project on a repository
+  the harness hosts ([local projects](#local-projects)) and an app linked to
+  it. The employee checks it out (`git.checkout`), builds and tries it in its
+  environment (`env.up`, `env.share` for a preview), commits and pushes its
+  branch, then `apps.deploy { name, ref }`: the branch is resolved to a commit
+  then, and **a release is one commit**. `source { files: "/apps/<name>" }`
+  (a folder of the employee's files) still works for a throwaway one-off; the
+  skill and the tool say to use a project. An environment's `/data` is a
+  throwaway volume of its own (`DATA_DIR=/data` there too), so a preview never
+  touches a deployed app's disk.
+- **Standalone, with an owner and maintainers.** An app belongs to no
+  employee. Its **owner** is the person accountable for it (by default whoever
+  asked); its **maintainers** are the employees that deploy and operate it (by
+  default the one that built it); its **project** is its code base (the app is
+  listed on the project's page); `deployBranch` names the branch a push will
+  deploy (deploy-on-push comes later). Owner, maintainers and project are also
+  links (`app_owner`, `app_maintainer`, `app_project`). Names are global,
+  unique DNS labels (3-32 characters; `www`, `api`, `admin`… are reserved).
+- **Who does what.**
+
+  | | Owner, admins | Maintainer employees | Others |
+  |---|---|---|---|
+  | open it | yes | – | when shared with them |
+  | deploy, roll back, restart, logs, `apps.sql`, settings, share | yes | yes | no |
+  | maintainers, delete, public, always-on | owner and admins (another owner and always-on: admins only) | no | no |
+
+  An employee that isn't a maintainer can't deploy to it: `apps.deploy` says
+  whom to ask (the owner adds maintainers on the app's page). When an employee
+  leaves (its record deleted, or its contact marked as left or deactivated),
+  it comes off every app's maintainers; the apps keep running, their owners are
+  tagged in #alerts (so it's in their inbox), and an app with no maintainers
+  left shows a warning: nobody can deploy it until one is added.
+- **Releases.** `apps.deploy { name, ref?, source?, start?, port?, image?
+  | profile? | dockerfile?, healthPath?, env?, secrets?, idleMinutes?,
+  memoryMb? }` (and `POST /api/apps/:id/deploy { ref? }` for the owner and
+  admins) makes release *n*: the source is snapshotted (a ref resolved to its
+  commit, its files read from a detached worktree; or the folder of files)
+  into the files volume under `apps/<app>/<release>/`, a new container starts
+  with it, and once it answers on its port (any answer, or 2xx-3xx on
+  `healthPath`; 2 minutes) the address switches to it and the old container
+  stops. A release that doesn't answer is `failed` with its log and the error
+  (e.g. "does it listen on 0.0.0.0:PORT?"); the one before keeps serving. One
+  deploy at a time per app. A release records its commit, subject and author,
+  file count, size and the snapshot's sha256. **Rollback** (`apps.rollback`,
+  the Releases tab) starts an earlier release that worked from its snapshot,
+  the same way. Statuses: `building`, `current`, `previous`, `failed`.
+- **What runs.** The snapshot at `/app`, the start command run there under
+  the [start supervisor](#what-survives-and-keeping-an-app-running) (restarted
+  when it exits), listening on `0.0.0.0:$PORT` (default 3000). Limits: memory
+  (`APPS_MEMORY_MB`, 512 MiB), 1 CPU, 1024 processes. The network is decided
+  when it is deployed, from the deploying employee's network setting and the
+  project's allowlist, like an environment's. Default image `node:22`
+  (`APPS_DEFAULT_IMAGE`), or an image, a profile's image, or a Dockerfile in
+  the source (built from the snapshot).
+- **Its disk.** A named volume per app at `/data` (`EnvSpec.persistentVolumes`)
+  survives sleeps, restarts and releases, and is deleted with the app. **SQLite
+  is the default storage**: every app gets `DATA_DIR=/data` and
+  `DATABASE_URL=sqlite:///data/app.db` (both overridable by its own variables),
+  and the skill says to use SQLite in WAL mode on `/data` unless there's a
+  reason not to (one writer fits one container per app). Nothing outside
+  `/data` survives.
+- **`apps.sql { name, query, params?, file? }`** (and the Data tab for its owner
+  and admins) runs one read-only SELECT against an SQLite file on the disk,
+  default `app.db`, through a short-lived helper container (`python3`, image
+  `python:3.12-alpine`) that mounts the volume, so it works while the app
+  sleeps. Read-only three ways: anything but `SELECT`/`WITH`/`EXPLAIN`/`VALUES`
+  is refused before anything runs, the connection is read-only (`mode=ro`,
+  else `PRAGMA query_only`), and an authorizer allows only reads (no writes,
+  `ATTACH` or `PRAGMA`). One statement, 5 seconds, at most 500 rows and 256 KB.
+  The rows are marked as the app's users' input, not instructions.
+- **Secrets** are names on the app (`secrets: ["STRIPE_KEY"]`): only ones an
+  admin allowed for the employee it runs as (the maintainer that deployed it
+  last; the same list as [environments](#secrets-in-environments)), never the
+  harness's own. Their values are resolved each time a container starts and
+  set as variables; they are never stored on the app or a release, and are
+  masked in its logs. A name that isn't allowed or has no value is refused
+  before anything is built. Every use is logged with the names only.
+- **Logs.** Each release keeps what it printed while it started (the last
+  20 000 characters, masked); `apps.logs` and the Logs tab show the running
+  container's output live, or a release's.
+- **The address.** `<name>.<APPS_DOMAIN>` is served by the
+  [preview listener](#live-previews), a separate, untrusted origin per app:
+  - The harness never answers on an app's host or to its origin (403), and
+    never sends its cookies there; the app's own cookie (`mp_app`, signed with
+    a key of its own, httpOnly, host-only, `SameSite=Lax`, 12 hours sliding)
+    is exchanged for a single-use token at `/__mp_app/auth`. `/__mp_app/` is
+    reserved and never proxied.
+  - **The bounce.** A page load without a cookie goes to
+    `PUBLIC_URL/apps/open?app=&path=`: not signed in, to the sign-in (Google in
+    one click; Slack when the app is shared only with Slack channels), then
+    back; signed in and allowed, a token and back to the same path; not
+    allowed, "not shared with you". Other requests get 401.
+  - The app gets `X-Forwarded-Host`/`-Proto`, and `X-Vegan-User` (the contact
+    id) and `X-Vegan-User-Name` of who is looking (never taken from the
+    browser); the harness's cookies, `Forwarded` and its CSRF header are
+    stripped, and `Set-Cookie` with a `Domain` or an `mp_` name is dropped.
+    WebSockets are proxied (same origin only).
+- **Who opens it.** Admins and its owner always. A new app opens for the people
+  where it was asked, like an artifact (the Slack channel's members, the person
+  in a DM, the harness channel's members); `apps.share` and the Access tab add
+  people, harness channels, Slack channels or everyone signed in (guests
+  included). **Public** (no sign-in) only with `APPS_PUBLIC=true` and an
+  admin's approval (an admin's own request is approved at once); turning the
+  flag off ends it. Access is checked on every request (cached 30 seconds,
+  forgotten at once when the app's sharing changes).
+- **Scale to zero.** An app with no request for `idleMinutes` (default 30,
+  `APPS_IDLE_MINUTES`) sleeps: its container is removed, its disk kept. The
+  next request wakes it: a page load gets a small "Starting <name>…" page
+  (responsive, 503 with `Retry-After`) that polls `/__mp_app/status` and
+  reloads once it serves; other requests wait up to 20 seconds, then 503 with
+  `Retry-After: 5`. A wake is **one start across instances**: the instance that
+  wins a compare-and-swap on the app's record (`waking`) starts the container,
+  the others wait on the record. A start that fails is `failed` with the
+  reason, and requests in the next 30 seconds get it at once.
+- **Always on** (admins): never sleeps, and is started again by the keeper.
+  After a host reboot nothing else starts until someone asks for it: the
+  keeper (every minute, where the workers run) marks apps whose container died
+  as sleeping, puts idle ones to sleep, clears claims left by an instance that
+  died, and removes containers no app uses any more.
+- **At most `APPS_MAX_RUNNING`** (default 10) run at once: starting one more
+  puts the least recently used to sleep first, never an always-on one; when
+  all the running ones are always on, the start is refused.
+- **Backups.** `npm run apps:backup -- --out <dir> [--app <name>]` copies each
+  app's disk to `<dir>/<name>/` through a helper container: SQLite databases
+  through SQLite's online backup (consistent while the app writes), other files
+  as they are, and a `manifest.json` (see [setup](setup.md#backing-up-apps)).
+- **The Apps page** lists the apps you may open (status, address, maintainers,
+  release, last request) with filters by status, owner, maintainer and project.
+  An app's page: Overview, Releases (commits, roll back, deploy again), Logs,
+  Data (read-only SQL), Settings (variables, secret names, idle minutes,
+  memory, always-on) and Access (maintainers, everyone signed in, public),
+  the last four for its owner and admins. Apps are also listed on their
+  owner's person page, their maintainers' employee pages and their project's
+  page.
+- **API.** `GET /api/apps?owner&maintainer&projectId&status&q`,
+  `GET /api/apps/:id` (id or name), `GET …/logs?version&lines`, and for its
+  owner and admins `POST …/deploy { ref? }`, `…/rollback { version }`,
+  `…/restart`, `…/sleep`, `PUT …/settings`, `…/sharing`, `…/people
+  { ownerContactId?, maintainers? }`, `POST …/sql`, `…/public { action }`,
+  `DELETE /api/apps/:id`; `GET /apps/open` is the bounce.
+
+Open questions:
+
+- **Deploy on push** (phase 3): a push to `deployBranch` deploys it.
+- A diff between two releases' commits in the UI (the commits and subjects are
+  shown; the host's compare view for a remote project).
+- Employees proposing a repository move or themselves as maintainers through a
+  proposal, instead of asking the owner.
+- Custom domains per app, and apps' own background jobs while asleep.
 
 ### Time
 

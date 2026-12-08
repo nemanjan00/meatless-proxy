@@ -545,6 +545,27 @@ keeps the records and the bytes, on the files volume under `artifacts/`).
 
 Tests: `test/artifacts.test.ts`, `test/artifact-runtime.test.ts`.
 
+## Apps
+
+`src/apps` (docs/spec.md "Apps") serves the apps `@mp/apps` runs, each at `<name>.<APPS_DOMAIN>`.
+
+- **The app origins** (`front.ts`, a host handler on the preview listener: `previews.mountHost`): `/__mp_app/auth?token=`
+  exchanges a token for the app's own cookie (`mp_app`, a `PreviewSigner` under a key derived for apps, scope
+  `{ envId: <app id>, port: 0, contactId }`); everything else is proxied to the app's container (WebSockets too) once
+  the viewer may open it (public, or the cookie and `canView`, cached 30 s and dropped on `app.changed`), with
+  `X-Vegan-User`/`-Name` added and the harness's cookies stripped. A sleeping app wakes: page loads get the
+  "Starting…" page (polls `/__mp_app/status`), other requests wait 20 s, then 503 with `Retry-After`.
+- **On the harness** (`index.ts`): `refuse` (mounted first: no app host or origin reaches the harness), the bounce
+  `GET /apps/open?app=&path=` (sign-in with `signInUrl`, Google or Slack; then a token), and the API (`/api/apps…`).
+- `secrets.ts` (an app's secrets: names allowed for the employee it runs as, never the harness's own), `source.ts`
+  (a project at a ref → its commit's files), `maintainers.ts` (employees that leave come off maintainers; owners are
+  alerted), `keeper.ts` (`Apps.keep` every minute where the workers run), `backup.ts` and `src/apps-backup-cli.ts`
+  (`npm run apps:backup`).
+- `src/local-projects/promote.ts`: moving a harness-hosted repository to GitLab or GitHub
+  (`POST /api/projects/:id/local/promote`).
+
+Tests: `test/apps.test.ts`, `test/apps-promote.test.ts`.
+
 ## Metrics
 
 `GET /metrics`, Prometheus text format (written by hand, no dependency), for
