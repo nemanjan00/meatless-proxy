@@ -51,6 +51,13 @@ export const MOCK_FEATURES: FeatureInfo[] = [
       'API keys and passwords people paste in messages are saved as secrets and replaced by their name before an employee, the history or the logs see them. Employees use them by name.',
     whenOff: 'Pasted keys reach the employee and the history as written. Keys caught earlier stay saved and masked.',
   },
+  {
+    name: 'thumbnails',
+    label: 'Page thumbnails',
+    description:
+      'Pictures of artifacts and apps for the galleries, taken in a short-lived headless browser with no network after each new version or release.',
+    whenOff: 'No new pictures are taken and the galleries show the drawn placeholders.',
+  },
 ]
 
 /** Feature flags over an in-memory map of overrides. */

@@ -1,5 +1,5 @@
 import { type ArtifactRpc, artifactIdOfLink, artifactLinksIn, type Me, type Message } from '@mp/api'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
@@ -63,13 +63,29 @@ describe('the Artifacts gallery', () => {
 })
 
 describe('the gallery cards', () => {
-  it('show a type badge and a generated thumbnail for each kind', async () => {
+  it('show a type badge and the picture of the page, or a drawn thumbnail while there is none', async () => {
     renderAt('/artifacts')
     const rows = await screen.findAllByTestId('artifact-row')
     const badges = rows.map((r) => within(r).getByTestId('kind-badge').textContent)
     expect(badges).toEqual(['Page', 'Document', 'File', 'Data', 'Sheet', 'Slides', 'Form'])
-    for (const r of rows) expect(within(r).getByTestId('artifact-thumb')).toBeInTheDocument()
+    // The mock has pictures for the page and the dashboard; the others draw their kind.
+    const pictured = rows.map((r) => !!within(r).queryByTestId('artifact-thumb-image'))
+    expect(pictured).toEqual([true, false, false, true, false, false, false])
+    for (const r of rows.filter((_, i) => !pictured[i])) expect(within(r).getByTestId('artifact-thumb')).toBeInTheDocument()
     expect(within(rows[6]!).getByRole('img', { name: 'Form thumbnail' })).toBeInTheDocument()
+    expect(within(rows[0]!).getByRole('img', { name: 'Page preview' })).toHaveAttribute(
+      'src',
+      expect.stringMatching(/^data:image/),
+    )
+  })
+
+  it('fall back to the drawn thumbnail when the picture does not load', async () => {
+    renderAt('/artifacts')
+    const rows = await screen.findAllByTestId('artifact-row')
+    const img = within(rows[0]!).getByTestId('artifact-thumb-image')
+    fireEvent.error(img)
+    expect(within(rows[0]!).queryByTestId('artifact-thumb-image')).toBeNull()
+    expect(within(rows[0]!).getByRole('img', { name: 'Page thumbnail' })).toBeInTheDocument()
   })
 })
 

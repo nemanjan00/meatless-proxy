@@ -3837,9 +3837,10 @@ spreadsheet, a deck, a form, or a small interactive tool. It has two links:
   with anything a browser could render served as
   `application/octet-stream`.
 - **In the web UI.** An **Artifacts** page (a gallery of cards: a
-  placeholder thumbnail and a badge per type, title, owner, updated, version,
-  who can see it; filtered by title and employee; thumbnails are drawn, not
-  screenshots, as the server image has no browser), and the artifact page at
+  picture of the page ([page thumbnails](#page-thumbnails)), or a drawn
+  placeholder of its type while there is none, and a badge per type, title,
+  owner, updated, version, who can see it; filtered by title and employee),
+  and the artifact page at
   `/a/<id>`: the frame
   (`sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox
   allow-downloads allow-modals"`, never `allow-same-origin`), the version
@@ -3993,8 +3994,8 @@ Open questions:
 
 - A zip download of a whole version (today: each file, and the page).
 - Quotas per employee, and deleting old versions.
-- Screenshots for the gallery and PDF/PPTX export of slides need a headless
-  browser in the server image (today: drawn thumbnails, print to PDF).
+- PDF/PPTX export of slides (today: print to PDF); the
+  [thumbnails'](#page-thumbnails) headless browser could render them.
 - Editing a doc together in place (an editor in the page), comments, a
   design canvas and a design system type.
 - A live channel for new versions and database changes instead of polling
@@ -4302,7 +4303,8 @@ Records `app` and `app_release` (`@mp/apps`); serving in `@mp/server`
   through SQLite's online backup (consistent while the app writes), other files
   as they are, and a `manifest.json` (see [setup](setup.md#backing-up-apps)).
 - **The Apps page** is a launcher of the apps you may open, like the
-  Artifacts gallery: a tile per app (its screenshot when the server has one,
+  Artifacts gallery: a tile per app (a picture of its home page taken after each release,
+  [page thumbnails](#page-thumbnails), when there is one,
   else its initial on its colour; its status in words, e.g. "Asleep"; its
   name, one line of what it does, its owner). A tile opens the app in a new
   tab (a sleeping app wakes at its address); without an address it opens the
@@ -4327,7 +4329,8 @@ Records `app` and `app_release` (`@mp/apps`); serving in `@mp/server`
   signed in, people, public, and its maintainers). All but Overview and
   Releases are for its owner and admins.
 - **API.** `GET /api/apps?owner&maintainer&projectId&status&q`,
-  `GET /api/apps/:id` (id or name), `GET …/logs?version&lines`, and for its
+  `GET /api/apps/:id` (id or name), `GET …/logs?version&lines`,
+  `GET …/thumbnail` (its picture, for whoever may open it), and for its
   owner and admins `POST …/deploy { ref? }`, `…/rollback { version }`,
   `…/restart`, `…/sleep`, `PUT …/settings`, `…/sharing`, `…/people
   { ownerContactId?, maintainers? }`, `POST …/sql`, `…/public { action }`,
@@ -4340,6 +4343,66 @@ Open questions:
 - Employees proposing a repository move or themselves as maintainers through a
   proposal, instead of asking the owner.
 - Custom domains per app, and apps' own background jobs while asleep.
+
+### Page thumbnails
+
+The Artifacts gallery and the Apps page show a **picture of each page**, taken
+by the harness in a headless browser: an artifact's page after it is published
+and after each new version, an app's home page after each release that serves
+(and after a wake when it has none). Package `@mp/screenshots`; serving and
+wiring in `@mp/server` (`src/thumbnails`).
+
+- **A short-lived container per capture** (`SCREENSHOT_IMAGE`, built from
+  `docker/screenshot`: Chromium and a small script, no dependencies), through
+  the container runtime: **no network at all**, no secrets, no mounts, a
+  read-only root filesystem with `/tmp` in memory, a non-root user, 1 CPU,
+  1 GiB, 512 processes, and 20 seconds for the capture once it runs (its
+  start, which pulls the image the first time, has 5 minutes); it is removed
+  afterwards whatever happened (ones a crash left are swept at start).
+- **Every request the page makes comes out over the process's stdout** (the
+  DevTools protocol's request interception) and the harness answers it over
+  stdin, or refuses it: what the page reaches is exactly what the harness lets
+  through, its own origin only (at most 400 requests and 40 MB).
+  - An **artifact** is loaded from the preview listener on the instance's own
+    loopback, under a **thumbnail path** (`/__mp_preview/artifacts/t/<token>/…`):
+    signed with a key of its own, scoped to that one version, no viewer, valid
+    while that capture runs (revoked when it ends, a minute at most, on that
+    instance only), and never handed to a browser. Its runtime **only reads**
+    (`hello`, `db.get`, `db.query`, `viewer.get`, `files.list`, `ask.list`,
+    `board.open`, `board.pull`…): writes, uploads, questions and whiteboard
+    presence are refused, so nothing the capture does is seen by anyone. It
+    reads what everyone it is shared with sees (no one's own documents). Public
+    or private doesn't matter: the capture is internal. `ARTIFACT_CDNS` are
+    fetched too (GET only), as a viewer's browser would.
+  - An **app** is loaded at its container's internal address (no public hop,
+    and its idle timer doesn't move) as an **anonymous viewer**: no
+    `X-Vegan-User`, `X-Vegan-Thumbnail: 1` instead, no cookies; GET and HEAD
+    only.
+- **The picture.** A 1280×800 viewport, after the page loaded and went quiet
+  (plus a moment for charts to draw), scaled to **640×400 WebP**, at most
+  150 KB (a lower quality until it fits, else the capture fails). The bytes
+  are checked to be an image and kept on the files volume under
+  `thumbnails/<kind>/<id>/<version>.webp`, with a `thumbnail` record per
+  artifact or app (the newest version asked for and what happened to it, and
+  the newest picture that worked, which is what's shown: a newer version's
+  picture replaces it only once it worked).
+- **Queued.** Debounced per artifact or app (5 seconds: a burst of versions is
+  captured once, at the newest), `SCREENSHOT_CONCURRENCY` (1) at a time per
+  instance, at most 200 waiting, **once per version** across instances (a
+  compare-and-swap claim on the record; a claim older than two minutes is
+  taken over). A version that failed is tried again after six hours at the
+  earliest. Where the workers run, at start and then hourly, artifacts and
+  running apps whose current version has no picture are queued.
+- **Served by the harness**, `GET /api/artifacts/:id/thumbnail` and
+  `GET /api/apps/:id/thumbnail`, to whoever may open the artifact or app (404
+  otherwise, like the thing itself), as `image/webp` with `nosniff`, a
+  sandboxing CSP and private caching; the lists and details carry
+  `thumbnailUrl` (with the version it shows) when there is one. Deleting the
+  artifact or app deletes its pictures.
+- **Placeholders stay.** While a picture is pending, when it failed or doesn't
+  load, without a container runtime (development on the host, tests), and
+  with the `thumbnails` [feature flag](#feature-flags) off ("Page
+  thumbnails"), the cards draw their placeholder.
 
 ### Time
 
@@ -4910,6 +4973,7 @@ UI hides what is off); only admins change them.
 | `skills.publicSources` | The catalog, search, preview, installs and updates are refused; installed skills keep working, with their last known status. |
 | `schedules.modelNames` | No naming call: a task made without a name takes the start of its instruction. |
 | `secrets.capture` | Messages aren't screened for pasted keys: they reach the employee, the history and the logs as written. Keys caught earlier stay saved, usable by name and masked. |
+| `thumbnails` | No pictures of artifacts' and apps' pages are taken; the galleries draw their placeholders and the pictures' addresses answer 404. Pictures taken before stay stored. |
 
 A feature that is off says so: its API refuses with "… is turned off
 (Settings → Features)", and its page shows the same.

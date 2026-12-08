@@ -15,12 +15,20 @@ import { deriveKey } from '../previews/tokens.ts'
  *   it, so a copied link is no use in another browser. It names the artifact, the viewer, and the binding id that
  *   paths minted with it carry (`b`).
  *
+ * - A **thumbnail path** (`/__mp_preview/artifacts/t/<token>/…`) is the harness's own capture of one version for its
+ *   gallery picture (src/thumbnails): no viewer, read-only, a minute at most, and only while that one capture runs
+ *   (it is revoked when the capture ends, and is never handed to a browser).
+ *
  * Each uses a key of its own, so none can stand in for another.
  */
 
 export const ARTIFACT_TOKEN_TTL_MS = 5 * 60_000
 export const ARTIFACT_PATH_TTL_MS = 30 * 60_000
 export const ARTIFACT_COOKIE_TTL_MS = 8 * 3600_000
+/** A thumbnail capture's path: one capture (it is revoked when the capture ends), a minute at most. */
+export const ARTIFACT_THUMBNAIL_TTL_MS = 60_000
+/** The viewer a thumbnail path names: nobody, read-only (docs/spec.md "Page thumbnails"). */
+export const THUMBNAIL_VIEWER = 'thumbnail'
 /** The cookie of an artifact's browser binding (one per artifact, so tabs of different artifacts don't clash). */
 export const artifactCookieName = (artifactId: string) => `mpa_${artifactId}`
 
@@ -125,7 +133,10 @@ export class ArtifactSigner {
   private tokenKey: Buffer
   private pathKey: Buffer
   private cookieKey: Buffer
+  private thumbnailKey: Buffer
   private used = new Map<string, number>()
+  /** Thumbnail captures under way on this instance: their nonce and when they run out. */
+  private captures = new Map<string, number>()
   readonly tokenTtlMs: number
   readonly pathTtlMs: number
   readonly cookieTtlMs: number
@@ -135,6 +146,7 @@ export class ArtifactSigner {
     this.tokenKey = deriveKey(base, 'artifact token')
     this.pathKey = deriveKey(base, 'artifact path')
     this.cookieKey = deriveKey(base, 'artifact cookie')
+    this.thumbnailKey = deriveKey(base, 'artifact thumbnail')
     this.tokenTtlMs = opts.tokenTtlMs ?? ARTIFACT_TOKEN_TTL_MS
     this.pathTtlMs = opts.pathTtlMs ?? ARTIFACT_PATH_TTL_MS
     this.cookieTtlMs = opts.cookieTtlMs ?? ARTIFACT_COOKIE_TTL_MS
@@ -202,6 +214,36 @@ export class ArtifactSigner {
       }),
       maxAgeS: Math.floor(this.cookieTtlMs / 1000),
     }
+  }
+
+  /**
+   * A path for one thumbnail capture of a version: valid until `release` (or `ARTIFACT_THUMBNAIL_TTL_MS`), on this
+   * instance only. It names no viewer; what it serves is read-only.
+   */
+  thumbnailPath(scope: { artifactId: string; version: number }): { path: string; release(): void } {
+    const now = this.opts.now()
+    for (const [n, exp] of this.captures) if (exp <= now) this.captures.delete(n)
+    const nonce = randomBytes(12).toString('base64url')
+    const expiresAt = now + ARTIFACT_THUMBNAIL_TTL_MS
+    this.captures.set(nonce, expiresAt)
+    const path = sign(this.thumbnailKey, {
+      artifactId: scope.artifactId,
+      version: scope.version,
+      contactId: THUMBNAIL_VIEWER,
+      issuedAt: now,
+      expiresAt,
+      nonce,
+    })
+    return { path, release: () => void this.captures.delete(nonce) }
+  }
+
+  /** Checks a thumbnail path: signed, not expired, and its capture still under way. */
+  checkThumbnailPath(value: string): ArtifactVerify {
+    const r = open(this.thumbnailKey, value, this.opts.now())
+    if (!r.ok) return r
+    if (!r.grant.nonce || r.grant.contactId !== THUMBNAIL_VIEWER || !this.captures.has(r.grant.nonce))
+      return { ok: false, reason: 'used' }
+    return r
   }
 
   checkCookie(value: string): ArtifactVerify {

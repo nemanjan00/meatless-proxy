@@ -63,6 +63,8 @@ for (const k of ['chat_attachment', 'image_description']) HIDDEN_KINDS.add(k)
 HIDDEN_KINDS.add('identity_link')
 // Keys pasted into messages have their own API (src/captured-secrets.ts): admins and the sender only.
 HIDDEN_KINDS.add('captured_secret')
+// Thumbnails are served with their artifact's or app's access (src/thumbnails): a private artifact's picture is private.
+HIDDEN_KINDS.add('thumbnail')
 // Scheduled tasks have their own API (src/schedules), which hides a private (DM) session's tasks from non-members.
 HIDDEN_KINDS.add('scheduled_task')
 // Webhooks have their own admin API (src/webhooks), which checks their auth and rules.

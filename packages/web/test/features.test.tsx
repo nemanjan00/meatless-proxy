@@ -24,7 +24,7 @@ describe('Settings → Features', () => {
   it('lists the flags, and turning the assistant off hides it at once (⌘J too)', async () => {
     await renderAt('/settings/features')
     const list = await screen.findByTestId('feature-settings')
-    expect(within(list).getAllByTestId('feature-row')).toHaveLength(8)
+    expect(within(list).getAllByTestId('feature-row')).toHaveLength(9)
     expect(screen.getAllByTestId('assistant-toggle').length).toBeGreaterThan(0)
     fireEvent.click(within(list).getByRole('switch', { name: 'Dashboard assistant on' }))
     await waitFor(() => expect(screen.queryByTestId('assistant-toggle')).toBeNull())

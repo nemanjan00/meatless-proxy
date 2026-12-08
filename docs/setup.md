@@ -447,6 +447,8 @@ its working directory, so a chart it saves is a file it can share.
 |----------|---------|--------------|
 | `SANDBOX_IMAGE` | `ghcr.io/nemanjan00/meatless-proxy-sandbox:latest` | the image (`docker/sandbox/Dockerfile`: Python with numpy, pandas, sympy and matplotlib, and Node) |
 | `DESKTOP_IMAGE` | `ghcr.io/nemanjan00/meatless-proxy-desktop:latest` | the desktop sidecar of `env.up { desktop: true }` (`docker/desktop/Dockerfile`: Xvfb, x11vnc and websockify; build your own with `docker build -t mp-desktop docker/desktop`) |
+| `SCREENSHOT_IMAGE` | `ghcr.io/nemanjan00/meatless-proxy-screenshot:latest` | page thumbnails of artifacts and apps (`docker/screenshot/Dockerfile`: headless Chromium and a relay script; a short-lived container per capture with no network; build your own with `docker build -t mp-screenshot docker/screenshot`). Settings → Features "Page thumbnails" turns them off; without Docker the galleries draw placeholders |
+| `SCREENSHOT_CONCURRENCY` | `1` | thumbnail captures at a time per instance (1-4) |
 | `DEFAULT_NETWORK` | `direct` | the network of an employee with no network setting of its own: `direct` (a real network, no proxy; unrestricted and not logged), `project` (the project's allowlist through the egress proxy, else `DEFAULT_EGRESS`) or `none` |
 | `DEFAULT_EGRESS` | none | hosts environments and sandboxes may reach when neither the employee's network setting nor the project names any, e.g. `pypi.org,files.pythonhosted.org` |
 | `ENV_PROFILES` | [nemanjan00/dev](https://github.com/nemanjan00/dev-environment) profiles | the toolkits `env.up` offers by name, as JSON `[{ "name", "image", "description" }]`; a project can pick one as its default (`envProfile`) |

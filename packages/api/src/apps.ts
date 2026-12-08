@@ -41,6 +41,11 @@ export interface AppSummary {
   alwaysOn: boolean
   idleMinutes: number
   access: AppAccessSummary
+  /**
+   * A picture of its home page (WebP, 640×400) taken after a release, served by the harness to whoever may open it:
+   * `/api/apps/:id/thumbnail` with the release it shows. Missing while none was taken: the UI draws a placeholder.
+   */
+  thumbnailUrl?: string
   createdAt: string
   updatedAt: string
 }

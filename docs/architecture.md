@@ -45,7 +45,7 @@ touching the rest.
                     │
  L4  engine       router · runner
                     │
- L3  domain       records · directory · memory · skills · files · events · sessions · checklists · chat · tools · usage · sandbox · artifacts · apps
+ L3  domain       records · directory · memory · skills · files · events · sessions · checklists · chat · tools · usage · sandbox · artifacts · apps · screenshots
                     │
  L2  adapters     store-postgres · queue-bullmq · model-openai · mcp-sdk · containers-docker · git-cli · secrets-store
                     │   (only the server may depend on adapters, and the evals, for the real model)
@@ -87,6 +87,7 @@ touching the rest.
 | L3 | `@mp/sandbox` | code execution: Python and Node kernels per session in a sandbox container per employee, with the employee's files mounted or copied |
 | L3 | `@mp/artifacts` | shareable artifacts: records and immutable versions (bytes on the files volume under `artifacts/`), sharing and its history, access checks, public links, and the pages it renders for Markdown, CSV and other files |
 | L3 | `@mp/apps` | apps: standalone server apps with an owner, maintainers and a project; releases (snapshots of a commit or of files on the files volume under `apps/`), a container each while they run (the start supervisor, a persistent volume at `/data`, secrets at start), wake with one start across instances, idle sleep, the running cap, read-only SQL and backups through a helper container |
+| L3 | `@mp/screenshots` | screenshots of pages in a short-lived headless Chromium container with no network (every request relayed through the harness), a debounced capture queue, and the thumbnails of artifacts and apps (`thumbnail` records, bytes on the files volume under `thumbnails/`) |
 | L4 | `@mp/router` | events → deliveries → runs or inbox items, deterministically |
 | L4 | `@mp/runner` | executes a run: context assembly, model calls, tool calls, journal, outbox, secrets, redaction, suspend and wake, commit |
 | L5 | `@mp/stdlib` | the model's standard library of tools, the employee prompt, and the policy hooks (checklist gate, docs maintenance, commit on stop, budgets, AI-to-AI streak) |

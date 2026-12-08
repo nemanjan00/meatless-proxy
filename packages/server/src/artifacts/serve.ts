@@ -149,9 +149,13 @@ export function artifactCsp(opts: {
 
 /**
  * Who a runtime call on the artifact origin comes from: the viewer of a signed path (`bound` when the browser holds
- * the artifact's cookie: only then may it write), or someone with a public link.
+ * the artifact's cookie: only then may it write), someone with a public link, or the harness's own thumbnail capture
+ * (reads only).
  */
-export type OriginCaller = { kind: 'viewer'; contactId: string; bound: boolean } | { kind: 'public'; id: string }
+export type OriginCaller =
+  | { kind: 'viewer'; contactId: string; bound: boolean }
+  | { kind: 'public'; id: string }
+  | { kind: 'thumbnail' }
 
 /**
  * Whether a request is a top-level page load: `Sec-Fetch-Dest: document`, or no fetch metadata at all (a client that
@@ -228,6 +232,8 @@ const STATUS: Record<string, number> = {
  *   still see it. `<file>` under `_kit/` is the design kit; `POST …/_mp/rpc` is the page's runtime as that viewer.
  * - `GET /__mp_preview/artifacts/p/<public token>/<file>` serves the current version of an artifact an admin made
  *   public, while the deployment allows public links (its runtime takes only what a collection opens to the public).
+ * - `GET /__mp_preview/artifacts/t/<thumbnail token>/<file>` serves a version to the harness's own thumbnail capture
+ *   (src/thumbnails), while that capture runs; its runtime only reads.
  *
  * A path opened as a page (not in the harness's frame) needs the artifact's browser cookie, set when the harness
  * hands the artifact to a tab; so do a standalone page's writes. Returns false for paths that aren't artifacts'.
@@ -719,7 +725,7 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
         await exchange(req, res, url)
         return true
       }
-      const m = /^(v|p)\/([A-Za-z0-9_.-]+)(?:\/(.*))?$/.exec(pathname.slice(ARTIFACT_PREFIX.length))
+      const m = /^(v|p|t)\/([A-Za-z0-9_.-]+)(?:\/(.*))?$/.exec(pathname.slice(ARTIFACT_PREFIX.length))
       if (!m) {
         plain(req, res, 404, 'not found')
         return true
@@ -742,6 +748,23 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
           const version = await deps.artifacts.version(a.id)
           if (isNavigation(req) && rest === version.data.entry) deps.onPublicView?.(a)
           await serveFile(req, res, url, a, version, base, rest)
+        }
+        return true
+      }
+      if (kind === 't') {
+        // The harness's thumbnail capture (a headless browser it runs): no viewer, no cookie, no hand-off; reads only.
+        const r = deps.signer.checkThumbnailPath(token!)
+        const a = r.ok ? await deps.artifacts.get(r.grant.artifactId) : null
+        if (!r.ok || !a) {
+          plain(req, res, 404, 'not found')
+          return true
+        }
+        if (rest === ARTIFACT_RPC_PATH) await runtimeCall(req, res, a, { kind: 'thumbnail' })
+        else if (isRpc) plain(req, res, 404, 'not found')
+        else {
+          const version = await deps.artifacts.version(a.id, r.grant.version).catch(() => null)
+          if (!version) plain(req, res, 404, 'this version of the artifact is gone')
+          else await serveFile(req, res, url, a, version, base, rest)
         }
         return true
       }

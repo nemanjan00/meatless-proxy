@@ -157,6 +157,13 @@ export function createAppServing(s: Services, previews: Previews): AppServing {
     return { level: 'shared', label: `${requester ? `${requester}, ` : ''}${parts.join(', ')}` }
   }
 
+  /** Its picture (src/thumbnails), when one was taken and thumbnails are on. */
+  const thumbnailOf = async (a: App): Promise<{ thumbnailUrl?: string }> => {
+    if (!(await s.features.enabled('thumbnails').catch(() => false))) return {}
+    const img = (await s.thumbnails.get({ kind: 'app', id: a.id }))?.data.image
+    return img ? { thumbnailUrl: `/api/apps/${encodeURIComponent(a.id)}/thumbnail?v=${img.version}` } : {}
+  }
+
   const summary = async (a: App): Promise<Api.AppSummary> => {
     const d = a.data
     const ownerName = d.ownerContactId ? await nameOf('contact', d.ownerContactId) : undefined
@@ -181,6 +188,7 @@ export function createAppServing(s: Services, previews: Previews): AppServing {
       alwaysOn: d.alwaysOn,
       idleMinutes: d.idleMinutes,
       access: await accessSummary(a),
+      ...(await thumbnailOf(a)),
       createdAt: d.createdAt,
       updatedAt: d.updatedAt,
     }
@@ -328,6 +336,20 @@ export function createAppServing(s: Services, previews: Previews): AppServing {
   routes.get('/api/apps/:id', async (c) => {
     const v = await viewerOf(principalOf(c))
     return c.json((await detail(await visible(c.req.param('id'), v), v)) satisfies Api.AppDetail)
+  })
+
+  // Its picture, for whoever may open it (docs/spec.md "Page thumbnails"); 404 while there is none.
+  routes.get('/api/apps/:id/thumbnail', async (c) => {
+    const a = await visible(c.req.param('id'), await viewerOf(principalOf(c)))
+    const got = (await s.features.enabled('thumbnails')) ? await s.thumbnails.read({ kind: 'app', id: a.id }) : null
+    if (!got) throw new NotFoundError('thumbnail', a.id)
+    return c.body(Buffer.from(got.bytes), 200, {
+      'content-type': got.image.mime,
+      'content-length': String(got.bytes.length),
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; sandbox",
+      'cache-control': 'private, max-age=300',
+    })
   })
 
   routes.get('/api/apps/:id/logs', async (c) => {

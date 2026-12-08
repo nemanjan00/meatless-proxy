@@ -42,6 +42,7 @@ describe('feature flags', () => {
         'schedules.modelNames',
         'secrets.capture',
         'skills.publicSources',
+        'thumbnails',
       ].sort(),
     )
     expect(byName.dreaming).toMatchObject({ enabled: true, default: true, override: null })

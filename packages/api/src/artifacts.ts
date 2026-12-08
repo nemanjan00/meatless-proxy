@@ -98,6 +98,13 @@ export interface ArtifactSummary {
   url?: string
   /** What the page may do at run time, when it declared anything. */
   capabilities?: ArtifactCapabilities
+  /**
+   * A picture of its page (WebP, 640×400), served by the harness to whoever may open it: `/api/artifacts/:id/thumbnail`
+   * with the version it shows. Missing while none was taken (pending, failed, thumbnails off or no Docker): the UI
+   * draws its placeholder. It may show an earlier version while the newest is being captured (`thumbnailVersion`).
+   */
+  thumbnailUrl?: string
+  thumbnailVersion?: number
 }
 
 export interface ArtifactFileItem {

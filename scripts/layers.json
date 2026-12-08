@@ -41,7 +41,8 @@
     "@mp/integration-telegram": 2,
     "@mp/sandbox": 3,
     "@mp/artifacts": 3,
-    "@mp/apps": 3
+    "@mp/apps": 3,
+    "@mp/screenshots": 3
   },
   "domainOrder": [
     "@mp/records",
@@ -57,7 +58,8 @@
     "@mp/usage",
     "@mp/sandbox",
     "@mp/artifacts",
-    "@mp/apps"
+    "@mp/apps",
+    "@mp/screenshots"
   ],
   "adapterLayer": 2,
   "adapterConsumers": ["@mp/server", "@mp/evals"],

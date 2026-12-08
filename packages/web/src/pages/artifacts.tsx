@@ -105,7 +105,7 @@ export function ArtifactsPage() {
                 data-testid="artifact-row"
               >
                 <span className="relative block border-b">
-                  <ArtifactThumb kind={a.kind} id={a.id} />
+                  <ArtifactThumb kind={a.kind} id={a.id} src={a.thumbnailUrl} />
                   <KindBadge kind={a.kind} className="absolute top-2 left-2" />
                   <span className="absolute top-2 right-2 rounded-sm bg-level-1/80 px-1 text-tiny text-fg-tertiary">
                     v{a.version}

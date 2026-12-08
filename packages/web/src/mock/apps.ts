@@ -1,5 +1,6 @@
 import { ApiRequestError, type AppDetail, type AppReleaseView, type AppsApi, type AppStatusView, type AppSummary } from '@mp/api'
 import { CON, EMP, PRO, mockId } from './data.ts'
+import { mockPageShot } from './thumbnails.ts'
 
 /** What the apps mock borrows from the mock API. */
 export interface MockAppsHelpers {
@@ -87,6 +88,7 @@ function seed(now: number, h: MockAppsHelpers): MockApp[] {
         deployBranch: 'main',
         version: 4,
         currentVersion: 3,
+        thumbnailUrl: mockPageShot({ title: 'Friday lunch', accent: '#5e6ad2', layout: 'app' }),
         lastRequestAt: new Date(now - 4 * MIN).toISOString(),
         startedAt: new Date(now - 2 * HOUR).toISOString(),
         envId: 'mp-app-lunch-poll-3-a1b2c3',
@@ -132,6 +134,7 @@ GET /results 200 3ms
         description: 'Collects async standup notes and posts a digest.',
         version: 2,
         currentVersion: 2,
+        thumbnailUrl: mockPageShot({ title: 'Standup digest', accent: '#4cb782', layout: 'page', dark: true }),
         statusReason: 'idle for 30 minutes',
         lastRequestAt: new Date(now - 9 * HOUR).toISOString(),
         maintainers: [
