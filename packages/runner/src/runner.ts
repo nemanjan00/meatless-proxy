@@ -984,7 +984,7 @@ export function createRunner(opts: RunnerOptions): Runner {
         refusal = `tool ${name} is not available in this session`
       else if (used > limit)
         refusal = `limit: this run already made ${limit} tool calls from code (maxNestedCalls); do the rest in fewer calls or ask a person to raise the limit`
-      else refusal = o.refuse?.(registered.def)
+      else refusal = o.refuse?.(registered.def, args ?? {})
       let output: Json
       let isError = false
       let shownArgs: Json = (args ?? {}) as Json

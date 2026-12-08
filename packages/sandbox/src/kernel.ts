@@ -44,6 +44,11 @@ export interface ToolBinding {
   params: { name: string; py?: string; pytype?: string; required?: boolean }[]
   /** Changes things outside the employee's own files: callable only with `allowWrites`. */
   writes: boolean
+  /**
+   * Never callable from code, and why (e.g. `sessions.finish can't be called from code: call it directly`). The
+   * binding is there so a call fails with that reason, not as a missing attribute; search, list and help leave it out.
+   */
+  refused?: string
 }
 
 /** How the harness answers a tool call from a cell. */

@@ -4486,9 +4486,27 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   memories, tickets, schedules, git, MCP tools not marked `read`) needs
   `allowWrites: true` on the `code.run`; `idempotent` doesn't count as
   harmless. Never callable from code, whatever the cell says: `sessions.*`
-  (they steer the run: suspend, end, rewind, fork), `code.*`, `tools.*`,
+  (they steer the run or other sessions: suspend, wait, end, rewind, fork,
+  start, message, follow up, or change a session's record), `code.*`,
+  `tools.*` (code has `tools.search` and `tools.describe` of its own),
   `assistant.*`, `employees.*`, `proposals.*`, `procedures.*` and
-  `skills.propose_install`; the model calls those itself. Pushing to a
+  `skills.propose_install`; the model calls those itself. The exceptions
+  are lookups that change nothing (`CODE_READS`), callable like any read
+  tool: `sessions.list`, `sessions.look_up`, `sessions.search`,
+  `sessions.get`, `sessions.tree`, `sessions.contents`, `employees.list`,
+  `employees.get` and `proposals.status`, each seeing what a direct call
+  sees (the employee's own sessions, its own proposals), and
+  `sessions.restore` with `offset` or `length` (reading a piece of an
+  entry); without them it puts an entry back into the history, which code
+  can't. Live, an employee asked to find what people liked about talking to
+  it paged through its sessions from code and got Python's
+  `AttributeError: '_Tools' object has no attribute 'sessions'`. A tool code
+  may never call is still bound, marked refused: calling it fails at once in
+  the cell with `tools.ToolError` ("sessions.finish can't be called from code:
+  call it directly"), and `tools.search`, `tools.list` and `tools.help` leave
+  it out. A name that isn't a tool of the session raises `tools.ToolError`
+  saying so ("tools.x.y: no such tool here …", in Python also an
+  `AttributeError`, so `hasattr` keeps working). Pushing to a
   protected branch stays impossible either way (the gate is a
   `beforeToolCall` policy). An MCP tool's effect is its server's `effects`
   (per tool) or `effect` when an admin set them, else what the server's MCP

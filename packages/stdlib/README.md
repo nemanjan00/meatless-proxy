@@ -177,8 +177,11 @@ Notes on behaviour:
   tools under their server unless it clashes), Python and Node signatures and docs from the JSON schemas;
   `codeAccess(def)` says `read` (effect `read`, and `CODE_OWN_FILE_WRITES`: `fs.write`, `fs.move`, `fs.delete`),
   `write` (anything else: only with `allowWrites: true`) or `never` (`CODE_NEVER`: `sessions.*`, `code.*`, `tools.*`,
-  `assistant.*`, `employees.*`, `proposals.*`, `procedures.*`, `skills.propose_install`); `codeRefusal` is the gate
-  passed to `nested.call`. At most `config.codeMaxToolCalls` (`DEFAULT_CODE_MAX_TOOL_CALLS`, 200) calls per cell.
+  `assistant.*`, `employees.*`, `proposals.*`, `procedures.*`, `skills.propose_install`), except `CODE_READS`
+  (`sessions.list`, `look_up`, `search`, `get`, `tree`, `contents`, `restore`, `employees.list`, `employees.get`,
+  `proposals.status`: lookups, `read`). `codeRefusal(def, allowWrites, args)` is the gate passed to `nested.call`
+  (it also refuses `sessions.restore` without `offset`/`length`, which would change the history). `never` tools are
+  still bound, with `refused` set, so a call fails in the cell with the reason; the drivers leave them out of search. At most `config.codeMaxToolCalls` (`DEFAULT_CODE_MAX_TOOL_CALLS`, 200) calls per cell.
   Outputs that are JSON text are parsed for code (`toolValue`); errors become `tools.ToolError` in the cell. The result
   adds `tool_calls` and `tool_errors`. The progress-update policy neither counts calls from code nor adds its note to
   their output (`afterToolCall`'s `nestedIn`).
