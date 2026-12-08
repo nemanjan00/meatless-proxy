@@ -15,13 +15,15 @@ const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclud
   .split('\n')
   .filter((f) => f && existsSync(join(root, f)))
 
-/** GitHub's heading anchors: lowercase, punctuation dropped, spaces to dashes, duplicates numbered. */
+/** GitHub's heading anchors, and explicit `<a id>` anchors: lowercase, punctuation dropped, spaces to dashes, duplicates numbered. */
 function anchorsOf(markdown: string): Set<string> {
   const out = new Set<string>()
   const counts = new Map<string, number>()
   let inFence = false
   for (const line of markdown.split('\n')) {
     if (/^\s*```/.test(line)) inFence = !inFence
+    // An explicit anchor (`<a id="name"></a>`) anywhere in a line is a target too, as GitHub renders it.
+    if (!inFence) for (const a of line.matchAll(/<a\s+(?:id|name)="([^"]+)"/g)) out.add(a[1]!.toLowerCase())
     const m = !inFence && /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line)
     if (!m) continue
     const text = m[1]!

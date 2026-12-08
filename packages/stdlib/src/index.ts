@@ -37,6 +37,7 @@ export {
   DOCS_PATH,
   AI_STREAK_TOPIC,
 } from './policies.ts'
+export { finishedResponse, markReplied, responseStart } from './response-times.ts'
 export { nodeWorktreeFs, safeRelPath } from './worktree-fs.ts'
 export { branchFor, trailersFor } from './tools/git.ts'
 export { REVIEWER_PROMPT } from './tools/checklist.ts'

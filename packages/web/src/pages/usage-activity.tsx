@@ -14,6 +14,7 @@ import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { SectionTitle } from '@/components/page.tsx'
 import { AssistantMark } from '@/components/people.tsx'
 import { RunCosts } from '@/components/run-costs.tsx'
+import { ResponseTimesSection } from '@/components/response-times.tsx'
 import { BreakdownBars, UsageArea } from '@/components/usage-charts.tsx'
 import { useLiveReload, useLoad } from '@/lib/api.tsx'
 import { formatCost, formatMs, formatNumber, formatTokens, timeAgo } from '@/lib/format.ts'
@@ -359,6 +360,7 @@ export function ActivityView({ range }: { range: (typeof ACTIVITY_RANGES)[number
         onRowClick={(r) => navigate(`/projects/${r.projectId}`)}
       />
       <RunCosts data={a.runCosts} />
+      <ResponseTimesSection range={range.key} />
       <section data-testid="activity-sources">
         <SectionTitle className="mb-2">Sources</SectionTitle>
         <div className="rounded-xl border bg-card px-2">

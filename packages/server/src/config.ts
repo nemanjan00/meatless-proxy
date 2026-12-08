@@ -434,6 +434,8 @@ export const configSchema = z.object({
     .optional()
     .transform((v) => (v ?? '').trim().toLowerCase() || 'off')
     .pipe(z.enum(['model', 'off'])),
+  /** The review's struggle report counts a first reply after this many minutes as slow. */
+  REVIEW_SLOW_REPLY_MINUTES: z.coerce.number().min(1).default(15),
   HOUSEKEEPING_TIMEZONE: optStr,
   /** How often the housekeeping tick looks for due runs. */
   HOUSEKEEPING_TICK_MINUTES: z.coerce.number().min(0.01).default(10),

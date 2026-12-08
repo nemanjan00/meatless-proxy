@@ -76,11 +76,53 @@ export interface ReviewSignals {
   accessErrors: ReviewToolSignal[]
   /** Tokens and cost in the period, and in the period before it. */
   usage: { tokens: number; costUsd: number; previousTokens: number; previousCostUsd: number; changePercent: number | null }
+  /** Where people struggled with the employee (reviews before it was added don't have it). */
+  struggles?: ReviewStruggles
+}
+
+/**
+ * What the struggle report looks for (docs/spec.md#housekeeping): `no_reply`, a request no reply reached;
+ * `slow_reply`, a first reply after `REVIEW_SLOW_REPLY_MINUTES`; `repeated`, a person asking again in the same
+ * thread ("?", "any update?", the same request); `correction`, a person saying it was wrong or incomplete, or the
+ * employee admitting it; `missing_access`, a missing-access error, with whose request hit it; `waiting`, a run a
+ * person waits on that is paused or stuck.
+ */
+export type StruggleKind = 'no_reply' | 'slow_reply' | 'repeated' | 'correction' | 'missing_access' | 'waiting'
+
+export const STRUGGLE_KINDS: readonly StruggleKind[] = [
+  'no_reply',
+  'slow_reply',
+  'repeated',
+  'correction',
+  'missing_access',
+  'waiting',
+]
+
+/** One place a person struggled with the employee. */
+export interface ReviewStruggle {
+  kind: StruggleKind
+  /** What happened, in one line ("Ana waited 42 min for a first reply in #lunch"). */
+  text: string
+  /** What the person (or, for an admission, the employee) wrote, clipped. */
+  quote?: string
+  personId?: string
+  personName?: string
+  /** Where: `#lunch`, `DM`, a source. */
+  where?: string
+  sessionId?: string
+  runId?: string
+  at: string
+}
+
+/** The worst few of each kind over the period, worst first, and how many there were in all. */
+export interface ReviewStruggles {
+  counts: Record<StruggleKind, number>
+  items: ReviewStruggle[]
 }
 
 /** A change the review suggests. `proposalId`: it drafted an `employee.change` proposal for it. */
 export interface ReviewSuggestion {
-  kind: 'tool_access' | 'access' | 'stuck' | 'finish_gate' | 'tool_errors' | 'usage'
+  kind: 'struggles' | 'tool_access' | 'access' | 'stuck' | 'finish_gate' | 'tool_errors' | 'usage'
   text: string
   proposalId?: string
 }

@@ -3130,6 +3130,21 @@ Built-in policies, each configurable per deployment, employee or project:
   message that arrives during the work (the harness adds the 👀). Live, a person wrote three times
   during seven minutes and 40 tool calls of work and heard nothing until the
   end.
+- **Response times.** <a id="response-times"></a>A run started by a
+  person's message (an event from a contact who is a person; not another
+  employee, a local agent or a schedule; a session a router starts for the
+  request counts, from the original message) keeps its response times on
+  its run record (`response`), so they aggregate with one query:
+  when the message reached the harness, who asked and in which channel
+  (`#lunch`, `DM`, a Telegram chat), when the **first reply reached them**
+  (the first successful call of a tool that reaches people, as above, or
+  the final answer the harness posts for the run in harness chat, Slack or
+  Telegram; the automatic 👀 doesn't count), and, when the run ends, the
+  time to **done** and how it ended: `replied`, `unanswered` (nothing
+  reached them), `declined` (`NO_REPLY` or a router's decision log) or
+  `handed_off` (it handed the request to another session, which keeps its
+  own times). Times are whole seconds from the message. **Usage → Activity**
+  shows them; the [housekeeping review](#housekeeping) lists the worst.
 - **The agent decides whether to answer.** Not every message needs a reply:
   a thanks, another employee's update, or people talking to each other. Each
   message says whether it came from a person, another AI session, or a local
@@ -3993,7 +4008,21 @@ expressions in `HOUSEKEEPING_TIMEZONE`, default the company's time zone):
     (`unknown tool`, `not available in this session`), and whether the harness
     has them; errors that mean missing access (`not_in_channel`, 401, 403, a
     missing scope);
-  - tokens and cost against the period before.
+  - tokens and cost against the period before;
+  - **where people struggled with it** (the struggle report): requests no
+    reply reached and first replies after `REVIEW_SLOW_REPLY_MINUTES`
+    (default 15), from the runs' [response times](#response-times); a person
+    asking again in the same thread within an hour with no reply in between
+    (a whole message like "?", "any update?", "ima li šta novo?", or the same
+    request again, most of its words shared); corrections, a person saying
+    it was wrong or incomplete ("wrong", "missing", "nije tačno", "fali",
+    "pogrešno", … in a thread it had already replied in) or the employee
+    saying so itself ("you're right", "u pravu si", "my mistake"); the
+    missing-access errors with whose request hit them; and paused or stuck
+    runs a person waits on. The phrases are one list per kind, in several
+    languages (`STRUGGLE_PHRASES`, src/housekeeping/struggles.ts). Each kind
+    lists its worst five (longest wait, most recent), with the person,
+    where, what they wrote and a link to the session, and counts them all.
 
   From those it writes a short report with suggestions (give it a tool or fix
   its instructions, invite it or fix a token, resume or cancel runs, look at
@@ -4001,8 +4030,11 @@ expressions in `HOUSEKEEPING_TIMEZONE`, default the company's time zone):
   harness has, called again and again without being allowed, becomes an
   `employee.change` [proposal](#proposals) adding it (once while one is
   pending). `REVIEW_SUMMARY=model` adds a short model-written summary of the
-  signals (never of chat content). A report with suggestions is a
-  **Housekeeping** item in admins' inboxes for a week.
+  signals (never of chat content: the struggle report reaches it as counts).
+  A report with suggestions is a **Housekeeping** item in admins' inboxes
+  for a week; one where people struggled is also an item of its own
+  ("Struggles: *employee*", the counts), and the struggles lead its
+  suggestions. The employee's Housekeeping section lists them per kind.
 
 Either can be off (`DREAMING_ENABLED`, `REVIEW_ENABLED`); admins can still run
 one now. How they run:
@@ -4404,6 +4436,15 @@ All of these update live over the WebSocket.
     would start small), many model calls per run compared with the usual, or
     tool results too long for the context that were kept as previews (counted
     on the run, `run.offloaded`).
+  - **Response times** ([response times](#response-times), `GET
+    /api/usage/response-times?range=`): for requests from people that ended
+    in the period (declined and handed off ones counted apart), the median
+    and 90th percentile time to the first reply and to done, how many got
+    no reply, per employee and per channel (or source), the ten slowest to
+    a first reply and the latest ten without one, each linking to its
+    session. Two aggregate queries over the runs' recorded times, grouped by
+    employee, source, channel and value; percentiles are nearest-rank over
+    the grouped values.
   A run counts in the period it started (cost per run: the runs with usage in
   the period). Deliveries only noted into a session's history (no model call)
   don't count as runs. Tables are sortable and show the top 10, with what the

@@ -74,6 +74,7 @@ import { PROPOSAL_ROUTES, type ProposalsApi, proposalsMethods } from './proposal
 import { TRIGGER_ROUTES, type TriggersApi, triggersMethods } from './triggers.ts'
 import { HOUSEKEEPING_ROUTES, type HousekeepingApi, housekeepingMethods } from './housekeeping.ts'
 import { FEATURE_ROUTES, type FeaturesApi, featuresMethods } from './features.ts'
+import { RESPONSE_TIME_ROUTES, type ResponseTimesApi, responseTimesMethods } from './response-times.ts'
 
 /**
  * Every endpoint of the HTTP API, as `[method, path]`. Path parameters are
@@ -198,6 +199,7 @@ export const ROUTES = {
   ...TRIGGER_ROUTES,
   ...HOUSEKEEPING_ROUTES,
   ...FEATURE_ROUTES,
+  ...RESPONSE_TIME_ROUTES,
 } as const satisfies Record<string, readonly [HttpMethod, string]>
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -333,7 +335,8 @@ export interface ApiClient
     ProposalsApi,
     TriggersApi,
     HousekeepingApi,
-    FeaturesApi {
+    FeaturesApi,
+    ResponseTimesApi {
   // ── Records ──────────────────────────────────────────────────────────────
 
   /** `GET /api/kinds` → every record kind's schema (core and extension fields, title field). */
@@ -815,6 +818,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...triggersMethods(call),
     ...housekeepingMethods(call),
     ...featuresMethods(call),
+    ...responseTimesMethods(call),
   }
 }
 

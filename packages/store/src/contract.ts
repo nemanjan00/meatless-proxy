@@ -265,6 +265,44 @@ export function storeContract(name: string, make: (ctx: ContractContext) => Prom
         expect(await store.records.aggregate('trip', { where: [{ field: 'id', op: 'in', value: [] }] })).toEqual([])
       })
 
+      it('groups by nested numbers and orders by one, as response times do', async () => {
+        // Shaped like runs with response times: seconds to the first reply, an outcome, a channel name.
+        const mk = (data: Record<string, unknown>) => store.records.create('reply', data)
+        await mk({ emp: 'e1', r: { s: 30, out: 'replied', name: '#lunch' } })
+        await mk({ emp: 'e1', r: { s: 30, out: 'replied', name: '#lunch' } })
+        await mk({ emp: 'e1', r: { s: 600, out: 'replied' } })
+        await mk({ emp: 'e1', r: { out: 'unanswered' } })
+        await mk({ emp: 'e2', r: { s: 5.5, out: 'replied' } })
+        await mk({ emp: 'e2', r: { out: 'declined' } })
+        await mk({ emp: 'e2' })
+
+        const rows = (
+          await store.records.aggregate('reply', {
+            where: [{ field: 'r.out', op: 'in', value: ['replied', 'unanswered'] }],
+            groupBy: ['emp', 'r.out', 'r.s'],
+            max: ['r.name'],
+          })
+        )
+          .map((r) => [...r.group, r.count, r.max['r.name']])
+          .sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1))
+        expect(rows).toEqual([
+          ['e1', 'replied', 30, 2, '#lunch'],
+          ['e1', 'replied', 600, 1, null],
+          ['e1', 'unanswered', null, 1, null],
+          ['e2', 'replied', 5.5, 1, null],
+        ])
+        expect(await store.records.count('reply', [{ field: 'r.out', op: 'exists', value: true }])).toBe(6)
+
+        // Slowest first: numbers in numeric order (600 before 30), and only records that have one.
+        const page = await store.records.query<{ r: { s: number } }>('reply', {
+          where: [{ field: 'r.s', op: 'exists', value: true }],
+          orderBy: { field: 'r.s', dir: 'desc' },
+          limit: 3,
+        })
+        expect(page.items.map((r) => r.data.r.s)).toEqual([600, 30, 30])
+        expect(page.total).toBe(4)
+      })
+
       it('ne and nin match records where the field is missing', async () => {
         await store.records.create('flag', { n: 1 })
         await store.records.create('flag', { n: 2, deleted: false })

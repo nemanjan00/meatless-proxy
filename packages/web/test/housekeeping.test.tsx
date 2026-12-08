@@ -68,13 +68,28 @@ describe('housekeeping on the employee page', () => {
     const user = userEvent.setup()
     const data = renderAt(`/employees/${EMP.billing}`)
     const run = await screen.findByTestId('housekeeping-run')
-    expect(run).toHaveTextContent(/Review.*5 suggestions/)
+    expect(run).toHaveTextContent(/Review.*6 suggestions/)
     await user.click(within(run).getByRole('button', { expanded: false }))
     expect(await within(run).findByText(/kept reaching for chat\.react/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /Dreaming now/ }))
     await waitFor(async () =>
       expect((await data.api.housekeeping(EMP.billing)).runs.some((r) => r.trigger === 'manual')).toBe(true),
     )
+  })
+
+  it('lists where people struggled with the employee, each with a link to its session', async () => {
+    const user = userEvent.setup()
+    renderAt(`/employees/${EMP.billing}`)
+    const run = await screen.findByTestId('housekeeping-run')
+    await user.click(within(run).getByRole('button', { expanded: false }))
+    const list = await within(run).findByTestId('housekeeping-struggles')
+    expect(list).toHaveTextContent(/No reply\s*2/)
+    expect(list).toHaveTextContent('Chen Li in #billing: no reply reached them')
+    expect(list).toHaveTextContent('“any update?”')
+    expect(list).toHaveTextContent('Eli Brown in DM: said it was wrong or incomplete')
+    const links = within(list).getAllByRole('link', { name: 'Session' })
+    expect(links.length).toBe(7)
+    expect(links[0]).toHaveAttribute('href', expect.stringMatching(/^\/sessions\/ses_/))
   })
 
   it('is not shown to members', async () => {

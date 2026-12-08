@@ -277,6 +277,7 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
     bus: deps.bus,
     events: deps.events,
     sessions: deps.sessions,
+    clock: deps.clock,
     logger,
     specs,
     instanceFor: (spec, employeeId) => instanceFor(spec, employeeId),

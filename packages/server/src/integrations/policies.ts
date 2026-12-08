@@ -1,9 +1,10 @@
-import { errorMessage, type EventBus, type Hooks, type Json, type Logger } from '@mp/core'
+import { type Clock, errorMessage, type EventBus, type Hooks, type Json, type Logger } from '@mp/core'
 import { githubRepoPath } from '@mp/integration-github'
 import type { Events, MpEvent, Subject } from '@mp/events'
 import { LOCAL_GIT_SYSTEM } from '@mp/git'
 import { afterRun, afterToolCall } from '@mp/runner'
 import type { AssistantContent, Run, Session, Sessions, ToolResultContent } from '@mp/sessions'
+import { markReplied } from '@mp/stdlib'
 import type { Entry } from '@mp/store'
 import { type ChatPolicy, isSlackDm, objectOf, slackChat, slackDmSubject, telegramChat } from './chat.ts'
 import type { IntegrationInstance } from './instances.ts'
@@ -198,6 +199,8 @@ export interface IntegrationPolicyDeps {
   bus: EventBus
   events: Events
   sessions: Sessions
+  /** For response times: when the answer posted for a run reached the person. */
+  clock?: Clock
   logger: Logger
   /** The instance an employee's calls go through. */
   instanceFor(spec: IntegrationSpec, employeeId: string): Promise<IntegrationInstance>
@@ -321,6 +324,7 @@ export function registerIntegrationPolicies(deps: IntegrationPolicyDeps): () => 
             logger.warn(`${name} reply failed`, { runId: run.id, output: r.output })
             return undefined
           }
+          if (deps.clock) await markReplied({ sessions: deps.sessions, clock: deps.clock, logger }, run.id)
           await subscribeOnce(events, session, event.data.subject, false)
           // The answer may start a conversation of its own (a DM's top-level answer): replies to it come here too.
           const posted = chat.posted[call.tool]?.(objectOf(r.output))
