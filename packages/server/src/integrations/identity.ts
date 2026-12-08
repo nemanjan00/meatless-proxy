@@ -318,8 +318,17 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
       // 2. The same name as the one contact the harness made from another system's directory, which had no email
       // to match (a GitLab user without a public one): the same person showing up in a second system. Live, every
       // colleague who first appeared in GitLab stayed anonymous in Slack until an admin linked them.
+      // Never a contact who can sign in, nor for someone from outside the company: a name is the user's own choice, and
+      // the link (and the email it fills in) would hand them that contact's sign-in. An admin decides those (step 3).
       const made = same.length === 1 ? same[0]! : null
-      if (made?.data.source && made.data.source !== system && !made.data.email && user.email) {
+      if (
+        made?.data.source &&
+        made.data.source !== system &&
+        !made.data.email &&
+        user.email &&
+        !user.outside &&
+        (made.data.access ?? NO_ACCESS) === NO_ACCESS
+      ) {
         await addHandles(made, handles, system, user, !!lookup?.avatars, user.email.trim().toLowerCase())
         await note(handle, { status: 'linked', contactId: made.id, ...info })
         logger.info('contact made from another system matched by name: linked', { contactId: made.id, system })

@@ -1703,6 +1703,10 @@ When an event's actor handle (`slack:<id>`, `telegram:<user id>`, `gitlab:<usern
    showing up in a second system: the handle and the email are added to it.
    (Live, every colleague who first appeared in GitLab, which often has no
    public email, stayed anonymous in Slack until an admin linked them.)
+   Never when that contact can sign in (an access other than `none`) or the
+   user is from outside the company: a name is the user's own choice, and the
+   link would hand them that contact's sign-in (Sign in with Slack trusts the
+   handle). Those are suggestions too.
    Otherwise, **same name only**: a person with exactly that name (or display
    name) and no handle in that system yet may be the same person, or not. The
    harness doesn't guess: it records a **suggestion** for an admin, and the
