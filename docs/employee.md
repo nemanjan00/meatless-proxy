@@ -160,11 +160,15 @@ questions, or would affect people who haven't been consulted.
   decides them.
 - **Audit trail.** Every answer it gives and every action it takes is logged
   with the sources it used.
-- **Its memory is looked after.** Each night [dreaming](spec.md#dreaming)
-  merges its duplicate memories and archives facts newer ones replace (never
-  deletes; an admin can restore them). Rules it saved that would make it go
-  quiet somewhere or drop part of its role, conflicts and unsure calls go to an
-  admin as a proposal, not changed on its own. A weekly
+- **Its memory is looked after.** A value a recurring task refreshes (the
+  latest numbers, the current status, today's baseline) is remembered with a
+  key, so there is one current memory, updated in place, not a new one a day.
+  Each night [dreaming](spec.md#dreaming) merges its duplicate memories,
+  archives facts newer ones replace, and by default also archives or narrows
+  rules it saved that would make it go quiet somewhere or drop part of its
+  role, and settles conflicts (never deletes; an admin undoes any of it from
+  the run). What a person corrected or confirmed, and unsure calls, go to an
+  admin as a proposal. Admins can make it stricter (`safe`, `none`). A weekly
   [review](spec.md#housekeeping) tells admins where its work got stuck, which
   tools fail or are missing, and where it lacks access.
 

@@ -18,6 +18,7 @@ export const REVIEW_ACTOR: Actor = { type: 'system', id: 'housekeeping' }
 
 export interface HousekeepingRunData extends Record<string, unknown> {
   type: Api.HousekeepingType
+  /** The employee, or `shared_memories` for the shared memories' dreaming run. */
   employeeId: string
   trigger: 'schedule' | 'manual'
   slot: string
@@ -31,6 +32,8 @@ export interface HousekeepingRunData extends Record<string, unknown> {
   /** Dreaming: the batches done so far (their index), and the batches it planned. */
   cursor?: { done: number; batches: string[][] }
   applied: Omit<Api.HousekeepingAction, 'archived'>[]
+  /** Dreaming: what it was allowed to change on its own. */
+  apply?: Api.DreamingApply
   proposalIds: string[]
   /** Dreaming: edits found so far that need an admin (the run's `memory.cleanup` proposal at the end). */
   edits?: Json
@@ -45,7 +48,7 @@ export const housekeepingRunSchema: KindSchema = {
   kind: HOUSEKEEPING_RUN_KIND,
   prefix: 'hkr',
   description:
-    'One dreaming (memory maintenance) or review run for an employee. The key (type, employee, slot) makes it once only.',
+    'One dreaming (memory maintenance) or review run for an employee (or the shared memories). The key (type, employee, slot) makes it once only.',
   core: [
     { name: 'type', type: 'enum', values: ['dreaming', 'review'], required: true },
     { name: 'employeeId', type: 'ref', ref: 'employee', required: true },
@@ -59,6 +62,7 @@ export const housekeepingRunSchema: KindSchema = {
     { name: 'stats', type: 'json', required: true },
     { name: 'cursor', type: 'json' },
     { name: 'applied', type: 'json', required: true },
+    { name: 'apply', type: 'enum', values: ['all', 'safe', 'none'] },
     { name: 'proposalIds', type: 'json', required: true },
     { name: 'edits', type: 'json' },
     { name: 'report', type: 'json' },
@@ -92,6 +96,7 @@ export function runView(r: HousekeepingRunRecord, archivedOf: (memoryId: string)
     ...(d.finishedAt ? { finishedAt: d.finishedAt } : {}),
     ...(d.requestedBy ? { requestedBy: d.requestedBy } : {}),
     stats: d.stats,
+    ...(d.apply ? { apply: d.apply } : {}),
     applied: d.applied.map((a) => ({ ...a, archived: archivedOf(a.memoryId) })),
     proposalIds: d.proposalIds,
     ...(d.report ? { report: d.report } : {}),
@@ -101,3 +106,34 @@ export function runView(r: HousekeepingRunRecord, archivedOf: (memoryId: string)
 }
 
 export type RunPatch = Partial<HousekeepingRunData> & Record<string, Json | undefined | object>
+
+/**
+ * Dreaming's memory of its own work, per owner (an employee, or `shared_memories`), key = owner: when each
+ * memory was last reviewed (so a run that stopped at its cap is continued by the next, oldest first), and the
+ * admins' override of what it may change on its own.
+ */
+export const DREAMING_STATE_KIND = 'dreaming_state'
+
+export interface DreamingStateData extends Record<string, unknown> {
+  owner: string
+  /** Memory id -> when dreaming last reviewed it. Only current memories are kept. */
+  reviewedAt: Record<string, string>
+  /** Memories not in `reviewedAt` count as reviewed at this time (the last finished run before the state existed). */
+  baseline?: string
+  /** Overrides `DREAMING_APPLY` for this owner. */
+  apply?: Api.DreamingApply
+}
+
+export type DreamingStateRecord = StoredRecord<DreamingStateData>
+
+export const dreamingStateSchema: KindSchema = {
+  kind: DREAMING_STATE_KIND,
+  prefix: 'drs',
+  description: "Dreaming's coverage of one owner's memories (when each was last reviewed) and the owner's apply mode.",
+  core: [
+    { name: 'owner', type: 'string', required: true },
+    { name: 'reviewedAt', type: 'json', required: true },
+    { name: 'baseline', type: 'timestamp' },
+    { name: 'apply', type: 'enum', values: ['all', 'safe', 'none'] },
+  ],
+}

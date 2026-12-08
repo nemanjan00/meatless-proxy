@@ -1,4 +1,4 @@
-import { ApiRequestError, MEMORY_KINDS, type MemoryDetail, type MemoryItem, type MemoryListQuery } from '@mp/api'
+import { ApiRequestError, MEMORY_KINDS, type MemoryDetail, type MemoryItem, type MemoryListQuery, SHARED_MEMORIES } from '@mp/api'
 import {
   Archive,
   ArchiveRestore,
@@ -19,6 +19,7 @@ import { type ReactNode, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
+import { HousekeepingSection } from '@/components/housekeeping.tsx'
 import { ANY, BarSelect, ConfirmDialog, RefChip, Tag, errorText } from '@/components/knowledge-ui.tsx'
 import { Markdown } from '@/components/markdown.tsx'
 import { type MemoryDraft, MemoryForm, NewMemoryDialog, scopeOf } from '@/components/new-memory-dialog.tsx'
@@ -97,6 +98,11 @@ function MemoryRow({ item, onOpen }: { item: MemoryItem; onOpen(): void }) {
           >
             {d.summary}
           </span>
+          {d.key && (
+            <code className="hidden shrink-0 font-mono text-micro text-fg-quaternary sm:inline" title="Key: updated in place">
+              {d.key}
+            </code>
+          )}
         </span>
         <span className="flex min-w-0 flex-wrap items-center gap-1 lg:ml-auto lg:flex-nowrap lg:justify-end">
           {item.about.slice(0, 3).map((a) => (
@@ -356,6 +362,11 @@ function MemoryDrawerBody({ id, onClose, onChanged }: { id: string; onClose(): v
           {m.personal && (
             <Tag title="Only the people it's about and admins see it">
               <Lock className="size-3" /> Personal
+            </Tag>
+          )}
+          {data.key && (
+            <Tag title="Its key: remembering the same key updates this memory in place">
+              <code className="font-mono">{data.key}</code>
             </Tag>
           )}
           {data.verified && (
@@ -705,6 +716,13 @@ export function MemoryPage() {
         feedback and decisions. They recall these in later sessions. Memories about a person are shown only to that person and to
         admins.
       </p>
+      {employee === 'shared' && (
+        <Can need="admin">
+          <div className="border-b px-4 py-3 sm:px-6">
+            <HousekeepingSection employeeId={SHARED_MEMORIES} />
+          </div>
+        </Can>
+      )}
       {list.error && !list.data ? (
         <ErrorState error={list.error} retry={list.reload} />
       ) : !list.data ? (

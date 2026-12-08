@@ -5,6 +5,7 @@
  * for the lifetime of one request.
  */
 import type * as Api from '@mp/api'
+import { SHARED_MEMORIES, SHARED_MEMORIES_NAME } from '@mp/api'
 import type { ChatTag, Message as DomainMessage, ChannelData as DomainChannelData } from '@mp/chat'
 import type { Checklist as DomainChecklist } from '@mp/checklists'
 import type { Json } from '@mp/core'
@@ -180,6 +181,8 @@ export class Views {
   /** An employee's id and name; the dashboard assistant (no employee record) as "Assistant". */
   async employeeSummary(id: string): Promise<Api.EmployeeSummary> {
     if (isAssistantEmployee(id)) return assistantSummary()
+    // Dreaming's proposals and runs for the shared memories (src/housekeeping).
+    if (id === SHARED_MEMORIES) return { id, name: SHARED_MEMORIES_NAME }
     const e = await this.employee(id)
     return { id, name: e?.data.name ?? id }
   }

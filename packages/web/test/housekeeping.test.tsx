@@ -20,19 +20,42 @@ function renderAt(path: string, access: Access = 'admin') {
 }
 
 describe('housekeeping on the employee page', () => {
-  it('shows the schedules and runs, and Restore undoes what dreaming archived', async () => {
+  it('shows the schedules and runs, and Undo restores what dreaming archived', async () => {
     const user = userEvent.setup()
     const data = renderAt(`/employees/${EMP.infra}`)
     const section = await screen.findByTestId('housekeeping')
     expect(within(section).getByText('0 3 * * *')).toBeInTheDocument()
     const run = await within(section).findByTestId('housekeeping-run')
-    expect(run).toHaveTextContent(/Dreaming.*1 archived/)
+    expect(run).toHaveTextContent(/Dreaming.*1 changed/)
+    expect(within(section).getByTestId('housekeeping-signal')).toHaveTextContent(
+      /14 of 14 memories reviewed.*kept 6 of 8 proposed edits \(75%\)/,
+    )
     await user.click(within(run).getByRole('button', { expanded: false }))
     const action = await within(run).findByTestId('housekeeping-action')
     expect(action).toHaveTextContent('Bob owns the Helm charts.')
-    await user.click(within(action).getByRole('button', { name: /Restore/ }))
+    await user.click(within(action).getByRole('button', { name: /Undo/ }))
     await waitFor(async () => expect((await data.api.memory(MOCK_MEM.superseded)).memory.data.archived).toBeUndefined())
-    await waitFor(() => expect(within(screen.getByTestId('housekeeping-action')).getByText('restored')).toBeInTheDocument())
+    await waitFor(() => expect(within(screen.getByTestId('housekeeping-action')).getByText('undone')).toBeInTheDocument())
+  })
+
+  it('lets an admin pick what dreaming changes on its own for the employee', async () => {
+    const user = userEvent.setup()
+    const data = renderAt(`/employees/${EMP.infra}`)
+    const section = await screen.findByTestId('housekeeping')
+    await user.click(await within(section).findByRole('combobox', { name: /what dreaming changes/i }))
+    await user.click(await screen.findByRole('option', { name: /Proposes everything/ }))
+    await waitFor(async () => expect((await data.api.housekeeping(EMP.infra)).dreamingApply.override).toBe('none'))
+  })
+
+  it('shows the shared memories’ dreaming on the Memory page, filtered to shared', async () => {
+    const user = userEvent.setup()
+    renderAt('/memory?employee=shared')
+    const section = await screen.findByTestId('housekeeping')
+    const run = await within(section).findByTestId('housekeeping-run')
+    expect(within(section).queryByRole('button', { name: /Review now/ })).toBeNull()
+    await user.click(within(run).getByRole('button', { expanded: false }))
+    const action = await within(run).findByTestId('housekeeping-action')
+    expect(action).toHaveTextContent(/Was: The office closes at 6/)
   })
 
   it('shows the review with its suggestions, and starts a run now', async () => {

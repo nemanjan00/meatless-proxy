@@ -1,11 +1,12 @@
-import type { HousekeepingAction, HousekeepingRun, HousekeepingSchedule, HousekeepingType } from '@mp/api'
-import { ArchiveRestore, ChevronRight, ClipboardCheck, Loader, Moon, Play } from 'lucide-react'
+import type { DreamingApply, HousekeepingAction, HousekeepingRun, HousekeepingSchedule, HousekeepingType } from '@mp/api'
+import { ChevronRight, ClipboardCheck, Loader, Moon, Play, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { SectionTitle } from '@/components/page.tsx'
 import { Button } from '@/components/ui/button.tsx'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.tsx'
 import { useApi, useLoad } from '@/lib/api.tsx'
 import { useAuth } from '@/lib/auth.tsx'
 import { agoPhrase, formatDateTime, pluralize } from '@/lib/format.ts'
@@ -15,7 +16,8 @@ const TYPE: Record<HousekeepingType, { icon: typeof Moon; label: string; about: 
   dreaming: {
     icon: Moon,
     label: 'Dreaming',
-    about: 'reviews its memories: merges duplicates and archives superseded facts on its own, proposes the rest',
+    about:
+      'reviews its memories: merges duplicates, archives superseded facts and fixes rules and conflicts (as far as it may), proposes the rest',
   },
   review: {
     icon: ClipboardCheck,
@@ -49,38 +51,51 @@ function ScheduleLine({ type, s }: { type: HousekeepingType; s: HousekeepingSche
   )
 }
 
-/** One thing dreaming did on its own, with Restore while it is still archived. */
-function ActionRow({ a, onRestored }: { a: HousekeepingAction; onRestored(): void }) {
+const APPLY: Record<DreamingApply, string> = {
+  all: 'Applies everything it finds (undo below)',
+  safe: 'Applies only sure duplicates and older values',
+  none: 'Proposes everything',
+}
+
+const ACTION: Record<HousekeepingAction['action'], string> = { merge: 'Merged', archive: 'Archived', update: 'Rewrote' }
+
+/** One thing dreaming did on its own, with Undo while it stands (restore an archive, put back a rewrite). */
+function ActionRow({ a, runId, onUndone }: { a: HousekeepingAction; runId: string; onUndone(): void }) {
   const api = useApi()
   const [busy, setBusy] = useState(false)
-  const restore = async () => {
+  const undo = async () => {
     setBusy(true)
     try {
-      await api.restoreMemory(a.memoryId)
-      toast('Restored', { description: 'Employees recall it again.' })
-      onRestored()
+      await api.undoHousekeepingAction(runId, a.memoryId)
+      toast('Undone', { description: a.action === 'update' ? 'It says what it said before.' : 'Employees recall it again.' })
+      onUndone()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
   }
+  const stands = a.action === 'update' ? !a.undoneAt : !!a.archived
   return (
     <li className="flex items-start gap-2 py-1" data-testid="housekeeping-action">
       <div className="min-w-0 flex-1">
-        <Link to={`/memory/${a.memoryId}`} className={cn('hover:underline', a.archived ? 'text-fg-tertiary line-through' : '')}>
+        <Link
+          to={`/memory/${a.memoryId}`}
+          className={cn('hover:underline', a.action !== 'update' && a.archived ? 'text-fg-tertiary line-through' : '')}
+        >
           {a.summary}
         </Link>
+        {a.previous && <div className="text-micro text-fg-tertiary">Was: {a.previous.summary}</div>}
         <div className="text-micro text-fg-quaternary">
-          {a.action === 'merge' ? 'Merged' : 'Archived'}: {a.reason}
+          {ACTION[a.action]}: {a.reason}
         </div>
       </div>
-      {a.archived ? (
-        <Button size="xs" variant="ghost" onClick={restore} disabled={busy} aria-label={`Restore ${a.summary}`}>
-          <ArchiveRestore /> Restore
+      {stands ? (
+        <Button size="xs" variant="ghost" onClick={undo} disabled={busy} aria-label={`Undo ${a.summary}`}>
+          <Undo2 /> Undo
         </Button>
       ) : (
-        <span className="text-micro text-fg-quaternary">{a.archived === null ? 'gone' : 'restored'}</span>
+        <span className="text-micro text-fg-quaternary">{a.archived === null ? 'gone' : 'undone'}</span>
       )}
     </li>
   )
@@ -121,15 +136,31 @@ function RunDetail({ r, reload }: { r: HousekeepingRun; reload(): void }) {
           )}
         </>
       )}
+      {r.stats.coverage && (
+        <p className="text-micro text-fg-tertiary" data-testid="housekeeping-coverage">
+          {r.stats.coverage.reviewed} of {pluralize(r.stats.coverage.total, 'memory', 'memories')} reviewed since they last
+          changed
+          {r.stats.capped ? '; the next run starts with the rest' : ''}.
+        </p>
+      )}
       {r.applied.length > 0 && (
         <div>
-          <div className="text-micro text-fg-tertiary">Done on its own (restore to undo)</div>
+          <div className="text-micro text-fg-tertiary">
+            Done on its own{r.apply ? ` (${r.apply})` : ''}: undo what you disagree with
+          </div>
           <ul className="divide-y">
             {r.applied.map((a) => (
-              <ActionRow key={a.memoryId} a={a} onRestored={reload} />
+              <ActionRow key={a.memoryId} a={a} runId={r.id} onUndone={reload} />
             ))}
           </ul>
         </div>
+      )}
+      {r.decisions && r.decisions.proposed > 0 && (
+        <p className="text-micro text-fg-tertiary">
+          {r.decisions.pending
+            ? `${pluralize(r.decisions.pending, 'proposed edit')} waiting for an admin.`
+            : `Admins kept ${r.decisions.approved} of ${pluralize(r.decisions.proposed, 'proposed edit')}.`}
+        </p>
       )}
       {r.proposalIds.length > 0 && (
         <div className="text-micro">
@@ -154,16 +185,50 @@ function runLine(r: HousekeepingRun): string {
   if (r.state === 'failed') return 'failed'
   if (r.type === 'review') return pluralize(r.report?.suggestions.length ?? 0, 'suggestion')
   const parts = [pluralize(r.stats.memories, 'memory', 'memories')]
-  if (r.applied.length) parts.push(`${r.applied.length} archived`)
+  if (r.applied.length) parts.push(`${r.applied.length} changed`)
   if (r.proposalIds.length) parts.push(pluralize(r.proposalIds.length, 'proposal'))
   if (r.stats.tokens) parts.push(`${fmtTokens(r.stats.tokens)} tokens`)
   if (r.stats.capped) parts.push('stopped at its cap')
   return parts.join(' · ')
 }
 
+/** What dreaming may change on its own for this owner: the deployment default, or an override. */
+function ApplyMode({
+  value,
+  onChange,
+}: {
+  value: { mode: DreamingApply; default: DreamingApply; override: DreamingApply | null }
+  onChange(mode: DreamingApply | null): void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-mini">
+      <span className="text-fg-tertiary">Dreaming</span>
+      <Select value={value.override ?? 'default'} onValueChange={(v) => onChange(v === 'default' ? null : (v as DreamingApply))}>
+        <SelectTrigger
+          size="sm"
+          aria-label="What dreaming changes on its own"
+          className="h-7 w-auto text-mini data-[size=sm]:h-7"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="default">Default: {APPLY[value.default].toLowerCase()}</SelectItem>
+          {(['all', 'safe', 'none'] as const).map((m) => (
+            <SelectItem key={m} value={m}>
+              {APPLY[m]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 /**
- * The employee page's Housekeeping section (admins): when dreaming and the review run, Run now, and the
- * latest runs with what they did on their own (Restore undoes it) and the proposals they left.
+ * The employee page's Housekeeping section (admins), and the shared memories' on the Memory page
+ * (`employeeId` = `shared_memories`): when dreaming and the review run, Run now, what dreaming may change on
+ * its own, its coverage and how admins decided its proposals, and the latest runs with what they did on their
+ * own (Undo reverts it) and the proposals they left.
  */
 export function HousekeepingSection({ employeeId }: { employeeId: string }) {
   const { can } = useAuth()
@@ -179,6 +244,18 @@ export function HousekeepingSection({ employeeId }: { employeeId: string }) {
     return () => clearInterval(t)
   }, [busy, o.reload])
   if (!admin) return null
+
+  const setApply = async (mode: DreamingApply | null) => {
+    try {
+      await api.setHousekeeping(employeeId, { dreamingApply: mode })
+      toast('Saved', { description: mode ? APPLY[mode] : 'Back to the default' })
+      o.reload()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    }
+  }
+  const types = o.data?.types ?? ['dreaming', 'review']
+  const approval = o.data?.approval
 
   const run = async (type: HousekeepingType) => {
     setStarting(type)
@@ -199,7 +276,7 @@ export function HousekeepingSection({ employeeId }: { employeeId: string }) {
       <SectionTitle
         actions={
           <span className="flex gap-1">
-            {(['dreaming', 'review'] as const).map((t) => (
+            {types.map((t) => (
               <Button key={t} size="xs" variant="ghost" className="text-fg-tertiary" onClick={() => run(t)} disabled={!!starting}>
                 <Play />
                 {TYPE[t].label} now
@@ -217,8 +294,20 @@ export function HousekeepingSection({ employeeId }: { employeeId: string }) {
       ) : (
         <>
           <div className="flex flex-col gap-2">
-            <ScheduleLine type="dreaming" s={o.data.schedules.dreaming} />
-            <ScheduleLine type="review" s={o.data.schedules.review} />
+            {o.data.types.map((t) => (
+              <ScheduleLine key={t} type={t} s={o.data!.schedules[t]} />
+            ))}
+          </div>
+          <div className="flex flex-col gap-1">
+            <ApplyMode value={o.data.dreamingApply} onChange={setApply} />
+            <p className="text-micro text-fg-quaternary" data-testid="housekeeping-signal">
+              {o.data.coverage
+                ? `${o.data.coverage.reviewed} of ${pluralize(o.data.coverage.total, 'memory', 'memories')} reviewed since they last changed. `
+                : ''}
+              {approval && approval.proposed > 0
+                ? `Last 7 days: admins kept ${approval.approved} of ${pluralize(approval.proposed, 'proposed edit')} (${Math.round((100 * approval.approved) / approval.proposed)}%).`
+                : 'No proposed edits decided in the last 7 days.'}
+            </p>
           </div>
           {o.data.runs.length === 0 ? (
             <p className="text-fg-tertiary">No runs yet.</p>

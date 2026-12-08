@@ -1,9 +1,11 @@
 import type * as Api from '@mp/api'
+import { DREAMING_APPLY_MODES, SHARED_MEMORIES, SHARED_MEMORIES_NAME } from '@mp/api'
 import { ConflictError, NotFoundError, errorMessage, isMpError, type Json } from '@mp/core'
 import type { Employee } from '@mp/directory'
 import { latestFiring, nextFirings } from '@mp/events'
 import type { WorkerHandle } from '@mp/queue'
-import { PROPOSAL_KIND, proposalSchema } from '@mp/stdlib'
+import type { MemoryData } from '@mp/memory'
+import { MEMORY_CLEANUP, PROPOSAL_KIND, type ProposalData, proposalSchema } from '@mp/stdlib'
 import { type Context, Hono } from 'hono'
 import { principalOf } from '../auth/guard.ts'
 import { ASSISTANT_EMPLOYEE_ID } from '../assistant/constants.ts'
@@ -11,13 +13,15 @@ import { BadRequestError, jsonBody } from '../http/util.ts'
 import type { Views } from '../http/views.ts'
 import { defineCorrectionField } from '../knowledge/memories.ts'
 import type { Services } from '../services.ts'
-import { dream } from './dreaming.ts'
+import { type DreamOwner, coverageOf, dream, dreamingState, memoriesOf, patchDreamingState } from './dreaming.ts'
 import { gatherSignals, missingTools, proposeTools, reportText, suggestionsFor, summarize } from './review.ts'
 import {
+  DREAMING_STATE_KIND,
   HOUSEKEEPING_RUN_KIND,
   type HousekeepingRunData,
   type HousekeepingRunRecord,
   type RunPatch,
+  dreamingStateSchema,
   emptyStats,
   housekeepingRunSchema,
   runKey,
@@ -27,7 +31,8 @@ import {
 /**
  * Housekeeping (docs/spec.md#housekeeping): per employee, dreaming (memory maintenance, src/housekeeping/
  * dreaming.ts) and the review (src/housekeeping/review.ts), each on its own cron schedule, or now from the
- * employee page.
+ * employee page. The shared memories (no employee) have their own dreaming run, owner `shared_memories`, shown
+ * on the Memory page.
  *
  * A repeatable queue job (the tick) looks for due slots: for each employee and enabled type, the latest
  * firing of its cron at or before now. The run record's key is the type, employee and slot, so a slot is
@@ -52,6 +57,7 @@ export class Housekeeping {
   constructor(private s: Services) {
     if (!s.records.kinds.has(HOUSEKEEPING_RUN_KIND)) s.records.kinds.define(housekeepingRunSchema)
     if (!s.records.kinds.has(PROPOSAL_KIND)) s.records.kinds.define(proposalSchema)
+    if (!s.records.kinds.has(DREAMING_STATE_KIND)) s.records.kinds.define(dreamingStateSchema)
     defineCorrectionField(s.records)
   }
 
@@ -75,6 +81,26 @@ export class Housekeeping {
     return (await this.s.directory.employees.list()).items.filter(
       (e) => e.id !== ASSISTANT_EMPLOYEE_ID && e.data.status !== 'sunset',
     )
+  }
+
+  /** Whose memories dreaming looks after for an id: an employee, or the shared memories. */
+  async owner(id: string): Promise<DreamOwner> {
+    if (id === SHARED_MEMORIES) return { id, name: SHARED_MEMORIES_NAME, employee: null }
+    const employee = await this.s.directory.employees.require(id)
+    return { id, name: employee.data.name, employee }
+  }
+
+  /** What dreaming may change on its own for an owner: the admins' override, else `DREAMING_APPLY`. */
+  async applyMode(ownerId: string): Promise<Api.HousekeepingOverview['dreamingApply']> {
+    const override = (await dreamingState(this.s, ownerId))?.data.apply ?? null
+    const def = this.s.config.DREAMING_APPLY
+    return { mode: override ?? def, default: def, override }
+  }
+
+  /** Sets (or, with null, clears) an owner's apply mode override. */
+  async setApplyMode(ownerId: string, mode: Api.DreamingApply | null): Promise<void> {
+    await this.owner(ownerId)
+    await patchDreamingState(this.s, ownerId, () => ({ apply: mode ?? undefined }))
   }
 
   get(id: string) {
@@ -148,7 +174,12 @@ export class Housekeeping {
       const slotAt = latestFiring({ cron: sc.cron, timezone }, now)
       if (!slotAt) continue
       const slot = slotAt.toISOString()
-      for (const e of employees) {
+      // The shared memories have a dreaming run of their own.
+      const owners = [
+        ...employees.map((e) => ({ id: e.id, createdAt: e.createdAt })),
+        ...(type === 'dreaming' ? [{ id: SHARED_MEMORIES, createdAt: '' }] : []),
+      ]
+      for (const e of owners) {
         // An employee hired after the slot waits for the next one.
         if (e.createdAt > slot) continue
         try {
@@ -181,7 +212,8 @@ export class Housekeeping {
     type: Api.HousekeepingType,
     by: string,
   ): Promise<{ run: HousekeepingRunRecord; created: boolean }> {
-    await this.s.directory.employees.require(employeeId)
+    if (employeeId === SHARED_MEMORIES && type !== 'dreaming') throw new BadRequestError('the shared memories only have dreaming')
+    await this.owner(employeeId)
     for (const state of ['queued', 'running'] as const) {
       const [busy] = await this.runs(employeeId, { type, state, limit: 1 })
       if (busy) return { run: busy, created: false }
@@ -224,8 +256,13 @@ export class Housekeeping {
       )
     }
     try {
-      const employee = await this.s.directory.employees.require(r.data.employeeId)
-      const patch = r.data.type === 'dreaming' ? await this.dream(employee, r, save) : await this.review(employee, r)
+      const owner = await this.owner(r.data.employeeId)
+      const patch =
+        r.data.type === 'dreaming'
+          ? await this.dream(owner, r, save)
+          : owner.employee
+            ? await this.review(owner.employee, r)
+            : { note: 'The shared memories have no review.' }
       await save({ ...patch, state: 'done', finishedAt: this.s.clock.iso() })
       this.log.info('housekeeping run done', {
         runId,
@@ -245,19 +282,22 @@ export class Housekeeping {
     return this.get(runId)
   }
 
-  private async dream(employee: Employee, r: HousekeepingRunRecord, save: (p: RunPatch) => Promise<void>) {
+  private async dream(owner: DreamOwner, r: HousekeepingRunRecord, save: (p: RunPatch) => Promise<void>) {
     const c = this.s.config
-    const [previous] = (await this.runs(employee.id, { type: 'dreaming', state: 'done', limit: 2 })).filter((x) => x.id !== r.id)
+    const [previous] = (await this.runs(owner.id, { type: 'dreaming', state: 'done', limit: 2 })).filter((x) => x.id !== r.id)
+    const shared = !owner.employee
     return dream(
       this.s,
       {
+        // A resumed run keeps the mode it started with.
+        apply: r.data.apply ?? (await this.applyMode(owner.id)).mode,
         model: this.s.model,
         modelName: c.DREAMING_MODEL ?? c.TASK_NAME_MODEL ?? c.ROUTER_MODEL,
-        maxMemories: c.DREAMING_MAX_MEMORIES,
-        maxTokens: c.DREAMING_MAX_TOKENS,
+        maxMemories: (shared ? c.DREAMING_SHARED_MAX_MEMORIES : undefined) ?? c.DREAMING_MAX_MEMORIES,
+        maxTokens: (shared ? c.DREAMING_SHARED_MAX_TOKENS : undefined) ?? c.DREAMING_MAX_TOKENS,
         batchSize: c.DREAMING_BATCH_SIZE,
       },
-      employee,
+      owner,
       r,
       previous ?? null,
       save,
@@ -295,18 +335,42 @@ export class Housekeeping {
     return { report, proposalIds, stats }
   }
 
-  /** A run as the API shows it, with whether each memory it archived still is. */
+  /**
+   * How admins decided the edits a dreaming run proposed: an approval keeps the edits it was approved with (the
+   * rest are left out), a rejection leaves them all out, an undecided one is pending.
+   */
+  async decisions(r: HousekeepingRunRecord): Promise<NonNullable<Api.HousekeepingRun['decisions']> | undefined> {
+    if (r.data.type !== 'dreaming' || !r.data.proposalIds.length) return undefined
+    const out = { proposed: 0, approved: 0, leftOut: 0, pending: 0 }
+    for (const id of r.data.proposalIds) {
+      const p = await this.s.records.get<ProposalData>(PROPOSAL_KIND, id)
+      if (!p || p.data.type !== MEMORY_CLEANUP) continue
+      const proposed = Array.isArray(r.data.edits) ? r.data.edits.length : 0
+      out.proposed += proposed
+      if (p.data.state === 'approved') {
+        const kept = Math.min(proposed, ((p.data.payload as unknown as Api.MemoryCleanupPayload).edits ?? []).length)
+        out.approved += kept
+        out.leftOut += proposed - kept
+      } else if (p.data.state === 'rejected') out.leftOut += proposed
+      else out.pending += proposed
+    }
+    return out
+  }
+
+  /** A run as the API shows it, with whether each memory it archived still is, and the admins' decisions. */
   async view(r: HousekeepingRunRecord): Promise<Api.HousekeepingRun> {
     const state = new Map<string, boolean | null>()
     for (const a of r.data.applied) {
       const m = await this.s.memory.get(a.memoryId)
       state.set(a.memoryId, m ? !!m.data.archived : null)
     }
-    return runView(r, (id) => state.get(id) ?? null)
+    const decisions = await this.decisions(r)
+    return { ...runView(r, (id) => state.get(id) ?? null), ...(decisions ? { decisions } : {}) }
   }
 
   async overview(employeeId: string): Promise<Api.HousekeepingOverview> {
-    await this.s.directory.employees.require(employeeId)
+    const owner = await this.owner(employeeId)
+    const types: Api.HousekeepingType[] = owner.employee ? TYPES : ['dreaming']
     const timezone = await this.timezone()
     const now = this.s.clock.now()
     const schedules = {} as Api.HousekeepingOverview['schedules']
@@ -315,8 +379,78 @@ export class Housekeeping {
       const next = sc.enabled ? nextFirings({ cron: sc.cron, timezone }, now, now + 400 * DAY, 1)[0] : undefined
       schedules[type] = { enabled: sc.enabled, cron: sc.cron, timezone, nextAt: next ? next.toISOString() : null }
     }
-    const runs = await Promise.all((await this.runs(employeeId)).map((r) => this.view(r)))
-    return { employeeId, schedules, runs }
+    const records = await this.runs(employeeId)
+    const runs = await Promise.all(records.map((r) => this.view(r)))
+    const state = await dreamingState(this.s, employeeId)
+    const coverage = state ? coverageOf(state.data, await memoriesOf(this.s, employeeId)) : null
+    // The weekly tuning signal: of what dreaming proposed in the last 7 days, what admins kept.
+    const since = new Date(now - 7 * DAY).toISOString()
+    const approval = { since, proposed: 0, approved: 0, leftOut: 0 }
+    for (const r of runs)
+      if (r.type === 'dreaming' && r.createdAt >= since && r.decisions) {
+        approval.approved += r.decisions.approved
+        approval.leftOut += r.decisions.leftOut
+        approval.proposed += r.decisions.approved + r.decisions.leftOut
+      }
+    return {
+      employeeId,
+      name: owner.name,
+      types,
+      schedules,
+      dreamingApply: await this.applyMode(employeeId),
+      coverage,
+      approval,
+      runs,
+    }
+  }
+
+  /**
+   * Undoes one thing a dreaming run did on its own, as `by`: restores a memory it archived, or puts back what it
+   * rewrote (only while nobody changed the memory since). The run remembers it was undone.
+   */
+  async undo(runId: string, memoryId: string, by: string): Promise<HousekeepingRunRecord> {
+    const r = await this.require(runId)
+    const i = r.data.applied.findIndex((a) => a.memoryId === memoryId)
+    if (i < 0) throw new NotFoundError('dreaming change', memoryId)
+    const a = r.data.applied[i]!
+    const m = await this.s.memory.get(memoryId)
+    if (!m) throw new NotFoundError('memory', memoryId)
+    const actor = { type: 'contact' as const, id: by }
+    const at = this.s.clock.iso()
+    const correction = (note: string) => ({ correction: { note, contactId: by, at } }) as Partial<MemoryData>
+    if (a.action === 'update') {
+      if (a.undoneAt) return r
+      if (m.version !== a.version)
+        throw new ConflictError('the memory changed since dreaming rewrote it: edit it on the Memory page instead')
+      await this.s.memory.update(
+        memoryId,
+        {
+          summary: a.previous?.summary ?? m.data.summary,
+          content: a.previous?.content,
+          ...correction(`Undid dreaming's rewrite (${a.reason})`.slice(0, 1000)),
+        },
+        { actor, expectedVersion: m.version },
+      )
+    } else if (m.data.archived)
+      await this.s.memory.restore(memoryId, {
+        actor,
+        patch: correction(`Restored: undid dreaming (${a.reason})`.slice(0, 1000)),
+      })
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const cur = await this.require(runId)
+      const applied = cur.data.applied.map((x) => (x.memoryId === memoryId && !x.undoneAt ? { ...x, undoneAt: at } : x))
+      try {
+        return await this.s.records.update<HousekeepingRunData>(
+          HOUSEKEEPING_RUN_KIND,
+          cur.id,
+          { applied },
+          { expectedVersion: cur.version },
+        )
+      } catch (err) {
+        if (!isMpError(err, 'conflict')) throw err
+      }
+    }
+    return this.require(runId)
   }
 
   /** Admins' inbox: each employee's latest review that suggests something, for a week. */
@@ -333,6 +467,35 @@ export class Housekeeping {
     })
     const seen = new Set<string>()
     const out: Omit<Api.InboxItem, 'read'>[] = []
+    // What dreaming changed on its own: each owner's latest run that changed something, for a week.
+    const dreams = await this.s.records.query<HousekeepingRunData>(HOUSEKEEPING_RUN_KIND, {
+      where: [
+        { field: 'type', op: 'eq', value: 'dreaming' },
+        { field: 'state', op: 'eq', value: 'done' },
+        { field: 'finishedAt', op: 'gte', value: since },
+      ],
+      orderBy: { field: 'createdAt', dir: 'desc' },
+      limit: 200,
+    })
+    const dreamt = new Set<string>()
+    for (const r of dreams.items) {
+      if (dreamt.has(r.data.employeeId) || !r.data.applied.length) continue
+      dreamt.add(r.data.employeeId)
+      const employee =
+        r.data.employeeId === SHARED_MEMORIES
+          ? { id: SHARED_MEMORIES, name: SHARED_MEMORIES_NAME }
+          : await v.employeeSummary(r.data.employeeId)
+      const n = r.data.applied.length
+      out.push({
+        id: `housekeeping:${r.id}`,
+        type: 'housekeeping',
+        title: `Dreaming: ${employee.name}`,
+        detail: `Dreaming changed ${n} memor${n === 1 ? 'y' : 'ies'} for ${employee.name}: undo any on the run.`,
+        at: r.data.finishedAt ?? r.updatedAt,
+        employee,
+        housekeepingRunId: r.id,
+      })
+    }
     for (const r of page.items) {
       if (seen.has(r.data.employeeId)) continue
       seen.add(r.data.employeeId)
@@ -387,7 +550,22 @@ export function housekeepingRoutes(hk: Housekeeping): Hono {
     return c.json(await hk.view(run), 202)
   })
 
+  app.patch('/api/employees/:id/housekeeping', async (c) => {
+    const body = await jsonBody<{ dreamingApply?: unknown }>(c)
+    const mode = body.dreamingApply
+    if (mode !== null && !DREAMING_APPLY_MODES.includes(mode as Api.DreamingApply))
+      throw new BadRequestError('dreamingApply must be all, safe, none or null')
+    await hk.setApplyMode(c.req.param('id'), mode as Api.DreamingApply | null)
+    return c.json(await hk.overview(c.req.param('id')))
+  })
+
   app.get('/api/housekeeping/runs/:id', async (c) => c.json(await hk.view(await hk.require(c.req.param('id')))))
+
+  app.post('/api/housekeeping/runs/:id/undo', async (c) => {
+    const body = await jsonBody<{ memoryId?: unknown }>(c)
+    if (typeof body.memoryId !== 'string' || !body.memoryId) throw new BadRequestError('memoryId is required')
+    return c.json(await hk.view(await hk.undo(c.req.param('id'), body.memoryId, me(c))))
+  })
 
   return app
 }

@@ -47,7 +47,9 @@ an employee.
 | `TASK_NAME_MODEL` | `ROUTER_MODEL`, else `MODEL` | the model that names scheduled tasks, on the same provider |
 | `DREAMING_ENABLED` / `DREAMING_CRON` | `true` / `0 3 * * *` | dreaming: nightly memory maintenance per employee ([spec](spec.md#dreaming)) |
 | `DREAMING_MODEL` | `TASK_NAME_MODEL`, else `ROUTER_MODEL`, else `MODEL` | the model of dreaming's review calls (and of the review summary) |
-| `DREAMING_MAX_MEMORIES` / `DREAMING_MAX_TOKENS` / `DREAMING_BATCH_SIZE` | `400` / `150000` / `40` | caps of one dreaming run, and memories per call |
+| `DREAMING_MAX_MEMORIES` / `DREAMING_MAX_TOKENS` / `DREAMING_BATCH_SIZE` | `400` / `150000` / `40` | caps of one dreaming run, and memories per call; a capped run is continued by the next |
+| `DREAMING_SHARED_MAX_MEMORIES` / `DREAMING_SHARED_MAX_TOKENS` | the per-employee caps | caps of the shared memories' own dreaming run |
+| `DREAMING_APPLY` | `all` | what dreaming changes on its own: `all` (every finding with a concrete edit, reversibly; never a memory a person corrected or confirmed, never a low-confidence call), `safe` (sure duplicates and superseded facts, and a scheduled task's older value), `none` (everything is a proposal). Admins override it per employee on its Housekeeping section |
 | `REVIEW_ENABLED` / `REVIEW_CRON` | `true` / `0 4 * * 1` | the weekly housekeeping review per employee ([spec](spec.md#housekeeping)) |
 | `REVIEW_SUMMARY` | `off` | `model` adds a model-written summary to each review |
 | `HOUSEKEEPING_TIMEZONE` | the company's time zone, else UTC | the time zone of both crons |

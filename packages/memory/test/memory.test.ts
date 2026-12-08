@@ -2,7 +2,7 @@ import { ManualClock, NotFoundError, ValidationError } from '@mp/core'
 import { createRecords, type Records } from '@mp/records'
 import { memoryStore } from '@mp/store'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { ABOUT, createMemory, normalizeSummary, type MemoryService } from '../src/index.ts'
+import { ABOUT, createMemory, keyPrefix, normalizeMemoryKey, normalizeSummary, type MemoryService } from '../src/index.ts'
 
 let clock: ManualClock
 let records: Records
@@ -94,6 +94,81 @@ describe('remember', () => {
     expect(new Set(results.map((r) => r.memory.id)).size).toBe(1)
     expect(results.filter((r) => r.created).length).toBe(1)
     expect((await records.query('memory')).total).toBe(1)
+  })
+})
+
+describe('keyed memories', () => {
+  it('updates the memory with the same key in place, whatever the summary, and says what it replaced', async () => {
+    const first = await mem.remember({ summary: 'Revenue baseline for 2026-09-01: 100', key: 'revenue-baseline:daily' })
+    clock.advance(1000)
+    const next = await mem.remember({
+      summary: 'Revenue baseline for 2026-09-02: 120',
+      content: 'up from 100',
+      key: ' Revenue-Baseline:Daily ',
+    })
+    expect(next.created).toBe(false)
+    expect(next.memory.id).toBe(first.memory.id)
+    expect(next.memory.version).toBe(2)
+    expect(next.memory.data).toMatchObject({ summary: 'Revenue baseline for 2026-09-02: 120', key: 'revenue-baseline:daily' })
+    expect(next.previous).toMatchObject({ summary: 'Revenue baseline for 2026-09-01: 100' })
+    const revs = await records.revisions('memory', first.memory.id)
+    expect(revs.map((r) => (r.data as { summary: string }).summary)).toEqual([
+      'Revenue baseline for 2026-09-01: 100',
+      'Revenue baseline for 2026-09-02: 120',
+    ])
+  })
+
+  it('keeps one key apart across scopes and employees', async () => {
+    const a = await mem.remember({ summary: 'x 1', key: 'k' })
+    const b = await mem.remember({ summary: 'x 2', key: 'k', employeeId: 'emp_1' })
+    const c = await mem.remember({ summary: 'x 3', key: 'k', scope: { type: 'project', id: checkout } })
+    expect(new Set([a.memory.id, b.memory.id, c.memory.id]).size).toBe(3)
+  })
+
+  it('without a key, nothing changes: a new summary is a new memory', async () => {
+    const a = await mem.remember({ summary: 'Baseline 1', key: 'b' })
+    const b = await mem.remember({ summary: 'Baseline 2' })
+    expect(b.created).toBe(true)
+    expect(b.memory.id).not.toBe(a.memory.id)
+    // The same summary without a key is a separate (unkeyed) fact from the keyed one.
+    expect((await mem.remember({ summary: 'Baseline 2' })).memory.id).toBe(b.memory.id)
+  })
+
+  it('a memory saved before keys takes the key when the same summary is remembered with one', async () => {
+    const old = await mem.remember({ summary: 'Open tickets: 4' })
+    const keyed = await mem.remember({ summary: 'Open tickets: 4', key: 'open-tickets' })
+    expect(keyed.memory.id).toBe(old.memory.id)
+    expect(keyed.memory.data.key).toBe('open-tickets')
+    expect((await mem.remember({ summary: 'Open tickets: 6', key: 'open-tickets' })).memory.id).toBe(old.memory.id)
+  })
+
+  it('restores an archived keyed memory when it is updated', async () => {
+    const a = await mem.remember({ summary: 'Status: green', key: 'status' })
+    await mem.archive(a.memory.id, { reason: 'old' })
+    const b = await mem.remember({ summary: 'Status: amber', key: 'status' })
+    expect(b.memory.id).toBe(a.memory.id)
+    expect(b.memory.data.archived).toBeUndefined()
+  })
+
+  it('two runs remembering one key at once leave one memory, with both writes in its history', async () => {
+    const all = await Promise.all(
+      Array.from({ length: 6 }, (_, i) => mem.remember({ summary: `Queue depth: ${i}`, key: 'queue-depth' })),
+    )
+    expect(new Set(all.map((r) => r.memory.id)).size).toBe(1)
+    expect(all.filter((r) => r.created)).toHaveLength(1)
+    const m = await mem.require(all[0]!.memory.id)
+    expect(m.version).toBe(6)
+    expect((await records.query('memory', {})).items).toHaveLength(1)
+  })
+
+  it('an edit keeps the key, so the next remember still finds it; keys are validated', async () => {
+    const a = await mem.remember({ summary: 'Build time: 4m', key: 'build-time' })
+    await mem.update(a.memory.id, { summary: 'Build time: 5m' })
+    expect((await mem.remember({ summary: 'Build time: 6m', key: 'build-time' })).memory.id).toBe(a.memory.id)
+    await expect(mem.remember({ summary: 'x', key: 'no spaces? no!' })).rejects.toThrow(ValidationError)
+    await expect(mem.remember({ summary: 'x', key: 'a'.repeat(81) })).rejects.toThrow(ValidationError)
+    expect(normalizeMemoryKey('Revenue Baseline:Daily')).toBe('revenue-baseline:daily')
+    expect(keyPrefix('revenue-baseline:daily')).toBe('revenue-baseline')
   })
 })
 

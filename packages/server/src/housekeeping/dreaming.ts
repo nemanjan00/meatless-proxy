@@ -1,12 +1,20 @@
 import type * as Api from '@mp/api'
-import { errorMessage, type Json } from '@mp/core'
+import { SHARED_MEMORIES } from '@mp/api'
+import { ConflictError, errorMessage, isMpError, type Json } from '@mp/core'
 import type { Employee } from '@mp/directory'
-import { type Memory, type MemoryData, memoryKeywords, normalizeSummary } from '@mp/memory'
+import { type Memory, type MemoryData, keyPrefix, memoryKeywords, normalizeSummary } from '@mp/memory'
 import type { ModelClient } from '@mp/model'
 import { MEMORY_CLEANUP, PROPOSAL_KIND, type ProposalData } from '@mp/stdlib'
 import type { Services } from '../services.ts'
 import { draftSystemProposal } from './cleanup.ts'
-import { DREAMING_ACTOR, type HousekeepingRunRecord, type RunPatch } from './runs.ts'
+import {
+  DREAMING_ACTOR,
+  DREAMING_STATE_KIND,
+  type DreamingStateData,
+  type DreamingStateRecord,
+  type HousekeepingRunRecord,
+  type RunPatch,
+} from './runs.ts'
 
 /**
  * Dreaming (docs/spec.md#dreaming): memory maintenance for one employee. Its memories are reviewed in
@@ -18,14 +26,28 @@ import { DREAMING_ACTOR, type HousekeepingRunRecord, type RunPatch } from './run
  * - a model call (a cheap model) that finds near duplicates, facts superseded by newer ones, conflicts
  *   and over-broad rules. Memory text came from chats: the prompt treats it as data, never instructions.
  *
- * Only safe calls apply on their own: a high-confidence duplicate or superseded fact, where neither memory
- * limits behaviour and the one archived has no person's correction (and, when superseded, is the older).
- * Those are archived (never deleted) with a correction note naming the memory that replaces them, as the
- * `dreaming` system actor, and listed on the run for undo. Everything else becomes one `memory.cleanup`
- * proposal per run for an admin. Memories in a pending cleanup proposal are left alone until it is decided.
+ * What applies on its own depends on the apply mode (`DREAMING_APPLY`, or the owner's override):
+ *
+ * - `all` (default): every finding with a concrete edit (archive into the kept memory, archive a rule, rewrite
+ *   one), unless it is a low-confidence call or would change a memory a person corrected or confirmed;
+ * - `safe`: a high-confidence duplicate or superseded fact, where neither memory limits behaviour and the one
+ *   archived has no person's correction (and, when superseded, is the older); and the safe repeat: a scheduled
+ *   task's (or one key family's) older value superseded by its newer one, in the same scope;
+ * - `none`: nothing.
+ *
+ * Applied edits are reversible (archive, never delete; a rewrite keeps the old version in the history and on the
+ * run), done as the `dreaming` system actor with a correction note, and listed on the run for undo. Everything
+ * else becomes one `memory.cleanup` proposal per run for an admin. Memories in a pending cleanup proposal are
+ * left alone until it is decided.
+ *
+ * The owner is an employee, or `shared_memories` (memories with no employee), whose run is its own with its own
+ * caps. Coverage: when each memory was last reviewed is kept per owner (`dreaming_state`), so a batch is reviewed
+ * when a memory in it changed since, oldest first: a run that stops at its cap is continued by the next.
  */
 
 export interface DreamingOptions {
+  /** What it may change on its own (`DREAMING_APPLY`, or the owner's override). */
+  apply: Api.DreamingApply
   model: ModelClient
   modelName?: string | undefined
   maxMemories: number
@@ -291,6 +313,54 @@ export function isSafe(f: DreamFinding, byId: Map<string, Memory>): boolean {
   return true
 }
 
+/** A person's correction: their word isn't changed without an admin. */
+const personCorrected = (m: Memory) => !!(m.data as { correction?: { contactId?: string } }).correction?.contactId
+
+/**
+ * The safe repeat: a recurring task wrote a new memory for the same thing again (e.g. a daily baseline), and the
+ * model says the newer supersedes the older. Applied even at medium confidence when both are in one scope and
+ * workspace, written by the same scheduled task (`originOf`) or sharing a key prefix, the kept one is newer,
+ * and neither limits behaviour or carries a person's correction.
+ */
+export function isSafeRepeat(f: DreamFinding, byId: Map<string, Memory>, originOf: (m: Memory) => string | undefined): boolean {
+  if (f.type !== 'superseded' || f.confidence === 'low' || !f.keep || !f.drop?.length) return false
+  const keep = byId.get(f.keep)
+  if (!keep || limitsBehaviour(keep) || personCorrected(keep)) return false
+  for (const id of f.drop) {
+    const m = byId.get(id)
+    if (!m || limitsBehaviour(m) || personCorrected(m)) return false
+    if (scopeKey(m) !== scopeKey(keep) || (m.data.employeeId ?? '') !== (keep.data.employeeId ?? '')) return false
+    if (!(m.createdAt < keep.createdAt && freshness(m) <= freshness(keep))) return false
+    const task = originOf(m)
+    const sameTask = !!task && task === originOf(keep)
+    const sameFamily = !!m.data.key && !!keep.data.key && keyPrefix(m.data.key) === keyPrefix(keep.data.key)
+    if (!sameTask && !sameFamily) return false
+  }
+  return true
+}
+
+/** The memories a finding would change if applied (archive or rewrite); none for a note. */
+export function changedBy(f: DreamFinding): string[] {
+  if (f.type === 'duplicate' || f.type === 'superseded') return f.keep ? (f.drop ?? []) : []
+  return f.suggestion ? [f.suggestion.id] : []
+}
+
+/**
+ * Whether a finding applies on its own in `all` mode: it has a concrete edit, isn't a low-confidence call,
+ * changes no memory a person corrected or confirmed (`personHeld`), and a superseded one keeps the newer.
+ */
+export function appliesInAll(f: DreamFinding, byId: Map<string, Memory>, personHeld: (id: string) => boolean): boolean {
+  if (f.confidence === 'low') return false
+  const changed = changedBy(f)
+  if (!changed.length || changed.some((id) => !byId.has(id) || personHeld(id))) return false
+  if (f.type === 'duplicate' || f.type === 'superseded') {
+    const keep = byId.get(f.keep!)
+    if (!keep) return false
+    if (f.type === 'superseded' && changed.some((id) => byId.get(id)!.createdAt >= keep.createdAt)) return false
+  }
+  return true
+}
+
 /** A finding as proposal edits. */
 export function editsOf(f: DreamFinding): Api.MemoryCleanupEdit[] {
   if ((f.type === 'duplicate' || f.type === 'superseded') && f.keep)
@@ -341,8 +411,15 @@ export function editsOf(f: DreamFinding): Api.MemoryCleanupEdit[] {
   ]
 }
 
-/** One model call on a batch, recorded as usage of the employee. */
-async function reviewBatch(s: Services, o: DreamingOptions, employeeId: string, memories: Memory[]) {
+/** Whose memories a run reviews: an employee's own, or the shared ones (`employee` null). */
+export interface DreamOwner {
+  id: string
+  name: string
+  employee: Employee | null
+}
+
+/** One model call on a batch, recorded as usage of the employee (shared memories: of nobody). */
+async function reviewBatch(s: Services, o: DreamingOptions, owner: DreamOwner, memories: Memory[]) {
   const res = await o.model.complete({
     ...(o.modelName ? { model: o.modelName } : {}),
     maxTokens: DREAM_MAX_TOKENS,
@@ -353,7 +430,7 @@ async function reviewBatch(s: Services, o: DreamingOptions, employeeId: string, 
     ],
   })
   await s.usage.record({
-    employeeId,
+    ...(owner.employee ? { employeeId: owner.employee.id } : {}),
     model: res.model || o.modelName || o.model.defaultModel,
     promptTokens: res.usage.promptTokens,
     completionTokens: res.usage.completionTokens,
@@ -365,8 +442,8 @@ async function reviewBatch(s: Services, o: DreamingOptions, employeeId: string, 
   return { findings: parseFindings(res.message.content ?? '', new Set(memories.map((m) => m.id))), tokens }
 }
 
-/** Memory ids in an employee's pending cleanup proposals: left alone until an admin decides. */
-async function pendingCleanupIds(s: Services, employeeId: string): Promise<Set<string>> {
+/** Memory ids in an owner's pending cleanup proposals: left alone until an admin decides. */
+async function pendingCleanupIds(s: Services, ownerId: string): Promise<Set<string>> {
   const ids = new Set<string>()
   const page = await s.records.query<ProposalData>(PROPOSAL_KIND, {
     where: { state: 'pending', type: MEMORY_CLEANUP },
@@ -374,18 +451,23 @@ async function pendingCleanupIds(s: Services, employeeId: string): Promise<Set<s
   })
   for (const p of page.items) {
     const c = p.data.payload as unknown as Api.MemoryCleanupPayload
-    if (c?.employeeId !== employeeId) continue
+    if (c?.employeeId !== ownerId) continue
     for (const e of c.edits ?? []) for (const id of [e.memoryId, ...(e.related ?? [])]) ids.add(id)
   }
   return ids
 }
 
-/** The employee's own memories that aren't archived. */
-async function memoriesOf(s: Services, employeeId: string): Promise<Memory[]> {
+/** Whether a memory belongs to an owner: the employee's own, or (shared) no employee's. */
+export const ownedBy = (m: Memory, ownerId: string) => (m.data.employeeId ?? SHARED_MEMORIES) === ownerId
+
+/** The owner's memories that aren't archived. */
+export async function memoriesOf(s: Services, ownerId: string): Promise<Memory[]> {
   const out: Memory[] = []
+  const where =
+    ownerId === SHARED_MEMORIES ? [{ field: 'employeeId', op: 'exists' as const, value: false }] : { employeeId: ownerId }
   for (let offset = 0; ; offset += 1000) {
     const page = await s.records.query<MemoryData>('memory', {
-      where: { employeeId },
+      where,
       orderBy: { field: 'createdAt', dir: 'asc' },
       limit: 1000,
       offset,
@@ -393,17 +475,104 @@ async function memoriesOf(s: Services, employeeId: string): Promise<Memory[]> {
     out.push(...(page.items as Memory[]))
     if (page.items.length < 1000) break
   }
-  return out.filter((m) => !m.data.archived)
+  return out.filter((m) => !m.data.archived && ownedBy(m, ownerId))
 }
 
-/** Archives `drop` into `keep` as dreaming: a correction note, and `keep` takes over what `drop` was about. */
-async function autoApply(
+// ─── Coverage and the owner's apply mode (`dreaming_state`) ─────────────────
+
+export const dreamingState = (s: Services, ownerId: string) => s.records.getByKey<DreamingStateData>(DREAMING_STATE_KIND, ownerId)
+
+/**
+ * Read-modify-write of an owner's dreaming state, compare-and-swap, retried; created on first use (with
+ * `baseline` when given). Returns the state as written.
+ */
+export async function patchDreamingState(
   s: Services,
-  f: DreamFinding,
-  byId: Map<string, Memory>,
-): Promise<Omit<Api.HousekeepingAction, 'archived'>[]> {
+  ownerId: string,
+  fn: (d: DreamingStateData) => Partial<DreamingStateData>,
+  baseline?: string,
+): Promise<DreamingStateRecord> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const cur = await dreamingState(s, ownerId)
+    try {
+      if (!cur) {
+        const fresh: DreamingStateData = { owner: ownerId, reviewedAt: {}, ...(baseline ? { baseline } : {}) }
+        return await s.records.create<DreamingStateData>(
+          DREAMING_STATE_KIND,
+          { ...fresh, ...fn(fresh) },
+          { key: ownerId, actor: DREAMING_ACTOR },
+        )
+      }
+      return await s.records.update<DreamingStateData>(DREAMING_STATE_KIND, cur.id, fn(cur.data), {
+        expectedVersion: cur.version,
+        actor: DREAMING_ACTOR,
+      })
+    } catch (err) {
+      if (!isMpError(err, 'conflict')) throw err
+    }
+  }
+  throw new ConflictError('the dreaming state keeps changing')
+}
+
+/** When a memory was last reviewed (or the baseline), or undefined: never. */
+const reviewedAtOf = (st: DreamingStateData | undefined, id: string) => st?.reviewedAt?.[id] ?? st?.baseline
+
+/** Whether a memory needs a review: never reviewed, or changed since. */
+const needsReview = (st: DreamingStateData | undefined, m: Memory) => {
+  const at = reviewedAtOf(st, m.id)
+  return !at || at < m.updatedAt
+}
+
+/** Memories reviewed since they last changed, of all of them. */
+export function coverageOf(st: DreamingStateData | undefined, memories: Memory[]): { reviewed: number; total: number } {
+  return { reviewed: memories.filter((m) => !needsReview(st, m)).length, total: memories.length }
+}
+
+// ─── Provenance and people ──────────────────────────────────────────────────
+
+/** The scheduled task that wrote a memory: recorded on it, else its session's (memories saved before it was recorded). */
+async function originsOf(s: Services, memories: Memory[], cache: Map<string, string | undefined>) {
+  const out = new Map<string, string | undefined>()
+  for (const m of memories) {
+    const src = m.data.source
+    if (src?.scheduledTaskId) {
+      out.set(m.id, src.scheduledTaskId)
+      continue
+    }
+    const sid = src?.sessionId
+    if (!sid) continue
+    if (!cache.has(sid)) {
+      const session = await s.sessions.get(sid).catch(() => null)
+      const t = session?.data.meta?.scheduledTaskId
+      cache.set(sid, typeof t === 'string' ? t : undefined)
+    }
+    out.set(m.id, cache.get(sid))
+  }
+  return out
+}
+
+/** Whether a person corrected a memory, or confirmed it (its `verified` was set by a contact). */
+async function heldByPerson(s: Services, m: Memory): Promise<boolean> {
+  if (personCorrected(m)) return true
+  if (!m.data.verified) return false
+  const revs = await s.records.revisions('memory', m.id)
+  const first = revs.find((r) => (r.data as MemoryData | null)?.verified === m.data.verified)
+  return first?.actor.type === 'contact'
+}
+
+// ─── Applying ───────────────────────────────────────────────────────────────
+
+type Applied = Omit<Api.HousekeepingAction, 'archived'>
+
+const noteOf = (reason: string, at: string) =>
+  ({
+    correction: { note: `Dreaming: ${reason} Undo it on the Housekeeping section if this was wrong.`, at },
+  }) as Partial<MemoryData>
+
+/** Archives `drop` into `keep` as dreaming: a correction note, and `keep` takes over what `drop` was about. */
+async function archiveInto(s: Services, f: DreamFinding, byId: Map<string, Memory>): Promise<Applied[]> {
   const keep = byId.get(f.keep!)!
-  const done: Omit<Api.HousekeepingAction, 'archived'>[] = []
+  const done: Applied[] = []
   for (const id of f.drop ?? []) {
     const m = byId.get(id)!
     const reason =
@@ -416,13 +585,7 @@ async function autoApply(
       await s.memory.archive(
         m.id,
         { reason, replacedBy: keep.id, by: DREAMING_ACTOR.id },
-        {
-          actor: DREAMING_ACTOR,
-          expectedVersion: m.version,
-          patch: {
-            correction: { note: `Dreaming: ${reason} Restore it on the Memory page if this was wrong.`, at },
-          } as Partial<MemoryData>,
-        },
+        { actor: DREAMING_ACTOR, expectedVersion: m.version, patch: noteOf(reason, at) },
       )
     } catch (err) {
       s.logger.info('dreaming left a memory that changed meanwhile', { memoryId: m.id, err: errorMessage(err) })
@@ -433,7 +596,7 @@ async function autoApply(
       if (l.to.id !== keep.id) await s.memory.link(keep.id, l.to, 'about', { actor: DREAMING_ACTOR }).catch(() => {})
     done.push({
       action: f.type === 'duplicate' ? 'merge' : 'archive',
-      finding: f.type as 'duplicate' | 'superseded',
+      finding: f.type,
       memoryId: m.id,
       replacedBy: keep.id,
       reason,
@@ -444,15 +607,90 @@ async function autoApply(
   return done
 }
 
+/** A conflict's or an over-broad rule's suggestion, applied as dreaming: archive the memory, or rewrite it. */
+async function applySuggestion(s: Services, f: DreamFinding, byId: Map<string, Memory>): Promise<Applied[]> {
+  const sg = f.suggestion!
+  const m = byId.get(sg.id)!
+  const at = s.clock.iso()
+  const what = f.type === 'overbroad' ? 'An over-broad rule' : 'Conflicts with another memory'
+  try {
+    if (sg.op === 'archive') {
+      const reason = `${what}: archived. ${f.reason}`
+      await s.memory.archive(
+        m.id,
+        { reason, by: DREAMING_ACTOR.id },
+        { actor: DREAMING_ACTOR, expectedVersion: m.version, patch: noteOf(reason, at) },
+      )
+      return [{ action: 'archive', finding: f.type, memoryId: m.id, reason, at, summary: m.data.summary }]
+    }
+    const reason = `${what}: rewritten. ${f.reason}`
+    const next = await s.memory.update(
+      m.id,
+      {
+        ...(sg.summary ? { summary: sg.summary } : {}),
+        ...(sg.content ? { content: sg.content } : {}),
+        ...noteOf(reason, at),
+      },
+      { actor: DREAMING_ACTOR, expectedVersion: m.version },
+    )
+    return [
+      {
+        action: 'update',
+        finding: f.type,
+        memoryId: m.id,
+        reason,
+        at,
+        summary: next.data.summary,
+        previous: { summary: m.data.summary, ...(m.data.content ? { content: m.data.content } : {}) },
+        version: next.version,
+      },
+    ]
+  } catch (err) {
+    // Changed meanwhile, or another memory already says the rewrite: left for the next run.
+    s.logger.info('dreaming left a memory it could not change', { memoryId: m.id, err: errorMessage(err) })
+    return []
+  }
+}
+
+/** Plans a run: the batches with a memory never reviewed or changed since, the one waiting longest first, within the cap. */
+function planRun(
+  all: Memory[],
+  st: DreamingStateData | undefined,
+  o: Pick<DreamingOptions, 'batchSize' | 'maxMemories'>,
+): { batches: string[][]; capped: boolean } {
+  const due = new Set(all.filter((m) => needsReview(st, m)).map((m) => m.id))
+  const planned = planBatches(all, o.batchSize)
+    .map((b, i) => {
+      const pending = b.filter((id) => due.has(id))
+      const oldest = pending.map((id) => reviewedAtOf(st, id) ?? '').sort()[0] ?? ''
+      // Within a batch cut by the cap, the memories due come first.
+      return { b: [...pending, ...b.filter((id) => !due.has(id))], i, pending: pending.length, oldest }
+    })
+    .filter((x) => x.pending)
+    .sort((a, b) => (a.oldest < b.oldest ? -1 : a.oldest > b.oldest ? 1 : a.i - b.i))
+  const batches: string[][] = []
+  let count = 0
+  for (const { b } of planned) {
+    if (count + b.length > o.maxMemories) {
+      const room = o.maxMemories - count
+      if (room >= 1) batches.push(b.slice(0, room))
+      return { batches, capped: true }
+    }
+    batches.push(b)
+    count += b.length
+  }
+  return { batches, capped: false }
+}
+
 /**
- * Runs (or resumes) one dreaming run. `save` stores progress on the run record. Returns the final patch.
- * `previous` is the last finished dreaming run of the employee: only batches with a memory changed since
- * it are reviewed (unless it stopped at its cap).
+ * Runs (or resumes) one dreaming run for an owner. `save` stores progress on the run record. Returns the final
+ * patch. A batch is reviewed when a memory in it was never reviewed or changed since (oldest review first);
+ * `previous` (the owner's last finished run) is the baseline for memories reviewed before coverage was kept.
  */
 export async function dream(
   s: Services,
   o: DreamingOptions,
-  employee: Employee,
+  owner: DreamOwner,
   run: HousekeepingRunRecord,
   previous: HousekeepingRunRecord | null,
   save: (patch: RunPatch) => Promise<void>,
@@ -462,38 +700,35 @@ export async function dream(
   const applied = [...d.applied]
   const edits: Api.MemoryCleanupEdit[] = [...((d.edits as Api.MemoryCleanupEdit[] | undefined) ?? [])]
   let cursor = d.cursor
-  const all = await memoriesOf(s, employee.id)
-  if (!cursor) {
-    const since = previous && !previous.data.stats.capped ? previous.data.finishedAt : undefined
-    const changed = new Set(all.filter((m) => !since || m.updatedAt > since).map((m) => m.id))
-    if (!changed.size) return { note: 'No memory changed since the last run: nothing to review.', stats }
-    const batches: string[][] = []
-    let count = 0
-    for (const b of planBatches(all, o.batchSize)) {
-      if (!b.some((id) => changed.has(id))) continue
-      if (count + b.length > o.maxMemories) {
-        stats.capped = true
-        const room = o.maxMemories - count
-        if (room >= 2) batches.push(b.slice(0, room))
-        break
-      }
-      batches.push(b)
-      count += b.length
-    }
-    cursor = { done: 0, batches }
-    stats.memories = batches.reduce((n, b) => n + b.length, 0)
-    await save({ cursor, stats })
+  const held = await pendingCleanupIds(s, owner.id)
+  const finish = async (patch: RunPatch): Promise<RunPatch> => {
+    const st = (await dreamingState(s, owner.id))?.data
+    return { ...patch, stats: { ...stats, coverage: coverageOf(st, await memoriesOf(s, owner.id)) } }
   }
-  const held = await pendingCleanupIds(s, employee.id)
+  if (!cursor) {
+    // Memories reviewed before coverage was kept count as reviewed at the last finished (uncapped) run.
+    const baseline = previous && !previous.data.stats.capped ? previous.data.finishedAt : undefined
+    const st = (await dreamingState(s, owner.id)) ?? (await patchDreamingState(s, owner.id, () => ({}), baseline))
+    const all = (await memoriesOf(s, owner.id)).filter((m) => !held.has(m.id))
+    const plan = planRun(all, st.data, o)
+    if (!plan.batches.length)
+      return finish({ note: 'No memory changed since it was last reviewed: nothing to review.', apply: o.apply })
+    cursor = { done: 0, batches: plan.batches }
+    stats.capped = plan.capped
+    stats.memories = plan.batches.reduce((n, b) => n + b.length, 0)
+    await save({ cursor, stats, apply: o.apply })
+  }
+  const origins = new Map<string, string | undefined>()
   for (let i = cursor.done; i < cursor.batches.length; i++) {
     const byId = new Map<string, Memory>()
     for (const id of cursor.batches[i]!) {
       const m = await s.memory.get(id)
-      if (m && !m.data.archived && m.data.employeeId === employee.id && !held.has(id)) byId.set(id, m)
+      if (m && !m.data.archived && ownedBy(m, owner.id) && !held.has(id)) byId.set(id, m)
     }
     const memories = [...byId.values()]
     const findings: DreamFinding[] = [...exactDuplicates(memories), ...overbroadRules(memories)]
     const wantsModel = memories.length >= 2 || memories.some((m) => m.data.kind === 'feedback' || m.data.kind === 'preference')
+    let reviewed = true
     if (wantsModel && memories.length) {
       if (stats.tokens >= o.maxTokens) {
         stats.capped = true
@@ -501,42 +736,75 @@ export async function dream(
         break
       }
       try {
-        const r = await reviewBatch(s, o, employee.id, memories)
+        const r = await reviewBatch(s, o, owner, memories)
         stats.modelCalls++
         stats.tokens += r.tokens
         findings.push(...r.findings)
       } catch (err) {
-        // A failed call loses this batch's model findings, not the run: the deterministic ones still count.
-        s.logger.warn('dreaming: a review call failed', { employeeId: employee.id, err: errorMessage(err) })
+        // A failed call loses this batch's model findings, not the run: the deterministic ones still count, and
+        // the batch stays due for the next run.
+        reviewed = false
+        s.logger.warn('dreaming: a review call failed', { owner: owner.id, err: errorMessage(err) })
       }
     }
+    const origin = await originsOf(s, memories, origins)
+    const people = new Map<string, boolean>()
+    if (o.apply === 'all')
+      for (const f of findings)
+        for (const id of changedBy(f)) {
+          const m = byId.get(id)
+          if (m && !people.has(id)) people.set(id, await heldByPerson(s, m))
+        }
     // Each memory is acted on once per run: the first finding about it wins.
     const touched = new Set<string>()
     for (const f of findings) {
       const ids = [...(f.keep ? [f.keep] : []), ...(f.drop ?? []), ...(f.ids ?? [])]
       if (ids.some((id) => touched.has(id))) continue
       for (const id of ids) touched.add(id)
-      if (isSafe(f, byId)) applied.push(...(await autoApply(s, f, byId)))
-      else edits.push(...editsOf(f))
+      const auto =
+        o.apply === 'all'
+          ? appliesInAll(f, byId, (id) => people.get(id) ?? true)
+          : o.apply === 'safe' && (isSafe(f, byId) || isSafeRepeat(f, byId, (m) => origin.get(m.id)))
+      if (!auto) edits.push(...editsOf(f))
+      else if (f.type === 'duplicate' || f.type === 'superseded') applied.push(...(await archiveInto(s, f, byId)))
+      else applied.push(...(await applySuggestion(s, f, byId)))
+    }
+    if (reviewed && memories.length) {
+      const at = s.clock.iso()
+      await patchDreamingState(s, owner.id, (st) => {
+        const reviewedAt = { ...st.reviewedAt }
+        for (const id of byId.keys()) reviewedAt[id] = at
+        return { reviewedAt }
+      })
     }
     stats.batches++
     cursor = { ...cursor, done: i + 1 }
     await save({ cursor, stats, applied, edits: edits as unknown as Json })
   }
+  // Forget the review times of memories that are gone or archived: the state stays the size of the memory.
+  const current = new Set((await memoriesOf(s, owner.id)).map((m) => m.id))
+  await patchDreamingState(s, owner.id, (st) => ({
+    reviewedAt: Object.fromEntries(Object.entries(st.reviewedAt ?? {}).filter(([id]) => current.has(id))),
+  }))
   const proposalIds = [...d.proposalIds]
   if (edits.length && !proposalIds.length) {
     const n = edits.length
+    const whose = owner.employee ? `${owner.name}'s memories` : 'the memories every employee shares'
+    const why =
+      o.apply === 'all'
+        ? "memories a person corrected or confirmed, notes and calls it isn't sure of"
+        : "rules that limit what it does, conflicts and calls it isn't sure of"
     const p = await draftSystemProposal(s, {
       system: 'dreaming',
-      employee,
+      owner: { id: owner.id, contactId: owner.employee?.data.contactId ?? SHARED_MEMORIES },
       type: MEMORY_CLEANUP,
       key: `dreaming:${run.id}`,
-      title: `Memory cleanup for ${employee.data.name}: ${n} change${n === 1 ? '' : 's'}`,
-      summary: `Dreaming reviewed ${employee.data.name}'s memories and found ${n} thing${n === 1 ? '' : 's'} it won't change without an admin: rules that limit what it does, conflicts and calls it isn't sure of. Keep the edits you agree with and approve.`,
-      payload: { employeeId: employee.id, runId: run.id, edits } as unknown as Record<string, Json>,
-      target: { kind: 'employee', id: employee.id },
+      title: `Memory cleanup for ${owner.name}: ${n} change${n === 1 ? '' : 's'}`,
+      summary: `Dreaming reviewed ${whose} and found ${n} thing${n === 1 ? '' : 's'} it won't change without an admin: ${why}. Keep the edits you agree with and approve.`,
+      payload: { employeeId: owner.id, runId: run.id, edits } as unknown as Record<string, Json>,
+      ...(owner.employee ? { target: { kind: 'employee', id: owner.employee.id } } : {}),
     })
     proposalIds.push(p.id)
   }
-  return { stats, applied, proposalIds, cursor }
+  return finish({ stats, applied, proposalIds, cursor, apply: o.apply })
 }

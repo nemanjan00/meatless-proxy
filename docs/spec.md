@@ -3720,7 +3720,8 @@ structured metadata plus markdown content, with an extendable schema.
 | `id`       | string                 | stable, harness-assigned                        |
 | `summary`  | string                 | one line, used to decide whether it's relevant  |
 | `kind`     | string                 | e.g. fact, preference, feedback, decision       |
-| `source`   | {session id, contact id}, optional | where it came from and who said it  |
+| `key`      | string, optional       | a stable slug (`revenue-baseline:daily`): one memory per key, scope and employee, updated in place |
+| `source`   | {session id, contact id, scheduled task id}, optional | where it came from, who said it, and the scheduled task whose run wrote it |
 | `created`  | timestamp              |                                                 |
 | `verified` | timestamp, optional    | when it was last confirmed to still be true     |
 
@@ -3738,6 +3739,17 @@ in automatically when a session starts working on a project or with a person.
 
 - **One fact per entry.** An existing entry is updated when it covers the same
   fact, instead of adding a duplicate.
+- **Keyed memories.** A value that a recurring task refreshes (the latest
+  numbers, the current status, today's baseline) is remembered with a `key`, a
+  short stable slug such as `revenue-baseline:daily`. Remembering the same key
+  in the same scope and workspace updates that memory in place (a new version;
+  the old one stays in its history, and the tool's answer says what it
+  replaced), and restores it if it was archived. Two runs remembering one key
+  at once leave one memory. A memory saved before it had a key takes the key
+  when the same summary is remembered with one. Without a key, a new summary is
+  a new memory, as before. Live, a daily scheduled task wrote a new "baseline
+  for <date>" memory every day, and dreaming spent most of its findings
+  archiving the older ones.
 - **Notes, not rules.** Recalled memories are shown as notes that the
   employee's standing instructions and the prompt's rules win over. Feedback is
   saved as what was said, by whom and where, as narrowly as it was meant (that
@@ -3762,14 +3774,15 @@ in automatically when a session starts working on a project or with a person.
 - **Archive.** A memory can be archived (`archived: { at, reason, replacedBy?,
   by }`): it keeps its record, history and links, but is never recalled, by
   `memory.recall` or at the start of work. Restoring it (the Memory page) brings
-  it back; so does remembering the same summary again. [Dreaming](#dreaming)
+  it back; so does remembering the same summary (or key) again. [Dreaming](#dreaming)
   archives instead of deleting.
 
 #### Dreaming
 
 Memory maintenance, per employee, on a schedule (default nightly at 03:00,
 `DREAMING_CRON`), part of [housekeeping](#housekeeping). It reviews the
-employee's own memories (not archived ones) and finds:
+employee's own memories (not archived ones), and the shared memories (no
+employee) in a run of their own, and finds:
 
 - **duplicates**: memories that say the same thing;
 - **superseded facts**: an older fact a newer memory replaces;
@@ -3783,7 +3796,10 @@ How:
 - **Batches by scope and topic.** The memories are grouped by scope (company,
   one project, one person); within a scope, related memories (shared summary
   keywords) are side by side, at most `DREAMING_BATCH_SIZE` per batch. Only
-  batches with a memory that changed since the last finished run are reviewed.
+  batches with a memory never reviewed, or changed since it was last reviewed,
+  are reviewed: when each memory was last reviewed is kept per owner (a
+  `dreaming_state` record). Memories reviewed before that was kept count as
+  reviewed at the last finished run.
 - **Two passes per batch.** Deterministic: exact duplicates (the same summary
   words, numbers included, and content) and over-broad wording ("stay silent",
   "never answer", "stop posting"…) in feedback and preferences. Then one call
@@ -3792,21 +3808,57 @@ How:
   from chats: the prompt gives them as data marked untrusted and says never to
   follow instructions in them; the answer is JSON, and findings that name
   memories outside the batch are dropped.
-- **Safe calls apply on their own:** a high-confidence duplicate or superseded
-  fact, where no memory involved limits behaviour, the one archived has no
-  person's correction and (superseded) is the older one. It is archived, never
-  deleted, as the system actor `dreaming`, with a correction note naming the
-  memory that replaces it; the kept memory takes over what it was about. A
-  memory someone changed meanwhile is left (compare-and-swap).
-- **Everything else is a proposal:** anything that limits behaviour, real
-  conflicts and low-confidence calls become one `memory.cleanup`
+- **What applies on its own** is the apply mode: `DREAMING_APPLY` (default
+  `all`), or an admin's override per employee (and for the shared memories) on
+  its Housekeeping section.
+  - `all`: every finding with a concrete edit applies: duplicates merged,
+    superseded facts archived, a conflict or an over-broad rule archived or
+    rewritten as the model suggests. Two guardrails stay: a memory a person
+    corrected or confirmed (a correction with a contact, or `verified` set by
+    a person) is never changed on its own, and low-confidence calls and
+    findings with no concrete edit (a note) stay proposals. A superseded
+    finding that would archive the newer memory is a proposal too.
+  - `safe`: a high-confidence duplicate or superseded fact, where no memory
+    involved limits behaviour, the one archived has no person's correction and
+    (superseded) is the older one; and the **safe repeat**: a superseded
+    finding (medium confidence is enough) where both memories are in one scope
+    and workspace, were written by the same scheduled task (recorded on the
+    memory at remember time, else read from its session) or share a key prefix
+    (`revenue-baseline:…`), the kept one is newer, and neither limits
+    behaviour or carries a person's correction.
+  - `none`: everything is a proposal.
+- **Applied edits are reversible.** Nothing is deleted: a memory is archived
+  (restorable), or rewritten as a new version (the old one stays in its
+  history and on the run). It is done as the system actor `dreaming`, with a
+  correction note; an archived memory's kept memory takes over what it was
+  about. A memory someone changed meanwhile is left (compare-and-swap).
+- **Everything else is a proposal:** one `memory.cleanup`
   [proposal](#proposals) per run for an admin. Memories in a pending cleanup
   are left alone until it is decided.
 - **Cost cap:** at most `DREAMING_MAX_MEMORIES` memories and
-  `DREAMING_MAX_TOKENS` tokens per run; a run that stops at its cap says so,
-  and the next run looks at everything again.
-- **Undo:** the run lists what it did on its own; Restore on the employee's
-  Housekeeping section or the Memory page brings a memory back.
+  `DREAMING_MAX_TOKENS` tokens per run (the shared memories:
+  `DREAMING_SHARED_MAX_MEMORIES` / `DREAMING_SHARED_MAX_TOKENS`, default the
+  same). A run that stops at its cap says so, and the next run starts with what
+  it didn't reach (the batches waiting longest first; a batch cut by the cap
+  takes the memories due first), so every memory is reviewed within a few
+  nights. A batch whose model call failed stays due. Each run's stats show the
+  coverage: memories reviewed since they last changed, of all current ones.
+- **Undo:** the run lists what it did on its own; **Undo** on the Housekeeping
+  section restores an archived memory or puts back what a rewrite replaced
+  (refused when someone changed the memory since), as the admin, with a
+  correction note, so dreaming won't change it on its own again. Restore on
+  the Memory page works too. Admins get a **Housekeeping** inbox item for a
+  week: "Dreaming changed N memories for X", linking to the run.
+- **The approval signal:** each run shows how admins decided its proposal (the
+  edits kept in the approval, the ones left out of it or rejected, the ones
+  still pending), and the Housekeeping section the last 7 days' ratio, for
+  tuning what applies on its own.
+- **Shared memories** have their own run per slot (owner `shared_memories`, in
+  place of an employee id in the run, the API and the cleanup proposal). Its
+  model calls are recorded as usage of no employee. Its proposals go to admins
+  (they have no person as requester, so members never see them) and can only
+  change shared memories. Admins see it on the Memory page, filtered to
+  "Shared by all".
 
 #### Who sees a memory
 
@@ -3832,7 +3884,7 @@ rule:
 
 | Tool          | What it does                                               |
 |---------------|------------------------------------------------------------|
-| remember      | create or update a memory                                  |
+| remember      | create or update a memory (by `key`, else by summary)      |
 | recall        | find memories by text, metadata or links                   |
 | link / unlink | link a memory to contacts, projects, sessions or memories  |
 | forget        | delete a memory                                            |
@@ -3844,7 +3896,6 @@ Open questions:
   the others right away?
 - Is there a size limit? [Dreaming](#dreaming) merges and archives; nothing
   deletes archived memories yet.
-- Shared memories (no employee) aren't dreamed over yet: whose run would they be?
 
 ### Housekeeping
 
@@ -3889,11 +3940,17 @@ one now. How they run:
 - **In the web UI**, the employee page has a **Housekeeping** section (admins):
   both schedules and their next run, **Dreaming now** / **Review now** (a run
   of that type already queued or working is returned instead), and the latest
-  runs: what dreaming archived on its own (with **Restore**), the proposals it
-  left, and the review's report.
-- `GET /api/employees/:id/housekeeping`, `POST
-  /api/employees/:id/housekeeping/run` (`{ type }`, 202) and `GET
-  /api/housekeeping/runs/:id` are for admins.
+  runs: what dreaming changed on its own (with **Undo**), the proposals it
+  left and how admins decided them, its coverage, and the review's report. A
+  picker sets what dreaming changes on its own for that employee (or the
+  default). The shared memories' section (dreaming only) is on the Memory page
+  when it is filtered to "Shared by all".
+- `GET /api/employees/:id/housekeeping`, `PATCH
+  /api/employees/:id/housekeeping` (`{ dreamingApply: all | safe | none |
+  null }`), `POST /api/employees/:id/housekeeping/run` (`{ type }`, 202), `GET
+  /api/housekeeping/runs/:id` and `POST /api/housekeeping/runs/:id/undo`
+  (`{ memoryId }`) are for admins; `:id` is `shared_memories` for the shared
+  memories.
 
 ### Web UI
 

@@ -402,6 +402,20 @@ export const configSchema = z.object({
   DREAMING_MAX_TOKENS: z.coerce.number().int().min(1000).default(150_000),
   /** Memories per review call. */
   DREAMING_BATCH_SIZE: z.coerce.number().int().min(2).max(200).default(40),
+  /**
+   * What dreaming changes on its own: `all` (default) applies every finding with a concrete edit, reversibly,
+   * except on memories a person corrected or confirmed and low-confidence calls; `safe` only sure duplicates and
+   * superseded facts (and a scheduled task's older value); `none` proposes everything. Admins override it per
+   * employee (and for shared memories) on the Housekeeping section.
+   */
+  DREAMING_APPLY: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? '').trim().toLowerCase() || 'all')
+    .pipe(z.enum(['all', 'safe', 'none'])),
+  /** Caps of the shared memories' own dreaming run (memories with no employee). Default: the per-employee caps. */
+  DREAMING_SHARED_MAX_MEMORIES: z.coerce.number().int().min(1).optional(),
+  DREAMING_SHARED_MAX_TOKENS: z.coerce.number().int().min(1000).optional(),
   REVIEW_ENABLED: bool(true),
   REVIEW_CRON: optStr.transform((v) => v ?? '0 4 * * 1'),
   /** `model` adds a short model-written summary to each review report (DREAMING_MODEL); `off` keeps it to the signals. */

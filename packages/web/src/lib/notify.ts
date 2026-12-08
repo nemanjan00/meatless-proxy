@@ -1,4 +1,4 @@
-import type { InboxItem, NotificationPrefs } from '@mp/api'
+import { type InboxItem, type NotificationPrefs, SHARED_MEMORIES } from '@mp/api'
 
 /** More than `max` items within `windowMs` become one grouped toast. */
 export const BURST = { max: 3, windowMs: 10_000 }
@@ -6,6 +6,7 @@ export const BURST = { max: 3, windowMs: 10_000 }
 /** Where an inbox item opens. */
 export function inboxHref(i: InboxItem): string {
   if (i.proposalId) return `/proposals/${i.proposalId}`
+  if (i.type === 'housekeeping' && i.employee?.id === SHARED_MEMORIES) return '/memory?employee=shared#housekeeping'
   if (i.type === 'housekeeping' && i.employee) return `/employees/${i.employee.id}#housekeeping`
   if (i.channelId && i.threadId) return `/chat/${i.channelId}/${i.threadId}`
   if (i.sessionId) return `/sessions/${i.sessionId}`
@@ -16,6 +17,7 @@ export function inboxHref(i: InboxItem): string {
 export function isViewing(i: InboxItem, pathname: string): boolean {
   const path = pathname.replace(/\/+$/, '')
   if (i.proposalId) return path === `/proposals/${i.proposalId}`
+  if (i.type === 'housekeeping' && i.employee?.id === SHARED_MEMORIES) return path === '/memory'
   if (i.type === 'housekeeping') return !!i.employee && path === `/employees/${i.employee.id}`
   if (i.channelId && (path === `/chat/${i.channelId}` || path.startsWith(`/chat/${i.channelId}/`))) return true
   return !!i.sessionId && path === `/sessions/${i.sessionId}`

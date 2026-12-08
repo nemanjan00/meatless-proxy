@@ -1,6 +1,6 @@
 import type * as Api from '@mp/api'
+import { SHARED_MEMORIES } from '@mp/api'
 import { ValidationError, errorMessage, isMpError, type Json } from '@mp/core'
-import type { Employee } from '@mp/directory'
 import type { MemoryData } from '@mp/memory'
 import { MEMORY_CLEANUP, PROPOSAL_KIND, type ProposalData } from '@mp/stdlib'
 import type { Actor } from '@mp/store'
@@ -119,8 +119,12 @@ export function memoryCleanupHandler(s: Services): ProposalHandler {
       if (c.employeeId !== original.employeeId) throw new ValidationError('a cleanup applies to the employee it was drafted for')
       for (const e of c.edits) {
         const m = await s.memory.get(e.memoryId)
-        if (m && m.data.employeeId !== c.employeeId)
-          throw new ValidationError(`${e.memoryId} is not one of this employee's memories`)
+        if (m && (m.data.employeeId ?? SHARED_MEMORIES) !== c.employeeId)
+          throw new ValidationError(
+            c.employeeId === SHARED_MEMORIES
+              ? `${e.memoryId} is not a shared memory`
+              : `${e.memoryId} is not one of this employee's memories`,
+          )
       }
       return c as unknown as Record<string, Json>
     },
@@ -171,13 +175,15 @@ export async function cleanupView(s: Services, payload: unknown): Promise<Api.Me
 
 /**
  * A proposal the harness drafts about an employee (dreaming, the review): pending for an admin, with no
- * session behind it. The requester is the employee's own contact; nobody is told the decision as an event.
+ * session behind it. The requester is the employee's own contact (shared memories: `shared_memories`, which no
+ * person is, so only admins see it); nobody is told the decision as an event.
  */
 export async function draftSystemProposal(
   s: Services,
   input: {
     system: 'dreaming' | 'housekeeping'
-    employee: Employee
+    /** The employee it is about (or `shared_memories`), and the contact it is requested as. */
+    owner: { id: string; contactId: string }
     type: string
     title: string
     summary: string
@@ -208,8 +214,8 @@ export async function draftSystemProposal(
         payload: input.payload,
         held: [],
         ...(input.target ? { target: input.target } : {}),
-        proposedBy: { employeeId: input.employee.id, sessionId: '', system: input.system },
-        requesterId: input.employee.data.contactId,
+        proposedBy: { employeeId: input.owner.id, sessionId: '', system: input.system },
+        requesterId: input.owner.contactId,
         requesterAccess: 'admin',
       },
       { actor: { type: 'system', id: input.system }, key: input.key },

@@ -66,7 +66,7 @@ export function registerSessionMemory(s: Services): () => void {
       if (!hits.length) return payload
       const lines = hits.map(({ memory: m }) => {
         const body = m.data.content ? `: ${snippet(m.data.content)}` : ''
-        return `- ${m.data.summary} (${m.data.kind}, ${m.id})${body}`
+        return `- ${m.data.summary} (${m.data.kind}, ${m.data.key ? `key ${m.data.key}, ` : ''}${m.id})${body}`
       })
       const entry = {
         kind: 'system' as const,
