@@ -4,10 +4,13 @@ import { memoryStore } from '@mp/store'
 import { describe, expect, it } from 'vitest'
 import {
   SCHEDULED_TASK_FIRED,
+  checkTaskName,
+  cleanTaskName,
   createEvents,
   createScheduledTasks,
   describeCron,
   describeWhen,
+  fallbackTaskName,
   formatLocal,
   parseAt,
   parseDuration,
@@ -16,6 +19,7 @@ import {
   scheduledTaskDedupeKey,
   scheduledTaskEvent,
   scheduledTaskId,
+  taskName,
   zonedTime,
 } from '../src/index.ts'
 
@@ -359,5 +363,52 @@ describe('scheduled tasks', () => {
     await tasks.remove(a.id)
     expect(await tasks.get(a.id)).toBeNull()
     await expect(tasks.require(a.id)).rejects.toThrow(/not found/)
+  })
+})
+
+describe('task names', () => {
+  it('validates a given name, and cleans a model answer into one', () => {
+    expect(checkTaskName('  Daily\n engineering   brief ')).toBe('Daily engineering brief')
+    expect(() => checkTaskName('  ')).toThrow(ValidationError)
+    expect(() => checkTaskName(42)).toThrow(/name must not be empty/)
+    expect(() => checkTaskName('x'.repeat(81))).toThrow(/at most 80/)
+    expect(cleanTaskName('"Recheck CI on !42."')).toBe('Recheck CI on !42')
+    expect(cleanTaskName('Name: **Daily engineering brief**\nIt runs daily.')).toBe('Daily engineering brief')
+    expect(cleanTaskName('\n\n# Weekly invoice summary')).toBe('Weekly invoice summary')
+    expect(cleanTaskName('   ')).toBe('')
+    expect(cleanTaskName('word '.repeat(40)).length).toBeLessThanOrEqual(80)
+  })
+
+  it('makes one from the instruction: its first line, without markdown, clipped at a word', () => {
+    expect(fallbackTaskName('## Weekly numbers\nPost revenue and refunds.')).toBe('Weekly numbers')
+    expect(fallbackTaskName('- ping Bo: lunch anyone?')).toBe('Ping Bo: lunch anyone?')
+    const long = fallbackTaskName('Look through every open merge request in the payments project and comment on each one')
+    expect(long).toBe('Look through every open merge request in the payments…')
+    expect(long.length).toBeLessThanOrEqual(60)
+    expect(fallbackTaskName('   ')).toBe('Scheduled task')
+  })
+
+  it('a task gets the name given, or one from its instruction; renaming validates it; an old task without one reads its instruction', async () => {
+    const { tasks, records } = await setup()
+    const when = { type: 'cron' as const, cron: '0 9 * * 1-5' }
+    const named = await tasks.create({ employeeId: EMP, name: 'Daily engineering brief', instruction: 'Collect and post', when })
+    expect(named.data.name).toBe('Daily engineering brief')
+    const plain = await tasks.create({ employeeId: EMP, instruction: 'Check the deploy queue\nand say what is stuck', when })
+    expect(plain.data.name).toBe('Check the deploy queue')
+    await expect(tasks.create({ employeeId: EMP, name: ' ', instruction: 'x', when })).rejects.toThrow(/name/)
+
+    const renamed = await tasks.update(plain.id, { name: 'Deploy queue check' })
+    expect(renamed.data).toMatchObject({
+      name: 'Deploy queue check',
+      instruction: 'Check the deploy queue\nand say what is stuck',
+    })
+    await expect(tasks.update(plain.id, { name: '' })).rejects.toThrow(/name must not be empty/)
+
+    const old = await records.update('scheduled_task', named.id, { name: undefined })
+    expect(old.data.name).toBeUndefined()
+    expect(taskName(old.data as never)).toBe('Collect and post')
+    const fired = scheduledTaskEvent(renamed, '2026-09-30T09:00:00.000Z')
+    expect(fired.text).toContain(`(Scheduled task ${renamed.id} "Deploy queue check", every weekday 09:00 UTC`)
+    expect(fired.payload).toMatchObject({ name: 'Deploy queue check' })
   })
 })

@@ -2914,6 +2914,18 @@ session later.
   ends: nothing uses it until the next firing (a daily task left a container
   running). Follow-ups don't, since they wake ordinary work sessions.
 - **What a task is:**
+  - a **name**: a few words for lists ("Daily engineering brief", "Recheck CI
+    on !42"), at most 80 characters. The tools and the API take one; without
+    it the harness names the task with one short model call on the
+    instruction (`TASK_NAME_MODEL`, else `ROUTER_MODEL`, else `MODEL`; billed
+    as usage like any other call). The call sees only the instruction, no
+    tools and no secrets, has 10 s, and its answer is cleaned to one line. If
+    it fails, says nothing usable, takes too long, or naming is off
+    (`TASK_NAMES=off`), the name is the instruction's first line, clipped at a
+    word. Creating a task never fails for its name. Tasks from before names
+    existed are named once at startup, in the background (a rename made
+    meanwhile wins); until then lists show the first line. The person who
+    asked, admins and the employee (`schedule.update`) rename it.
   - the instruction (a follow-up's note), self-contained: the run starts
     without the conversation it was asked in
   - when: **once** (an ISO time, a wall-clock time in the time zone such as
@@ -2973,12 +2985,12 @@ session later.
 
 | Tool               | What it does                                                 |
 |--------------------|--------------------------------------------------------------|
-| schedule.create    | `{ instruction, at? \| in? \| every? \| cron?, timezone?, report?, session? }`: schedule work for later |
+| schedule.create    | `{ instruction, name?, at? \| in? \| every? \| cron?, timezone?, report?, session? }`: schedule work for later |
 | schedule.list      | the employee's tasks and follow-ups, in words, with next and last run |
-| schedule.update    | change the instruction, time, time zone or report; pause and resume |
+| schedule.update    | rename it; change the instruction, time, time zone or report; pause and resume |
 | schedule.cancel    | delete one                                                   |
 | schedule.run_now   | run a task now                                               |
-| sessions.follow_up | `{ in \| at, note }`: come back to this session later        |
+| sessions.follow_up | `{ in \| at, note, name? }`: come back to this session later |
 
 - **Follow-ups don't wait.** `sessions.follow_up` is its own tool rather than
   a `sessions.wait` timeout: `wait` keeps the run open (suspended, holding the
@@ -3746,12 +3758,12 @@ it easy to see what is happening, and why:
   recent events per trigger. Events that nothing matched, and that went to the
   router, stand out.
 - **Schedules.** Every [scheduled task](#scheduled-tasks) and pending
-  follow-up, grouped upcoming, paused and finished: the instruction, the
-  employee, the schedule in words ("every weekday 09:00 Europe/Belgrade"), the
-  next run, and the last run and its result, linked to its session. Admins and
-  the person who asked can run one now, pause and resume it, edit it and
-  delete it. People create tasks there too: an instruction, the employee, and
-  when (once, with a date and time; or recurring, from presets or cron, with a
+  follow-up, grouped upcoming, paused and finished: its name first, the
+  instruction faint beside it, the employee, the schedule in words ("every
+  weekday 09:00 Europe/Belgrade"), the next run, and the last run and its
+  result, linked to its session. Admins and the person who asked can run one
+  now, pause and resume it, edit (and rename) it and delete it. People create
+  tasks there too: an optional name, an instruction, the employee, and when (once, with a date and time; or recurring, from presets or cron, with a
   preview of the next firings).
 - **History timeline.** A session's history drawn as its entry tree, with
   rewinds, summaries, offloads and pointers shown as branches.

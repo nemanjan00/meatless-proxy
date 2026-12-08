@@ -7,6 +7,7 @@ import {
   formatLocal,
   nextFirings,
   scheduledTaskId,
+  taskName,
   type ScheduledTask,
   type ScheduledTaskPatch,
   type TaskRun,
@@ -22,6 +23,7 @@ import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import { actorOf } from '../http/views.ts'
 import type { Services } from '../services.ts'
 
+export { backfillTaskNames, taskNamer } from './names.ts'
 export { scheduledTaskRecipients } from './recipients.ts'
 
 /**
@@ -89,7 +91,7 @@ export function trackScheduledRuns(s: Services): () => void {
     // A fresh fork per firing is titled after the task and the day, not the start of the firing's text.
     const task = await s.scheduledTasks.get(taskId)
     if (task && facts?.sessionId && facts.sessionId !== task.data.sessionId) {
-      const title = `${line(task.data.instruction, 50)} · ${formatLocal(Date.parse(at), task.data.timezone).slice(0, 14)}`
+      const title = `${line(taskName(task.data), 50)} · ${formatLocal(Date.parse(at), task.data.timezone).slice(0, 14)}`
       await s.sessions
         .update(facts.sessionId, { title }, SYSTEM)
         .catch((err) => log.warn('could not title a scheduled fork', { taskId, err: errorMessage(err) }))
@@ -154,6 +156,7 @@ export async function taskView(
   return {
     id: t.id,
     kind: d.kind,
+    name: taskName(d),
     instruction: d.instruction,
     when: d.when,
     timezone: d.timezone,
@@ -285,6 +288,7 @@ export function scheduleRoutes(s: Services, vis: ChatVisibility): Hono {
     const body = await jsonBody<Partial<Api.ScheduleCreateBody>>(c)
     const employeeId = requireString(body.employeeId, 'employeeId')
     const instruction = requireString(body.instruction, 'instruction')
+    const name = optString(body.name, 'name')
     if (!(await s.directory.employees.get(employeeId))) throw new NotFoundError('employee', employeeId)
     const timezone = await timezoneOf(body.timezone)
     const when = svc().resolveWhen(whenInput(body.when), timezone)
@@ -294,6 +298,7 @@ export function scheduleRoutes(s: Services, vis: ChatVisibility): Hono {
     const t = await svc().create(
       {
         employeeId,
+        ...(name ? { name } : {}),
         instruction,
         when,
         timezone,
@@ -310,6 +315,7 @@ export function scheduleRoutes(s: Services, vis: ChatVisibility): Hono {
     const t = await requireTask(c, c.req.param('id'))
     const body = await jsonBody<Api.SchedulePatchBody>(c)
     const patch: ScheduledTaskPatch = {}
+    if (body.name !== undefined) patch.name = requireString(body.name, 'name')
     if (body.instruction !== undefined) patch.instruction = requireString(body.instruction, 'instruction')
     const timezone = body.timezone !== undefined ? await timezoneOf(body.timezone) : t.data.timezone
     if (body.timezone !== undefined) patch.timezone = timezone

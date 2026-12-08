@@ -2,14 +2,18 @@ import { NotFoundError, ValidationError, errorMessage, type Json } from '@mp/cor
 import {
   SCHEDULED_TASK_FIRED,
   checkReport,
+  checkTaskName,
   checkTimeZone,
+  cleanTaskName,
   createScheduledTasks,
   describeWhen,
+  fallbackTaskName,
   formatLocal,
   parseAt,
   parseDuration,
   parseEvery,
   scheduledTaskEvent,
+  taskName,
   type ReportTarget,
   type ScheduledTask,
   type ScheduledTaskPatch,
@@ -45,6 +49,8 @@ export interface WhenInput {
 
 export interface CreateTaskRequest {
   employeeId: string
+  /** A few words for lists. Default: made from the instruction (`nameFor`). */
+  name?: string
   instruction: string
   when: TaskWhen
   timezone: string
@@ -52,7 +58,12 @@ export interface CreateTaskRequest {
   report?: ReportTarget
   sessionMode?: TaskSessionMode
   graceSeconds?: number
+  /** The session and run that asked for it (an employee's tool call), for the naming call's usage. */
+  from?: { sessionId: string; runId?: string }
 }
+
+/** How long naming a task may take before its name is made from the instruction. */
+export const TASK_NAME_TIMEOUT_MS = 10_000
 
 export interface ScheduleService {
   readonly tasks: ScheduledTasks
@@ -60,11 +71,32 @@ export interface ScheduleService {
   defaultTimezone(): Promise<string>
   /** Resolves `at | in | every | cron` against now in `timezone`. `ValidationError` unless exactly one is given and valid. */
   resolveWhen(input: WhenInput, timezone: string): TaskWhen
+  /**
+   * A name for a task from its instruction: one cheap model call (`deps.nameTask`), or, when that fails,
+   * answers nothing usable or takes too long, a name made from the instruction. Never throws.
+   */
+  nameFor(input: {
+    instruction: string
+    kind: 'task' | 'follow_up'
+    employeeId: string
+    requesterId?: string
+    from?: { sessionId: string; runId?: string }
+  }): Promise<string>
   /** Creates a task and its session: the employee prompt, the employee's full toolset, a `requested_by` link. */
   create(req: CreateTaskRequest, actor: Actor): Promise<ScheduledTask>
   /** Leaves a note for `sessionId`, delivered back into it at `when`. */
   followUp(
-    req: { employeeId: string; sessionId: string; note: string; when: TaskWhen; timezone: string; requesterId?: string },
+    req: {
+      employeeId: string
+      sessionId: string
+      note: string
+      /** A few words for lists. Default: made from the note. */
+      name?: string
+      when: TaskWhen
+      timezone: string
+      requesterId?: string
+      runId?: string
+    },
     actor: Actor,
   ): Promise<ScheduledTask>
   update(id: string, patch: ScheduledTaskPatch, actor: Actor): Promise<ScheduledTask>
@@ -97,6 +129,7 @@ export function scheduleSummary(tasks: ScheduledTasks, t: ScheduledTask, now: nu
   return {
     id: t.id,
     kind: d.kind,
+    name: taskName(d),
     instruction: line(d.instruction, 300),
     schedule: describeWhen(d.when, d.timezone),
     enabled: d.enabled,
@@ -170,12 +203,57 @@ export function createScheduleService(deps: StdlibDeps): ScheduleService {
       return { type: 'cron', cron: input.cron }
     },
 
+    async nameFor(input) {
+      const fallback = fallbackTaskName(typeof input.instruction === 'string' ? input.instruction : '')
+      if (!deps.nameTask || typeof input.instruction !== 'string' || !input.instruction.trim()) return fallback
+      const ctrl = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          ctrl.abort()
+          reject(new Error('naming took too long'))
+        }, deps.nameTaskTimeoutMs ?? TASK_NAME_TIMEOUT_MS)
+      })
+      try {
+        const raw = await Promise.race([
+          deps.nameTask({
+            instruction: input.instruction,
+            kind: input.kind,
+            employeeId: input.employeeId,
+            ...(input.requesterId ? { requesterId: input.requesterId } : {}),
+            ...(input.from ? { sessionId: input.from.sessionId } : {}),
+            ...(input.from?.runId ? { runId: input.from.runId } : {}),
+            signal: ctrl.signal,
+          }),
+          timeout,
+        ])
+        const name = cleanTaskName(typeof raw === 'string' ? raw : '')
+        return name || fallback
+      } catch (err) {
+        deps.logger.warn('scheduled task: naming failed, using the start of the instruction', { err: errorMessage(err) })
+        return fallback
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+
     async create(req, actor) {
       const emp = await deps.directory.employees.get(req.employeeId)
       if (!emp) throw new NotFoundError('employee', req.employeeId)
+      const name =
+        req.name !== undefined
+          ? checkTaskName(req.name)
+          : await service.nameFor({
+              instruction: req.instruction,
+              kind: 'task',
+              employeeId: req.employeeId,
+              ...(req.requesterId ? { requesterId: req.requesterId } : {}),
+              ...(req.from ? { from: req.from } : {}),
+            })
       const task = await tasks.create(
         {
           kind: 'task',
+          name,
           instruction: req.instruction,
           when: req.when,
           timezone: req.timezone,
@@ -193,7 +271,7 @@ export function createScheduleService(deps: StdlibDeps): ScheduleService {
         const requester = req.requesterId ? await records.get('contact', req.requesterId) : null
         const session = await sessions.create({
           employeeId: req.employeeId,
-          title: `Scheduled: ${line(task.data.instruction, 60)}`,
+          title: `Scheduled: ${taskName(task.data)}`,
           toolset,
           entries: [{ kind: 'system', content: { text: prompt } }],
           ...(requester ? { links: [{ ref: { kind: 'contact', id: requester.id }, role: Roles.requestedBy }] } : {}),
@@ -221,9 +299,20 @@ export function createScheduleService(deps: StdlibDeps): ScheduleService {
       const session = await sessions.get(req.sessionId)
       if (!session || session.data.employeeId !== req.employeeId) throw new NotFoundError('session', req.sessionId)
       if (req.when.type !== 'once') throw new ValidationError('a follow-up happens once: give in or at')
+      const name =
+        req.name !== undefined
+          ? checkTaskName(req.name)
+          : await service.nameFor({
+              instruction: req.note,
+              kind: 'follow_up',
+              employeeId: req.employeeId,
+              ...(req.requesterId ? { requesterId: req.requesterId } : {}),
+              from: { sessionId: req.sessionId, ...(req.runId ? { runId: req.runId } : {}) },
+            })
       return tasks.create(
         {
           kind: 'follow_up',
+          name,
           instruction: req.note,
           when: req.when,
           timezone: req.timezone,

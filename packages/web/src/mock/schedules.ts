@@ -139,9 +139,20 @@ function resolveWhen(w: ScheduleWhenInput | undefined, now: number): ScheduleWhe
   return { type: 'cron', cron: w!.cron!.trim().replace(/\s+/g, ' ') }
 }
 
+/** A name from the instruction, like the server's when no name is given and the model can't make one. */
+export function mockTaskName(instruction: string): string {
+  const first = instruction.split('\n').find((l) => l.trim()) ?? ''
+  const flat = first.replace(/\s+/g, ' ').trim()
+  if (flat.length <= 60) return flat.charAt(0).toUpperCase() + flat.slice(1)
+  const cut = flat.slice(0, 59)
+  const space = cut.lastIndexOf(' ')
+  return `${(space >= 30 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, '')}…`
+}
+
 interface MockTask {
   id: string
   kind: 'task' | 'follow_up'
+  name: string
   instruction: string
   when: ScheduleWhen
   timezone: string
@@ -176,6 +187,7 @@ function seed(db: MockDb): { tasks: MockTask[]; seq: number } {
   const tasks = [
     task(1, {
       kind: 'task',
+      name: 'Weekly invoice summary',
       instruction: 'Post the weekly invoice summary in #billing: invoices sent, paid, overdue, and anything odd.',
       when: { type: 'cron', cron: '0 14 * * 5' },
       timezone: 'Europe/Belgrade',
@@ -195,6 +207,7 @@ function seed(db: MockDb): { tasks: MockTask[]; seq: number } {
     }),
     task(2, {
       kind: 'task',
+      name: 'Triage new PAY issues',
       instruction: 'Triage new PAY issues in Linear: label them, ask for missing details, and assign the obvious ones.',
       when: { type: 'cron', cron: '0 7 * * 1-5' },
       timezone: 'Europe/Belgrade',
@@ -214,6 +227,7 @@ function seed(db: MockDb): { tasks: MockTask[]; seq: number } {
     }),
     task(3, {
       kind: 'task',
+      name: 'Staging TLS certificate reminder',
       instruction: 'Remind Chen to rotate the staging TLS certificate before it expires on Friday.',
       when: { type: 'once', at: at(Math.ceil((now + 3 * HOUR) / MIN) * MIN) },
       timezone: 'UTC',
@@ -226,6 +240,7 @@ function seed(db: MockDb): { tasks: MockTask[]; seq: number } {
     }),
     task(4, {
       kind: 'follow_up',
+      name: 'Recheck CI on !481',
       instruction: 'Check CI on !481, and poke the reviewer if there is no answer yet.',
       when: { type: 'once', at: at(Math.ceil((now + 2 * HOUR) / MIN) * MIN) },
       timezone: 'UTC',
@@ -238,6 +253,7 @@ function seed(db: MockDb): { tasks: MockTask[]; seq: number } {
     }),
     task(5, {
       kind: 'task',
+      name: 'Monthly invoice export',
       instruction: 'Export last month’s invoices as CSV for finance and share the file with Dana.',
       when: { type: 'cron', cron: '0 8 1 * *' },
       timezone: 'UTC',
@@ -251,6 +267,7 @@ function seed(db: MockDb): { tasks: MockTask[]; seq: number } {
     }),
     task(6, {
       kind: 'task',
+      name: 'Vendor call reminder',
       instruction: 'Remind Eli about the vendor call at 15:00.',
       when: { type: 'once', at: at(now - 2 * DAY) },
       timezone: 'UTC',
@@ -289,6 +306,7 @@ export function createMockSchedulesApi(h: MockSchedulesHelpers): SchedulesApi {
     return {
       id: t.id,
       kind: t.kind,
+      name: t.name,
       instruction: t.instruction,
       when: t.when,
       timezone: t.timezone,
@@ -354,6 +372,8 @@ export function createMockSchedulesApi(h: MockSchedulesHelpers): SchedulesApi {
       const me = await h.whoami()
       if (me.access === 'viewer') return fail(403, 'denied', 'members and admins create scheduled tasks')
       if (!body.instruction?.trim()) return fail(400, 'bad_request', 'instruction is required')
+      if (body.name !== undefined && (!body.name.trim() || body.name.trim().length > 80))
+        return fail(422, 'validation', 'name must be a few words, at most 80 characters')
       if (!get('employee', body.employeeId)) return fail(404, 'not_found', `employee ${body.employeeId} not found`)
       const when = resolveWhen(body.when, db.now())
       if (typeof when === 'string') return fail(422, 'validation', when)
@@ -362,6 +382,7 @@ export function createMockSchedulesApi(h: MockSchedulesHelpers): SchedulesApi {
       const t: MockTask = {
         id: mockId('tsk', ++s.seq),
         kind: 'task',
+        name: body.name?.trim() || mockTaskName(body.instruction),
         instruction: body.instruction.trim(),
         when,
         timezone: body.timezone || 'UTC',
@@ -382,6 +403,12 @@ export function createMockSchedulesApi(h: MockSchedulesHelpers): SchedulesApi {
 
     async updateSchedule(id, patch: SchedulePatchBody) {
       const t = await manageable(id)
+      if (patch.name !== undefined) {
+        const name = patch.name.replace(/\s+/g, ' ').trim()
+        if (!name) return fail(400, 'bad_request', 'name is required')
+        if (name.length > 80) return fail(422, 'validation', 'name must be at most 80 characters: a few words')
+        t.name = name
+      }
       if (patch.instruction !== undefined) {
         if (!patch.instruction.trim()) return fail(400, 'bad_request', 'instruction is required')
         t.instruction = patch.instruction.trim()

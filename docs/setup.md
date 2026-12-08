@@ -39,6 +39,8 @@ an employee.
 | Variable | Default | What it does |
 |----------|---------|--------------|
 | `ROUTER_MODEL` | `MODEL` | the model of router contexts (same provider), e.g. a cheaper one: they only decide where work goes; the work they start uses `MODEL` |
+| `TASK_NAMES` | `model` | scheduled tasks and follow-ups made without a name: `model` names them with one short call, `off` takes the instruction's first line (also the fallback when the call fails) |
+| `TASK_NAME_MODEL` | `ROUTER_MODEL`, else `MODEL` | the model that names scheduled tasks, on the same provider |
 | `MODEL_CACHE_MARKERS` | `auto` | prompt cache breakpoints at the end of each run's starting history: `auto` is on for Claude models; `on` or `off` to say so |
 | `MODEL_VISION` | `auto` | whether the model can see images: `auto` asks the provider's model list, then goes by the model's name; `true` or `false` to say so |
 | `MODEL_IMAGE_MAX_SIDE` | 1568 | images for the model are downscaled to this many pixels on the longest side (PNG; other types pass through) |

@@ -28,6 +28,10 @@ export const ONCE_GRACE_SECONDS = 3600
  * instructions of over 4,000 characters (sources, sections, who gets what), and was refused at 4,000.
  */
 export const MAX_INSTRUCTION = 16_000
+/** The most characters a task's name may have: a few words for lists, not a description. */
+export const MAX_TASK_NAME = 80
+/** How long a name made from the instruction is (characters), before an ellipsis. */
+const FALLBACK_NAME_CHARS = 60
 
 export type ScheduledTaskKind = 'task' | 'follow_up'
 /** When: once at a time (ISO), or on a cron schedule read in the task's time zone. */
@@ -61,6 +65,12 @@ export interface TaskRun {
 
 export interface ScheduledTaskData extends Record<string, unknown> {
   kind: ScheduledTaskKind
+  /**
+   * A few words for lists ("Daily engineering brief", "Recheck CI on !42"): given, or made from the
+   * instruction. Tasks from before names existed get one by the server's upgrade step; until then
+   * `taskName` makes one from the instruction.
+   */
+  name?: string
   instruction: string
   when: TaskWhen
   timezone: string
@@ -85,6 +95,8 @@ export type ScheduledTask = StoredRecord<ScheduledTaskData>
 
 export interface CreateScheduledTaskInput {
   kind?: ScheduledTaskKind
+  /** A few words for lists. Default: made from the instruction (`fallbackTaskName`). */
+  name?: string
   instruction: string
   when: TaskWhen
   /** IANA name. Default UTC. */
@@ -100,6 +112,8 @@ export interface CreateScheduledTaskInput {
 }
 
 export interface ScheduledTaskPatch {
+  /** A new name (renaming it). */
+  name?: string
   instruction?: string
   when?: TaskWhen
   timezone?: string
@@ -160,9 +174,10 @@ export const scheduledTaskSchema: KindSchema = {
   prefix: 'tsk',
   description:
     'An instruction an employee carries out at a time or on a schedule, for someone, reporting somewhere; or a follow-up a session left for itself.',
-  titleField: 'instruction',
+  titleField: 'name',
   core: [
     { name: 'kind', type: 'enum', values: ['task', 'follow_up'], required: true },
+    { name: 'name', type: 'string', description: 'A few words for lists, e.g. "Daily engineering brief".' },
     { name: 'instruction', type: 'string', required: true, description: 'What to do (for a follow-up: the note).' },
     { name: 'when', type: 'json', required: true, description: '`{type:"once", at}` or `{type:"cron", cron}`.' },
     { name: 'timezone', type: 'string', required: true, description: 'IANA name the schedule is read in.' },
@@ -230,6 +245,63 @@ export function checkReport(input: unknown): ReportTarget {
   }
   throw new ValidationError('report must be {type:"chat", channelId, threadId?} or {type:"subject", subject:{system, id}}')
 }
+
+/** Validates a name given by a person or the model: one line, not empty, at most `MAX_TASK_NAME` characters. */
+export function checkTaskName(v: unknown): string {
+  if (typeof v !== 'string' || !v.trim()) throw new ValidationError('name must not be empty')
+  const name = v.replace(/\s+/g, ' ').trim()
+  if (name.length > MAX_TASK_NAME) throw new ValidationError(`name must be at most ${MAX_TASK_NAME} characters: a few words`)
+  return name
+}
+
+/** Clips text to `max` characters at a word boundary, with an ellipsis when it was cut. */
+function clipWords(text: string, max: number): string {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max - 1)
+  const space = cut.lastIndexOf(' ')
+  return `${(space >= max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.\-–—]+$/, '')}…`
+}
+
+/**
+ * A model's answer to "name this task", made into a name: the first line, without quotes, markdown, a
+ * `Name:` label or a final period, clipped to `MAX_TASK_NAME`. Empty when nothing usable is left.
+ */
+export function cleanTaskName(raw: string): string {
+  const first = raw.split('\n').find((l) => l.trim()) ?? ''
+  const name = first
+    .replace(/^\s*(?:[#>*-]+\s*)+/, '')
+    .replace(/^(?:task\s+)?(?:name|title)\s*:\s*/i, '')
+    .replace(/[*_`]/g, '')
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.+$/, '')
+    .trim()
+  return clipWords(name, MAX_TASK_NAME)
+}
+
+/**
+ * A name made from the instruction without a model: its first line, without markdown, clipped at a word
+ * boundary. Used when no name was given and the model can't make one (or isn't there).
+ */
+export function fallbackTaskName(instruction: string): string {
+  const first =
+    instruction
+      .split('\n')
+      .map((l) =>
+        l
+          .replace(/^\s*(?:[#>*-]+\s*)+/, '')
+          .replace(/[*_`]/g, '')
+          .trim(),
+      )
+      .find(Boolean) ?? ''
+  const name = clipWords(first.replace(/\s+/g, ' '), FALLBACK_NAME_CHARS)
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : 'Scheduled task'
+}
+
+/** The task's name: its own, or one made from the instruction (a task from before names existed). */
+export const taskName = (d: Pick<ScheduledTaskData, 'name' | 'instruction'>): string =>
+  d.name?.trim() || fallbackTaskName(d.instruction)
 
 const checkInstruction = (v: unknown, what = 'instruction'): string => {
   if (typeof v !== 'string' || !v.trim()) throw new ValidationError(`${what} is required`)
@@ -312,7 +384,7 @@ export function scheduledTaskEvent(
       : [
           d.instruction,
           '',
-          `(Scheduled task ${task.id}, ${when}${who ? `, asked for by ${who}` : ''}. ${opts.manual ? `Run now${opts.byName ? ` by ${opts.byName}` : ''}` : `This firing: ${firedAt}`}.)`,
+          `(Scheduled task ${task.id} "${taskName(d)}", ${when}${who ? `, asked for by ${who}` : ''}. ${opts.manual ? `Run now${opts.byName ? ` by ${opts.byName}` : ''}` : `This firing: ${firedAt}`}.)`,
           reportHint(d.report),
         ]
   return {
@@ -325,6 +397,7 @@ export function scheduledTaskEvent(
     payload: {
       taskId: task.id,
       kind: d.kind,
+      name: taskName(d),
       at,
       instruction: d.instruction,
       when: d.when as unknown as Json,
@@ -388,6 +461,7 @@ export function createScheduledTasks(opts: ScheduledTasksOptions): ScheduledTask
           : checkGrace(input.graceSeconds)
       const data: ScheduledTaskData = {
         kind,
+        name: input.name === undefined ? fallbackTaskName(instruction) : checkTaskName(input.name),
         instruction,
         when,
         timezone,
@@ -423,6 +497,7 @@ export function createScheduledTasks(opts: ScheduledTasksOptions): ScheduledTask
       const current = await service.require(id)
       const d = current.data
       const p: Partial<ScheduledTaskData> = {}
+      if (patch.name !== undefined) p.name = checkTaskName(patch.name)
       if (patch.instruction !== undefined)
         p.instruction = checkInstruction(patch.instruction, d.kind === 'follow_up' ? 'note' : 'instruction')
       if (patch.timezone !== undefined) p.timezone = checkTimeZone(patch.timezone)

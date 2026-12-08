@@ -37,6 +37,9 @@ import { cn } from '@/lib/utils.ts'
 
 type Filter = 'all' | ScheduleKind
 
+/** The longest name the server takes. */
+const NAME_MAX = 80
+
 const FILTERS: { value: Filter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'task', label: 'Tasks' },
@@ -130,7 +133,10 @@ function ScheduleRow({
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <KindIcon task={task} />
-        <span className="min-w-0 truncate text-fg-secondary" title={task.instruction}>
+        <span className="min-w-0 truncate font-medium text-fg-secondary" data-testid="schedule-name">
+          {task.name}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-fg-quaternary max-sm:hidden" title={task.instruction}>
           {task.instruction}
         </span>
       </div>
@@ -198,6 +204,8 @@ function Row({ id, label, hint, children }: { id: string; label: string; hint?: 
 /** The form's state: what, who, and when. */
 interface FormState {
   employeeId: string
+  /** Empty on a new task: the server makes one from the instruction. */
+  name: string
   instruction: string
   mode: 'once' | 'recurring'
   /** `YYYY-MM-DDTHH:MM`, read in `timezone`. */
@@ -213,6 +221,7 @@ function initialForm(task: ScheduledTask | null, employeeId: string, now: number
   const inAnHour = new Date(Math.ceil((now + 3_600_000) / 900_000) * 900_000).toISOString()
   const base: FormState = {
     employeeId: task?.employee.id ?? employeeId,
+    name: task?.name ?? '',
     instruction: task?.instruction ?? '',
     mode: task?.when.type === 'cron' ? 'recurring' : 'once',
     at: localInputOf(task?.when.type === 'once' ? task.when.at : inAnHour, tz),
@@ -298,6 +307,8 @@ export function ScheduleDialog({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    if (task && !form.name.trim()) return setError('Give it a name.')
+    if (form.name.trim().length > NAME_MAX) return setError(`Keep the name to a few words (at most ${NAME_MAX} characters).`)
     if (!form.instruction.trim()) return setError(followUp ? 'Write the note.' : 'Write what the employee should do.')
     if (!when) return setError('Say when.')
     if (!task && !form.employeeId) return setError('Pick an employee.')
@@ -306,6 +317,7 @@ export function ScheduleDialog({
     try {
       if (task) {
         await api.updateSchedule(task.id, {
+          ...(form.name.trim() !== task.name ? { name: form.name.trim() } : {}),
           instruction: form.instruction,
           when,
           timezone: form.timezone,
@@ -315,6 +327,7 @@ export function ScheduleDialog({
       } else {
         await api.createSchedule({
           employeeId: form.employeeId,
+          ...(form.name.trim() ? { name: form.name.trim() } : {}),
           instruction: form.instruction,
           when,
           timezone: form.timezone,
@@ -362,6 +375,15 @@ export function ScheduleDialog({
               </select>
             </Row>
           )}
+          <Row id="sched-name" label="Name" hint={task ? 'a few words, shown in lists' : 'optional: made from the instruction'}>
+            <Input
+              id="sched-name"
+              value={form.name}
+              maxLength={NAME_MAX}
+              onChange={(e) => set('name', e.target.value)}
+              placeholder={followUp ? 'Recheck CI on !42' : 'Weekly invoice summary'}
+            />
+          </Row>
           <Row
             id="sched-instruction"
             label={followUp ? 'Note' : 'Instruction'}
@@ -541,7 +563,10 @@ function ConfirmDelete({ task, onClose, onDone }: { task: ScheduledTask | null; 
       <DialogContent className="sm:max-w-[420px]">
         <DialogHeader>
           <DialogTitle>Delete this {task?.kind === 'follow_up' ? 'follow-up' : 'scheduled task'}?</DialogTitle>
-          <DialogDescription className="line-clamp-3">{task?.instruction}</DialogDescription>
+          <DialogDescription className="line-clamp-3">
+            <span className="font-medium text-fg-secondary">{task?.name}</span>
+            {task ? `: ${task.instruction}` : null}
+          </DialogDescription>
         </DialogHeader>
         <p className="text-micro text-fg-tertiary">It never runs again. Runs already going aren’t stopped.</p>
         <DialogFooter>

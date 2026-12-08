@@ -130,6 +130,15 @@ export interface StdlibDeps {
    * keeps them over `records` itself (the same records, so the server's scheduler still sees them).
    */
   scheduledTasks?: ScheduledTasks
+  /**
+   * Names a scheduled task from its instruction with one cheap model call (a few words for lists). Called
+   * when a task or follow-up is created without a name; a failure, an empty answer or a slow call falls
+   * back to a name made from the instruction, so creating one never waits on it for long or fails for it.
+   * Optional: without it names are made from the instruction.
+   */
+  nameTask?: (input: TaskNameInput) => Promise<string>
+  /** How long a `nameTask` call may take before the name is made from the instruction (ms). Default 10 s. */
+  nameTaskTimeoutMs?: number
   /** Queues a run for execution (the server wires it to the runner). */
   enqueueRun: (runId: string, opts?: { priority?: number }) => Promise<void>
   /** Wakes a suspended run if its wait is satisfied. */
@@ -241,4 +250,17 @@ export interface PolicyConfig {
   progressEvery?: number
   /** And at least this long since the person last heard anything. Default 2 minutes. */
   progressMinMs?: number
+}
+
+/** What `nameTask` names, and whose call it is (for usage). */
+export interface TaskNameInput {
+  instruction: string
+  kind: 'task' | 'follow_up'
+  employeeId: string
+  requesterId?: string
+  /** The session and run that asked for it, when an employee did. */
+  sessionId?: string
+  runId?: string
+  /** Aborted when the call takes too long. */
+  signal: AbortSignal
 }

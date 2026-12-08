@@ -35,7 +35,7 @@ import {
 import { createPreviews, type Previews } from './previews/index.ts'
 import { EnvironmentMonitor, EnvironmentViews, IdleEnvironmentStopper, environmentRoutes } from './environments/index.ts'
 import { procedureRoutes } from './procedures/index.ts'
-import { scheduleRoutes, trackScheduledRuns } from './schedules/index.ts'
+import { backfillTaskNames, scheduleRoutes, trackScheduledRuns } from './schedules/index.ts'
 import { knowledgeRoutes, registerKnowledgeUse } from './knowledge/index.ts'
 import { projectRoutes } from './projects/index.ts'
 import { localProjectRoutes } from './local-projects/index.ts'
@@ -116,6 +116,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   await upgradeEmployees(services)
   // Work from DMs handled before sessions were marked private gets its mark once.
   await backfillPrivateWork(services)
+  // Scheduled tasks from before names existed get one, in the background: naming may take a model call each.
+  void backfillTaskNames(services).catch((err) => log.warn('could not name scheduled tasks', { err: errorMessage(err) }))
   // An edited employee (personality, instructions, name, role) gets a router context with its current prompt.
   watchEmployeePrompts(services)
   // Router contexts created before a stdlib tool existed (time.now, code.run) get it now.
