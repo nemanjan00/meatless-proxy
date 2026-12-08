@@ -1039,7 +1039,7 @@ export function SettingsPage() {
       </nav>
       <div ref={body} className="min-w-0 flex-1 overflow-auto">
         <div className="mx-auto w-full max-w-[880px] px-4 pt-6 pb-12 md:px-10 md:pt-8">
-          <header className="mb-6">
+          <header className={description && allowed ? 'mb-6' : 'mb-1.5'}>
             <h2 className="text-title2 font-semibold text-foreground" data-assistant-target={`settings-${section}`}>
               {current?.label}
             </h2>

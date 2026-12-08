@@ -243,16 +243,16 @@ export function SharesSettings() {
   const old = items.filter((s) => !live(s))
   return (
     <div className="flex flex-col gap-5" data-testid="shares-settings">
-      <p className="text-fg-tertiary">
+      <p className="text-mini text-fg-tertiary">
         Links to apps running in employees' environments. Each opens the app full-screen on the preview origin for its audience,
         until it expires, is revoked or its environment stops.{' '}
         {list.data.publicShares
           ? 'Public shares (no sign-in) are allowed, and each needs an admin to approve it.'
-          : 'Public shares are off (PREVIEW_PUBLIC_SHARES).'}
+          : 'Public shares (no sign-in) are turned off on this server.'}
       </p>
       {pending.length > 0 && (
         <div>
-          <h3 className="mb-2 text-mini font-medium text-fg-secondary">Waiting for approval</h3>
+          <h3 className="mb-2 text-mini font-medium text-foreground">Waiting for approval</h3>
           <div className="rounded-xl border">
             {pending.map((s) => (
               <ShareRow key={s.id} share={s} onChange={list.reload} showSession />
@@ -261,15 +261,17 @@ export function SharesSettings() {
         </div>
       )}
       <div>
-        <h3 className="mb-2 text-mini font-medium text-fg-secondary">Active</h3>
+        <h3 className="mb-2 text-mini font-medium text-foreground">Active</h3>
         {active.length ? (
-          <div className="rounded-xl border">
+          <div className="rounded-xl border bg-card">
             {active.map((s) => (
               <ShareRow key={s.id} share={s} onChange={list.reload} showSession />
             ))}
           </div>
         ) : (
-          <EmptyState text="No active shares." />
+          <p className="rounded-xl border border-dashed px-4 py-6 text-center text-mini text-fg-tertiary">
+            No active shares. An employee shares a port of its environment when someone asks to see an app.
+          </p>
         )}
       </div>
       {old.length > 0 && (
