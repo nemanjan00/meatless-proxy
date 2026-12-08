@@ -239,7 +239,12 @@ its working directory, so a chart it saves is a file it can share.
 | `DEFAULT_EGRESS` | none | hosts environments and sandboxes may reach when neither the employee's network setting nor the project names any, e.g. `pypi.org,files.pythonhosted.org` |
 | `ENV_PROFILES` | [nemanjan00/dev](https://github.com/nemanjan00/dev-environment) profiles | the toolkits `env.up` offers by name, as JSON `[{ "name", "image", "description" }]`; a project can pick one as its default (`envProfile`) |
 | `ENV_DEFAULT_PROFILE` | `default` | the profile `env.up` uses when the call, the project and the checkout (no Dockerfile) don't decide |
+| `ENV_KEEP_ALIVE_MAX` | `3` | the most environments one employee may keep alive (`env.up { keepAlive: true }`: not stopped when idle, started again after a host reboot); `0` turns keep-alive off |
+| `ENV_TERMINAL` | `admins` | who may open a web terminal into an environment from the Environment page: `admins`, `requesters` (also the person the session's work is for) or `off`. A shell can read the secrets set in the environment |
+| `ENV_TERMINAL_IDLE_MINUTES` | `15` | a web terminal without input this long is closed |
+| `ENV_TERMINAL_MAX_SESSIONS` | `2` | the most web terminals open to one environment at once |
 | `DOCKER_DIRECT_NETWORK` | `true` | `false` turns every employee's "Direct network (no proxy)" setting into no network |
+| `PREVIEW_PUBLIC_SHARES` | `false` | `true` allows public shares of a port (`env.share { audience: 'public' }`: no sign-in), each still approved by an admin |
 | `DOCKER_NAME_PREFIX` | `mp-` | prefix of every container and network (and their `mp.deployment` label); give each deployment on one Docker host its own, e.g. `mp-e2e-` |
 | `SANDBOX_ENABLED` | `true` | turn code execution off (it also needs `DOCKER_ENABLED`) |
 | `CODE_MAX_TOOL_CALLS` | 200 | code mode: tool calls one `code.run` cell may make from its code (more are refused with an error the code sees) |

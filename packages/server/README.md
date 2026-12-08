@@ -51,7 +51,11 @@ first by a small built-in loader; variables already set win.
 | `SANDBOX_USER` | `1000:1000` | The sandbox user, the same as the app's so both can write the files volume |
 | `SANDBOX_CPUS` / `SANDBOX_MEMORY_MB` / `SANDBOX_PIDS` | `1` / `1024` / `256` | Limits per employee's sandbox container |
 | `SANDBOX_IDLE_MINUTES` | `15` | Idle kernels, then idle containers, are stopped |
-| `ENV_IDLE_STOP_MINUTES` | `120` | Environments nobody used this long (no `env.exec`, no run, no one viewing the preview or desktop) are stopped; `0` turns it off |
+| `ENV_IDLE_STOP_MINUTES` | `120` | Environments nobody used this long (no `env.exec`, no run, no one viewing the preview or desktop or in a terminal) are stopped, unless kept alive; `0` turns it off |
+| `ENV_KEEP_ALIVE_MAX` | `3` | the most environments one employee may keep alive (`env.up { keepAlive: true }`: not stopped when idle, started again after a host reboot); `0` turns keep-alive off |
+| `ENV_TERMINAL` | `admins` | who may open a web terminal into an environment from the Environment page: `admins`, `requesters` (also the person the session's work is for) or `off`. A shell can read the secrets set in the environment |
+| `ENV_TERMINAL_IDLE_MINUTES` | `15` | a web terminal without input this long is closed |
+| `ENV_TERMINAL_MAX_SESSIONS` | `2` | the most web terminals open to one environment at once |
 | `MCP_SERVERS` | `[]` | JSON array of MCP servers, or a path to a JSON file (see below) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` (JSON lines) |
 | `MP_BOOTSTRAP` | `true` | Seed an empty store at startup |
@@ -92,6 +96,7 @@ first by a small built-in loader; variables already set win.
 | `METRICS_TOKEN` | none | A bearer token (16+ characters) that may read `/metrics`, besides admins |
 | `PREVIEW_DOMAIN` | none | Live previews' domain: each preview is `<env>-<port>.<PREVIEW_DOMAIN>` (needs `PUBLIC_URL`, wildcard DNS and a wildcard certificate), and the UI may frame `https://*.<PREVIEW_DOMAIN>` and nothing else. See [Live previews](#live-previews) |
 | `PREVIEW_PORT` | `3001` | The preview listener. Without `PREVIEW_DOMAIN` it is the previews' (and artifacts') origin (the harness's host on this port); with it, the reverse proxy sends `*.<PREVIEW_DOMAIN>` here. `0` turns previews and artifacts off |
+| `PREVIEW_PUBLIC_SHARES` | `false` | Public shares of a port (no sign-in), each approved by an admin. See [Live previews](#live-previews) |
 | `ARTIFACTS_PUBLIC_LINKS` | `false` | Artifacts may get a public link (no sign-in), each approved by an admin. See [Artifacts](#artifacts) |
 | `ARTIFACT_CDNS` | none | Comma-separated https origins artifact pages may load scripts, styles, fonts and images from (e.g. `https://cdn.jsdelivr.net`). Never `connect-src`: pages reach no network |
 | `ARTIFACT_MAX_BYTES` | 25 MB | The most one artifact version holds (one file at most 10 MB, 200 files) |
@@ -381,8 +386,20 @@ just wrote or installed.
   and is an HMAC under a key derived from `SECRETS_KEY`, scoped to the
   environment, the port and the viewer. `url` is
   `<preview origin>/__mp_preview/auth?token=…`: the UI puts it in the frame or
-  opens it full screen. `env.preview` only links the session's Preview tab
-  (`/sessions/<id>?tab=preview&port=5173`); tokens are minted for whoever opens it.
+  opens it full screen. `env.preview` gives the app's own address (`url`) and the
+  session's Preview tab (`dashboardUrl`), both absolute; tokens are minted for
+  whoever opens them.
+- **The bounce** (`src/previews/share-routes.ts`): a page load on a preview
+  origin without a valid cookie is redirected to `/previews/open?env=&port=&path=`
+  on the harness, which signs the viewer in (or says whom to ask for a link),
+  checks they may see it (the session, or a live share), mints a token and sends
+  them back to the same path. Only safe paths, only that preview's origin.
+- **Shares** (`src/previews/shares.ts`, `env.share`): `people` shares give each
+  person a personal link on the preview origin (`/__mp_preview/s/…`, no sign-in
+  needed), `session`/`company` shares widen who the bounce lets in, `public`
+  shares (`PREVIEW_PUBLIC_SHARES`, admin-approved) carry a key in
+  `/p/<id>?key=`. Expiry, revocation (per share or per person) and the
+  environment going away end them; every opening is recorded on the share.
 - **The preview listener** exchanges a token for the `mp_preview` cookie
   (httpOnly, host-only, `Path=/`, 12 hours sliding; `SameSite=None; Secure` over
   https, `SameSite=Lax` over plain http, where browsers refuse `None`), then

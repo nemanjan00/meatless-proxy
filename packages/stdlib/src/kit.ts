@@ -104,6 +104,14 @@ export interface EnvMeta {
   services?: string[]
   /** The secrets set in its environment variables (env.up `secrets`), by name. */
   secrets?: string[]
+  /** Files shared with the employee, mounted at `/shared/<owner><path>` (read-write for a write grant). */
+  shared?: { owner: string; path: string; writable?: boolean }[]
+  /** Start commands: run after it starts and after every restart, supervised (env.up `start`). */
+  start?: string[]
+  /** The main container's start time the start commands were last launched for: another one means they need launching. */
+  startFor?: string
+  /** Exempt from the idle stop (env.up `keepAlive`), while its session isn't abandoned. */
+  keepAlive?: boolean
 }
 
 export interface ParamSpec {

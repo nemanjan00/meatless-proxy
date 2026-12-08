@@ -8,6 +8,7 @@ import {
   DesktopDialog,
   EnvironmentSheet,
   ExecLine,
+  KeptAliveBadge,
   MetricsInline,
   NetworkBadge,
   StopEnvironmentDialog,
@@ -184,6 +185,7 @@ function EnvironmentRow({ env, now, actions }: { env: Environment; now: number; 
           <TooltipContent>Desktop (Xvfb and VNC)</TooltipContent>
         </Tooltip>
       )}
+      {env.keepAlive && <KeptAliveBadge className="hidden sm:inline-flex" />}
       <ExecLine exec={env.exec} now={now} className="hidden max-w-72 sm:inline-flex" />
       <span className="ml-auto flex shrink-0 items-center gap-3 sm:gap-4">
         {env.ports.length > 0 && (

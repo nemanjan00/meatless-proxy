@@ -95,6 +95,44 @@ export function previewOrigin(
 }
 
 /**
+ * The preview origin's own entry point (`?env=&port=`), for port mode, where one origin serves every preview and the
+ * host alone doesn't say which: with a cookie for that preview it goes to `/`, else it bounces to the harness.
+ */
+export const PREVIEW_OPEN_PATH = '/__mp_preview/open'
+
+/** Why previews can't be served (null: they can): a runtime with previews, and a place to serve them. */
+export function previewsOff(config: PreviewConfig, runtimeHasPreviews: boolean): string | null {
+  const mode = previewMode(config)
+  if (!runtimeHasPreviews) return 'the container runtime has no previews'
+  if (mode.kind === 'port' && !mode.port) return 'PREVIEW_PORT is 0'
+  if (mode.kind === 'domain' && !config.PUBLIC_URL)
+    return 'PREVIEW_DOMAIN needs PUBLIC_URL (the harness origin allowed to frame previews)'
+  return null
+}
+
+/**
+ * A preview's origin as a link for anyone (no request to take the host from): its own domain, `PREVIEW_PUBLIC_URL`,
+ * or `PUBLIC_URL`'s host on the preview port. Null when none of them says where.
+ */
+export function publicPreviewOrigin(config: PreviewConfig, scope: { envId: string; port: number }): string | null {
+  const mode = previewMode(config)
+  if (mode.kind === 'port' && !mode.publicOrigin && !config.PUBLIC_URL) return null
+  return previewOrigin(config, scope, '')
+}
+
+/**
+ * The address to post for a running app: the preview's own origin (`https://<env>-<port>.<PREVIEW_DOMAIN>/`), or in
+ * port mode the origin's entry point for that preview. Whoever opens it without a cookie is sent to the harness, which
+ * lets them in if they may see it (docs/spec.md "Live previews"). Null when it can't be made absolute.
+ */
+export function publicPreviewUrl(config: PreviewConfig, scope: { envId: string; port: number }): string | null {
+  const origin = publicPreviewOrigin(config, scope)
+  if (!origin) return null
+  if (previewMode(config).kind === 'domain') return `${origin}/`
+  return `${origin}${PREVIEW_OPEN_PATH}?${new URLSearchParams({ env: scope.envId, port: String(scope.port) })}`
+}
+
+/**
  * `frame-src` for the harness UI's CSP: the preview origins and nothing else. In port mode without
  * `PUBLIC_URL` it depends on the host the UI is served at (`requestHost`).
  */

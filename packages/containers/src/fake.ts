@@ -17,7 +17,10 @@ import {
   type Process,
   type RuntimeFeatures,
   type SpawnOptions,
+  type TerminalOptions,
+  type TerminalProcess,
   invalidDesktop,
+  invalidTerminalSize,
   invalidEntryPath,
   invalidExpose,
   invalidNetworkSpec,
@@ -81,6 +84,13 @@ export interface FakeSpawnCall {
   env?: Record<string, string>
   workdir?: string
   at: string
+}
+
+/** A terminal started with `terminal`: its size, and every resize since. */
+export interface FakeTerminalCall extends FakeSpawnCall {
+  cols: number
+  rows: number
+  resizes: { cols: number; rows: number }[]
 }
 
 /** What a spawn handler drives: the fake process's side of stdin, stdout, stderr and its exit. */
@@ -156,6 +166,15 @@ export interface FakeRuntime extends ContainerRuntime {
   readonly spawns: FakeSpawnCall[]
   /** Processes that haven't ended yet. */
   running(): number
+  /**
+   * A pseudo-terminal process: played by the spawn handlers like `spawn` (it shows up in `spawns` too),
+   * with its output merged. Without a matching handler, it echoes its input and exits on `exit\n`.
+   */
+  terminal(envId: string, cmd: string[], opts?: TerminalOptions): Promise<TerminalProcess>
+  /** Every terminal started, in order, with its resizes. */
+  readonly terminals: FakeTerminalCall[]
+  /** Starts a stopped environment again: running, with a new `startedAt`. */
+  startEnv(envId: string): Promise<EnvInfo>
   /** Writes a file into an environment's filesystem (creating parent directories), as a process in it would. */
   writeFile(envId: string, path: string, content: string | Uint8Array, opts?: Partial<Omit<FakeFile, 'type' | 'content'>>): void
   /** A file's content as text, or null when there is none. */
@@ -203,6 +222,7 @@ export function fakeRuntime(opts: FakeRuntimeOptions = {}): FakeRuntime {
   const previewTargets = new Map<string, PreviewTarget>()
   const spawnRules: { match: FakeMatcher; handler: FakeSpawnHandler }[] = []
   const spawns: FakeSpawnCall[] = []
+  const terminals: FakeTerminalCall[] = []
   const screenshots = new Map<string, Uint8Array | Error>()
   const statOverrides = new Map<string, Partial<ContainerStats>>()
   const images = new Map<string, Partial<Omit<ImageInfo, 'ref'>> | null>()
@@ -460,6 +480,59 @@ export function fakeRuntime(opts: FakeRuntimeOptions = {}): FakeRuntime {
         },
       }
       return proc
+    },
+
+    terminals,
+
+    async terminal(envId, cmd, o: TerminalOptions = {}) {
+      const cols = o.cols ?? 80
+      const rows = o.rows ?? 24
+      const bad = invalidTerminalSize(cols, rows)
+      if (bad) throw new ValidationError(bad)
+      const interactive = !spawnRules.some((r) => matches(r.match, cmd))
+      const proc = await runtime.spawn(envId, cmd, {
+        ...(o.env ? { env: o.env } : {}),
+        ...(o.workdir ? { workdir: o.workdir } : {}),
+        onOutput: (c) => o.onOutput?.(c.text),
+      })
+      const call: FakeTerminalCall = { ...spawns.at(-1)!, cols, rows, resizes: [] }
+      terminals.push(call)
+      let ended = false
+      void proc.exited.then(() => {
+        ended = true
+      })
+      // Like a shell on a TTY: what is typed comes back, and `exit` ends it.
+      if (interactive) {
+        let line = ''
+        const write = proc.write
+        proc.write = async (data) => {
+          const text = typeof data === 'string' ? data : Buffer.from(data).toString('utf8')
+          o.onOutput?.(text)
+          line += text
+          if (/(^|\n|\r)exit(\r|\n)/.test(line)) {
+            proc.end()
+            return
+          }
+          line = line.slice(-64)
+          return write(data)
+        }
+      }
+      return Object.assign(proc, {
+        async resize(c: number, r: number) {
+          const badSize = invalidTerminalSize(c, r)
+          if (badSize) throw new ValidationError(badSize)
+          if (!ended) call.resizes.push({ cols: c, rows: r })
+        },
+      })
+    },
+
+    async startEnv(envId) {
+      const env = live(envId)
+      if (env.info.status !== 'running') {
+        env.info.status = 'running'
+        env.info.startedAt = new Date(Math.max(clock.now(), Date.parse(env.info.startedAt ?? '') + 1 || 0)).toISOString()
+      }
+      return copy(env.info)
     },
 
     onSpawn(match, handler) {

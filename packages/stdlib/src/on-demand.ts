@@ -44,6 +44,8 @@ export const CORE_TOOLS: readonly string[] = [
   'employees.propose',
   'employees.propose_change',
   'env.exec',
+  // Running something for a person ends with a link for them: the share, not a guessed host.
+  'env.share',
   'env.up',
   'fs.list',
   'fs.read',
@@ -167,9 +169,9 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
   },
   {
     name: 'environments',
-    about: 'live previews, desktop screenshots, logs, stopping',
+    about: 'live previews, revoking shares, desktop screenshots, logs, stopping',
     tools: ['env.*'],
-    list: 'env.preview/screenshot/logs/down',
+    list: 'env.status/preview/unshare/screenshot/logs/down',
   },
   {
     name: 'skills',

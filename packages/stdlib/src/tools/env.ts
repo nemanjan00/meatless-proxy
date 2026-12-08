@@ -3,7 +3,17 @@ import { mkdir } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import type { Json } from '@mp/core'
 import { createRedactor } from '@mp/secrets'
-import { DESKTOP_DISPLAY, egressEntryCovered, invalidExpose, type ContainerRuntime, type EnvSpec } from '@mp/containers'
+import {
+  DESKTOP_DISPLAY,
+  START_DIR,
+  egressEntryCovered,
+  invalidExpose,
+  invalidStart,
+  launchStart,
+  startLogs,
+  type ContainerRuntime,
+  type EnvSpec,
+} from '@mp/containers'
 import type { Session } from '@mp/sessions'
 import type { ToolContext, ToolHandler } from '@mp/tools'
 import { DEFAULT_ENV_PROFILES, describeProfiles, envProfile } from '../env-profiles.ts'
@@ -102,6 +112,19 @@ const FILES_NOTE =
 const ENV_NOTE =
   "A checkout is at /workspace and every repository of the environment at /repos/<name> (repos says which: your checkouts are writable, a ref's copy is read-only). Read-only git works inside (git log, show, diff, grep, status, branch -a): the history is mounted read-only. Commit and push only with the git.* tools: git commit inside fails."
 
+/** The most kept-alive environments one employee may have running, unless the deployment says (`ENV_KEEP_ALIVE_MAX`). */
+export const DEFAULT_KEEP_ALIVE_MAX = 3
+
+/** Told with every environment: what survives, and how to keep an app running for people. */
+export const PERSIST_NOTE =
+  'What survives env.down, a restart or the idle stop: the repositories (commit and push with git.*) and /files. Everything else is lost: packages installed outside them, files elsewhere, running processes. For an app people use beyond this session, keep its code in /files/<app> (or a repository), run it with start (supervised: restarted when it crashes and after every restart) and keepAlive: true so it is not stopped when idle.'
+/** The same, for an environment without the employee's files (they aren't on disk here). */
+export const PERSIST_NOTE_NO_FILES =
+  'What survives env.down, a restart or the idle stop: only the repositories (commit and push with git.*). Everything else is lost: packages installed, other files, running processes. For an app people use beyond this session, keep its code in a repository, run it with start (supervised: restarted when it crashes and after every restart) and keepAlive: true so it is not stopped when idle.'
+
+/** Where files shared with the employee are in an environment: `/shared/<owner>/<path>`. */
+export const SHARED_MOUNT = '/shared'
+
 /** Added to env.up's note when the environment has no network. */
 const NO_NETWORK_NOTE = 'It has no network: nothing can be installed, so pick an image that already has the tools you need.'
 /** Added when it has one. */
@@ -143,22 +166,29 @@ const exposedOf = (env: object | null): number[] => {
 }
 
 /**
- * The harness UI link to a session's live preview of `port`: its session page with the Preview tab
- * open. Relative to the harness's own origin, so it works in chat and in the UI. It carries no token:
- * the UI mints one for whoever signed in opens it.
+ * A harness path as a link to post: absolute with the harness's public address (`PUBLIC_URL`), so it opens
+ * wherever it is posted (Slack, email), and the path itself when the deployment has none. Live, a relative
+ * link made the model guess the host.
  */
-export const previewLink = (sessionId: string, port: number) =>
-  `/sessions/${encodeURIComponent(sessionId)}?tab=preview&port=${port}`
+export const harnessUrl = (path: string, publicUrl?: string) => (publicUrl ? `${publicUrl.replace(/\/+$/, '')}${path}` : path)
+
+/**
+ * The harness UI link to a session's live preview of `port`: its session page with the Preview tab
+ * open, absolute with `publicUrl`. It carries no token: the UI mints one for whoever signed in opens it.
+ */
+export const previewLink = (sessionId: string, port: number, publicUrl?: string) =>
+  harnessUrl(`/sessions/${encodeURIComponent(sessionId)}?tab=preview&port=${port}`, publicUrl)
 
 /**
  * The harness UI link to a session's live desktop: its Preview tab with the desktop open. Like
  * `previewLink`, it carries no token: the UI mints a single-use one, scoped to the viewer, on open.
  */
-export const desktopLink = (sessionId: string) => `/sessions/${encodeURIComponent(sessionId)}?tab=preview&desktop=1`
+export const desktopLink = (sessionId: string, publicUrl?: string) =>
+  harnessUrl(`/sessions/${encodeURIComponent(sessionId)}?tab=preview&desktop=1`, publicUrl)
 
 /** What env.up tells about a desktop. */
-const desktopOf = (sessionId: string) => ({
-  url: desktopLink(sessionId),
+const desktopOf = (sessionId: string, publicUrl?: string) => ({
+  url: desktopLink(sessionId, publicUrl),
   display: DESKTOP_DISPLAY,
   note: `A virtual screen: programs you start with env.exec draw on it (DISPLAY=${DESKTOP_DISPLAY} is set), e.g. a headed browser. People watch it live at url (share it as [Desktop](url)). env.screenshot saves what it shows to your files, for image.view.`,
 })
@@ -196,6 +226,19 @@ const sessionSecretsOf = (session: Session): string[] => {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 }
 
+/** The start commands a session's environments get when env.up doesn't give any: the last ones it gave. */
+const sessionStartOf = (session: Session): string[] => {
+  const v = session.data.meta?.envStart
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+}
+
+/** What env.up says about start commands. */
+const startView = (commands: string[], error?: string) => ({
+  commands,
+  logs: `env.logs shows each command's output (kept in ${START_DIR} in the environment)`,
+  ...(error ? { error } : {}),
+})
+
 /** Told when an environment has secrets. */
 const secretsNote = (names: string[]) =>
   `Secrets set as environment variables: ${names.map((n) => `$${n}`).join(', ')}. Use them by name (e.g. in .npmrc as \${NPM_TOKEN}); never print them: their values are masked in outputs.`
@@ -207,6 +250,16 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
    * values are masked.
    */
   const injected = new Map<string, string[]>()
+  /** Links the model posts are absolute with the harness's public address. */
+  const publicUrl = kit.deps.config.publicUrl
+  /**
+   * A port's links: `url` the app's own address on the preview origin (anyone allowed opens it), else the session's
+   * Preview tab; `dashboardUrl` the Preview tab, absolute.
+   */
+  const previewOf = (sessionId: string, envId: string, port: number) => {
+    const dashboardUrl = previewLink(sessionId, port, publicUrl)
+    return { port, url: kit.deps.previewUrl?.(envId, port) ?? dashboardUrl, dashboardUrl }
+  }
 
   /** Masks an environment's secrets: the values it started with and their current ones. */
   const redactorFor = async (session: Session, env: { id: string; projectId?: string; secrets?: string[] }) => {
@@ -219,6 +272,22 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
         })
       : {}
     return createRedactor([...Object.values(now), ...(injected.get(env.id) ?? [])])
+  }
+
+  /**
+   * The employee's other environments kept alive and running (another session's, whose meta still points
+   * at it), for the `keepAlive` cap.
+   */
+  const keptAliveElsewhere = async (employeeId: string, sessionId: string): Promise<string[]> => {
+    const out: string[] = []
+    for (const e of await runtime.listEnvs({ 'mp.employee': employeeId })) {
+      const sid = e.labels['mp.session']
+      if (!sid || sid === sessionId || e.status !== 'running') continue
+      const other = await kit.deps.sessions.get(sid)
+      const meta = other ? envOf(other) : null
+      if (meta?.id === e.id && meta.keepAlive === true && other!.data.status !== 'abandoned') out.push(e.id)
+    }
+    return out
   }
 
   /**
@@ -280,7 +349,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
     {
       name: 'env.up',
       description:
-        "Start this session's environment (containers on a private network) to explore, build, test or run code. Each repository is at /repos/<name>, one also at /workspace (the working directory). repos: projects to bring up together; a project id checks it out first if needed (your own writable branch, like git.checkout); { project, ref } mounts a read-only copy of a branch or commit. Without repos: every checkout of this session. Read-only git works inside (log, show, diff, grep); commit and push only with the git.* tools. /files is your filesystem root: copy what you build there to attach or share it. One environment per session: calling it again returns the running one; restart: true restarts it to add repositories or change its image (files outside the repositories and /files are lost). The result says its network (via proxy to allowed hosts, direct, or none): with network install what the work needs; without it nothing installs, so pick the profile with your tools. expose ports (listening on 0.0.0.0) to let people watch a dev server live (env.preview); desktop: true for GUI programs (env.screenshot).",
+        "Start this session's environment (containers on a private network) to explore, build, test or run code. Each repository is at /repos/<name>, one also at /workspace (the working directory). repos: projects to bring up together; a project id checks it out first if needed (your own writable branch, like git.checkout); { project, ref } mounts a read-only copy of a branch or commit. Without repos: every checkout of this session. Read-only git works inside (log, show, diff, grep); commit and push only with the git.* tools. /files is your filesystem root: copy what you build there to attach or share it. One environment per session: calling it again returns the running one; restart: true restarts it to add repositories or change its image (files outside the repositories and /files are lost). The result says its network (via proxy to allowed hosts, direct, or none): with network install what the work needs; without it nothing installs, so pick the profile with your tools. expose ports (listening on 0.0.0.0) to let people watch a dev server live (env.preview); desktop: true for GUI programs (env.screenshot). Only the repositories and /files survive a restart, env.down or the idle stop: for an app people keep using, put its code in /files/<app> or a repository, run it with start (supervised, restarted after crashes and restarts) and keepAlive: true.",
       effect: 'idempotent',
       params: {
         properties: {
@@ -351,6 +420,16 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
             type: 'boolean',
             description: 'A virtual screen (1440x900, DISPLAY=:99) for GUI programs and headed browsers; people watch it live.',
           },
+          start: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Shell commands run in the background after the environment starts and after every restart, each supervised: restarted with a backoff when it exits, its output in env.logs. E.g. ["cd /files/todo-app && node server.js"]. On a running environment it replaces the running ones. Default: the ones this session gave last; [] for none.',
+          },
+          keepAlive: {
+            type: 'boolean',
+            description: `Keep it running while nobody uses it (not stopped when idle), for an app people use beyond this session. At most ${kit.deps.config.envKeepAliveMax ?? DEFAULT_KEEP_ALIVE_MAX} of your environments at once; an admin can turn it off. Default: what this session asked for last.`,
+          },
         },
       },
     },
@@ -408,6 +487,24 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       secretNames = secretNames.filter((n) => secretValues[n] !== undefined)
       const clash = secretNames.filter((n) => a.env && Object.hasOwn(a.env, n))
       if (clash.length) return fail(`${clash.join(', ')} is both in env and in secrets: leave it out of env`)
+      // Start commands and keep-alive: the ones given, else what this session asked for last.
+      const badStart = invalidStart(a.start)
+      if (badStart.length) return fail('start must be a list of shell commands', { issues: badStart })
+      if (a.keepAlive !== undefined && typeof a.keepAlive !== 'boolean') return fail('keepAlive must be true or false')
+      const startArg = a.start === undefined ? null : (a.start as string[]).map((c) => c.trim())
+      const startCmds = startArg ?? sessionStartOf(session)
+      const keepAlive = a.keepAlive === undefined ? session.data.meta?.envKeepAlive === true : a.keepAlive === true
+      if (keepAlive && envOf(session)?.keepAlive !== true) {
+        const max = kit.deps.config.envKeepAliveMax ?? DEFAULT_KEEP_ALIVE_MAX
+        if (max <= 0)
+          return fail('keepAlive is off in this deployment (ENV_KEEP_ALIVE_MAX=0): environments are stopped when idle')
+        const others = await keptAliveElsewhere(ctx.employeeId, session.id)
+        if (others.length >= max)
+          return fail(
+            `you already keep ${others.length} environments alive, the most allowed (${max}): env.down one of them, or ask an admin to turn keep-alive off for one on the Environments page`,
+            { keptAlive: others },
+          )
+      }
       let restarted: string | undefined
       // A restart keeps what it ran (its profile or image) unless it's given another.
       let previous: { profile?: string; image?: string } | undefined
@@ -442,11 +539,54 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
               ? [`the environment is already running with its own secrets: to change them, call ${restartCall(a)}`]
               : []),
           ]
+          // Start commands and keep-alive change without a restart.
+          let liveStart = current.start ?? []
+          let startChanged = false
+          let startError: string | undefined
+          if (startArg !== null && JSON.stringify(startArg) !== JSON.stringify(liveStart)) {
+            const r = await launchStart(runtime, info.id, startArg).catch((e: unknown) => ({
+              exitCode: -1,
+              stdout: '',
+              stderr: e instanceof Error ? e.message : String(e),
+            }))
+            if (r.exitCode !== 0)
+              startError = `the start commands could not be started: ${r.stderr.slice(-300) || r.stdout.slice(-300)}`
+            else {
+              liveStart = startArg
+              startChanged = true
+              notes.push(
+                startArg.length
+                  ? 'start commands replaced: the earlier ones were stopped and these started'
+                  : 'start commands stopped',
+              )
+            }
+          }
+          const liveKeep = a.keepAlive === undefined ? current.keepAlive === true : keepAlive
+          if (startChanged || liveKeep !== (current.keepAlive === true)) {
+            await kit.patchMeta(session.id, (m) => {
+              const e = (m.env ?? {}) as Record<string, Json>
+              if (e.id !== info.id) return m
+              const { start: _s, startFor: _f, keepAlive: _k, ...rest } = e
+              return {
+                ...m,
+                envStart: liveStart,
+                envKeepAlive: liveKeep,
+                env: {
+                  ...rest,
+                  ...(liveStart.length ? { start: liveStart, startFor: info.startedAt ?? info.createdAt } : {}),
+                  ...(liveKeep ? { keepAlive: true } : {}),
+                },
+              }
+            })
+            kit.deps.bus?.publish('env.changed', { sessionId: session.id, envId: info.id, op: 'up' })
+          }
           return ok({
             envId: info.id,
             name: info.name,
             status: info.status,
             existing: true,
+            ...(liveStart.length || startError ? { start: startView(liveStart, startError) } : {}),
+            ...(liveKeep ? { keepAlive: true } : {}),
             ...(current.checkouts?.length
               ? {
                   repos: current.checkouts
@@ -456,8 +596,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
               : {}),
             ...(missing.length ? { missing } : {}),
             ...(current.network ? { network: current.network } : {}),
-            ...(exposed.length ? { previews: exposed.map((port) => ({ port, url: previewLink(session.id, port) })) } : {}),
-            ...(current.desktop ? { desktop: desktopOf(session.id) } : {}),
+            ...(exposed.length ? { previews: exposed.map((port) => previewOf(session.id, current.id, port)) } : {}),
+            ...(current.desktop ? { desktop: desktopOf(session.id, publicUrl) } : {}),
             ...(current.secrets?.length ? { secrets: current.secrets } : {}),
             ...(notes.length ? { note: notes.join('; ') } : {}),
           })
@@ -638,6 +778,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       const filesRoot = kit.deps.config.filesDir
       const ownFiles = filesRoot && /^[A-Za-z0-9_-]+$/.test(ctx.employeeId) ? resolve(filesRoot, ctx.employeeId) : null
       if (ownFiles) await mkdir(ownFiles, { recursive: true })
+      // Files shared with the employee, at /shared/<owner><path>: read-only, or read-write for a write grant.
+      const shared = ownFiles && filesRoot ? await sharedMounts(kit, filesRoot, ctx.employeeId, emp.data.contactId) : []
       const mounts = [
         ...(workspace
           ? [
@@ -651,6 +793,11 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
             ]
           : []),
         ...(ownFiles ? [{ hostPath: ownFiles, containerPath: FILES_MOUNT }] : []),
+        ...shared.map((m) => ({
+          hostPath: m.hostPath,
+          containerPath: m.containerPath,
+          ...(m.writable ? {} : { readOnly: true }),
+        })),
       ]
       const envVars = {
         ...(workspace ? GIT_SAFE_ENV : {}),
@@ -673,6 +820,17 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
         labels: { 'mp.session': session.id, 'mp.employee': ctx.employeeId },
       }
       const info = await runtime.createEnv(spec)
+      // The start commands, supervised in the background. A failure to launch them doesn't undo the environment.
+      let startError: string | undefined
+      if (startCmds.length) {
+        const r = await launchStart(runtime, info.id, startCmds).catch((e: unknown) => ({
+          exitCode: -1,
+          stdout: '',
+          stderr: e instanceof Error ? e.message : String(e),
+        }))
+        if (r.exitCode !== 0)
+          startError = `the start commands could not be started: ${r.stderr.slice(-300) || r.stdout.slice(-300)}`
+      }
       if (secretNames.length) {
         injected.set(info.id, Object.values(secretValues))
         // Every use is recorded: which secrets, which session and call. Never the values.
@@ -696,6 +854,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       await kit.patchMeta(session.id, (m) => ({
         ...m,
         envSecrets: secretNames,
+        envStart: startCmds,
+        envKeepAlive: keepAlive,
         env: {
           id: info.id,
           name: info.name,
@@ -712,6 +872,11 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
             : {}),
           ...(a.services ? { services: (a.services as { name: unknown }[]).map((x) => String(x.name)) } : {}),
           ...(secretNames.length ? { secrets: secretNames } : {}),
+          ...(shared.length
+            ? { shared: shared.map((x) => ({ owner: x.owner, path: x.path, ...(x.writable ? { writable: true } : {}) })) }
+            : {}),
+          ...(startCmds.length && !startError ? { start: startCmds, startFor: info.startedAt ?? info.createdAt } : {}),
+          ...(keepAlive ? { keepAlive: true } : {}),
         },
       }))
       kit.deps.bus?.publish('env.changed', { sessionId: session.id, envId: info.id, op: 'up' })
@@ -725,10 +890,13 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
         ...(profile ? { profile } : {}),
         ...(repoMounts.length ? { repos: repoMounts.map(repoView) } : {}),
         network,
-        ...(expose.length ? { previews: expose.map((port) => ({ port, url: previewLink(session.id, port) })) } : {}),
-        ...(desktop ? { desktop: desktopOf(session.id) } : {}),
+        ...(expose.length ? { previews: expose.map((port) => previewOf(session.id, info.id, port)) } : {}),
+        ...(desktop ? { desktop: desktopOf(session.id, publicUrl) } : {}),
         ...(ownFiles ? { files: FILES_MOUNT } : {}),
+        ...(shared.length ? { shared: shared.map((x) => ({ path: x.containerPath, writable: x.writable })) } : {}),
         ...(secretNames.length ? { secrets: secretNames } : {}),
+        ...(startCmds.length ? { start: startView(startCmds, startError) } : {}),
+        ...(keepAlive ? { keepAlive: true } : {}),
         note: [
           ...(restarted ? [restarted] : []),
           ...(fallbackNote ? [fallbackNote] : []),
@@ -736,6 +904,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           net.direct || net.allow.length ? NETWORK_NOTE : NO_NETWORK_NOTE,
           ...(ownFiles ? [FILES_NOTE] : []),
           ...(secretNames.length ? [secretsNote(secretNames)] : []),
+          ownFiles ? PERSIST_NOTE : PERSIST_NOTE_NO_FILES,
         ].join(' '),
       })
     }),
@@ -822,7 +991,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
   kit.tool(
     {
       name: 'env.logs',
-      description: "The latest logs of this session's environment (or another of your sessions', for reviews).",
+      description:
+        "The latest logs of this session's environment (or another of your sessions', for reviews), and its start commands' output (env.up start).",
       effect: 'read',
       params: { properties: { tail: { type: 'number', description: 'Lines. Default 200.' }, sessionId: { type: 'string' } } },
     },
@@ -830,8 +1000,16 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       const session = await kit.ownSession(a.sessionId, ctx)
       const env = envOf(session)
       if (!env) return fail('this session has no environment')
-      const logs = await runtime.logs(env.id, { tail: Math.min(Math.max(1, a.tail ?? 200), 2000) })
-      return ok({ envId: env.id, logs: tail((await redactorFor(session, env))(logs), 12000) })
+      const lines = Math.min(Math.max(1, a.tail ?? 200), 2000)
+      const logs = await runtime.logs(env.id, { tail: lines })
+      const redact = await redactorFor(session, env)
+      // The start commands' output is in their own logs, inside the environment.
+      const started = env.start?.length ? await startLogs(runtime, env.id, lines).catch(() => '') : ''
+      return ok({
+        envId: env.id,
+        logs: tail(redact(logs), 12000),
+        ...(env.start?.length ? { start: env.start, startLogs: tail(redact(started), 12000) } : {}),
+      })
     },
   )
 
@@ -839,7 +1017,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
     {
       name: 'env.preview',
       description:
-        "A link people open to watch a port of your environment live (from env.up's expose), in this session's Preview tab of the harness UI. Share it in chat, e.g. [Preview](link). It reloads as you commit.",
+        "The link to a port of your environment (from env.up's expose): url is the running app's own address, for people who can read this session (anyone else is asked to sign in, or needs env.share). Post url exactly as it is, never guess a host. dashboardUrl is the session's Preview tab in the harness, which reloads as you commit.",
       effect: 'read',
       params: {
         properties: {
@@ -859,7 +1037,188 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       if (!ports.includes(port)) return fail(`port ${port} is not exposed`, { ports })
       const info = await runtime.getEnv(env.id)
       if (!info) return fail('the environment is gone: call env.up again')
-      return ok({ url: previewLink(session.id, port), port, envId: env.id, ports, status: info.status })
+      return ok({ ...previewOf(session.id, env.id, port), envId: env.id, ports, status: info.status })
+    },
+  )
+
+  const shares = kit.deps.previewShares
+  /** The port a call means: the one asked for, else the only exposed one. */
+  const portOf = (env: object, asked: unknown): number | { error: string; ports: number[] } => {
+    const ports = exposedOf(env)
+    if (!ports.length) return { error: 'the environment exposes no ports: env.up { restart: true, expose: [<port>] }', ports }
+    const port = asked ?? (ports.length === 1 ? ports[0] : undefined)
+    if (port === undefined) return { error: 'which port? the environment exposes several', ports }
+    if (typeof port !== 'number' || !ports.includes(port)) return { error: `port ${String(port)} is not exposed`, ports }
+    return port
+  }
+  /** A share as the model sees it: the link(s) to post, and what they mean. */
+  const shareOut = (v: Json) => {
+    const x = v as Record<string, Json>
+    const status = x.status as string
+    const personal = (Array.isArray(x.personal) ? x.personal : []) as {
+      contactId: string
+      name?: string
+      url?: string
+      revokedAt?: string
+    }[]
+    const links = personal
+      .filter((p) => p.url && !p.revokedAt)
+      .map((p) => ({ contactId: p.contactId, ...(p.name ? { name: p.name } : {}), url: p.url! }))
+    const link =
+      (x.publicUrl as string | undefined) ??
+      (links.length === 1 ? links[0]!.url : undefined) ??
+      (x.previewUrl as string | undefined) ??
+      (x.url as string)
+    const who: Record<string, string> = {
+      session: 'people who can read this session (they sign in)',
+      people: 'the people listed',
+      company: 'everyone in the company who signs in',
+      public: 'anyone with the link, without signing in',
+    }
+    const until = x.expiresAt as string
+    return {
+      shareId: x.id as string,
+      ...(x.audience === 'people' && links.length > 1 ? {} : { url: link }),
+      ...(x.audience === 'people' ? { links } : {}),
+      port: x.port as number,
+      audience: x.audience as string,
+      status,
+      expiresAt: until,
+      ...(typeof x.accessCount === 'number' && x.accessCount ? { opened: x.accessCount } : {}),
+      note:
+        status === 'pending'
+          ? 'A public share waits for an admin to approve it (Settings → Shares). Tell the person it needs approval; env.status shows when it is active, with its link.'
+          : status !== 'active'
+            ? `This share is ${status}.`
+            : x.audience === 'people'
+              ? `Each person has their own link (no sign-in needed): send each one only their own url, in a direct message or by @mentioning them, e.g. [Open the app](url). Don't post them where others read: a forwarded link opens the app for whoever has it until ${until}. Post each url exactly as it is, never build or guess a host.`
+              : `Post url exactly as it is, e.g. [Open the app](url): it opens the app full-screen for ${who[x.audience as string] ?? 'its audience'} until ${until}. Never build or guess another host.`,
+    }
+  }
+
+  if (shares) {
+    kit.tool(
+      {
+        name: 'env.share',
+        description:
+          "Share a port of your environment like ngrok, when you run something for people (they open the running app full-screen). Default: the person who asked you, with their own link (no sign-in needed). audience: people (the contact ids in people: each gets a personal link, default 7 days), session (people who can read this session sign in), company (everyone who signs in) or public (no sign-in; only where the deployment allows it, after an admin approves). Post the url (or each person's own link from links, privately) exactly as returned, never guess a host. expiresIn: e.g. '2 hours', '3 days' (default 24 hours, 7 days for people; at most 30 days). The share ends with the environment (env.down) or env.unshare.",
+        effect: 'non_idempotent',
+        params: {
+          properties: {
+            port: { type: 'number', description: 'Which exposed port. Default: the only one.' },
+            audience: { type: 'string', enum: ['people', 'session', 'company', 'public'] },
+            people: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Contact ids, for audience people. Default: the person who asked.',
+            },
+            expiresIn: { type: 'string', description: "How long it works, e.g. '8 hours'. At most 30 days." },
+          },
+        },
+      },
+      async (a, ctx) => {
+        const session = await kit.ownSession(undefined, ctx)
+        const env = envOf(session)
+        if (!env) return fail('this session has no environment: env.up with expose first')
+        const port = portOf(env, a.port)
+        if (typeof port !== 'number') return fail(port.error, { ports: port.ports })
+        if (a.audience === 'public' && !shares.publicAllowed())
+          return fail(
+            'public shares are off in this deployment: share with people (each gets their own link) or with those who sign in (session, company)',
+          )
+        // Nobody named: the person who asked for this work, with their own link; without one, the session's readers.
+        let audience = a.audience as string | undefined
+        let people = a.people as unknown
+        if (audience === undefined && people === undefined) {
+          const requester = (await kit.deps.sessions.getRun(ctx.runId).catch(() => null))?.data.requesterId
+          const contact = requester ? await kit.deps.directory.contacts.get(requester).catch(() => null) : null
+          if (contact?.data.kind === 'person') {
+            audience = 'people'
+            people = [contact.id]
+          } else audience = 'session'
+        } else if (audience === undefined) audience = 'people'
+        const out = await kit.once('env.share', ctx, async () =>
+          shareOut(
+            await shares.create({
+              sessionId: session.id,
+              employeeId: ctx.employeeId,
+              port,
+              audience,
+              ...(people !== undefined ? { people } : {}),
+              ...(a.expiresIn !== undefined ? { expiresIn: a.expiresIn } : {}),
+            }),
+          ),
+        )
+        return ok(out)
+      },
+    )
+
+    kit.tool(
+      {
+        name: 'env.unshare',
+        description:
+          "Revoke a share made with env.share: its links stop working at once. By shareId (with people: take only those people off a people share; the others' links keep working), or every live share of a port.",
+        effect: 'idempotent',
+        params: {
+          properties: {
+            shareId: { type: 'string' },
+            people: { type: 'array', items: { type: 'string' }, description: 'Contact ids to take off the share.' },
+            port: { type: 'number', description: 'Revoke every live share of this port.' },
+          },
+        },
+      },
+      async (a, ctx) => {
+        const session = await kit.ownSession(undefined, ctx)
+        if (str(a.shareId) && Array.isArray(a.people)) {
+          let out: Json = null
+          for (const p of a.people as unknown[]) out = await shares.revokePerson(a.shareId, String(p), session.id, ctx.employeeId)
+          return ok({ share: shareOut(out) as unknown as Json, removed: (a.people as unknown[]).length })
+        }
+        const ids: string[] = []
+        if (str(a.shareId)) ids.push(a.shareId)
+        else if (typeof a.port === 'number') {
+          for (const v of await shares.list(session.id)) {
+            const x = v as Record<string, Json>
+            if (x.port === a.port && (x.status === 'active' || x.status === 'pending')) ids.push(x.id as string)
+          }
+        } else return fail('give shareId, or port to revoke every share of it')
+        const revoked: Json[] = []
+        for (const id of ids) revoked.push(shareOut(await shares.revoke(id, session.id, ctx.employeeId)) as unknown as Json)
+        return ok({ revoked: revoked.length, shares: revoked })
+      },
+    )
+  }
+
+  kit.tool(
+    {
+      name: 'env.status',
+      description:
+        "This session's environment at a glance: whether it runs, its exposed ports with their links (url: the app's own address; dashboardUrl: the session's Preview tab), its desktop, and the live shares of its ports (env.share) with their links, audiences and expiry.",
+      effect: 'read',
+    },
+    async (_a, ctx) => {
+      const session = await kit.ownSession(undefined, ctx)
+      const env = envOf(session)
+      if (!env) return ok({ status: 'none', note: 'this session has no environment: env.up starts one' })
+      const info = await runtime.getEnv(env.id)
+      const ports = exposedOf(env)
+      const live = shares
+        ? (await shares.list(session.id))
+            .filter((v) => {
+              const x = v as Record<string, Json>
+              return x.envId === env.id && (x.status === 'active' || x.status === 'pending')
+            })
+            .map(shareOut)
+        : []
+      return ok({
+        envId: env.id,
+        name: env.name,
+        status: info?.status ?? 'missing',
+        ...(ports.length ? { previews: ports.map((port) => previewOf(session.id, env.id, port)) } : {}),
+        ...(env.desktop ? { desktop: desktopOf(session.id, publicUrl) } : {}),
+        ...(shares ? { shares: live } : {}),
+        ...(!info ? { note: 'the environment is gone: env.up starts a new one' } : {}),
+      } as unknown as Json)
     },
   )
 
@@ -957,4 +1316,48 @@ export function gitHint(stderr: string): string | undefined {
   if (/(FETCH_HEAD|\.git\/[^:]*): Read-only file system/i.test(stderr))
     return "This repository copy is read-only and pinned to the commit env.up mounted: it can't fetch. For newer code, env.down then env.up to mount it again, or read the branch with the git host's tools (mcp.gitlab.get_file or mcp.github.get_file)."
   return undefined
+}
+
+/** A file or directory shared with the employee, as an environment mounts it. */
+interface SharedMount {
+  owner: string
+  /** The path in the owner's files. */
+  path: string
+  hostPath: string
+  /** `/shared/<owner><path>`. */
+  containerPath: string
+  writable: boolean
+}
+
+/**
+ * The live grants to the employee's contact from other employees (not dangling), as mounts under
+ * `/shared/<owner>`: read-only, or read-write for a write grant. Paths that would leave the owner's
+ * directory are skipped, and a grant inside another one of the same owner that gives no more is
+ * mounted through the outer one.
+ */
+async function sharedMounts(
+  kit: Kit,
+  filesRoot: string,
+  employeeId: string,
+  contactId: string | undefined,
+): Promise<SharedMount[]> {
+  if (!contactId) return []
+  const out: SharedMount[] = []
+  for (const g of await kit.deps.files.sharedWith(contactId).catch(() => [])) {
+    const { ownerEmployeeId: owner, path, permission } = g.data
+    if (owner === employeeId || !/^[A-Za-z0-9_-]+$/.test(owner) || typeof path !== 'string' || !path.startsWith('/')) continue
+    if (path.split('/').some((p) => p === '..' || p === '.')) continue
+    if (await kit.deps.files.isDangling(g).catch(() => true)) continue
+    const ownerRoot = resolve(filesRoot, owner)
+    const hostPath = resolve(ownerRoot, `.${path}`)
+    if (hostPath !== ownerRoot && !hostPath.startsWith(`${ownerRoot}/`)) continue
+    const containerPath = `${SHARED_MOUNT}/${owner}${path === '/' ? '' : path.replace(/\/+$/, '')}`
+    out.push({ owner, path, hostPath, containerPath, writable: permission === 'write' })
+  }
+  return out
+    .sort((a, b) => a.containerPath.localeCompare(b.containerPath))
+    .filter(
+      (m, _i, all) =>
+        !all.some((o) => o !== m && m.containerPath.startsWith(`${o.containerPath}/`) && (o.writable || !m.writable)),
+    )
 }

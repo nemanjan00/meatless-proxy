@@ -30,6 +30,17 @@ export interface PreviewScope {
    * the port. Its cookie is scoped to that path, and it opens nothing else.
    */
   desktop?: boolean
+  /**
+   * Opened through a share of the port (`/p/<id>`, src/previews/shares.ts): the share, not the viewer's own access,
+   * is what lets it in, so the preview origin checks the share is still live on every use. A public share's viewer
+   * has no contact: `contactId` is then `share:<id>`.
+   */
+  shareId?: string
+  /**
+   * With `shareId`: opened with a person's own link of a `people` share (no harness sign-in). The share, and the person
+   * still being on it, is the permission, whatever the person's harness access (often none).
+   */
+  link?: boolean
 }
 
 export interface PreviewGrant extends PreviewScope {
@@ -61,6 +72,8 @@ interface Wire {
   x: number
   n?: string
   d?: 1
+  s?: string
+  l?: 1
 }
 
 function sign(key: Buffer, g: PreviewGrant): string {
@@ -72,6 +85,8 @@ function sign(key: Buffer, g: PreviewGrant): string {
     x: g.expiresAt,
     ...(g.nonce ? { n: g.nonce } : {}),
     ...(g.desktop ? { d: 1 as const } : {}),
+    ...(g.shareId ? { s: g.shareId } : {}),
+    ...(g.shareId && g.link ? { l: 1 as const } : {}),
   }
   const body = b64(JSON.stringify(wire))
   return `${body}.${b64(createHmac('sha256', key).update(body).digest())}`
@@ -110,6 +125,7 @@ function open(key: Buffer, value: string, now: number): VerifyResult {
       expiresAt: w.x,
       ...(w.n ? { nonce: w.n } : {}),
       ...(w.d === 1 ? { desktop: true } : {}),
+      ...(typeof w.s === 'string' && w.s ? { shareId: w.s, ...(w.l === 1 ? { link: true } : {}) } : {}),
     },
   }
 }
@@ -176,6 +192,7 @@ export class PreviewSigner {
       issuedAt: now,
       expiresAt: now + this.cookieTtlMs,
       ...(scope.desktop ? { desktop: true } : {}),
+      ...(scope.shareId ? { shareId: scope.shareId, ...(scope.link ? { link: true } : {}) } : {}),
     })
   }
 

@@ -230,6 +230,17 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'POST', path: '/api/sessions/:id/fork', need: 'member', check: readableSession() },
   // Live previews: a token for yourself, to watch a session's environment (src/previews).
   { method: 'POST', path: '/api/previews/token', need: 'member' },
+  // Shares of a port (src/previews/share-routes.ts): the link checks the share's audience itself (signed in, or a
+  // public share's key); sharing is for members who may read the session; revoking for admins, whoever shared it and
+  // the session's requesters (checked by the handler); approving public shares and the full list for admins.
+  { method: 'GET', path: '/p/:id', need: 'public' },
+  // Where a preview origin bounces a viewer without a cookie: it checks the sign-in itself (src/previews/share-routes.ts).
+  { method: 'GET', path: '/previews/open', need: 'public' },
+  { method: 'POST', path: '/api/sessions/:id/preview/shares', need: 'member', check: readableSession() },
+  { method: 'DELETE', path: '/api/previews/shares/:id', need: 'member' },
+  { method: 'DELETE', path: '/api/previews/shares/:id/people/:contactId', need: 'member' },
+  { method: 'POST', path: '/api/previews/shares/:id/approve', need: 'admin' },
+  { method: 'GET', path: '/api/previews/shares', need: 'admin' },
   // Artifacts (src/artifacts): opening one is a token for yourself (viewers too: the handler checks it's shared with
   // you); sharing is for members (the handler: admins and the person it was made for); deleting for admins.
   { method: 'POST', path: '/api/artifacts/:id/open', need: 'viewer' },
@@ -240,6 +251,8 @@ export const GUARD_RULES: GuardRule[] = [
   // a desktop's viewer is for members (control: admins and the requester, checked by the handler too).
   { method: 'POST', path: '/api/environments/:id/stop', need: 'member' },
   { method: 'POST', path: '/api/environments/:id/desktop', need: 'member' },
+  // Keep-alive: admins turn it on or off, the session's requester only off (checked by the handler).
+  { method: 'POST', path: '/api/environments/:id/keep-alive', need: 'member' },
   { method: 'POST', path: '/api/runs/:id/pause', need: 'member', check: all(readableRun, ownRun) },
   { method: 'POST', path: '/api/runs/:id/resume', need: 'member', check: all(readableRun, ownRun) },
   { method: 'POST', path: '/api/runs/:id/cancel', need: 'member', check: all(readableRun, ownRun) },

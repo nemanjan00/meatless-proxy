@@ -228,6 +228,22 @@ export const configSchema = z.object({
     .min(0)
     .default(120)
     .refine((v) => v === 0 || v >= 5, 'must be 0 (off) or at least 5'),
+  /**
+   * The most environments one employee may keep alive at once (env.up `keepAlive`: exempt from the idle stop,
+   * started again after a host reboot). 0 turns keepAlive off. Default 3.
+   */
+  ENV_KEEP_ALIVE_MAX: z.coerce.number().int().min(0).default(3),
+  /**
+   * Who may open a web terminal (a shell in an environment's main container) from the Environment page:
+   * `admins` (default), `requesters` (also the person the session's work is for), or `off`. A shell can read
+   * the secrets set in the environment (they are its environment variables), which is why it's admins only
+   * unless said otherwise.
+   */
+  ENV_TERMINAL: z.enum(['admins', 'requesters', 'off']).default('admins'),
+  /** Minutes a web terminal may go without input before it's closed. Default 15. */
+  ENV_TERMINAL_IDLE_MINUTES: z.coerce.number().positive().default(15),
+  /** The most web terminals open to one environment at once. Default 2. */
+  ENV_TERMINAL_MAX_SESSIONS: z.coerce.number().int().min(1).default(2),
   /** The sandbox user, `uid:gid`: the same as the app's, so both can write the files volume. */
   SANDBOX_USER: optStr.transform((v) => v ?? '1000:1000').refine((v) => /^\d+:\d+$/.test(v), 'must be uid:gid'),
   SANDBOX_CPUS: z.coerce.number().positive().default(1),
@@ -569,6 +585,11 @@ export const configSchema = z.object({
   /** The live preview listener's port (src/previews). Without PREVIEW_DOMAIN it is also the previews' origin. */
   PREVIEW_PORT: z.coerce.number().int().min(0).max(65535).default(3001),
   /**
+   * Public shares of a port (env.share with audience `public`): a link that opens the app without signing in. Off by
+   * default; when on, each public share still needs an admin's approval (admins' own are approved).
+   */
+  PREVIEW_PUBLIC_SHARES: bool(false),
+  /**
    * Artifacts (src/artifacts): public links, which open without signing in. Off by default; with it on, an admin
    * still approves each artifact's public link.
    */
@@ -743,6 +764,11 @@ export function describeConfig(c: Config): Record<string, unknown> {
         ? { image: c.SANDBOX_IMAGE, codeToolCalls: { perCell: c.CODE_MAX_TOOL_CALLS, perRun: c.CODE_MAX_TOOL_CALLS_PER_RUN } }
         : 'off',
     envIdleStopMinutes: c.ENV_IDLE_STOP_MINUTES || 'off',
+    envKeepAliveMax: c.ENV_KEEP_ALIVE_MAX || 'off',
+    envTerminal:
+      c.ENV_TERMINAL === 'off'
+        ? 'off'
+        : { who: c.ENV_TERMINAL, idleMinutes: c.ENV_TERMINAL_IDLE_MINUTES, maxPerEnv: c.ENV_TERMINAL_MAX_SESSIONS },
     mcpServers: c.MCP_SERVERS.map((s) => s.name),
     skillSources: { defaults: c.SKILL_SOURCES, githubToken: c.GITHUB_TOKEN ? 'set' : 'unset' },
     bootstrap: c.MP_BOOTSTRAP,
@@ -753,6 +779,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
       : 'off',
     metricsToken: c.METRICS_TOKEN ? 'set' : 'unset',
     previews: c.PREVIEW_DOMAIN ? { domain: c.PREVIEW_DOMAIN, port: c.PREVIEW_PORT } : { port: c.PREVIEW_PORT },
+    publicShares: c.PREVIEW_PUBLIC_SHARES,
   }
 }
 
