@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { errorMessage } from '@mp/core'
 import type { ModelClient } from '@mp/model'
 import { startEvalApp, type EvalAppOptions } from './app.ts'
@@ -55,6 +56,19 @@ export interface RunOptions {
   now?: () => number
 }
 
+/**
+ * App settings for a scenario with code.run's sandbox: Docker on, a container prefix of its own (so runs at once and
+ * a deployment on the same daemon never touch each other's containers), and no network for the sandbox.
+ */
+export function sandboxEnv(): Record<string, string> {
+  return {
+    DOCKER_ENABLED: '1',
+    SANDBOX_ENABLED: '1',
+    DOCKER_NAME_PREFIX: `mp-ev${randomBytes(2).toString('hex')}-`,
+    DEFAULT_NETWORK: 'none',
+  }
+}
+
 /** The scenarios `only` selects, in suite order. */
 export function selectScenarios(all: Scenario[], only?: string[]): Scenario[] {
   if (!only?.length) return all
@@ -88,7 +102,7 @@ export async function runScenario(
     ...(opts.modelOptions ? { modelOptions: opts.modelOptions } : {}),
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
     ...(maxSteps !== undefined ? { maxSteps } : {}),
-    ...(scenario.env ? { env: scenario.env } : {}),
+    ...(scenario.env || scenario.sandbox ? { env: { ...(scenario.sandbox ? sandboxEnv() : {}), ...scenario.env } } : {}),
     ...(scenario.realGit ? { realGit: true } : {}),
   }
   const maxTokens = scenario.maxTokens ?? opts.maxTokens

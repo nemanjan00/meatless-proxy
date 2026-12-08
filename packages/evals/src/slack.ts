@@ -63,6 +63,8 @@ export interface FakeSlack {
   personTs(): Set<string>
   /** A thread: its root and replies, oldest first. */
   thread(channel: string, rootTs: string): SlackMsg[]
+  /** Makes a Web API method answer after `ms`, like a busy workspace (e.g. conversations.history for search). */
+  delay(method: string, ms: number): void
 }
 
 const json = (value: unknown, status = 200) =>
@@ -73,6 +75,7 @@ export function fakeSlack(): FakeSlack {
   const users = new Map<string, SlackUser>()
   const channels = new Map<string, SlackChannel>()
   const reactions: { channel: string; ts: string; name: string }[] = []
+  const delays = new Map<string, number>()
   const start = Math.floor(Date.now() / 1000)
   let seq = 0
   const nextTs = () => {
@@ -226,6 +229,8 @@ export function fakeSlack(): FakeSlack {
     else body = Object.fromEntries(new URLSearchParams(raw || url.search))
     const method = url.pathname.slice('/api/'.length)
     calls.push({ method, body, token: headers.get('authorization') })
+    const wait = delays.get(method)
+    if (wait) await new Promise((r) => setTimeout(r, wait))
     return api(method, body)
   }) as typeof globalThis.fetch
 
@@ -248,6 +253,7 @@ export function fakeSlack(): FakeSlack {
     reactions: () => [...reactions],
     personTs: () =>
       new Set([...channels.values()].flatMap((c) => c.messages.filter((m) => m.user !== SLACK_BOT_USER).map((m) => m.ts))),
+    delay: (method, ms) => void delays.set(method, ms),
     thread: (channel, rootTs) => (channels.get(channel)?.messages ?? []).filter((m) => m.ts === rootTs || m.thread_ts === rootTs),
   }
 }

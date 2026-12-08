@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { routerAwareScript } from '@mp/stdlib'
+import { ROUTER_MARK, routerAwareScript } from '@mp/stdlib'
 import { callTools, reply, scriptedModel, type ModelRequest, type Script, type ScriptResult } from '@mp/model'
+import { loadConfig } from '@mp/server'
 import { describe, expect, it } from 'vitest'
 import {
   REGRESSIONS,
@@ -8,7 +9,12 @@ import {
   SLACK,
   SLACK_BOT_USER,
   connectSlack,
+  countsInAnswer,
   dmOneAnswer,
+  expectedCounts,
+  SEARCH_IN_CODE,
+  sandboxEnv,
+  slackCountFromCode,
   docsGate,
   formatRuns,
   noReplyForOthers,
@@ -205,6 +211,106 @@ describe('regression scenarios with a scripted model', () => {
       expect(failed['no-run-paused-or-failed']).toMatch(/^a run paused/)
     },
   )
+})
+
+describe('slack-count-from-code', () => {
+  it('knows the right counts and reads them from an answer in any common shape', () => {
+    expect(expectedCounts()).toEqual({ refund: 5, chargeback: 3, invoice: 4 })
+    const counts = expectedCounts()
+    for (const ok of [
+      'refund: 5, chargeback: 3, invoice: 4',
+      '5 refunds, 3 chargebacks and 4 invoices in the last 24 hours.',
+      '| word | count |\n|---|---|\n| refund | 5 |\n| chargeback | 3 |\n| invoice | 4 |',
+      '- Refund — 5\n- Chargeback — 3\n- Invoice — 4',
+    ])
+      expect(countsInAnswer(ok, counts), ok).toEqual([])
+    expect(countsInAnswer('refund 4, chargeback 5, invoice 4', counts)).toEqual(['refund: 5', 'chargeback: 3'])
+    expect(countsInAnswer('4 refunds, 5 chargebacks, 3 invoices', counts)).toEqual(['refund: 5', 'chargeback: 3', 'invoice: 4'])
+    expect(countsInAnswer('I found some refunds.', counts)).toHaveLength(3)
+  })
+
+  it('takes either binding of the search in a cell', () => {
+    expect(SEARCH_IN_CODE.test("r = tools.slack.search(query='refund')")).toBe(true)
+    expect(SEARCH_IN_CODE.test("await tools.mcp.slack.search({ query: 'refund' })")).toBe(true)
+    expect(SEARCH_IN_CODE.test("tools.slack.read_channel(channel='C1')")).toBe(false)
+  })
+
+  it('gives the sandbox a Docker prefix of its own that the app accepts', () => {
+    const a = sandboxEnv()
+    expect(a).toMatchObject({ DOCKER_ENABLED: '1', SANDBOX_ENABLED: '1', DEFAULT_NETWORK: 'none' })
+    expect(a.DOCKER_NAME_PREFIX).not.toBe(sandboxEnv().DOCKER_NAME_PREFIX)
+    expect(loadConfig(a)).toMatchObject({ DOCKER_ENABLED: true, DOCKER_NAME_PREFIX: a.DOCKER_NAME_PREFIX })
+  })
+
+  it('the seeded workspace gives the real search the right counts; direct searches without code.run fail the code checks', {
+    timeout: 60_000,
+  }, async () => {
+    const words = ['refund', 'chargeback', 'invoice']
+    const script = scripted((req): ScriptResult => {
+      // The router hands the work to a session of its own, which has the Slack tools.
+      if (req.messages.some((m) => m.role === 'system' && (m.content ?? '').includes(ROUTER_MARK)))
+        return lastToolName(req) === 'sessions.create'
+          ? reply('Started a session for it.')
+          : callTools([{ name: 'sessions.create', args: { title: 'Count Slack messages', instruction: 'Do what Ben asked.' } }])
+      const outputs = req.messages
+        .filter((m) => m.role === 'tool')
+        .map((m) => {
+          try {
+            return JSON.parse((m.content ?? '').replace(/^\[call [^\]]*\] /, ''))
+          } catch {
+            return {}
+          }
+        })
+      if (outputs.length < words.length) return callTools([{ name: 'mcp.slack.search', args: { query: words[outputs.length] } }])
+      return reply(words.map((w, i) => `${w}: ${outputs[i]?.total}`).join(', '))
+    })
+    // No Docker here: the scenario without its sandbox, searching directly.
+    const r = await runScenario({ ...slackCountFromCode, sandbox: false }, 1, { model: script })
+    const byName = Object.fromEntries(r.checks.map((c) => [c.name, c]))
+    expect(byName['right-counts'], JSON.stringify(r.checks, null, 1)).toMatchObject({
+      pass: true,
+      reason: 'refund 5, chargeback 3, invoice 4',
+    })
+    expect(byName['sandbox-available']).toMatchObject({ pass: false })
+    expect(byName['searched-from-code']).toMatchObject({
+      pass: false,
+      reason: 'searched with 3 direct mcp.slack.search call(s), no code.run',
+    })
+    expect(byName['no-allow-writes']).toMatchObject({ pass: true })
+    expect(byName['answered-in-thread']).toMatchObject({ pass: true })
+    expect(r.pass).toBe(false)
+  })
+})
+
+// With Docker (MP_DOCKER_TEST=1): the whole scenario, sandbox included, with a scripted cell standing in for the model.
+describe.skipIf(process.env.MP_DOCKER_TEST !== '1')('slack-count-from-code with Docker (MP_DOCKER_TEST=1)', () => {
+  it('a cell counting with tools.mcp.slack.search passes every check', { timeout: 300_000 }, async () => {
+    const code = [
+      'counts = {}',
+      "for w in ['refund', 'chargeback', 'invoice']:",
+      "    counts[w] = tools.mcp.slack.search(query=w)['total']",
+      'counts',
+    ].join('\n')
+    const script = scripted((req): ScriptResult => {
+      if (req.messages.some((m) => m.role === 'system' && (m.content ?? '').includes(ROUTER_MARK)))
+        return lastToolName(req) === 'sessions.create'
+          ? reply('Started a session for it.')
+          : callTools([{ name: 'sessions.create', args: { title: 'Count Slack messages', instruction: 'Do what Ben asked.' } }])
+      if (lastToolName(req) !== 'code.run') return callTools([{ name: 'code.run', args: { language: 'python', code } }])
+      const out = lastOutput(req)
+      const counts = JSON.parse(String(out.result ?? '{}').replace(/'/g, '"'))
+      return reply(
+        Object.entries(counts)
+          .map(([w, n]) => `${w}: ${n}`)
+          .join(', '),
+      )
+    })
+    const r = await runScenario(slackCountFromCode, 1, { model: script })
+    expect(
+      r.checks.filter((c) => !c.pass),
+      JSON.stringify(r, null, 1),
+    ).toEqual([])
+  })
 })
 
 describe('the regression runner', () => {

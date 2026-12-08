@@ -37,6 +37,11 @@ export interface Scenario {
   env?: Record<string, string>
   /** Real git (the git-cli adapter, in the app's data directory) instead of the fake: needs the `git` command. */
   realGit?: boolean
+  /**
+   * code.run's sandbox on the Docker daemon, as deployed (`DOCKER_ENABLED`, a container name prefix of the run's
+   * own, no network): needs Docker and pulls the sandbox image on first use.
+   */
+  sandbox?: boolean
 }
 
 /** A tool call the model made, as recorded in the run history. */

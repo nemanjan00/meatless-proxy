@@ -122,6 +122,12 @@ same app and runner as the evals, plus:
 - **Real git** for coding work (`realGit`): `seedLocalRepo(ctx, projectId,
   slug, files)` makes the project live in a repository the harness hosts,
   seeded with files, so checkout, edits, commits and pushes run as deployed.
+- **code.run's sandbox** (`sandbox: true`): Docker on, as deployed, with a
+  container name prefix of the run's own (`mp-ev<hex>-`) and no network for
+  the sandbox. Needs a Docker daemon (GitHub's runners have one) and pulls
+  the sandbox image on first use; without Docker the scenario fails its
+  `sandbox-available` check. The fake workspace can make a Web API method
+  slow (`ctx.slack.delay(method, ms)`), like a busy one.
 - **Determinism**: temperature 0 (`EVAL_TEMPERATURE`; dropped automatically
   for a model that refuses one), one provider retry, checks on structure
   (where the bot posted, which tools ran, what was recorded), never on
@@ -144,6 +150,7 @@ same app and runner as the evals, plus:
 | `one-session-per-thread` | two replies in one thread each started a session | Ana asks for a doc; then Ben, in the thread, asks for a fourth bullet | both answered in the thread; at most one work session follows or answered it; real tool names |
 | `watched-channel` | routers ran on remarks meant for nobody and posted their decision | the employee watches #random ("someone asks a question about the Payments project"); "lunch anyone? 🍕", then a Payments question | no post or reaction for the lunch message; one answer in the question's thread, says Tuesday |
 | `learns-newcomer` | a newcomer's role and team weren't recorded | Dee, with no role, says she joined Search as a QA engineer and asks a question | her contact has the role or team (or `directory.update_contact` recorded it); answered |
+| `slack-count-from-code` | code mode's first live use: `tools.mcp.slack.search` didn't exist, the read-only search was refused as a write (the model passed allowWrites), and each search took 20–100 s | five Slack channels of seeded messages (two too old, one thread), history and thread reads slowed to 400 ms; Ben asks how many messages of the last day mention refund, chargeback and invoice (code.run's sandbox, Docker) | a sandbox; a code.run cell called the search (`tools.slack.search` or `tools.mcp.slack.search`) and its calls went through; no cell with allowWrites; no cell timed out or hit the missing alias or the write refusal; the answer has 5, 3 and 4; real tool names; no run paused or failed; answered |
 
 ```sh
 OPENAI_BASE_URL=… OPENAI_API_KEY=… MODEL=… npm run evals    # MP_LIVE_MODEL_TEST=1 vitest on test/regressions-live.test.ts
@@ -158,7 +165,11 @@ report to `results/<timestamp>.json` (`EVAL_RESULTS_DIR` to put it elsewhere)
 and, in GitHub Actions, adds the table to the job summary. Without
 `MP_LIVE_MODEL_TEST=1` the file is skipped, so `npm test` never calls a model.
 `test/regressions.test.ts` runs the plumbing with a scripted model: every
-kind of check passing and failing, the Slack fake, real git and the docs gate.
+kind of check passing and failing, the Slack fake, real git and the docs gate,
+and the Slack count's seeded workspace against the real search (without
+Docker: direct searches, which the code checks fail); with `MP_DOCKER_TEST=1`
+the whole scenario, sandbox included, with a scripted cell calling
+`tools.mcp.slack.search`.
 
 In CI, the **Image** workflow's `evals` job runs it on every push to master,
 and the app image is built only after it passes (or when it's skipped:
