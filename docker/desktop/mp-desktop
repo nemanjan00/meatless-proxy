@@ -15,7 +15,10 @@ esac
 mkdir -p /tmp/.X11-unix
 chmod 1777 /tmp/.X11-unix 2>/dev/null || true
 
-Xvfb "$DISPLAY" -screen 0 "${SIZE}x24" -nolisten tcp -dpi 96 >/tmp/xvfb.log 2>&1 &
+# No MIT-SHM: programs draw from the main container, which shares this display's network namespace but not its
+# memory (IPC namespace). With the extension on, Chrome and other X clients try shared memory, fail silently and
+# paint nothing: live, a headed Chromium showed a black window in screenshots and the viewer.
+Xvfb "$DISPLAY" -screen 0 "${SIZE}x24" -nolisten tcp -dpi 96 -extension MIT-SHM >/tmp/xvfb.log 2>&1 &
 XVFB=$!
 
 tries=0
@@ -31,10 +34,10 @@ done
 xsetroot -solid "$BACKGROUND" || true
 
 # Localhost only, no password: nothing but the bridges below can reach them.
-x11vnc -display "$DISPLAY" -rfbport 5900 -localhost -forever -shared -nopw -quiet -noxdamage -nowf \
+x11vnc -display "$DISPLAY" -rfbport 5900 -localhost -forever -shared -nopw -quiet -noxdamage -nowf -noshm \
   >/tmp/x11vnc.log 2>&1 &
 VNC=$!
-x11vnc -display "$DISPLAY" -rfbport 5901 -localhost -forever -shared -nopw -quiet -noxdamage -nowf -viewonly \
+x11vnc -display "$DISPLAY" -rfbport 5901 -localhost -forever -shared -nopw -quiet -noxdamage -nowf -noshm -viewonly \
   >/tmp/x11vnc-view.log 2>&1 &
 VIEW=$!
 
