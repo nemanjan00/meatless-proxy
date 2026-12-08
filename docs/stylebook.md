@@ -195,7 +195,8 @@ of squeezing the desktop layout:
   passes its search, its filters and its trailing items (a count, a view
   switch) to `FilterBar` as the page's `filters`. Wide, they sit in one bar
   with **Clear filters** once anything is set. On a phone the bar keeps the
-  search and the trailing items, and the filters move into a bottom sheet
+  search and the trailing items, and the filters (and how the list is
+  sorted, FilterBar's `view`) move into a bottom sheet
   behind an outline **Filters** button with the number set (a `tiny` count on
   bg level 3); the sheet stacks them full width, with **Clear filters** and
   **Done**. Used by Sessions, Triggers, Events, Schedules, Memory, People and
