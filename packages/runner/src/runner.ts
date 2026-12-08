@@ -202,8 +202,11 @@ export interface RunnerOptions {
    * loads it and runs: the call is valid, and the tool stays loaded.
    */
   onDemand?: (session: Session) => ((name: string) => boolean) | undefined
-  /** The model a session's runs use when it names none (e.g. a cheaper one for router contexts). Default: the client's. */
-  modelFor?: (session: Session) => string | undefined
+  /**
+   * The model a session's runs use when it names none (e.g. a cheaper one for router contexts, the employee's own),
+   * asked before each model call. Default: the client's.
+   */
+  modelFor?: (session: Session) => string | undefined | Promise<string | undefined>
   /**
    * What of a session's history the model is shown (default: all of it), e.g. a router context's latest
    * decision lines only. The history itself is kept as it is.
@@ -1210,7 +1213,7 @@ export function createRunner(opts: RunnerOptions): Runner {
         }
 
         const { specs } = await toolSpecsFor(session, history)
-        const modelName = session.data.model ?? opts.modelFor?.(session) ?? model.defaultModel
+        const modelName = session.data.model ?? (await opts.modelFor?.(session)) ?? model.defaultModel
         const window = windowOf(modelName)
         const base = run.data.base
         const render = (h: Entry[]) => {

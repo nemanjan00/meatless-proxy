@@ -42,6 +42,8 @@ export function safeNext(next: string | null): string {
   if (!next?.startsWith('/') || next.startsWith('//') || /[\\\u0000-\u0020\u007f]/.test(next)) return '/'
   const lower = next.toLowerCase()
   if (lower.startsWith('/login') || (lower.startsWith('/auth/') && !lower.startsWith(HANDOFF_PREFIX))) return '/'
+  // `..` (or `%2e%2e`) would climb out of the hand-off prefix once the browser normalizes the path, as the server checks.
+  if (/(^|\/)(\.|%2e){2}(\/|$|\?|#)/i.test(next)) return '/'
   return next
 }
 

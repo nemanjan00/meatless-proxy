@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
@@ -116,6 +116,7 @@ describe('session mode and model in the schedule dialog', () => {
     const { data } = renderAt('/schedules')
     await waitFor(() => expect(rows().length).toBe(7))
     const update = vi.spyOn(data.api, 'updateSchedule')
+    const list = vi.spyOn(data.api, 'schedules')
     await userEvent.click(within(rowOf('Deploy queue')).getByRole('button', { name: 'Edit' }))
     const dialog = await screen.findByTestId('schedule-dialog')
     const session = within(dialog).getByLabelText(/^Session/)
@@ -136,7 +137,16 @@ describe('session mode and model in the schedule dialog', () => {
       ),
     )
 
-    // Unpinning sends null; leaving it alone sends nothing.
+    // Unpinning sends null; leaving it alone sends nothing. The dialog closes after the save resolves: wait for it.
+    // The list reloads after the save (a live reload, debounced): edit again only once it has the pin, or the dialog
+    // starts from the old task.
+    const closed = () => waitFor(() => expect(screen.queryByTestId('schedule-dialog')).not.toBeInTheDocument())
+    await closed()
+    await waitFor(async () => {
+      const latest = (await list.mock.results.at(-1)!.value) as Awaited<ReturnType<typeof data.api.schedules>>
+      expect(latest.items.find((x) => x.id === mockId('tsk', 7))?.model).toBe('tiny-model')
+    })
+    await act(async () => {})
     await userEvent.click(within(rowOf('Deploy queue')).getByRole('button', { name: 'Edit' }))
     const edit = await screen.findByTestId('schedule-dialog')
     await userEvent.click(within(edit).getByRole('combobox', { name: /^Model/ }))
@@ -144,6 +154,7 @@ describe('session mode and model in the schedule dialog', () => {
     await userEvent.click(within(pop2).getByRole('option', { name: /Task default/ }))
     await userEvent.click(within(edit).getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(update).toHaveBeenLastCalledWith(mockId('tsk', 7), expect.objectContaining({ model: null })))
+    await closed()
     await userEvent.click(within(rowOf('Weekly invoice')).getByRole('button', { name: 'Edit' }))
     const third = await screen.findByTestId('schedule-dialog')
     expect(within(third).getByRole('combobox', { name: /^Model/ })).toHaveTextContent('k3')

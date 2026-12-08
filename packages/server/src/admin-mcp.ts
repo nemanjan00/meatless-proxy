@@ -65,6 +65,18 @@ export function apiRouteList(
 }
 
 /**
+ * Routes the admin MCP server never calls: ones that mint or hand out credentials (API and MCP tokens, sign-in links,
+ * approving an app's sign-in). A token for this server, often an app's short-lived OAuth token, must not become one
+ * that outlives it or its revocation. Checked by the guard on the path as routed (src/auth/guard.ts `asContact`).
+ */
+const ADMIN_MCP_REFUSED = /^\/api\/(auth\/(tokens|links)|mcp\/tokens|oauth)(\/|$)/
+
+export const adminMcpRefusal = (method: string, path: string): string | null =>
+  method !== 'GET' && method !== 'HEAD' && ADMIN_MCP_REFUSED.test(path)
+    ? 'credentials (API and MCP tokens, sign-in links, app sign-ins) are made in the web UI, never through MCP'
+    : null
+
+/**
  * The harness's admin MCP server (docs/spec.md#the-admin-mcp-server): streamable HTTP at
  * `/mcp/admin`, for admins' tokens only. It is the admin UI over MCP: its tools call the HTTP API
  * in-process with the caller's own token, so the guard, validation and attribution are the API's,
@@ -175,6 +187,7 @@ export class AdminMcpServer {
       asContact(
         new Request(url, { method: r.method, headers, ...(withBody ? { body: JSON.stringify(r.body) } : {}) }),
         contactId,
+        adminMcpRefusal,
       ),
     )
     const type = res.headers.get('content-type') ?? ''

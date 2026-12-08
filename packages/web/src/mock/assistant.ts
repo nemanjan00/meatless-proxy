@@ -119,13 +119,23 @@ export function createMockAssistantApi(o: MockAssistantOptions): AssistantApi {
         await answer(runId, `Support Bot says the refund went out this morning ([thread](${path})).`)
         return
       }
-      if (/turn on|enable|switch on|mute/i.test(text)) {
+      const forget = /forget the wiki secret/i.test(text)
+      if (forget || /turn on|enable|switch on|mute/i.test(text)) {
         const change: AssistantChange = {
           id: `asc_${changes.size + 1}`,
-          method: 'PUT',
-          path: '/api/me/notifications',
-          body: { desktop: true },
-          summary: 'Turn on desktop notifications',
+          ...(forget
+            ? {
+                method: 'DELETE' as const,
+                path: '/api/secrets',
+                query: { name: 'WIKI_TOKEN', scopeType: 'global' },
+                summary: 'Remove the wiki secret',
+              }
+            : {
+                method: 'PUT' as const,
+                path: '/api/me/notifications',
+                body: { desktop: true },
+                summary: 'Turn on desktop notifications',
+              }),
           status: 'pending',
           createdAt: iso(),
         }

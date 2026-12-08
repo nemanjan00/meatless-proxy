@@ -233,7 +233,9 @@ describe('settings → employees: title', () => {
   it('saves its title on its contact, and the employee page shows it', async () => {
     const user = userEvent.setup()
     const data = renderAt('/settings/employees')
-    const editor = await screen.findByTestId('employee-editor')
+    // The editor follows the current employee, which loads on its own: wait for Billing Bot's, then for its contact.
+    await waitFor(() => expect(within(screen.getByTestId('employee-editor')).getByLabelText(/^Name/)).toHaveValue('Billing Bot'))
+    const editor = screen.getByTestId('employee-editor')
     const box = within(editor).getByLabelText(/^Title/)
     await waitFor(() => expect(box).toBeEnabled())
     await user.clear(box)

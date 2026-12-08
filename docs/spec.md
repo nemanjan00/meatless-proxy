@@ -187,8 +187,25 @@ with a base URL, an API key and a model name.
   don't list; a name the list doesn't have is marked "not in the provider's
   list". Where the field is optional, its first option is the deployment
   default. In Settings → Pricing, models without a price say "no price yet".
-- **Router model** (`ROUTER_MODEL`): router contexts run on it when set (same
-  provider); the sessions they start and forks of them run on `MODEL`.
+- **Which model a session runs on.** Before each model call the runner takes
+  the first that applies:
+  1. the session's own `model`, a pin: a [scheduled task's](#scheduled-tasks),
+     an override set on the session, or a fork's copy of its parent's;
+  2. for a router context, `ROUTER_MODEL` when set (same provider): routing
+     is the deployment's call, so an employee's model doesn't change it; for
+     the [dashboard assistant](#the-dashboard-assistant), `ASSISTANT_MODEL`
+     when set (it is no employee, so step 3 never applies to it);
+  3. the employee's model (Settings → Employees, New employee, an employee
+     proposal), router contexts included when `ROUTER_MODEL` is unset;
+  4. the deployment default, `MODEL`.
+
+  The sessions a router starts and forks of a router context have no router
+  role, so they run on the employee's model, else `MODEL`. The employee's
+  model is read at each call, so a change applies from the next one, in
+  running sessions too. Session detail shows the model its runs call now and
+  where it comes from (`SessionDetail.model`: `{ name, source }`, `source`
+  one of `session`, `router`, `assistant`, `employee`, `default`); a run's
+  context line names the model of its latest call.
 - **Web search** comes from an MCP server (Brave Search, Tavily, SearXNG, …)
   added in Settings → MCP servers, globally or per employee: its tools are
   offered like any other. The model itself must support tool calling, so a
@@ -1698,6 +1715,10 @@ sessions and runs, and the kill switch.
 - **Only `/api/` paths.** The path is resolved first: `..`, another origin,
   `/mcp` and anything outside `/api/` are refused. Bodies are JSON (no
   multipart uploads).
+- **No credentials.** It never mints them: API and MCP tokens, sign-in
+  links and approving an app's sign-in are refused (by the guard, on the
+  path as routed), so an app's short-lived token never turns into one that
+  outlives it or its revocation.
 - **Stateless.** Each request is answered on its own (JSON responses, no
   session id, no notifications); chat and pushes stay on `/mcp`.
 - **Settings › Admin agent** (admins) documents it in the web UI: a token
@@ -1789,6 +1810,10 @@ When an event's actor handle (`slack:<id>`, `telegram:<user id>`, `gitlab:<usern
    showing up in a second system: the handle and the email are added to it.
    (Live, every colleague who first appeared in GitLab, which often has no
    public email, stayed anonymous in Slack until an admin linked them.)
+   Never when that contact can sign in (an access other than `none`) or the
+   user is from outside the company: a name is the user's own choice, and the
+   link would hand them that contact's sign-in (Sign in with Slack trusts the
+   handle). Those are suggestions too.
    Otherwise, **same name only**: a person with exactly that name (or display
    name) and no handle in that system yet may be the same person, or not. The
    harness doesn't guess: it records a **suggestion** for an admin, and the
@@ -2637,6 +2662,11 @@ being built.
     point, `<preview origin>/__mp_preview/open?env=&port=`, and the origin
     remembers the last preview it showed in `mp_preview_where` (not a
     credential, only where to bounce; `mp_*`, so the app never sees it).
+  - **No service workers on a shared origin.** A service worker answers for
+    every page under its scope, tokens and keys in their URLs included. In port
+    mode one origin serves every preview, desktop and artifact, so the listener
+    refuses every service worker script (`Service-Worker: script`) there; in
+    domain mode only under the reserved `/__mp_preview/` prefix.
 - The session page shows the preview in a frame next to the history. It
   reloads as the employee changes the code, and it's marked with which commit
   is running.
@@ -2699,7 +2729,10 @@ count).
   restart, the idle stop, or the environment gone: checked on every use too).
   The preview listener re-checks a share-made cookie on use (its verdict is
   cached for 5 seconds, and forgotten at once when a share is revoked,
-  approved or ended), so ending a share ends its cookies.
+  approved or ended), so ending a share ends its cookies. Open sockets (hot
+  reload, a desktop) are checked again too: at once when their share changes,
+  and every 30 seconds for everyone, so a revoked share or a viewer who lost
+  access doesn't keep a socket the request that opened it no longer would.
 - **Separation holds.** The preview origin still never receives the harness
   cookie, the harness still refuses requests on or from preview origins (`/p/`
   and `/previews/open` included), and share keys are only ever exchanged on the
@@ -3927,16 +3960,17 @@ session later.
   the run goes on.
 - **Model per task.** A task can pin the model its runs use (the API's and
   the edit dialog's **Model**, a [model picker](#model-calls); `null` unpins
-  it); follow-ups run on their session's. An unpinned task runs on
-  `TASK_DEFAULT_MODEL` when it is set (`router` means `ROUTER_MODEL`), else on
-  the usual model. The model is set on the task's session at each firing, so
+  it); follow-ups run on their session's. An unpinned task runs on its
+  employee's model when it has one, else on `TASK_DEFAULT_MODEL` when it is
+  set (`router` means `ROUTER_MODEL`), else on `MODEL`
+  ([which model](#model-calls)). The model is set on the task's session at each firing, so
   a change applies from the next run, and a fresh fork copies it. Trade-offs:
   a cheaper model suits simple recurring jobs (a digest, a check, a count) and
   cuts their cost several times; it reasons worse over a lot of data, follows
   long instructions less reliably and may call tools worse, so a task that
   analyses or writes for people is better pinned to the usual model. The task
   view shows the pin (`model`) and what an unpinned task runs on
-  (`defaultModel`).
+  (`defaultModel`: the employee's model, else `TASK_DEFAULT_MODEL`).
 - **New tools.** At each firing the task's session gets the tools the employee
   has gained since it was made (a new integration tool, a newly connected MCP
   server), so a daily task isn't stuck with the tools of the day it was set
@@ -5336,8 +5370,11 @@ All of these update live over the WebSocket.
   (admins and themselves), **Sign-in link**, and **Deactivate** / **Reactivate**
   (admins, with a confirmation).
 - Everyone reads the directory; members edit people's profiles (not AI
-  employees or agents); admins add people, change access, send sign-in links
-  and deactivate; admins and the person decide on suggestions about them. The
+  employees or agents), but not someone else's email or handles: those are
+  how a person signs in and who they are in integrations, so only admins and
+  the person themself change them (on the generic records API, admins only,
+  and only admins add or delete contacts there); admins add people, change
+  access, send sign-in links and deactivate; admins and the person decide on suggestions about them. The
   API is `GET/POST /api/people`, `GET/PATCH /api/people/:id`, `POST
   /api/people/:id/{sign-in-link,deactivate,reactivate}` and `POST
   /api/people/:id/suggestions/:suggestionId/{accept,reject}`.
@@ -5459,17 +5496,23 @@ them, HR included for new employees and changes to them
     other method only **prepares a change** (record kind `assistant_change`,
     not in the records API): it is refused at once when the route needs more
     access than the person has, and otherwise shown as a card with the
-    assistant's summary, the request and **Confirm** / **Cancel**. Confirming
+    assistant's summary, the whole request (method, path and query, never
+    cut, and the body) and **Confirm** / **Cancel**. Confirming
     applies it as the person, once (a second confirmation, or a cancel racing
     it, is a 409); a change nobody decided within 30 minutes expires. The
     assistant hears how it went. `POST /api/assistant/changes/:id/confirm`
     and `…/cancel` are the person's own; anyone else gets a 404.
   - Some routes are closed to it even when the person may use them:
-    credentials (API tokens, sign-in links, preview tokens), routes that take
-    or return secret values (setting a secret, an integration's secrets, a
-    new or rotated webhook), import and export, and its own routes (it never
-    confirms its own changes). String fields that look like secrets
-    (`token`, `password`, `apiKey`, …) are redacted from what it reads.
+    credentials (API tokens, sign-in links, preview and desktop tokens,
+    artifact tokens, a port's shares with their keys and personal links),
+    routes that take or return secret values (setting a secret, an
+    integration's secrets, a new or rotated webhook), import and export, and
+    its own routes (it never confirms its own changes). They are checked on
+    the path as the API routes it, after decoding (`/api/aut%68` is
+    `/api/auth`), both when the change is prepared and by the guard itself
+    on every request the assistant makes; a path whose escapes change it is
+    refused. String fields that look like secrets (`token`, `password`,
+    `apiKey`, …) are redacted from what it reads.
   - `assistant.ask_employee { employee, question, new_topic?, thread_id?,
     wait_seconds? }` asks an AI employee (by `@handle`, name or id) for the
     person, the way they would in [harness chat](#harness-chat): through

@@ -88,6 +88,10 @@ export function NewTriggerDialog({
     setFork(false)
     setError(null)
   }, [open])
+  // Opened before the employees loaded: pick one once they are in (the select already shows the first).
+  useEffect(() => {
+    if (open && !employeeId && (currentId ?? employees[0]?.id)) setEmployeeId(currentId ?? employees[0]!.id)
+  }, [open, employeeId, currentId, employees])
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault()

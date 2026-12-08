@@ -473,6 +473,20 @@ export interface SessionDetail {
   threads: { channelId: string; threadId: string; title: string }[]
   /** What it did and waits for. */
   outcome?: SessionOutcome
+  /** The model its runs call now, and where that comes from. */
+  model?: SessionModel
+}
+
+/**
+ * Where a session's model comes from (docs/spec.md#model-calls): its own pin, `ROUTER_MODEL` (a router context),
+ * `ASSISTANT_MODEL` (the dashboard assistant), its employee's model, or the deployment default (`MODEL`).
+ */
+export type SessionModelSource = 'session' | 'router' | 'assistant' | 'employee' | 'default'
+
+/** The model a session's runs call. */
+export interface SessionModel {
+  name: string
+  source: SessionModelSource
 }
 
 /** How a session came to be, relative to its parent. */

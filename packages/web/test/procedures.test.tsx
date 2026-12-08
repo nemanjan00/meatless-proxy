@@ -49,6 +49,9 @@ describe('procedures list', () => {
     await waitFor(() => expect(screen.getAllByTestId('procedure-row')).toHaveLength(2))
     await user.type(screen.getByLabelText('Search procedures'), 'nothing like this')
     expect(await screen.findByText(/No procedure matches/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(screen.getAllByTestId('procedure-row').length).toBeGreaterThan(2))
+    expect(screen.getByLabelText('Search procedures')).toHaveValue('')
   })
 
   it('has an empty state with New procedure', async () => {
@@ -118,7 +121,7 @@ describe('procedure page', () => {
     const user = userEvent.setup()
     renderAt(`/procedures/${PRC.access}`)
     await screen.findByRole('heading', { level: 2, name: 'Access request' })
-    expect(within(screen.getByTestId('context-panel')).getByText('Ready')).toBeInTheDocument()
+    expect(await within(screen.getByTestId('context-panel')).findByText('Ready')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /Edit steps/ }))
     const editor = screen.getByLabelText('Steps (markdown)')
     await user.clear(editor)
@@ -126,9 +129,10 @@ describe('procedure page', () => {
     expect(within(screen.getByTestId('steps-preview')).getByText('Ask Dana first.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Save steps' }))
     await waitFor(() => expect(within(screen.getByTestId('context-panel')).getByText('Out of date')).toBeInTheDocument())
-    expect(within(screen.getByTestId('steps')).getByText('Ask Dana first.')).toBeInTheDocument()
+    expect(await within(screen.getByTestId('steps')).findByText('Ask Dana first.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /History/ }))
-    expect(await screen.findByTestId('steps-history')).toHaveTextContent(/v2 · Changed body/)
+    // The history is its own query, refetched after the save: wait for the new version.
+    await waitFor(() => expect(screen.getByTestId('steps-history')).toHaveTextContent(/v2 · Changed body/))
   })
 
   it('archives: its triggers go off and Run now goes away', async () => {

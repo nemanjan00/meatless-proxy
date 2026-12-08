@@ -240,6 +240,10 @@ export const GUARD_RULES: GuardRule[] = [
   // Knowledge edits: members for knowledge kinds; employees, triggers, limits, settings: admins.
   // A session's document and title are knowledge too (its other fields, e.g. its tools, are not: see api.ts).
   { method: 'PATCH', path: '/api/records/session/:id', need: 'member' },
+  // Adding and removing people is for admins (as on /api/people): a contact is who signs in and who is heard in
+  // integrations. Members edit people's profiles, not their email or handles (checked by the handler, src/http/api.ts).
+  { method: 'POST', path: '/api/records/contact', need: 'admin' },
+  { method: 'DELETE', path: '/api/records/contact/:id', need: 'admin' },
   { method: 'POST', path: '/api/records/:kind', need: knowledge },
   { method: 'PATCH', path: '/api/records/:kind/:id', need: knowledge },
   { method: 'DELETE', path: '/api/records/:kind/:id', need: knowledge },
@@ -491,11 +495,15 @@ async function principalFor(s: Services, contactId: string, via: Principal['via'
  * src/assistant): the `Request` object itself is the credential, so nothing outside the process
  * can claim one. The person's access is read fresh, as for a token.
  */
-const IN_PROCESS = new WeakMap<Request, string>()
+const IN_PROCESS = new WeakMap<Request, { contactId: string; refuse?: (method: string, path: string) => string | null }>()
 
-/** Marks a request this process builds as made by `contactId` (with their current access, never more). */
-export function asContact(req: Request, contactId: string): Request {
-  IN_PROCESS.set(req, contactId)
+/**
+ * Marks a request this process builds as made by `contactId` (with their current access, never more). `refuse` says
+ * why a route is closed to the caller (the assistant's blocked routes); the guard asks it with the path as routed,
+ * after decoding, so no spelling of a path gets past it.
+ */
+export function asContact(req: Request, contactId: string, refuse?: (method: string, path: string) => string | null): Request {
+  IN_PROCESS.set(req, { contactId, ...(refuse ? { refuse } : {}) })
   return req
 }
 
@@ -506,7 +514,7 @@ export function asContact(req: Request, contactId: string): Request {
  */
 export async function authenticate(c: Context, s: Services): Promise<Principal | null> {
   const inProcess = IN_PROCESS.get(c.req.raw)
-  if (inProcess) return principalFor(s, inProcess, 'token')
+  if (inProcess) return principalFor(s, inProcess.contactId, 'token')
   const bearer = bearerOf(c)
   if (bearer) {
     const contactId = await contactForToken(s.records, bearer)
@@ -543,6 +551,8 @@ export function guard(s: Services, opts: GuardOptions = {}): MiddlewareHandler {
   const rules = compileRules(opts.rules ?? GUARD_RULES)
   const failures = new RateLimiter(opts.maxFailures ?? 30, 60_000, () => s.clock.now())
   return async (c, next) => {
+    const why = IN_PROCESS.get(c.req.raw)?.refuse?.(c.req.method, c.req.path)
+    if (why) throw new DeniedError(`not available here: ${why}`)
     const hit = matchRule(rules, c.req.method, c.req.path)
     const need = hit ? (typeof hit.rule.need === 'function' ? hit.rule.need(hit.params) : hit.rule.need) : 'public'
     const hasCredentials = IN_PROCESS.has(c.req.raw) || !!bearerOf(c) || !!getCookie(c, SESSION_COOKIE)

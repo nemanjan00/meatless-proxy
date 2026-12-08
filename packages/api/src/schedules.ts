@@ -72,7 +72,7 @@ export interface ScheduledTask {
   sessionMode: 'continue' | 'fresh'
   /** The model the task pins for its runs, or null. */
   model: string | null
-  /** What an unpinned task of this deployment runs on (`TASK_DEFAULT_MODEL`), or null: the usual model. */
+  /** What an unpinned task runs on: its employee's model, else `TASK_DEFAULT_MODEL`, or null: the usual model. */
   defaultModel: string | null
   report: ScheduleReportTarget | null
   lastRun: ScheduleLastRun | null

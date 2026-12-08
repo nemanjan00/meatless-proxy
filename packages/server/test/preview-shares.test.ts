@@ -11,7 +11,7 @@ import {
   shareTtlMs,
 } from '../src/previews/shares.ts'
 import { testApp, type TestApp } from './helpers.ts'
-import { freePort, rawRequest, setCookieOf, upstreamApp } from './preview-helpers.ts'
+import { freePort, rawRequest, rawUpgrade, setCookieOf, upstreamApp } from './preview-helpers.ts'
 
 type T = TestApp & { port: number | null }
 
@@ -306,6 +306,20 @@ describe('previews for anyone allowed: the bounce, shares and personal links (ow
       expect(b.status).toBe(302)
       expect((await open(t, b.headers.location!, vic.headers)).status).toBe(403)
       expect((await open(t, shareLink(sh.shareId), vic.headers)).status).toBe(410)
+    })
+
+    it('revoke closes the sockets the share opened, too', async () => {
+      await clearShares()
+      const sh = await s.tool('env.share', { audience: 'company' })
+      const cookie = await enter((await open(t, shareLink(sh.shareId), vic.headers)).location)
+      const ws = await rawUpgrade(pp, '/hmr', { host: label(), origin: `http://${label()}`, cookie })
+      expect(ws.status).toBe(101)
+      const closed = new Promise<void>((r) => ws.socket!.once('close', () => r()))
+      ws.socket!.resume()
+      expect((await t.req('DELETE', `/api/previews/shares/${sh.shareId}`)).status).toBe(200)
+      await expect(
+        Promise.race([closed.then(() => 'closed'), new Promise((r) => setTimeout(() => r('open'), 2000))]),
+      ).resolves.toBe('closed')
     })
   })
 

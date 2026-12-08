@@ -236,9 +236,10 @@ describe('Triggers page', () => {
   it('opens a shared view: range, source, type and which events, and filters from the summary and the flow', async () => {
     renderAt(`/triggers?range=30d&source=mcp%3Agitlab&type=pipeline.failed&outcome=matched&trigger=${mockId('trg', 10)}`)
     await screen.findByTestId('trigger-detail')
-    expect(screen.getByRole('button', { name: '30d' })).toHaveAttribute('aria-pressed', 'true')
-    expect((screen.getByLabelText('Source') as HTMLSelectElement).value).toBe('mcp:gitlab')
-    expect(screen.getByRole('tab', { name: /Matched a rule/ })).toHaveAttribute('aria-selected', 'true')
+    // The filters, the tabs and the rows each fill in from their own query: wait for each.
+    expect(await screen.findByRole('button', { name: '30d' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect((screen.getByLabelText('Source') as HTMLSelectElement).value).toBe('mcp:gitlab'))
+    expect(await screen.findByRole('tab', { name: /Matched a rule/ })).toHaveAttribute('aria-selected', 'true')
     await waitFor(() => expect(screen.getAllByTestId('trigger-row')).toHaveLength(1))
 
     fireEvent.click(screen.getByTestId('stat-nowhere'))
@@ -246,9 +247,11 @@ describe('Triggers page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     expect(params().get('source')).toBeNull()
     await waitFor(() => expect(screen.getAllByTestId('trigger-row').length).toBeGreaterThan(8))
-    // A source node filters by its source and type.
-    const node = within(await screen.findByTestId('flow-sources')).getAllByRole('button')[0]!
-    fireEvent.click(node)
+    // A source node filters by its source and type. The flow reloads without the filters: wait for its busiest source.
+    await waitFor(() =>
+      expect(within(screen.getByTestId('flow-sources')).getAllByRole('button')[0]).toHaveTextContent('mcp:slack'),
+    )
+    fireEvent.click(within(screen.getByTestId('flow-sources')).getAllByRole('button')[0]!)
     expect(params().get('source')).toBe('mcp:slack')
     expect(params().get('type')).toBe('message.posted')
     fireEvent.click(screen.getByTestId('stat-24h'))

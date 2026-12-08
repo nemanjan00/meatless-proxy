@@ -7,8 +7,13 @@ export interface ScheduledRecipientsOptions {
   sessions: Sessions
   /** The employee's full toolset now: what a task's session was given when it was made. */
   toolsetFor: (employeeId: string) => Promise<string[]>
-  /** The model of tasks that don't pin one (`TASK_DEFAULT_MODEL`). Unset: the session's usual model. */
+  /**
+   * The model of tasks that don't pin one (`TASK_DEFAULT_MODEL`), for employees without a model of their own.
+   * Unset: the session's usual model.
+   */
   defaultModel?: string
+  /** The model set on the employee's record, which an unpinned task runs on ahead of `defaultModel`. */
+  employeeModel?: (employeeId: string) => Promise<string | undefined>
   logger?: Logger
 }
 
@@ -22,8 +27,8 @@ export interface ScheduledRecipientsOptions {
  * since (a new integration tool, a newly connected server), so a daily task isn't stuck with the tools of the
  * day it was set up. Nothing is taken away. A note's session (one the task didn't make) is left as it is.
  *
- * Its session also runs on the task's model: the one the task pins, else the deployment's task default, else
- * none (the usual model). Set at each firing, before a fresh fork copies it, so a change applies from the next run.
+ * Its session also runs on the task's model: the one the task pins, else none when the employee has a model of
+ * its own (the runner uses that), else the deployment's task default, else none (the usual model). Set at each firing, before a fresh fork copies it, so a change applies from the next run.
  */
 export function scheduledTaskRecipients(tasks: ScheduledTasks, opts?: ScheduledRecipientsOptions): RecipientResolver {
   const log = opts?.logger ?? silentLogger
@@ -35,7 +40,10 @@ export function scheduledTaskRecipients(tasks: ScheduledTasks, opts?: ScheduledR
       if (!session || session.data.meta?.scheduledTaskId !== taskId) return
       const have = new Set(session.data.toolset)
       const add = (await opts.toolsetFor(task.data.employeeId)).filter((n) => !have.has(n))
-      const model = task.data.model ?? opts.defaultModel
+      // Nothing set on the session when the employee has a model of its own: the runner applies it (src/session-model.ts).
+      const model =
+        task.data.model ??
+        (opts.defaultModel && !(await opts.employeeModel?.(task.data.employeeId)) ? opts.defaultModel : undefined)
       const patch = {
         ...(add.length ? { toolset: [...session.data.toolset, ...add] } : {}),
         ...(session.data.model !== model ? { model } : {}),

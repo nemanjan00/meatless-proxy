@@ -114,6 +114,21 @@ describe('admin MCP server /mcp/admin', () => {
     await client.close()
   })
 
+  it('never mints credentials: a token for this server stays the only one, and goes when it is revoked', async () => {
+    const client = await connect(adminToken)
+    for (const [method, path] of [
+      ['POST', '/api/auth/tokens'],
+      ['POST', '/api/aut%68/tokens'],
+      ['POST', '/api/mcp/tokens'],
+      ['POST', '/api/auth/links'],
+    ] as const) {
+      const r = await client.callTool({ name: 'api_request', arguments: { method, path, body: { name: 'x' } } })
+      expect(r.isError, path).toBe(true)
+      expect(text(r), path).not.toMatch(/mpt_|token=/)
+    }
+    await client.close()
+  })
+
   it("is refused once the admin's token is revoked or they are no longer an admin", async () => {
     const s = t.a.services
     const cleo = await s.directory.contacts.create({ name: 'Cleo Example', kind: 'person', access: 'admin' })

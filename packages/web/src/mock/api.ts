@@ -36,6 +36,7 @@ import {
   type Session,
   type SessionData,
   type SessionDetail,
+  type SessionModel,
   type SessionListItem,
   type SessionPreview,
   type SessionTreeNode,
@@ -72,7 +73,7 @@ import { createMockSchedulesApi } from './schedules.ts'
 import { createMockProposalsApi } from './proposals.ts'
 import { createMockHousekeepingApi } from './housekeeping.ts'
 import { createMockNotificationsApi } from './notifications.ts'
-import { createMockModelsApi } from './models.ts'
+import { createMockModelsApi, MOCK_MODELS } from './models.ts'
 import { createMockFeaturesApi } from './features.ts'
 import { createMockChatActivity } from './chat-activity.ts'
 import { mockListExtras, mockOutcome, mockQuerySessions } from './session-list.ts'
@@ -662,6 +663,13 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
           return m ? { channelId: m.data.channelId, threadId: m.id, title: m.data.text.slice(0, 80) } : null
         })
         .filter((x) => x !== null)
+      // The model precedence of src/session-model.ts in the server: the session's pin, the employee's, the default.
+      const own = get<EmployeeData>('employee', s.data.employeeId)?.data.model
+      const model: SessionModel = s.data.model
+        ? { name: s.data.model, source: 'session' }
+        : own
+          ? { name: own, source: 'employee' }
+          : { name: MOCK_MODELS.defaultModel ?? 'default', source: 'default' }
       const detail: SessionDetail = {
         session: s,
         employee: employeeSummary(s.data.employeeId),
@@ -671,6 +679,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
         tokens: totalsFor((u) => u.sessionId === id),
         threads,
         ...(mockOutcome(db, s) ? { outcome: mockOutcome(db, s)! } : {}),
+        model,
       }
       return delay(detail)
     },

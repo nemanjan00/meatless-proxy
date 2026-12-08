@@ -303,10 +303,25 @@ export function ProceduresPage() {
         <EmptyState
           text={
             q || ownerId
-              ? 'No procedure matches. Try another search or owner.'
+              ? 'No procedure matches these filters.'
               : 'No procedures yet. Write down how a task is done here, and the employees follow it.'
           }
-          action={!q && !ownerId ? newButton('default') : undefined}
+          action={
+            !q && !ownerId ? (
+              newButton('default')
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setText('')
+                  setOwnerId('')
+                }}
+                className="text-[#828fff] hover:underline"
+              >
+                Clear filters
+              </button>
+            )
+          }
         />
       ) : (
         <div className="pb-6">

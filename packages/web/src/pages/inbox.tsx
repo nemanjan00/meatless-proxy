@@ -99,15 +99,19 @@ export function InboxPage() {
                 className="group flex h-12 items-center gap-3 px-6 hover:bg-secondary"
                 data-testid="inbox-item"
               >
-                <span className={cn('size-1.5 shrink-0 rounded-full', i.read ? 'bg-transparent' : 'bg-[var(--brand)]')} />
+                <span className={cn('size-1.5 shrink-0 rounded-full', i.read ? 'bg-transparent' : 'bg-[var(--brand)]')}>
+                  {!i.read && <span className="sr-only">Unread: </span>}
+                </span>
                 <Icon className="size-4 shrink-0" style={{ color: t.color }} />
                 <div className="min-w-0 flex-1">
                   <div className={cn('truncate', i.read ? 'text-fg-secondary' : 'font-medium text-foreground')}>{i.title}</div>
                   {i.detail && <div className="truncate text-micro text-fg-tertiary">{i.detail}</div>}
                 </div>
-                <span className="shrink-0 rounded-sm border px-1 text-tiny text-fg-tertiary">{t.label}</span>
+                <span className="shrink-0 rounded-sm border px-1 text-tiny text-fg-tertiary max-sm:sr-only">{t.label}</span>
                 {i.employee && <EmployeeAvatar name={i.employee.name} id={i.employee.id} className="size-4" />}
-                <span className="w-8 shrink-0 text-right text-micro text-fg-quaternary">{timeAgo(i.at)}</span>
+                <span className="min-w-8 shrink-0 text-right text-micro whitespace-nowrap text-fg-quaternary">
+                  {timeAgo(i.at)}
+                </span>
               </Link>
             )
           })}
