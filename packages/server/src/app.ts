@@ -33,6 +33,8 @@ import {
 import { createPreviews, type Previews } from './previews/index.ts'
 import { EnvironmentMonitor, EnvironmentViews, IdleEnvironmentStopper, environmentRoutes } from './environments/index.ts'
 import { procedureRoutes } from './procedures/index.ts'
+import { Proposals, proposalRoutes } from './proposals/index.ts'
+import { Views } from './http/views.ts'
 import { scheduleRoutes, trackScheduledRuns } from './schedules/index.ts'
 import { knowledgeRoutes, registerKnowledgeUse } from './knowledge/index.ts'
 import { projectRoutes } from './projects/index.ts'
@@ -200,6 +202,11 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', projectRoutes(services))
   app.route('/', localProjectRoutes(services)) // repositories the harness hosts (src/local-projects)
   app.route('/', procedureRoutes(services))
+  // Proposals an employee drafted (new employees, changes), for admins to approve (src/proposals).
+  app.route(
+    '/',
+    proposalRoutes(new Proposals(services), () => new Views(services)),
+  )
   app.route('/', scheduleRoutes(services, auth.visibility)) // scheduled tasks and follow-ups (src/schedules)
   app.route('/', knowledgeRoutes(services, auth.visibility)) // Memory, Skills and People (src/knowledge)
   app.route('/', notificationPrefsRoutes(services))

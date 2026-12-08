@@ -116,6 +116,23 @@ describe('allow and deny lists', () => {
     expect(reg.isAllowed('unknown.tool', { allow: ['**'], deny: [] })).toBe(false)
     expect(reg.allowed({ allow: ['mcp.*'], deny: [] })).toEqual([])
   })
+
+  it('turns an opt-in tool on only for a pattern that names its namespace', () => {
+    reg.register(def('employees.propose', { optIn: true }), ok)
+    reg.register(def('employees.list', { optIn: true }), ok)
+    const on = (allow: string[], deny: string[] = []) => reg.isAllowed('employees.propose', { allow, deny })
+    expect(on(['**'])).toBe(false)
+    expect(on(['*.propose'])).toBe(false)
+    expect(on(['*.*'])).toBe(false)
+    expect(reg.allowed({ allow: ['**'], deny: [] }).map((d) => d.name)).not.toContain('employees.list')
+    expect(on(['employees.*'])).toBe(true)
+    expect(on(['employees.propose'])).toBe(true)
+    expect(on(['employees.**', '**'])).toBe(true)
+    // Deny still wins.
+    expect(on(['employees.*'], ['employees.propose'])).toBe(false)
+    expect(reg.allowed({ allow: ['employees.list', '**'], deny: [] }).map((d) => d.name)).toContain('employees.list')
+    expect(reg.allowed({ allow: ['employees.list', '**'], deny: [] }).map((d) => d.name)).not.toContain('employees.propose')
+  })
 })
 
 describe('specs and provider names', () => {

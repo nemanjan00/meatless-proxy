@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_TOOLSET, REVIEWER_ONLY_TOOLS, REVIEWER_TOOLSET, employeePrompt } from '../src/index.ts'
+import { DEFAULT_TOOLSET, HR_TOOLS, REVIEWER_ONLY_TOOLS, REVIEWER_TOOLSET, employeePrompt } from '../src/index.ts'
 import { ROUTER_INSTRUCTIONS } from '../src/router-prompt.ts'
 import { stack } from './helpers.ts'
 
@@ -128,10 +128,12 @@ describe('employeePrompt', () => {
 })
 
 describe('toolsets', () => {
-  it('DEFAULT_TOOLSET is every registered tool except reviewer-only ones', async () => {
+  it('DEFAULT_TOOLSET is every registered tool except reviewer-only ones and the opt-in HR tools', async () => {
     const t = await stack()
     const registered = [...t.names].sort()
-    expect([...DEFAULT_TOOLSET].sort()).toEqual(registered.filter((n) => !(REVIEWER_ONLY_TOOLS as readonly string[]).includes(n)))
+    const left = [...REVIEWER_ONLY_TOOLS, ...HR_TOOLS] as readonly string[]
+    expect([...DEFAULT_TOOLSET].sort()).toEqual(registered.filter((n) => !left.includes(n)))
+    for (const n of HR_TOOLS) expect(t.tools.get(n)!.def.optIn).toBe(true)
     expect(new Set(t.names).size).toBe(t.names.length)
     for (const n of REVIEWER_TOOLSET) expect(t.names).toContain(n)
     for (const n of REVIEWER_TOOLSET) if (n !== 'checklist.record_review') expect(t.tools.get(n)!.def.effect).toBe('read')

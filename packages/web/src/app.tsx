@@ -29,6 +29,8 @@ const SkillPage = page(() => import('@/pages/skills.tsx'), 'SkillPage')
 const SkillsPage = page(() => import('@/pages/skills.tsx'), 'SkillsPage')
 const NowPage = page(() => import('@/pages/now.tsx'), 'NowPage')
 const ProcedurePage = page(() => import('@/pages/procedures.tsx'), 'ProcedurePage')
+const ProposalPage = page(() => import('@/pages/proposals.tsx'), 'ProposalPage')
+const ProposalsPage = page(() => import('@/pages/proposals.tsx'), 'ProposalsPage')
 const ProceduresPage = page(() => import('@/pages/procedures.tsx'), 'ProceduresPage')
 const RecordDetailPage = page(() => import('@/pages/records.tsx'), 'RecordDetailPage')
 const RecordListPage = page(() => import('@/pages/records.tsx'), 'RecordListPage')
@@ -97,6 +99,8 @@ export function AppRoutes() {
         <Route path="procedures/:id" element={<ProcedurePage />} />
         <Route path="records/:kind/:id" element={<RecordDetailPage />} />
         <Route path="employees/:id" element={<EmployeePage />} />
+        <Route path="proposals" element={<ProposalsPage />} />
+        <Route path="proposals/:id" element={<ProposalPage />} />
         <Route path="files" element={<FilesPage />} />
         <Route path="usage" element={<UsagePage />} />
         <Route path="settings" element={<SettingsPage />} />

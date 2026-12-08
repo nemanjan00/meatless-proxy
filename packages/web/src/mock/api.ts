@@ -58,6 +58,7 @@ import { createMockIdentityApi } from './identity.ts'
 import { createMockLimitsApi } from './limits.ts'
 import { createMockEnvironmentsApi } from './environments.ts'
 import { createMockSchedulesApi } from './schedules.ts'
+import { createMockProposalsApi } from './proposals.ts'
 import { createMockNotificationsApi } from './notifications.ts'
 import { createMockChatActivity } from './chat-activity.ts'
 import { mockListExtras, mockOutcome, mockQuerySessions } from './session-list.ts'
@@ -1315,6 +1316,9 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
 
     // Scheduled tasks and follow-ups (./schedules.ts).
     ...createMockSchedulesApi({ db, delay, get, whoami: () => api.me() }),
+
+    // Proposals an HR employee drafted, and the employee presets (./proposals.ts).
+    ...createMockProposalsApi({ db, iso, delay, get, createEmployee: (b) => api.createEmployee(b) }),
 
     // Who is working on chat threads, and a small simulation when you post (./chat-activity.ts).
     channelActivity: chatActivity.channelActivity,

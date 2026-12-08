@@ -646,6 +646,22 @@ so concurrent calls give one router session. `createEmployee(s, input, actor)` c
 is a `ConflictError`; two creates with the same handle at once give one) and provisions it: that's
 `POST /api/employees` (admins). `bootstrap()` provisions the default employee the same way.
 
+`POST /api/employees` takes `preset` (`GET /api/employee-presets`, from `@mp/stdlib`'s `EMPLOYEE_PRESETS`, e.g. `hr`):
+its tool lists, and its fields where the body leaves them out.
+
+`src/proposals` is the approval side of proposals (docs/spec.md#proposals): `Proposals` lists them, shows one for
+review (`detail`: the payload, held items, names for project and channel ids, a change's current values) and decides.
+`approve(id, by, { payload?, note? })` checks the (edited) payload with the type's `ProposalHandler`, claims the
+record (compare-and-swap to `approving`), applies it once and marks it `approved`; a second approval, a double click
+or another admin gets `applied: false`, a failure puts it back to `pending` with `error` (progress saved with `save`
+is resumed), and a claim older than 5 minutes is resumed by the next approval. `reject(id, by, note)`. Either way
+an event (`source: harness`, `proposal.approved` / `proposal.rejected`, subject `{ mp, <id> }`) reaches the proposing
+session through its subscription. `employeeHandlers(s)`: `employee.new` runs `createEmployee` (with the tool lists,
+watched channels and `proposalId`), then the schedules and a daily limit; `employee.change` updates the employee and
+its contact, adds projects, channels and schedules, and refuses a change to the proposer itself. Routes:
+`GET /api/proposals?state=`, `GET /api/proposals/:id`, `POST /api/proposals/:id/approve`, `POST …/reject` (admins);
+`proposal` records are hidden from the records API. Pending ones are `approval` items in admins' inboxes, live too.
+
 `src/setup` is the employee page's guided integration setup (docs/spec.md#guided-setup):
 
 - `setup/slack.ts`, `setup/gitlab.ts`, `setup/github.ts`, `setup/linear.ts`: one `IntegrationSetupModule` each: its secret fields, a

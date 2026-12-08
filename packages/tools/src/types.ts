@@ -19,6 +19,12 @@ export interface ToolDefinition {
   /** For MCP tools: the server name. */
   server?: string
   tags?: string[]
+  /**
+   * Off unless asked for by name: only an allow pattern that names the tool's namespace (`employees.*`,
+   * `employees.propose`) turns it on, never a pattern starting with a wildcard (`**`, `*.propose`). For
+   * tools few employees should have, e.g. the HR tools, which every employee on `**` would otherwise get.
+   */
+  optIn?: boolean
 }
 
 /** Everything a handler gets besides its arguments. */
@@ -87,7 +93,10 @@ export interface ToolRegistry {
   get(name: string): RegisteredTool | null
   /** Every definition, sorted by name. */
   list(): ToolDefinition[]
-  /** Definitions allowed by the lists, sorted by name: on `allow` and not on `deny`. Nothing is allowed by default. */
+  /**
+   * Definitions allowed by the lists, sorted by name: on `allow` and not on `deny`. Nothing is allowed by default.
+   * An `optIn` tool needs an allow pattern that names its namespace (see `ToolDefinition.optIn`).
+   */
   allowed(lists: ToolLists): ToolDefinition[]
   isAllowed(name: string, lists: ToolLists): boolean
   /** OpenAI tool specs for these tools, sorted by name, with provider-safe names. Unknown names throw `NotFoundError`. */

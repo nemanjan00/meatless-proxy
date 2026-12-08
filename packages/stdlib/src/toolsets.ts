@@ -2,7 +2,7 @@
 export const REVIEWER_ONLY_TOOLS = ['checklist.record_review'] as const
 
 /**
- * Every stdlib tool except the reviewer-only ones, sorted. Includes the git,
+ * Every stdlib tool except the reviewer-only ones and the opt-in HR tools (`HR_TOOLS`), sorted. Includes the git,
  * env and code tools; when they aren't registered (no git cache, container
  * runtime or sandbox) the runner simply doesn't offer them.
  */
@@ -169,6 +169,9 @@ export const ROUTER_EXCLUDED_TOOLS: readonly string[] = [
   'schedule.run_now',
   // A router run is one decision; there is no work of its own to come back to.
   'sessions.follow_up',
+  // Proposing an employee follows an interview: work for the session the router starts (HR employees only).
+  'employees.propose',
+  'employees.propose_change',
   // Recording what it learns about people is work too: the session the router starts has it, with the conversation to cite.
   'directory.update_contact',
   // MCP servers' and integrations' tools, but the few in ROUTER_MCP_TOOLS: live, a router carried every tool of

@@ -30,6 +30,7 @@ import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { NetworkSetting } from '@/components/network-setting.tsx'
 import { WatchedChannels, cleanWatch } from '@/components/watched-channels.tsx'
 import { NewEmployeeButton } from '@/components/new-employee-dialog.tsx'
+import { ProposalsLink } from '@/pages/proposals.tsx'
 import { RecordPicker } from '@/components/record-picker.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
@@ -296,8 +297,9 @@ function Employees() {
   return (
     <div className="flex flex-col gap-6 md:flex-row">
       <div className="flex shrink-0 flex-col md:w-48">
-        <div className="mb-2">
+        <div className="mb-2 flex flex-col gap-1">
           <NewEmployeeButton />
+          <ProposalsLink />
         </div>
         {employees.map((e) => (
           <button

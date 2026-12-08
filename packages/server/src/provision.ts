@@ -22,6 +22,13 @@ export interface NewEmployee {
   /** Project ids it works on (linked as `member`). */
   projects?: string[]
   channels?: string[]
+  /** Its tool lists. Default: every tool (`**`), environments denied without a container runtime. */
+  toolAllow?: string[]
+  toolDeny?: string[]
+  /** Channels it watches (docs/spec.md#watched-channels). */
+  watch?: { source: 'slack' | 'chat'; channel: string; when?: string }[]
+  /** The proposal it was created from (src/proposals), so a resumed approval finds it. */
+  proposalId?: string
 }
 
 export interface ProvisionOptions {
@@ -269,8 +276,10 @@ export async function createEmployee(
   const employee = await serial(`create-employee:${handleKey}`, () => {
     const data: EmployeeInput = {
       name: input.name.trim(),
-      toolAllow: ['**'],
-      toolDeny: s.containers ? [] : ['env.*', 'env.**'],
+      toolAllow: input.toolAllow ?? ['**'],
+      toolDeny: input.toolDeny ?? (s.containers ? [] : ['env.*', 'env.**']),
+      ...(input.watch?.length ? { watch: input.watch } : {}),
+      ...(input.proposalId ? { proposalId: input.proposalId } : {}),
       ...(input.handle?.trim() ? { handle: input.handle.trim() } : {}),
       ...(input.personality?.trim() ? { personality: input.personality.trim() } : {}),
       ...(input.instructions?.trim() ? { instructions: input.instructions.trim() } : {}),

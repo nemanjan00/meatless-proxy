@@ -7,6 +7,7 @@ import { principalOf } from '../auth/guard.ts'
 import { actorOf } from '../http/views.ts'
 import { BadRequestError, boolParam, intParam, jsonBody, requireString } from '../http/util.ts'
 import type { HookProvisioning, IntegrationsOptions } from '../integrations/index.ts'
+import { employeePreset } from '@mp/stdlib'
 import { createEmployee } from '../provision.ts'
 import type { Services } from '../services.ts'
 import { sshFingerprint } from '../ssh.ts'
@@ -291,13 +292,19 @@ export function setupRoutes(s: Services, setup: Setup): Hono {
       if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) throw new BadRequestError(`${k} must be a list of ids`)
       return v as string[]
     }
+    // A preset (e.g. HR) gives its tool lists, and its fields where the body leaves them out.
+    const presetId = str('preset')
+    const preset = presetId ? employeePreset(presetId) : undefined
+    if (presetId && !preset) throw new BadRequestError(`unknown preset ${presetId}`)
+    const fromPreset = (k: string) => str(k) ?? (preset ? (preset as unknown as Record<string, string>)[k] : undefined)
     const input = {
-      name: requireString(body.name, 'name'),
+      name: requireString(body.name ?? preset?.name, 'name'),
       ...Object.fromEntries(
         ['handle', 'role', 'description', 'personality', 'instructions', 'model']
-          .map((k) => [k, str(k)] as const)
+          .map((k) => [k, fromPreset(k)] as const)
           .filter(([, v]) => v !== undefined),
       ),
+      ...(preset ? { toolAllow: [...preset.toolAllow], toolDeny: [...preset.toolDeny] } : {}),
       ...(ids('projects') ? { projects: ids('projects')! } : {}),
       ...(ids('channels') ? { channels: ids('channels')! } : {}),
     }

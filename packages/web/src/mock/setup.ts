@@ -18,6 +18,7 @@ import {
 import { EMP, type MockDb, mockId } from './data.ts'
 import { type MockGitlabProject, mockGitlabPage, mockGitlabProtection, moreGitlabProjects } from './gitlab-projects.ts'
 import { mockRepoKey } from './projects.ts'
+import { MOCK_PRESETS } from './proposals.ts'
 
 /** What the setup mock borrows from the mock API. */
 export interface MockSetupHelpers {
@@ -653,7 +654,20 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
     Promise.reject(new ApiRequestError(status, code, message))
 
   return {
-    async createEmployee(body) {
+    async createEmployee(input) {
+      // A preset (Start from: HR) fills what the body leaves out, and gives its tool lists.
+      const preset = input.preset ? MOCK_PRESETS.find((p) => p.id === input.preset) : undefined
+      if (input.preset && !preset) return reject(422, 'validation', `unknown preset ${input.preset}`)
+      const body = preset
+        ? {
+            ...input,
+            name: input.name || preset.name,
+            role: input.role ?? preset.role,
+            description: input.description ?? preset.description,
+            personality: input.personality ?? preset.personality,
+            instructions: input.instructions ?? preset.instructions,
+          }
+        : input
       const name = body.name?.trim()
       if (!name) return reject(422, 'validation', 'name is required')
       const handle = (body.handle?.trim() || name)
@@ -680,7 +694,9 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         contactId,
         ...(body.personality ? { personality: body.personality } : {}),
         ...(body.model ? { model: body.model } : {}),
+        ...(body.instructions ? { instructions: body.instructions } : {}),
         tools: { allow: ['**'], deny: [] },
+        ...(preset ? { toolAllow: preset.toolAllow, toolDeny: preset.toolDeny } : {}),
         routerSessionId,
       })
       rec.key = handle

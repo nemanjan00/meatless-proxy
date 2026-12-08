@@ -12,6 +12,7 @@ import type { Checklist } from '@mp/checklists'
 import { errorMessage, type BusMessage } from '@mp/core'
 import type { Message } from '@mp/chat'
 import type { Run } from '@mp/sessions'
+import { PROPOSAL_KIND, type ProposalData } from '@mp/stdlib'
 import type { Services } from './services.ts'
 import { ChatVisibility, type PrivateMark, type Viewer, markOf } from './auth/visibility.ts'
 import { SESSION_OWNED_KINDS } from './http/private-views.ts'
@@ -483,6 +484,9 @@ export class LiveHub {
 
   private async forward(m: BusMessage) {
     if (m.topic === 'chat.message' || m.topic === 'run.state') await this.notify(m)
+    else if (m.topic === 'record.changed' && (m.payload as { kind?: string; op?: string }).kind === PROPOSAL_KIND) {
+      if ((m.payload as { op?: string }).op === 'create') await this.notify(m)
+    }
     const built = await this.payload(m)
     if (!built) return
     const chans: LiveChannel[] =
@@ -516,6 +520,12 @@ export class LiveHub {
       const msg = typeof p.messageId === 'string' ? await this.s.chat.getMessage(p.messageId) : null
       if (!msg || now - Date.parse(msg.data.createdAt) > FRESH_MS) return
       find = (viewer) => this.inbox.itemForMessage(msg, viewer, views)
+    } else if (m.topic === 'record.changed') {
+      // A new proposal: an approval item for admins (src/proposals).
+      const id = (m.payload as { id?: string }).id
+      const proposal = typeof id === 'string' ? await this.s.records.get<ProposalData>(PROPOSAL_KIND, id) : null
+      if (!proposal) return
+      find = (viewer) => this.inbox.itemForProposal(proposal, viewer, views)
     } else {
       if (p.to !== 'paused' && p.to !== 'suspended') return
       const run = typeof p.runId === 'string' ? ((await this.s.sessions.getRun(p.runId)) as Run | null) : null

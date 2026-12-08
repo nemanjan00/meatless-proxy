@@ -67,6 +67,7 @@ import { PROJECT_ROUTES, type ProjectsApi, projectsMethods } from './projects.ts
 import { PROCEDURE_ROUTES, type ProceduresApi, proceduresMethods } from './procedures.ts'
 import { SETUP_ROUTES, type SetupApi, setupMethods } from './setup.ts'
 import { SCHEDULE_ROUTES, type SchedulesApi, schedulesMethods } from './schedules.ts'
+import { PROPOSAL_ROUTES, type ProposalsApi, proposalsMethods } from './proposals.ts'
 
 /**
  * Every endpoint of the HTTP API, as `[method, path]`. Path parameters are
@@ -184,6 +185,7 @@ export const ROUTES = {
   ...IDENTITY_ROUTES,
   ...CHAT_ACTIVITY_ROUTES,
   ...SCHEDULE_ROUTES,
+  ...PROPOSAL_ROUTES,
 } as const satisfies Record<string, readonly [HttpMethod, string]>
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -292,7 +294,8 @@ export interface ApiClient
     KnowledgeApi,
     EnvironmentsApi,
     IdentityApi,
-    SchedulesApi {
+    SchedulesApi,
+    ProposalsApi {
   // ── Records ──────────────────────────────────────────────────────────────
 
   /** `GET /api/kinds` → every record kind's schema (core and extension fields, title field). */
@@ -763,6 +766,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...identityMethods(call),
     ...chatActivityMethods(call),
     ...schedulesMethods(call),
+    ...proposalsMethods(call),
   }
 }
 

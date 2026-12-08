@@ -891,7 +891,8 @@ export interface InboxItem {
   id: string
   /**
    * `reply`: someone answered in a thread you're in. `dm`: a message in a DM you're in. `alert`: an
-   * alert in `#alerts` that tags you. `waiting`: a run you asked for waits on a reply.
+   * alert in `#alerts` that tags you. `waiting`: a run you asked for waits on a reply. `approval`: a
+   * proposal waiting for an admin (admins only).
    */
   type: 'mention' | 'reply' | 'dm' | 'alert' | 'approval' | 'paused_run' | 'waiting' | 'review' | 'limit'
   title: string
@@ -908,6 +909,8 @@ export interface InboxItem {
   author?: MessageData['author']
   /** Where it happened, for chat items: the channel's name, and whether it is a DM. */
   channel?: { id: string; name: string; dm: boolean }
+  /** For `approval` items: the proposal to review (admins), at `/proposals/<id>`. */
+  proposalId?: string
 }
 
 // ─── Usage ──────────────────────────────────────────────────────────────────
