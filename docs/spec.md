@@ -2574,6 +2574,15 @@ page). It's for trusted employees only.
   start and its end (3000 characters of each for stdout) with a marker between,
   and the result then says to redirect it to a file (`> /files/out.txt`, or in
   `/workspace`) and read ranges with `fs.read` or `git.read_file`.
+- A failed `env.exec` carries a `hint` for the failures models misread live:
+  git over https without credentials, a fetch in a read-only copy, git
+  writing the history (`git stash`, `commit`, `checkout -b`: `.git` is mounted
+  read-only; edit the files, then `git.commit` and `git.push`), and a quick
+  exit 143 of a command with `pkill -f` or `pgrep -f` (the pattern matched the
+  shell running it: anchor it, `pkill -f '^python app.py'`, or kill by PID;
+  `env.up { restartStart: true }` for start commands).
+- A plain wait (`sleep 5`) with no environment running starts none: env.exec
+  refuses it and points at `time.sleep`.
 
 #### What survives, and keeping an app running
 
@@ -2601,8 +2610,18 @@ keeps an environment's own processes up while the employee works:
   (`/tmp/.mp-start/<n>.log`, cut when it passes 5 MB) that `env.logs` (as
   `startLogs`) and the Environment page's logs show, masked like other output.
   Each supervisor leads its own process group, so a new launch stops the old
-  commands with their children. On a running environment a different `start`
-  replaces the running ones (`[]` stops them) without a restart. Without
+  commands with their children. Neither the supervisor nor the command's
+  shell has the command in its argv: the command is in a file
+  (`/tmp/.mp-start/<n>.cmd`, run as `sh <file>`), so a `pkill -f <pattern>`
+  the model runs stops the command, which its supervisor then starts again,
+  and never the supervisor. On a running environment a different `start`
+  replaces the running ones (`[]` stops them) without a restart. The same
+  `start` again (or none) checks each command's supervisor runs and starts
+  the ones that don't (killed, or gone with a wiped /tmp) again, stopping
+  what is left of their process groups first; the result lists them
+  (`start.relaunched`) and the note says so. `restartStart: true` stops and
+  starts only the start commands (after changing the code they run), not the
+  environment, so its files stay. Without
   `start`, env.up uses the ones the session gave last (session meta
   `envStart`), so a restart, or env.exec starting a stopped environment by
   itself, brings the app back. A launch that fails is reported
@@ -3958,6 +3977,9 @@ touching the cached prompt prefix:
   timezone, weekday, unix }`, in the company timezone (the `timezone` setting,
   an IANA name, default `UTC`) or the one asked for. An unknown timezone is an
   error naming an example.
+- **`time.sleep { seconds }`** waits up to 60 s (for a server to come up, a
+  job to progress) without an environment; longer waits are `sessions.wait`
+  (runs, a reply) or `schedule.create`. Routers don't get it.
 - The system prompt never contains the current time. It says that messages
   carry their time and to call `time.now` for the time now or elsewhere.
 - Router contexts get `time.now` too. Router contexts created before a

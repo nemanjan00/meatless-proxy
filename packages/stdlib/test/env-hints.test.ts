@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { argvOf, gitHint } from '../src/tools/env.ts'
+import { argvOf, execHint, gitHint, plainSleep } from '../src/tools/env.ts'
 
 describe('env.exec hints for git', () => {
   it('says how to get a repository when git over https has no credentials, or a copy is read-only', () => {
@@ -8,6 +8,53 @@ describe('env.exec hints for git', () => {
     )
     expect(gitHint("error: cannot open '/repos/app/.git/FETCH_HEAD': Read-only file system")).toContain('read-only')
     expect(gitHint('error: pathspec did not match')).toBeUndefined()
+  })
+})
+
+describe('env.exec hints for a read-only git history and for pkill -f', () => {
+  it('says the history is mounted read-only, and how to work, when git fails writing it', () => {
+    for (const err of [
+      "fatal: Unable to create '/srv/git/example.com/acme/app/worktrees/app/index.lock': Read-only file system",
+      'error: could not write config file /workspace/.git/config: Read-only file system',
+      "fatal: cannot lock ref 'refs/stash': Unable to create '/srv/git/example.com/acme/app/refs/stash.lock': Read-only file system",
+    ]) {
+      const hint = gitHint(err)
+      expect(hint).toContain('mounted read-only')
+      expect(hint).toContain('git.commit')
+    }
+    // A read-only file of the app itself is not git's.
+    expect(gitHint("touch: cannot touch '/repos/app@main/x': Read-only file system")).toBeUndefined()
+    // A fetch in a ref's copy keeps its own hint.
+    expect(gitHint("error: cannot open '/repos/app/.git/FETCH_HEAD': Read-only file system")).toContain('pinned')
+  })
+
+  it('a quick exit 143 of a command with pkill -f or pgrep -f says the pattern matched its own shell', () => {
+    const r = { exitCode: 143, durationMs: 45, stdout: '', stderr: '' }
+    for (const cmd of ['pkill -f "python app.py"', 'pkill -9 -f node; node server.js', 'pgrep -af uvicorn | head'])
+      expect(execHint(['sh', '-c', cmd], r)).toContain("pkill -f '^python app.py'")
+    expect(execHint(['sh', '-c', 'pkill node'], r)).toBeUndefined()
+    expect(execHint(['sh', '-c', 'pkill -f node'], { ...r, durationMs: 60_000 })).toBeUndefined()
+    expect(execHint(['sh', '-c', 'pkill -f node'], { ...r, exitCode: 1 })).toBeUndefined()
+    // Other failures still get the git hints.
+    expect(
+      execHint(['git', 'stash'], {
+        ...r,
+        exitCode: 128,
+        stderr: "fatal: Unable to create '/srv/git/x/index.lock': Read-only file system",
+      }),
+    ).toContain('mounted read-only')
+  })
+
+  it('tells a plain sleep from other commands', () => {
+    for (const cmd of [
+      ['sleep', '5'],
+      ['sh', '-c', 'sleep 5'],
+      ['sh', '-c', ' sleep 2.5 '],
+      ['sleep', '10s'],
+    ])
+      expect(plainSleep(cmd)).toBe(true)
+    for (const cmd of [['sh', '-c', 'sleep 5 && curl localhost:3000'], ['npm', 'test'], ['sleep']])
+      expect(plainSleep(cmd)).toBe(false)
   })
 })
 

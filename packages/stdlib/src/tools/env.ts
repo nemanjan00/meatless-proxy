@@ -10,6 +10,7 @@ import {
   invalidExpose,
   invalidStart,
   launchStart,
+  reviveStart,
   startLogs,
   type ContainerRuntime,
   type EnvSpec,
@@ -437,7 +438,12 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
             type: 'array',
             items: { type: 'string' },
             description:
-              'Shell commands run in the background after the environment starts and after every restart, each supervised: restarted with a backoff when it exits, its output in env.logs. E.g. ["cd /files/todo-app && node server.js"]. On a running environment it replaces the running ones. Default: the ones this session gave last; [] for none.',
+              'Shell commands run in the background after the environment starts and after every restart, each supervised: restarted with a backoff when it exits, its output in env.logs. E.g. ["cd /files/todo-app && node server.js"]. On a running environment it replaces the running ones; the same ones again start any that stopped running. Default: the ones this session gave last; [] for none.',
+          },
+          restartStart: {
+            type: 'boolean',
+            description:
+              'Stop and start again only the start commands (e.g. after changing the code they run), not the environment: its files stay. Rather than pkill -f.',
           },
           keepAlive: {
             type: 'boolean',
@@ -504,6 +510,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       const badStart = invalidStart(a.start)
       if (badStart.length) return fail('start must be a list of shell commands', { issues: badStart })
       if (a.keepAlive !== undefined && typeof a.keepAlive !== 'boolean') return fail('keepAlive must be true or false')
+      if (a.restartStart !== undefined && typeof a.restartStart !== 'boolean') return fail('restartStart must be true or false')
       const startArg = a.start === undefined ? null : (a.start as string[]).map((c) => c.trim())
       const startCmds = startArg ?? sessionStartOf(session)
       const keepAlive = a.keepAlive === undefined ? session.data.meta?.envKeepAlive === true : a.keepAlive === true
@@ -556,6 +563,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           let liveStart = current.start ?? []
           let startChanged = false
           let startError: string | undefined
+          let relaunched: string[] | undefined
           if (startArg !== null && JSON.stringify(startArg) !== JSON.stringify(liveStart)) {
             const r = await launchStart(runtime, info.id, startArg).catch((e: unknown) => ({
               exitCode: -1,
@@ -573,7 +581,33 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
                   : 'start commands stopped',
               )
             }
-          }
+          } else if (liveStart.length && a.restartStart === true) {
+            // Only the start commands, stopped and started again: the environment and its files stay.
+            const r = await launchStart(runtime, info.id, liveStart).catch((e: unknown) => ({
+              exitCode: -1,
+              stdout: '',
+              stderr: e instanceof Error ? e.message : String(e),
+            }))
+            if (r.exitCode !== 0)
+              startError = `the start commands could not be restarted: ${r.stderr.slice(-300) || r.stdout.slice(-300)}`
+            else notes.push('start commands restarted: each was stopped and started again; the environment and its files stayed')
+          } else if (liveStart.length) {
+            // The same start commands: live, a pkill -f had taken their supervisors down, and env.up said they ran.
+            // Each supervisor that isn't running is started again.
+            const r = await reviveStart(runtime, info.id, liveStart).catch((e: unknown) => ({
+              exitCode: -1,
+              started: [] as number[],
+              alive: [] as number[],
+              stderr: e instanceof Error ? e.message : String(e),
+            }))
+            if (r.exitCode !== 0) startError = `the start commands could not be checked: ${r.stderr.slice(-300)}`
+            else if (r.started.length) {
+              relaunched = r.started.map((i) => liveStart[i]!)
+              notes.push(
+                `${relaunched.length === 1 ? 'a start command was' : `${relaunched.length} start commands were`} not running (its supervisor was gone, e.g. after a pkill -f): started again: ${relaunched.join('; ')}`,
+              )
+            }
+          } else if (a.restartStart === true) notes.push('there are no start commands to restart: give them in start')
           const liveKeep = a.keepAlive === undefined ? current.keepAlive === true : keepAlive
           if (startChanged || liveKeep !== (current.keepAlive === true)) {
             await kit.patchMeta(session.id, (m) => {
@@ -598,7 +632,9 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
             name: info.name,
             status: info.status,
             existing: true,
-            ...(liveStart.length || startError ? { start: startView(liveStart, startError) } : {}),
+            ...(liveStart.length || startError
+              ? { start: { ...startView(liveStart, startError), ...(relaunched ? { relaunched } : {}) } }
+              : {}),
             ...(liveKeep ? { keepAlive: true } : {}),
             ...(current.checkouts?.length
               ? {
@@ -935,7 +971,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       // Its own timeoutSeconds (at most an hour) ends the command; the runner's limit is only a backstop.
       timeoutMs: EXEC_MAX_TIMEOUT_S * 1000 + TOOL_TIMEOUT_GRACE_MS,
       description:
-        'Run a command in this session\'s environment, in /workspace (/files in it is your filesystem root: /files/a.zip is /a.zip for fs.* and chat attachments). Without one it starts the default environment first (your checkout, in the project\'s profile or the default profile; with no checkout, the default profile and no repository): use env.up yourself to pick a profile, image or ports. An argv list, e.g. ["npm", "test"]; for pipes and globs use ["sh", "-c", "grep -rn router src | wc -l"] (a string is run that way too). Returns the exit code and the end of stdout/stderr. Default timeout 300 s. Install tools the work needs (a browser, a linter) outside the checkout, e.g. in /tmp: only the project\'s own dependencies belong in it.',
+        'Run a command in this session\'s environment, in /workspace (/files in it is your filesystem root: /files/a.zip is /a.zip for fs.* and chat attachments). Without one it starts the default environment first (your checkout, in the project\'s profile or the default profile; with no checkout, the default profile and no repository): use env.up yourself to pick a profile, image or ports. An argv list, e.g. ["npm", "test"]; for pipes and globs use ["sh", "-c", "grep -rn router src | wc -l"] (a string is run that way too). Returns the exit code and the end of stdout/stderr. Default timeout 300 s. Install tools the work needs (a browser, a linter) outside the checkout, e.g. in /tmp: only the project\'s own dependencies belong in it. To only wait, use time.sleep, not sleep here (no environment needed). To restart start commands use env.up { restartStart: true }; pkill -f <pattern> also matches the shell running it.',
       effect: 'non_idempotent',
       params: {
         properties: {
@@ -949,10 +985,15 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
     async (a, ctx) => {
       let session = await kit.ownSession(undefined, ctx)
       let env = envOf(session)
+      const cmd = argvOf(a.cmd)
+      if (!cmd.length) return fail('cmd is empty')
       // No environment yet, or it stopped: start the default one (the checkout, with the project's
       // profile, its Dockerfile or the default profile), as env.up with no arguments would.
       const running = env ? (await runtime.getEnv(env.id))?.status === 'running' : false
       let started: Json | undefined
+      // Live, a model started an environment only to run `sleep 5`: a plain wait needs none.
+      if (!running && plainSleep(cmd))
+        return fail('to only wait, call time.sleep { seconds } (at most 60): it needs no environment, and none was started')
       if (!running) {
         // With no checkout there's no project to pick a profile: the default one, without a repository.
         const up = await upEnv(
@@ -967,8 +1008,6 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       }
       if (!env) return fail('the environment could not be started')
       const envId = env.id
-      const cmd = argvOf(a.cmd)
-      if (!cmd.length) return fail('cmd is empty')
       const timeoutMs = Math.min(Math.max(1, a.timeoutSeconds ?? 300), EXEC_MAX_TIMEOUT_S) * 1000
       // What runs where, for the Environments page: started, and finished whatever the outcome.
       const execution = { sessionId: session.id, envId, runId: ctx.runId, callId: ctx.callId, cmd }
@@ -995,7 +1034,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           stdout: stdout.text,
           stderr: stderr.text,
           ...(longest ? { note: cutNote(longest) } : {}),
-          ...(r.exitCode !== 0 && gitHint(`${r.stderr}\n${r.stdout}`) ? { hint: gitHint(`${r.stderr}\n${r.stdout}`) } : {}),
+          ...(r.exitCode !== 0 && execHint(cmd, r) ? { hint: execHint(cmd, r) } : {}),
           ...(started ? { started: redact(started) } : {}),
           // Started before environments mounted the employee's files: say so, or /files looks missing.
           ...(kit.deps.config.filesDir && !env.files
@@ -1345,6 +1384,28 @@ export function argvOf(cmd: unknown): string[] {
   return ['sh', '-c', cmd]
 }
 
+/** A command that only sleeps (`sleep 5`, `["sleep", "5"]`, `sh -c "sleep 5"`): a wait, which needs no environment. */
+export function plainSleep(cmd: string[]): boolean {
+  const line = cmd[0] === 'sh' && cmd[1] === '-c' && cmd.length === 3 ? cmd[2]! : cmd.join(' ')
+  return /^\s*sleep\s+\d+(\.\d+)?[smh]?\s*;?\s*$/.test(line)
+}
+
+/** How soon a SIGTERM (exit 143) counts as the command's own `pkill -f` matching the shell that ran it. */
+const SELF_KILL_MS = 5000
+
+/** `pkill -f` / `pgrep -f` (any flags with f), which match full command lines: the shell running them has the pattern too. */
+const PKILL_F = /\bp(?:kill|grep)\b(?:\s+-{1,2}[\w-]+)*?\s+-[A-Za-z]*f/
+
+/**
+ * A hint for a failed env.exec: a `pkill -f`/`pgrep -f` that killed its own shell (live, exit 143 in ~45 ms), else
+ * what git needs there (`gitHint`).
+ */
+export function execHint(cmd: string[], r: { exitCode: number; durationMs?: number; stdout: string; stderr: string }) {
+  if (r.exitCode === 143 && (r.durationMs ?? 0) < SELF_KILL_MS && PKILL_F.test(cmd.join(' ')))
+    return "Exit 143 (SIGTERM) right away: the pkill -f pattern matched your own shell, whose command line holds the pattern. Anchor it to the program (pkill -f '^python app.py', pgrep -f '^node server'), or find the PID (ps aux) and kill it. For start commands, env.up { restartStart: true } restarts them."
+  return gitHint(`${r.stderr}\n${r.stdout}`)
+}
+
 /**
  * What to do instead when git fails in an environment the way it always does there. Live, models cloned over
  * https (no credentials, so "could not read Username") and fetched in a read-only copy, then gave up or read stale code.
@@ -1354,8 +1415,14 @@ export function gitHint(stderr: string): string | undefined {
     /could not read (Username|Password) for 'https?:|terminal prompts disabled|Authentication failed for 'https?:/i.test(stderr)
   )
     return "Environments have no git credentials. Bring a repository in with env.up { repos: [...] } (or git.checkout it), or read it with the git host's tools (mcp.gitlab.get_file or mcp.github.get_file, list_tree)."
-  if (/(FETCH_HEAD|\.git\/[^:]*): Read-only file system/i.test(stderr))
+  if (/FETCH_HEAD[^\n]*Read-only file system/i.test(stderr))
     return "This repository copy is read-only and pinned to the commit env.up mounted: it can't fetch. For newer code, env.down then env.up to mount it again, or read the branch with the git host's tools (mcp.gitlab.get_file or mcp.github.get_file)."
+  // Live, `git stash` in a checkout failed on the history (mounted read-only) with no word on how to work.
+  if (
+    /Read-only file system/i.test(stderr) &&
+    /\.lock\b|\/refs\/|\/worktrees\/|\.git\/|\/objects\/|\/(config|index|logs|HEAD|ORIG_HEAD)\b|stash/i.test(stderr)
+  )
+    return "The git history (.git) is mounted read-only in environments: commit, stash, checkout -b, reset, merge and rebase fail inside. Files in a checkout are writable: edit them, then commit and push with git.commit and git.push (your session's branch; git.checkout for another). To set changes aside, copy the files (e.g. to /tmp) or commit them on your branch with git.commit."
   return undefined
 }
 

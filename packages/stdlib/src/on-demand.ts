@@ -83,6 +83,7 @@ export const CORE_TOOLS: readonly string[] = [
   'skills.list',
   'skills.load',
   'time.now',
+  'time.sleep',
   'tools.find',
   'tools.load',
   'web.fetch',

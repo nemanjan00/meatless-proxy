@@ -86,6 +86,7 @@ export function describeStep(tool: string): string {
     'procedures.run': 'starting a procedure',
     'image.view': 'looking at an image',
     'time.now': 'checking the time',
+    'time.sleep': 'waiting',
     'git.push': 'pushing a branch',
     'git.commit': 'committing',
   }

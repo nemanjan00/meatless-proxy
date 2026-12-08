@@ -12,7 +12,9 @@ The containers port (L1): isolated project environments and commands run in them
   reboot). The fake sets it running with a new `startedAt`.
 - Start commands (`start.ts`): `startArgv(commands, opts)` / `launchStart(rt, envId, commands)` run each command under a
   POSIX `sh` supervisor in the main container (restart with a doubling backoff, logs in `START_DIR`, a new launch stops
-  the previous one); `startLogs(rt, envId, lines)`; `invalidStart(list)`; `shQuote`.
+  the previous one; the command is read from a file, never in a supervisor's argv, so `pkill -f` can't match one);
+  `reviveArgv` / `reviveStart(rt, envId, commands)` start again the supervisors that aren't running and leave the
+  others (`{ started, alive }` by index); `startLogs(rt, envId, lines)`; `invalidStart(list)`; `shQuote`.
 - `EnvSpec`, `EnvInfo`, `ExecOptions`, `ExecResult`, `Mount`: the shapes above.
 - `EnvSpec.egress?: { allow: string[] }`: network access only through an allowlisting egress proxy. Entries are hostname
   globs with optional ports (`registry.npmjs.org`, `*.github.com`, `host:443`); `*` matches any run of characters (so
