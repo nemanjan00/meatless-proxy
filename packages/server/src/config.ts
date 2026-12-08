@@ -5,6 +5,7 @@ import { checkSchedule } from '@mp/events'
 import { contextWindowOf } from '@mp/model'
 import { errorMessage } from '@mp/core'
 import { parseFeedbackReactions } from './feedback/index.ts'
+import { parseTrustProxy, type TrustProxy } from './http/client-address.ts'
 import { z } from 'zod'
 
 /**
@@ -556,8 +557,13 @@ export const configSchema = z.object({
     .optional()
     .transform((v) => (v === undefined || v === '' ? 'auto' : v.toLowerCase()))
     .pipe(z.enum(['auto', 'true', 'false'])),
-  /** Trust `x-forwarded-for` and `x-forwarded-proto` from a reverse proxy. */
-  TRUST_PROXY: bool(false),
+  /**
+   * The reverse proxies in front of the server (src/http/client-address.ts): `true` (one hop, e.g. a single Traefik),
+   * a number of hops, or CIDRs to skip from the right of `x-forwarded-for`. Also trusts `x-forwarded-proto` and `-host`.
+   */
+  TRUST_PROXY: z.union([z.boolean(), z.string()]).optional(),
+  /** `x-real-ip`: take the client's address from the trusted proxy's `X-Real-IP` instead of `X-Forwarded-For`. */
+  TRUST_PROXY_HEADER: optStr,
   /** Email of the admin contact the first start creates. */
   ADMIN_EMAIL: optStr,
   /** Optional OIDC sign-in: all four, or none. */
@@ -665,7 +671,12 @@ export const configSchema = z.object({
 export type RawConfig = z.infer<typeof configSchema>
 
 export interface Config
-  extends Omit<RawConfig, 'GIT_CACHE_DIR' | 'WORKTREES_DIR' | 'LOCAL_REPOS_DIR' | 'MCP_SERVERS' | 'FILES_DIR'> {
+  extends Omit<
+    RawConfig,
+    'GIT_CACHE_DIR' | 'WORKTREES_DIR' | 'LOCAL_REPOS_DIR' | 'MCP_SERVERS' | 'FILES_DIR' | 'TRUST_PROXY' | 'TRUST_PROXY_HEADER'
+  > {
+  /** The trusted reverse proxies, or false. */
+  TRUST_PROXY: TrustProxy
   GIT_CACHE_DIR: string
   WORKTREES_DIR: string
   LOCAL_REPOS_DIR: string
@@ -732,9 +743,17 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     issues.push('PREVIEW_PUBLIC_URL: must be a different host from PUBLIC_URL (previews need their own origin)')
   if (c.PREVIEW_PORT !== 0 && c.PREVIEW_PORT === c.PORT)
     issues.push('PREVIEW_PORT: must differ from PORT (previews need their own origin)')
+  let trustProxy: TrustProxy = false
+  try {
+    trustProxy = parseTrustProxy(c.TRUST_PROXY, c.TRUST_PROXY_HEADER)
+  } catch (e) {
+    issues.push(errorMessage(e))
+  }
   if (issues.length) throw new ConfigError(issues)
+  const { TRUST_PROXY_HEADER: _header, ...rest } = c
   return {
-    ...c,
+    ...rest,
+    TRUST_PROXY: trustProxy,
     GIT_CACHE_DIR: resolve(c.GIT_CACHE_DIR ?? `${c.DATA_DIR}/git`),
     WORKTREES_DIR: resolve(c.WORKTREES_DIR ?? `${c.DATA_DIR}/worktrees`),
     LOCAL_REPOS_DIR: resolve(c.LOCAL_REPOS_DIR ?? `${c.DATA_DIR}/repos`),
@@ -811,6 +830,12 @@ export function describeConfig(c: Config): Record<string, unknown> {
     bootstrap: c.MP_BOOTSTRAP,
     logLevel: c.LOG_LEVEL,
     publicUrl: c.PUBLIC_URL ?? null,
+    trustProxy: c.TRUST_PROXY
+      ? {
+          ...(c.TRUST_PROXY.hops !== undefined ? { hops: c.TRUST_PROXY.hops } : { cidrs: c.TRUST_PROXY.cidrs }),
+          header: c.TRUST_PROXY.header,
+        }
+      : false,
     oidc: c.OIDC_ISSUER
       ? { issuer: c.OIDC_ISSUER, clientId: c.OIDC_CLIENT_ID, hostedDomain: c.OIDC_HOSTED_DOMAIN ?? null }
       : 'off',

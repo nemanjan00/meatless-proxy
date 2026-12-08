@@ -2,6 +2,7 @@ import { getConnInfo } from '@hono/node-server/conninfo'
 import type { Clock } from '@mp/core'
 import { type Context, Hono } from 'hono'
 import type { Services } from '../services.ts'
+import { resolveClientAddress, type TrustProxy } from './client-address.ts'
 
 /** Largest webhook body accepted. */
 export const WEBHOOK_MAX_BYTES = 1024 * 1024
@@ -30,15 +31,15 @@ export function createRateLimiter(limit: number, clock: Clock) {
   }
 }
 
-/** The client address: the first `X-Forwarded-For` hop behind a proxy, else the socket's address. */
-function clientIp(c: Context): string {
-  const fwd = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-  if (fwd) return fwd
+/** The client address (src/http/client-address.ts): behind `TRUST_PROXY`, the right-most untrusted hop. */
+function clientIp(c: Context, trust: TrustProxy): string {
+  let peer: string | undefined
   try {
-    return getConnInfo(c).remote.address ?? 'unknown'
+    peer = getConnInfo(c).remote.address
   } catch {
-    return 'unknown' // no socket, e.g. app.request() in tests
+    // no socket, e.g. app.request() in tests
   }
+  return resolveClientAddress(peer, { forwardedFor: c.req.header('x-forwarded-for'), realIp: c.req.header('x-real-ip') }, trust)
 }
 
 /**
@@ -61,7 +62,8 @@ export function webhookRoutes(s: Services): Hono {
   const handle = async (c: Context) => {
     const integrations = s.integrations
     if (!integrations) return c.json({ error: 'integrations are disabled' }, 404)
-    if (!limiter.hit(clientIp(c))) return c.json({ error: 'too many requests' }, 429, { 'retry-after': '60' })
+    if (!limiter.hit(clientIp(c, s.config.TRUST_PROXY)))
+      return c.json({ error: 'too many requests' }, 429, { 'retry-after': '60' })
     const length = Number(c.req.header('content-length') ?? 0)
     if (length > WEBHOOK_MAX_BYTES) return c.json({ error: 'body too large' }, 413)
     const body = await c.req.text()

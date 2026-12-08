@@ -10,6 +10,7 @@ import { type Level, accessOf, atLeast, guestable } from './access.ts'
 import { KNOWLEDGE_GUARD_RULES } from '../knowledge/guard-rules.ts'
 import { mergeGuard } from '../local-projects/access.ts'
 import { ownSchedule } from '../schedules/index.ts'
+import { resolveClientAddress, type TrustProxy } from '../http/client-address.ts'
 import { RateLimiter } from './rate-limit.ts'
 import { SESSION_TTL_MS, resolveAuthSession } from './sessions.ts'
 import { ChatVisibility, type PrivateMark, type Viewer, markOf } from './visibility.ts'
@@ -391,14 +392,18 @@ export interface GuardOptions {
   maxFailures?: number
 }
 
-/** The client's address: the socket's, or the first `x-forwarded-for` hop with `TRUST_PROXY`. */
-export function clientAddress(c: Context, trustProxy: boolean): string {
-  if (trustProxy) {
-    const fwd = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-    if (fwd) return fwd
-  }
+/**
+ * The client's address: the socket's, or behind the `TRUST_PROXY` proxies the right-most `x-forwarded-for` entry
+ * that isn't one of them (src/http/client-address.ts). Never the leftmost, which the client writes.
+ */
+export function clientAddress(c: Context, trustProxy: TrustProxy): string {
   const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined
-  return env?.incoming?.socket?.remoteAddress ?? 'local'
+  return resolveClientAddress(
+    env?.incoming?.socket?.remoteAddress,
+    { forwardedFor: c.req.header('x-forwarded-for'), realIp: c.req.header('x-real-ip') },
+    trustProxy,
+    'local',
+  )
 }
 
 /** Whether cookies should be `Secure` for this request. */
@@ -408,7 +413,7 @@ export function secureCookies(c: Context, s: Services): boolean {
   if (mode === 'false') return false
   if (s.config.PUBLIC_URL) return s.config.PUBLIC_URL.startsWith('https:')
   if (new URL(c.req.url).protocol === 'https:') return true
-  return s.config.TRUST_PROXY && c.req.header('x-forwarded-proto') === 'https'
+  return !!s.config.TRUST_PROXY && c.req.header('x-forwarded-proto') === 'https'
 }
 
 /** Sets the session and CSRF cookies. */

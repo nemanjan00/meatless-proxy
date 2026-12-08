@@ -5,13 +5,14 @@ import { DESKTOP_PORTS } from '@mp/containers'
 import { DeniedError, NotFoundError, UnavailableError, errorMessage, type Json } from '@mp/core'
 import type { Session } from '@mp/sessions'
 import { Hono } from 'hono'
+import { accessOf } from '../auth/access.ts'
 import { principalOf, viewerOf } from '../auth/guard.ts'
 import { ChatVisibility } from '../auth/visibility.ts'
 import { ENV_USED_TOPIC, mayControlEnv } from '../environments/access.ts'
 import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import type { Services } from '../services.ts'
 import { previewMode, previewOrigin, previewsOff, refusePreviewOrigins, splitHost, type PreviewMode } from './origins.ts'
-import { PREVIEW_AUTH_PATH, createPreviewProxy, requestHost } from './proxy.ts'
+import { PREVIEW_AUTH_PATH, clientAddressOf, createPreviewProxy, requestHost } from './proxy.ts'
 import { type ShareRoutesOptions, shareChecks, shareRoutes } from './share-routes.ts'
 import { PREVIEW_SHARE_TOPIC } from './shares.ts'
 import { PreviewSigner } from './tokens.ts'
@@ -83,11 +84,31 @@ export interface Previews {
   secure(req: IncomingMessage): boolean
   /** The host a request to the listener was made to (`x-forwarded-host` with TRUST_PROXY). */
   hostOf(req: IncomingMessage): string
+  /** The client's address of a request to the listener (behind `TRUST_PROXY`, the right-most untrusted hop). */
+  clientAddress(req: IncomingMessage): string
   /** Starts the preview listener (when enabled). Resolves with its port, or null. */
   listen(host: string, port?: number): Promise<number | null>
   /** The listener's bound port, when listening. */
   port(): number | null
   close(): Promise<void>
+}
+
+export const PORT_MODE_WARNING =
+  'PREVIEW_DOMAIN is unset and more than one person can sign in: every preview, desktop and artifact shares one origin, ' +
+  'so one preview could read the others a viewer can open. Set PREVIEW_DOMAIN (wildcard DNS and certificate, docs/setup.md)'
+
+/**
+ * Whether more than one person can use previews and artifacts (docs/spec.md "Live previews"): two people with an
+ * access, or Sign in with Slack (guests open what's shared with them). Port mode is for one person only.
+ */
+export async function portModeShared(s: Pick<Services, 'config' | 'directory'>): Promise<boolean> {
+  if (s.config.SLACK_SIGNIN_CLIENT_ID) return true
+  let people = 0
+  for (let offset = 0; ; offset += 500) {
+    const page = await s.directory.contacts.list({ where: { kind: 'person' }, limit: 500, offset })
+    for (const c of page.items) if (accessOf(c) && ++people > 1) return true
+    if (page.items.length < 500) return false
+  }
 }
 
 /**
@@ -127,7 +148,7 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
     if (config.COOKIE_SECURE === 'false') return false
     if (mode.kind === 'domain') return mode.scheme === 'https'
     if (config.PUBLIC_URL) return config.PUBLIC_URL.startsWith('https:')
-    return config.TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https'
+    return !!config.TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https'
   }
 
   // ── Routes on the harness ────────────────────────────────────────────────
@@ -280,7 +301,8 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
     mount: (h) => void mounted.push(h),
     harnessOrigin,
     secure,
-    hostOf: (req) => requestHost(req, config.TRUST_PROXY),
+    hostOf: (req) => requestHost(req, !!config.TRUST_PROXY),
+    clientAddress: (req) => clientAddressOf(req, config.TRUST_PROXY),
     port: () => boundPort,
     async listen(host, port) {
       if (!enabled && runtime) log.warn('live previews are off', { reason: reasonOff })
@@ -313,6 +335,12 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
       })
       boundPort = (p.server.address() as AddressInfo).port
       log.info('preview listener', { host, port: boundPort, mode: mode.kind })
+      if (mode.kind !== 'domain')
+        void portModeShared(s)
+          .then((shared) => {
+            if (shared) log.warn(PORT_MODE_WARNING, { previewPort: boundPort })
+          })
+          .catch((e) => log.debug('preview mode check failed', { error: errorMessage(e) }))
       return boundPort
     },
     async close() {
