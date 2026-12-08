@@ -66,6 +66,22 @@ export interface QueuedDeploy {
   at: string
 }
 
+/**
+ * A secret config var of an app (Heroku-style): its value is in the secret store, scoped to the app, never here or in
+ * any view. `set`: injected when a container starts. `pending`: an employee set it, and it waits for the app's owner
+ * (or an admin) to allow it; until then it isn't injected.
+ */
+export interface AppConfigSecret {
+  status: 'set' | 'pending'
+  setBy: Ref
+  setAt: string
+  /** The value came from a key a person pasted into a message: its captured name. */
+  from?: string
+  /** Who allowed it: the owner or an admin, or the owner having sent the key themselves. */
+  allowedBy?: Ref
+  allowedAt?: string
+}
+
 export interface AppLimits {
   memoryMb: number
   cpus: number
@@ -108,6 +124,8 @@ export interface AppData extends Record<string, unknown> {
   env: Record<string, string>
   /** Secret names, set as environment variables when it starts. Values are never stored here. */
   secrets: string[]
+  /** Its own secret config vars, by name (values in the secret store, scoped to the app). */
+  configSecrets?: Record<string, AppConfigSecret>
   limits: AppLimits
   /** Minutes without a request before it sleeps. */
   idleMinutes: number
@@ -202,6 +220,11 @@ export const appSchema: KindSchema = {
     { name: 'healthPath', type: 'string' },
     { name: 'env', type: 'json', required: true },
     { name: 'secrets', type: 'json', required: true, description: 'secret names only' },
+    {
+      name: 'configSecrets',
+      type: 'json',
+      description: 'secret config vars by name: { status, setBy, setAt, from?, allowedBy?, allowedAt? }, never values',
+    },
     { name: 'limits', type: 'json', required: true, description: '{ memoryMb, cpus }' },
     { name: 'idleMinutes', type: 'number', required: true },
     { name: 'alwaysOn', type: 'boolean', required: true },

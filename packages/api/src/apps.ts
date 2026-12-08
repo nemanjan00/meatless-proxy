@@ -82,6 +82,8 @@ export interface AppDetail extends AppSummary {
   /** Variables (secrets are names only, never values). */
   env: Record<string, string>
   secrets: string[]
+  /** Its own secret config vars (names, who set them, whether allowed; never values). */
+  configSecrets: AppConfigSecretView[]
   limits: { memoryMb: number; cpus: number }
   network: { kind: 'none' } | { kind: 'proxy'; allow: string[] } | { kind: 'direct'; network: string }
   envId?: string
@@ -119,6 +121,26 @@ export interface AppSqlResult {
   truncated: boolean
 }
 
+/** A secret config var: its name and who set it, never its value. */
+export interface AppConfigSecretView {
+  name: string
+  /** `pending`: an employee set it; not used until the owner or an admin allows it. */
+  status: 'set' | 'pending'
+  setBy: { kind: string; id: string; name?: string }
+  setAt: string
+  /** It came from a key a person pasted into a message (its captured name). */
+  from?: string
+  allowedBy?: { kind: string; id: string; name?: string }
+  allowedAt?: string
+}
+
+/** `PUT /api/apps/:id/config`: plain vars set or unset, secret vars set (values never come back). */
+export interface AppConfigInput {
+  set?: Record<string, string>
+  unset?: string[]
+  secret?: Record<string, string>
+}
+
 /** `PUT /api/apps/:id/settings`. */
 export interface AppSettingsInput {
   description?: string
@@ -149,6 +171,8 @@ export const APPS_ROUTES = {
   restartApp: ['POST', '/api/apps/:id/restart'],
   sleepApp: ['POST', '/api/apps/:id/sleep'],
   appSettings: ['PUT', '/api/apps/:id/settings'],
+  appConfig: ['PUT', '/api/apps/:id/config'],
+  allowAppConfig: ['POST', '/api/apps/:id/config/allow'],
   shareApp: ['PUT', '/api/apps/:id/sharing'],
   appPeople: ['PUT', '/api/apps/:id/people'],
   appSql: ['POST', '/api/apps/:id/sql'],
@@ -172,6 +196,13 @@ export interface AppsApi {
   /** `POST /api/apps/:id/sleep` → stops it now; it wakes on the next request. */
   sleepApp(id: string): Promise<AppDetail>
   appSettings(id: string, body: AppSettingsInput): Promise<AppDetail>
+  /**
+   * `PUT /api/apps/:id/config` body `{ set?, unset?, secret? }` → config vars changed (secret ones set at once: owner
+   * and admins). A running app starts again with them.
+   */
+  appConfig(id: string, body: AppConfigInput): Promise<AppDetail>
+  /** `POST /api/apps/:id/config/allow` body `{ name }` → a secret config var an employee set is allowed (owner and admins). */
+  allowAppConfig(id: string, name: string): Promise<AppDetail>
   shareApp(
     id: string,
     body: { contacts: string[]; channels: string[]; slackChannels?: string[]; company: boolean },
@@ -201,6 +232,8 @@ export function appsMethods(call: Call): AppsApi {
     restartApp: (id) => call('restartApp', { id }, undefined, {}),
     sleepApp: (id) => call('sleepApp', { id }, undefined, {}),
     appSettings: (id, body) => call('appSettings', { id }, undefined, body),
+    appConfig: (id, body) => call('appConfig', { id }, undefined, body),
+    allowAppConfig: (id, name) => call('allowAppConfig', { id }, undefined, { name }),
     shareApp: (id, body) => call('shareApp', { id }, undefined, body),
     appPeople: (id, body) => call('appPeople', { id }, undefined, body),
     appSql: (id, body) => call('appSql', { id }, undefined, body),

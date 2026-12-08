@@ -33,6 +33,10 @@ registers the kinds and returns `Apps`:
   replaces it), is deduplicated, never older than the release serving (`isAncestor`), and is deployed through the
   same release path, one deploy at a time across instances (taking it claims the deploy slot in one compare-and-swap).
   `APP_AUTO_DEPLOYED` on the bus says how each ended.
+- `setConfig(id, { set?, unset?, secret? }, by, o?)` and `allowConfig(id, name, by)`: config vars. Plain ones are
+  `env`; secret ones are values in `deps.configSecrets` (the secret store, scope `app`), never in a record, injected
+  and masked when a container starts. A maintainer's secret var is pending (never injected, `APP_CONFIG_PENDING` on
+  the bus) until the owner or an admin allows it; `o.allowed` names ones the caller vouches for.
 - `rollback(id, version, by)`, `restart(id, by)`, `sleep(id)`, `wake(id)`: wake claims the start with
   compare-and-swap on the record, so concurrent requests on any number of instances start one container.
 - `touch(id)` (a request: flushed at most once a minute), `target(app)`, `keep()` (every minute where the workers

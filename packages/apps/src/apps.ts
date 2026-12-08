@@ -147,7 +147,41 @@ export interface AppsDeps {
    * older commit). null when it can't tell (a commit it doesn't have): the commit is deployed then.
    */
   isAncestor?(app: App, older: string, newer: string): Promise<boolean | null>
+  /**
+   * Where the values of an app's secret config vars are (the secret store, scoped to the app; a pending one apart).
+   * Without it, secret config vars can't be set.
+   */
+  configSecrets?: ConfigSecretStore
 }
+
+/** The values of apps' secret config vars: write-only from the outside, read only to start a container. */
+export interface ConfigSecretStore {
+  /** `by`: the person who set it (a contact id), or `system`. */
+  set(appId: string, name: string, value: string, o: { pending: boolean; by: string }): Promise<void>
+  delete(appId: string, name: string, o: { pending: boolean }): Promise<void>
+  values(appId: string, names: string[], o?: { pending?: boolean }): Promise<Record<string, string>>
+}
+
+/** `Apps.setConfig`: plain variables set or unset, and secret config vars. */
+export interface ConfigChange {
+  set?: Record<string, string>
+  unset?: string[]
+  secret?: Record<string, string>
+}
+
+export interface ConfigResult {
+  app: App
+  /** Secret config vars waiting for the owner (or an admin) to allow them. */
+  pending: string[]
+  /** Whether the running app started again with the change. */
+  restarted: boolean
+}
+
+/** Published on the bus when an employee set secret config vars that wait for the owner: `{ appId, name, names, by }`. */
+export const APP_CONFIG_PENDING = 'app.config_pending'
+
+/** Caps of an app's config. */
+export const CONFIG_LIMITS = { vars: 100, valueBytes: 64 * 1024 }
 
 /** A push to an app's deploy branch (`Apps.autoDeploy`). */
 export interface AutoDeployInput {
@@ -392,6 +426,20 @@ export interface Apps {
   /** When it was last asked for, as far as this instance knows. */
   lastRequest(app: App): string | undefined
   settings(appId: string, s: AppSettings, by: AppActor): Promise<App>
+  /**
+   * Config vars (Heroku-style), a few at a time: plain variables set or unset, secret ones set (values in the secret
+   * store, never in a record or a view). Its owner and admins set secret ones at once; a maintainer's wait for the
+   * owner to allow them (`allowConfig`), unless `o.allowed` names them (the caller vouches: the owner sent the key).
+   * A running app starts again with what changed.
+   */
+  setConfig(
+    appId: string,
+    change: ConfigChange,
+    by: AppActor,
+    o?: { allowed?: string[]; allowedBy?: Ref; from?: Record<string, string> },
+  ): Promise<ConfigResult>
+  /** The owner or an admin allows a pending secret config var: it is injected from the next start (now, if running). */
+  allowConfig(appId: string, name: string, by: AppActor): Promise<App>
   share(appId: string, change: SharingChange, by: AppActor): Promise<App>
   setSharing(appId: string, next: AppSharing, by: AppActor): Promise<App>
   requestPublic(appId: string, by: AppActor): Promise<App>
@@ -631,6 +679,20 @@ export function createApps(deps: AppsDeps): Apps {
 
   const stale = (at: string | undefined) => !at || clock.now() - Date.parse(at) > config.claimStaleMs
 
+  /** The values of an app's allowed secret config vars (a pending one is never injected). */
+  async function configValues(a: App): Promise<Record<string, string>> {
+    const names = Object.entries(a.data.configSecrets ?? {})
+      .filter(([, v]) => v.status === 'set')
+      .map(([k]) => k)
+    if (!names.length || !deps.configSecrets) return {}
+    const values = await deps.configSecrets.values(a.id, names)
+    const missing = names.filter((n) => values[n] === undefined)
+    if (missing.length) log.warn('app config vars without a value', { appId: a.id, names: missing })
+    return values
+  }
+
+  const configNameOk = (k: string) => ENV_KEY_RE.test(k) && !RESERVED_ENV.has(k)
+
   const needRuntime = () => {
     if (!rt) throw new UnavailableError('apps need a container runtime, and this deployment has none')
     if (!rt.copyIn || !rt.previewTarget)
@@ -756,7 +818,11 @@ export function createApps(deps: AppsDeps): Apps {
     rel: AppRelease,
   ): Promise<{ ok: true; envId: string; log: string } | { ok: false; error: string; log: string }> {
     const runtime = needRuntime()
-    const secretValues = app.data.secrets.length && deps.secretValues ? await deps.secretValues(app.data.secrets, app) : {}
+    // The harness secrets it names, then its own secret config vars (allowed ones only): set as variables, masked in logs.
+    const secretValues = {
+      ...(app.data.secrets.length && deps.secretValues ? await deps.secretValues(app.data.secrets, app) : {}),
+      ...(await configValues(app)),
+    }
     const url = service.url(app)
     let build: EnvSpec['build'] | undefined
     if (rel.data.dockerfile) {
@@ -1525,6 +1591,122 @@ export function createApps(deps: AppsDeps): Apps {
       return next
     },
 
+    async setConfig(appId, change, by, o = {}) {
+      const app = await requireApp(appId)
+      if (!mayOperate(app, by)) throw notOperator(app, 'change the config of')
+      if (!change || typeof change !== 'object') throw new ValidationError('config is { set?, unset?, secret? }')
+      const set = change.set !== undefined ? checkEnv(change.set) : {}
+      if (change.unset !== undefined && (!Array.isArray(change.unset) || change.unset.some((k) => typeof k !== 'string')))
+        throw new ValidationError('unset is a list of variable names')
+      const unset = uniq(change.unset ?? [])
+      const secret: Record<string, string> = {}
+      if (change.secret !== undefined) {
+        if (!change.secret || typeof change.secret !== 'object' || Array.isArray(change.secret))
+          throw new ValidationError('secret is an object of NAME: value')
+        for (const [k, v] of Object.entries(change.secret)) {
+          if (!configNameOk(k))
+            throw new ValidationError(`bad variable name: ${k}${RESERVED_ENV.has(k) ? ' (set by the harness)' : ''}`)
+          if (typeof v !== 'string' || !v) throw new ValidationError(`${k} needs a value`)
+          if (Buffer.byteLength(v) > CONFIG_LIMITS.valueBytes) throw new ValidationError(`${k} is longer than 64 KB`)
+          secret[k] = v
+        }
+      }
+      const secretNames = Object.keys(secret)
+      const both = Object.keys(set).filter((k) => k in secret || unset.includes(k))
+      if (both.length || secretNames.some((k) => unset.includes(k)))
+        throw new ValidationError(
+          `a variable is set or unset once per call: ${[...both, ...secretNames.filter((k) => unset.includes(k))].join(', ')}`,
+        )
+      const harness = [...Object.keys(set), ...secretNames].filter((k) => app.data.secrets.includes(k))
+      if (harness.length)
+        throw new ValidationError(
+          `${harness.join(', ')} ${harness.length === 1 ? 'is a harness secret' : 'are harness secrets'} of this app: set them under another name, or drop them from secrets`,
+        )
+      if (unset.some((k) => typeof k !== 'string' || !ENV_KEY_RE.test(k))) throw new ValidationError('unset names variables')
+      if (secretNames.length && !deps.configSecrets) throw new UnavailableError('secret config vars are not available here')
+      const had = app.data.configSecrets ?? {}
+      const names = new Set([...Object.keys(app.data.env), ...Object.keys(had), ...Object.keys(set), ...secretNames])
+      for (const k of unset) names.delete(k)
+      if (names.size > CONFIG_LIMITS.vars) throw new ValidationError(`an app has at most ${CONFIG_LIMITS.vars} config vars`)
+      // Owners and admins set secret ones at once; a maintainer's wait for them, unless the caller vouches for them.
+      const direct = isManager(app, by)
+      const pendingOf = (k: string) => !direct && !(o.allowed ?? []).includes(k)
+      const who = by.ref.kind === 'contact' ? by.ref.id : 'system'
+      // Values first (a record never points at a value that isn't there), then the record.
+      for (const k of secretNames) {
+        await deps.configSecrets!.set(app.id, k, secret[k]!, { pending: pendingOf(k), by: who })
+        if (!pendingOf(k)) await deps.configSecrets!.delete(app.id, k, { pending: true })
+      }
+      // A variable replaced by one of the other kind, or unset, takes its value with it.
+      for (const k of [...unset, ...Object.keys(set)])
+        if (had[k] && deps.configSecrets) {
+          await deps.configSecrets.delete(app.id, k, { pending: false })
+          await deps.configSecrets.delete(app.id, k, { pending: true })
+        }
+      const now = clock.iso()
+      const next = await put(appId, (d) => {
+        const vars = { ...(d.configSecrets ?? {}) }
+        for (const [k, v] of Object.entries(set)) {
+          d.env[k] = v
+          delete vars[k]
+        }
+        for (const k of unset) {
+          delete d.env[k]
+          delete vars[k]
+        }
+        for (const k of secretNames) {
+          delete d.env[k]
+          const pending = pendingOf(k)
+          vars[k] = {
+            status: pending ? 'pending' : 'set',
+            setBy: by.ref,
+            setAt: now,
+            ...(o.from?.[k] ? { from: o.from[k] } : {}),
+            ...(!pending ? { allowedBy: direct ? by.ref : (o.allowedBy ?? by.ref), allowedAt: now } : {}),
+          }
+        }
+        if (Object.keys(vars).length) d.configSecrets = vars
+        else delete d.configSecrets
+        return d
+      })
+      changed(next, 'config')
+      const pending = secretNames.filter(pendingOf)
+      if (pending.length) {
+        deps.bus?.publish(APP_CONFIG_PENDING, { appId: next.id, name: next.data.name, names: pending, by: by.ref })
+        log.info('app config vars wait to be allowed', { appId: next.id, names: pending })
+      }
+      // What a container starts with changed: a running app starts again with it.
+      const injected =
+        Object.keys(set).length > 0 ||
+        unset.some((k) => k in app.data.env || had[k]?.status === 'set') ||
+        secretNames.some((k) => !pendingOf(k))
+      if (injected && next.data.status === 'running') return { app: await service.restart(next.id, by), pending, restarted: true }
+      return { app: next, pending, restarted: false }
+    },
+
+    async allowConfig(appId, name, by) {
+      const app = await requireApp(appId)
+      if (!isManager(app, by)) throw new DeniedError(`only its owner and admins allow config vars of ${app.data.name}`)
+      const v = app.data.configSecrets?.[name]
+      if (!v) throw new NotFoundError('config var', name)
+      if (v.status !== 'pending') return app
+      if (!deps.configSecrets) throw new UnavailableError('secret config vars are not available here')
+      const value = (await deps.configSecrets.values(app.id, [name], { pending: true }))[name]
+      if (value === undefined) throw new NotFoundError('value of config var', name)
+      await deps.configSecrets.set(app.id, name, value, { pending: false, by: by.ref.kind === 'contact' ? by.ref.id : 'system' })
+      await deps.configSecrets.delete(app.id, name, { pending: true })
+      const now = clock.iso()
+      const next = await put(appId, (d) => {
+        const cur = d.configSecrets?.[name]
+        if (cur?.status !== 'pending') return null
+        d.configSecrets![name] = { ...cur, status: 'set', allowedBy: by.ref, allowedAt: now }
+        return d
+      })
+      changed(next, 'config')
+      log.info('app config var allowed', { appId: next.id, name })
+      return next.data.status === 'running' ? service.restart(next.id, by) : next
+    },
+
     async share(appId, change, by) {
       const app = await requireApp(appId)
       if (!mayOperate(app, by)) throw notOperator(app, 'share')
@@ -1597,8 +1779,12 @@ export function createApps(deps: AppsDeps): Apps {
       const app = await requireApp(appId)
       const lines = Math.max(1, Math.min(2000, o.lines ?? 200))
       if (o.version === undefined && app.data.envId && app.data.status === 'running' && rt) {
-        const values =
-          app.data.secrets.length && deps.secretValues ? await deps.secretValues(app.data.secrets, app).catch(() => ({})) : {}
+        const values = {
+          ...(app.data.secrets.length && deps.secretValues
+            ? await deps.secretValues(app.data.secrets, app).catch(() => ({}))
+            : {}),
+          ...(await configValues(app).catch(() => ({}))),
+        }
         const text = maskSecrets(await startLogs(rt, app.data.envId, lines).catch(() => ''), values)
         return { text, live: true, ...(app.data.currentVersion ? { version: app.data.currentVersion } : {}) }
       }
@@ -1620,6 +1806,12 @@ export function createApps(deps: AppsDeps): Apps {
           .catch((e) => log.warn('could not remove an app disk', { appId, err: errorMessage(e) }))
       }
       await storage.delete(APPS_OWNER, `/${app.id}`, { recursive: true }).catch(() => undefined)
+      // Its secret config vars go with it.
+      for (const k of Object.keys(app.data.configSecrets ?? {}))
+        for (const pending of [false, true])
+          await deps.configSecrets
+            ?.delete(app.id, k, { pending })
+            .catch((e) => log.warn('could not delete an app config var', { appId, err: errorMessage(e) }))
       for (const r of await service.releases(app.id)) await records.delete('app_release', r.id)
       await records.delete('app', app.id, {
         cascade: true,

@@ -19,6 +19,7 @@ import { memoryStore } from '@mp/store'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   APP_AUTO_DEPLOYED,
+  APP_CONFIG_PENDING,
   APP_CHANGED,
   AUTO_DEPLOYER,
   type AutoDeployInput,
@@ -87,12 +88,25 @@ describe('apps', () => {
         return { commit: c.sha, subject: c.subject, author: 'Ana <ana@example.com>', files: c.files }
       },
       // One line of history: a commit is an ancestor of every later one. Unknown commits: can't tell.
+      configSecrets: {
+        set: async (appId, name, value, o) => void configStore.set(`${appId}:${o.pending ? 'pending' : 'set'}:${name}`, value),
+        delete: async (appId, name, o) => void configStore.delete(`${appId}:${o.pending ? 'pending' : 'set'}:${name}`),
+        values: async (appId, names, o) =>
+          Object.fromEntries(
+            names.flatMap((n) => {
+              const v = configStore.get(`${appId}:${o?.pending ? 'pending' : 'set'}:${n}`)
+              return v === undefined ? [] : [[n, v]]
+            }),
+          ),
+      },
       isAncestor: async (_a, older, newer) => {
         const i = lineage.indexOf(older)
         const j = lineage.indexOf(newer)
         return i < 0 || j < 0 ? null : i <= j
       },
     })
+  /** The secret store of apps' config vars: `<app>:<set|pending>:<name>` → value. */
+  let configStore = new Map<string, string>()
   /** Whether API_KEY is allowed for the employee (an admin can take it away). */
   let allowKey = true
   /** Health checks wait for this (a deploy held in flight). */
@@ -136,6 +150,7 @@ describe('apps', () => {
     gate = Promise.resolve()
     lineage = []
     allowKey = true
+    configStore = new Map()
     bus.subscribe(APP_CHANGED, (m) => void changes.push((m.payload as { op: string }).op))
     apps = make()
     await write('/apps/todo/server.js', 'console.log("v1")')
@@ -552,6 +567,109 @@ describe('apps', () => {
       expect(next.data).toMatchObject({ deployBranch: 'release' })
       expect(next.data.deployQueued).toBeUndefined()
       await expect(apps.settings(app.id, { deployBranch: 'main' }, asEmp(other))).rejects.toBeInstanceOf(DeniedError)
+    })
+  })
+
+  describe('config vars', () => {
+    const OPENAI = 'sk-test-config-0123456789'
+    const envOf = (a: App) => rt.envs().find((e) => e.info.id === a.data.envId)!.spec.env ?? {}
+    let pendings: { names: string[] }[]
+    beforeEach(() => {
+      pendings = []
+      bus.subscribe<{ names: string[] }>(APP_CONFIG_PENDING, (m) => void pendings.push(m.payload))
+    })
+
+    it('the owner sets a secret var: kept in the secret store only, injected at start, masked in the logs', async () => {
+      const { app } = await deploy('todo', { ownerContactId: ana })
+      const r = await apps.setConfig(app.id, { secret: { OPENAI_API_KEY: OPENAI } }, asPerson(ana))
+      expect(r).toMatchObject({ pending: [], restarted: true })
+      expect(r.app.data.configSecrets).toEqual({
+        OPENAI_API_KEY: {
+          status: 'set',
+          setBy: { kind: 'contact', id: ana },
+          setAt: expect.any(String),
+          allowedBy: { kind: 'contact', id: ana },
+          allowedAt: expect.any(String),
+        },
+      })
+      // The value is nowhere but the secret store, and in the container it started.
+      expect(JSON.stringify([await apps.require(app.id), ...(await apps.releases(app.id))])).not.toContain(OPENAI)
+      expect(envOf(r.app).OPENAI_API_KEY).toBe(OPENAI)
+      rt.on((cmd) => cmd[3] === 'mp-start-logs', { stdout: `key ${OPENAI}\n` })
+      expect((await apps.logs(app.id)).text).toBe('key [secret]\n')
+      // Unset: the value goes, and the app starts again without it.
+      const off = await apps.setConfig(app.id, { unset: ['OPENAI_API_KEY'] }, asPerson(ana))
+      expect(off.restarted).toBe(true)
+      expect(off.app.data.configSecrets).toBeUndefined()
+      expect(envOf(off.app).OPENAI_API_KEY).toBeUndefined()
+      expect([...configStore.keys()]).toEqual([])
+    })
+
+    it('a maintainer’s secret var waits for the owner to allow it, and isn’t injected until then', async () => {
+      const { app } = await deploy('todo', { ownerContactId: ana })
+      const envBefore = app.data.envId
+      const r = await apps.setConfig(app.id, { secret: { STRIPE_KEY: 'sk-test-stripe-01' } }, asEmp(emp))
+      expect(r).toMatchObject({ pending: ['STRIPE_KEY'], restarted: false })
+      expect(r.app.data.configSecrets?.STRIPE_KEY?.status).toBe('pending')
+      expect(r.app.data.envId).toBe(envBefore)
+      expect(pendings).toEqual([expect.objectContaining({ names: ['STRIPE_KEY'] })])
+      // A restart now still doesn't inject it.
+      expect(envOf(await apps.restart(app.id, asEmp(emp))).STRIPE_KEY).toBeUndefined()
+      // Only the owner and admins allow it; not the maintainer that set it, not another person.
+      await expect(apps.allowConfig(app.id, 'STRIPE_KEY', asEmp(emp))).rejects.toBeInstanceOf(DeniedError)
+      await expect(apps.allowConfig(app.id, 'STRIPE_KEY', asPerson(bo))).rejects.toBeInstanceOf(DeniedError)
+      const allowed = await apps.allowConfig(app.id, 'STRIPE_KEY', asPerson(ana))
+      expect(allowed.data.configSecrets?.STRIPE_KEY).toMatchObject({ status: 'set', allowedBy: { kind: 'contact', id: ana } })
+      expect(envOf(allowed).STRIPE_KEY).toBe('sk-test-stripe-01')
+      expect(configStore.has(`${app.id}:pending:STRIPE_KEY`)).toBe(false)
+      // The caller vouching for it (the owner sent the key): set at once.
+      const vouched = await apps.setConfig(app.id, { secret: { MAPS_KEY: 'k-test-maps' } }, asEmp(emp), {
+        allowed: ['MAPS_KEY'],
+        allowedBy: { kind: 'contact', id: ana },
+        from: { MAPS_KEY: 'GOOGLE_API_KEY' },
+      })
+      expect(vouched.app.data.configSecrets?.MAPS_KEY).toMatchObject({
+        status: 'set',
+        from: 'GOOGLE_API_KEY',
+        setBy: { kind: 'employee', id: emp },
+        allowedBy: { kind: 'contact', id: ana },
+      })
+      expect(envOf(vouched.app).MAPS_KEY).toBe('k-test-maps')
+    })
+
+    it('plain vars one at a time, restarting a running app; only its maintainers, owner and admins', async () => {
+      const { app } = await deploy('todo', { env: { MODE: 'demo', OLD: '1' }, ownerContactId: ana })
+      const r = await apps.setConfig(app.id, { set: { MODE: 'live' }, unset: ['OLD'] }, asEmp(emp))
+      expect(r.restarted).toBe(true)
+      expect(r.app.data.env).toEqual({ MODE: 'live' })
+      expect(envOf(r.app)).toMatchObject({ MODE: 'live' })
+      expect(envOf(r.app).OLD).toBeUndefined()
+      // A plain var replaces a secret one of the same name, and its value goes.
+      await apps.setConfig(app.id, { secret: { TOKEN: 'tok-test-1' } }, admin)
+      const plain = await apps.setConfig(app.id, { set: { TOKEN: 'public' } }, admin)
+      expect(plain.app.data.configSecrets).toBeUndefined()
+      expect([...configStore.keys()]).toEqual([])
+      await expect(apps.setConfig(app.id, { set: { X: '1' } }, asEmp(other))).rejects.toBeInstanceOf(DeniedError)
+      await expect(apps.setConfig(app.id, { secret: { Y: 'v' } }, asPerson(bo))).rejects.toBeInstanceOf(DeniedError)
+      await expect(apps.setConfig(app.id, { secret: { PORT: '1' } }, admin)).rejects.toBeInstanceOf(ValidationError)
+      await expect(apps.setConfig(app.id, { secret: { 'bad-name': '1' } }, admin)).rejects.toBeInstanceOf(ValidationError)
+      await expect(apps.setConfig(app.id, { set: { A: '1' }, unset: ['A'] }, admin)).rejects.toBeInstanceOf(ValidationError)
+      await expect(apps.setConfig(app.id, { secret: { A: '' } }, admin)).rejects.toBeInstanceOf(ValidationError)
+      // A harness secret's name stays the harness secret's.
+      await deploy('todo', { secrets: ['API_KEY'] })
+      await expect(apps.setConfig(app.id, { secret: { API_KEY: 'x' } }, admin)).rejects.toThrow(/harness secret/)
+      // A sleeping app isn't started for it.
+      await apps.sleep(app.id)
+      expect((await apps.setConfig(app.id, { set: { MODE: 'off' } }, admin)).restarted).toBe(false)
+    })
+
+    it('deleting the app deletes its secret vars', async () => {
+      const { app } = await deploy('todo', { ownerContactId: ana })
+      await apps.setConfig(app.id, { secret: { A_KEY: 'a-test' } }, admin)
+      await apps.setConfig(app.id, { secret: { B_KEY: 'b-test' } }, asEmp(emp))
+      expect(configStore.size).toBe(2)
+      await apps.delete(app.id, admin)
+      expect(configStore.size).toBe(0)
     })
   })
 

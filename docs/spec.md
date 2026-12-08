@@ -726,7 +726,10 @@ The **secrets module** holds credentials and other sensitive values as named
   pasted into a message, [below](#keys-pasted-into-messages)). A tool call gets
   only the secrets in scope for that employee, project and tool, and the
   person the work is for. The most specific wins: tool, person, project,
-  employee, everyone.
+  employee, everyone. An app's own secret
+  [config vars](#app-config-vars) have a scope of their own (`app`) that
+  nothing falls back to or from: they're resolved only by naming exactly
+  that scope (`only`), as is one captured key read by its name.
 - **Redacted.** Secret values are masked in tool outputs, container logs, the
   history, the database journal and the web UI, in case a tool echoes one back.
 - **Managed from the web UI** by people with the right permissions. Values can
@@ -4206,7 +4209,49 @@ Records `app` and `app_release` (`@mp/apps`); serving in `@mp/server`
   harness's own. Their values are resolved each time a container starts and
   set as variables; they are never stored on the app or a release, and are
   masked in its logs. A name that isn't allowed or has no value is refused
-  before anything is built. Every use is logged with the names only.
+  before anything is written: a deploy refused for its secrets changes
+  nothing (live, a refused deploy had saved the names, and the next deploy
+  without `secrets` was refused for them). A deploy that omits `secrets`
+  keeps the app's list only while it is still allowed; otherwise it is
+  refused naming them, with `secrets: []` (or the ones still allowed) to drop
+  them. Every use is logged with the names only.
+- <a id="app-config-vars"></a>**Config vars** (Heroku-style): what an app
+  needs that isn't a company secret, such as an API key a person handed over.
+  - **Plain ones** are its `env`. `apps.config { name, set?, unset? }` sets or
+    removes single variables without a release, and the app's Settings edit
+    them all.
+  - **Secret ones** are the app's own: each value is encrypted in the secret
+    store under the scope `app` (the app's id), resolved only by naming that
+    exact scope (an app's names never reach a global, project or employee
+    secret, and nothing else resolves them), set as variables when a container
+    starts, and masked in its logs. Values are never stored on the app or a
+    release and never come back (API, tools, the UI). The app records each
+    one's name, who set it and when, where it came from and who allowed it.
+    They aren't in Settings → Secrets. Deleting the app deletes them.
+  - **Who sets them.** Its owner and admins, on the app's page (Settings →
+    **Config vars**: add a var, marked secret or not; replace or delete a
+    secret one), at once. Its maintainer employees with `apps.config {
+    secret?, secretFrom? }`: a secret var an employee set is **pending**,
+    stored apart and never injected, until the owner or an admin **Allow**s
+    it there; the owner is tagged in #alerts (their inbox) with what and
+    where. `secretFrom: { NAME: "<key name>" }` uses a key someone pasted into
+    a message to the employee ([captured](#keys-pasted-into-messages), still
+    pending, sent by the person the work is for) by its name, so its value
+    never passes through the model; when that person is the app's owner,
+    sending the key was their approval and it is set at once. A value passed
+    as `secret` that is such a key is refused: it goes by name. Nobody else
+    sets them (`apps.config` is for maintainers; the routes for its owner and
+    admins).
+  - **When they apply.** A change that alters what a container starts with
+    (a plain var, a secret var set or allowed, one unset) starts a running app
+    again; a sleeping one gets it at its next start. A pending one changes
+    nothing until allowed.
+  - The tools tell employees to put keys in secret config vars, never in
+    code, a config file in the repository, or their files. Company-wide
+    secrets stay names an admin allows (`secrets`, above).
+  - API: `PUT /api/apps/:id/config { set?, unset?, secret? }` and `POST
+    /api/apps/:id/config/allow { name }` (its owner and admins); the app's
+    view lists `configSecrets` (names and status, never values).
 - **Logs.** Each release keeps what it printed while it started (the last
   20 000 characters, masked); `apps.logs` and the Logs tab show the running
   container's output live, or a release's.

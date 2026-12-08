@@ -7,6 +7,7 @@ export const REVIEWER_ONLY_TOOLS = ['checklist.record_review'] as const
  * runtime or sandbox) the runner simply doesn't offer them.
  */
 export const DEFAULT_TOOLSET: readonly string[] = [
+  'apps.config',
   'apps.create',
   'apps.deploy',
   'apps.get',

@@ -3,6 +3,7 @@ import type { WorkerHandle } from '@mp/queue'
 import type { RouteResult } from '@mp/router'
 import { dependencyOf, startAlerts } from './alerts.ts'
 import { deployOnPushEvent, wireAutoDeploy } from './apps/autodeploy.ts'
+import { wireAppConfig } from './apps/config.ts'
 import { wireAppMaintainers } from './apps/maintainers.ts'
 import { wireBudgetAlerts } from './budget-alerts.ts'
 import { asEmployee } from './git-store.ts'
@@ -138,6 +139,9 @@ export function startWorkers(s: Services): Workers {
   // Deploy on push: employees' pushes deploy apps, and each deploy on push is reported (src/apps/autodeploy.ts).
   const offAuto = wireAutoDeploy(s, alerts)
   handles.push({ close: async () => offAuto() })
+  // Secret config vars an employee set wait for the app's owner, who is tagged (src/apps/config.ts).
+  const offConfig = wireAppConfig(s, alerts)
+  handles.push({ close: async () => offConfig() })
   // A runtime MCP server that needs a new sign-in is an alert too (src/mcp-servers/alerts.ts).
   if (alerts) {
     const off = wireMcpAlerts(s, alerts)

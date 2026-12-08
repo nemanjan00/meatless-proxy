@@ -154,6 +154,18 @@ export interface StdlibDeps {
    */
   ownSecrets?: (ctx: { employeeId: string; requesterId: string }) => Promise<string[]>
   /**
+   * Keys people pasted into messages, for apps' secret config vars (`apps.config { secretFrom }`): one the employee
+   * may use for this person, by name (its value never reaches the model), and whether a value is such a key (then it
+   * is used by name, never passed as a value). Optional: without it `secretFrom` isn't available.
+   */
+  appSecrets?: {
+    captured(
+      ctx: { employeeId: string; requesterId?: string },
+      name: string,
+    ): Promise<{ value: string; senderContactId: string } | null>
+    isCaptured(value: string): boolean
+  }
+  /**
    * Creates a project on a new repository the harness hosts itself (`local:<slug>`), with the employee as a
    * member (`projects.create_local`). Optional: without it that tool isn't registered.
    */

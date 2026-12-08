@@ -334,6 +334,8 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'POST', path: '/api/apps/:id/restart', need: 'member' },
   { method: 'POST', path: '/api/apps/:id/sleep', need: 'member' },
   { method: 'PUT', path: '/api/apps/:id/settings', need: 'member' },
+  { method: 'PUT', path: '/api/apps/:id/config', need: 'member' },
+  { method: 'POST', path: '/api/apps/:id/config/allow', need: 'member' },
   { method: 'PUT', path: '/api/apps/:id/sharing', need: 'member' },
   { method: 'POST', path: '/api/apps/:id/public', need: 'member' },
   { method: 'DELETE', path: '/api/apps/:id', need: 'member' },

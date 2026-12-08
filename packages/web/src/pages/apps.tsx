@@ -244,6 +244,7 @@ export function AppPage() {
               </TabsContent>
               <TabsContent value="settings" className="pt-4">
                 {'repo' in a.source && <AutoDeploy app={a} onSaved={setData} />}
+                <ConfigVars app={a} onSaved={setData} />
                 <Settings app={a} onSaved={setData} />
               </TabsContent>
               <TabsContent value="access" className="pt-4">
@@ -534,6 +535,150 @@ const parseEnv = (text: string): Record<string, string> =>
       .filter((l) => l && !l.startsWith('#') && l.includes('='))
       .map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1)]),
   )
+
+/**
+ * Config vars (Heroku-style): add one (plain, or secret: stored encrypted for this app, never shown again), replace or
+ * delete a secret one, and allow the ones an employee set. A running app starts again with a change.
+ */
+function ConfigVars({ app: a, onSaved }: { app: AppDetail; onSaved(next: AppDetail): void }) {
+  const api = useApi()
+  const [name, setName] = useState('')
+  const [value, setValue] = useState('')
+  const [secret, setSecret] = useState(true)
+  const [replacing, setReplacing] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const run = async (what: string, fn: () => Promise<AppDetail>) => {
+    setBusy(true)
+    try {
+      onSaved(await fn())
+      toast(what)
+      return true
+    } catch (e) {
+      toast.error(errText(e))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  const add = async () => {
+    const k = (replacing ?? name).trim()
+    const ok = await run(`${k} saved${a.status === 'running' ? ': the app starts again with it' : ''}`, () =>
+      api.appConfig(a.id, secret || replacing ? { secret: { [k]: value } } : { set: { [k]: value } }),
+    )
+    if (ok) {
+      setName('')
+      setValue('')
+      setReplacing(null)
+    }
+  }
+  return (
+    <section className="mb-6 flex max-w-xl flex-col gap-2 text-mini" data-testid="app-config-vars">
+      <SectionTitle>Config vars</SectionTitle>
+      <p className="text-micro text-fg-tertiary">
+        Keys and tokens this app needs: kept encrypted for this app only, set as variables when it starts, never shown again. One
+        an employee sets waits for you to allow it.
+      </p>
+      {a.configSecrets.length > 0 && (
+        <ul className="flex flex-col divide-y rounded-lg border">
+          {a.configSecrets.map((v) => (
+            <li key={v.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+              <span className="min-w-0 flex-1">
+                <span className="font-mono text-small">{v.name}</span>
+                <span className="ml-2 text-micro text-fg-tertiary">
+                  {v.status === 'pending' ? 'waiting for you to allow it · ' : ''}set by {v.setBy.name ?? v.setBy.id},{' '}
+                  {formatDateTime(v.setAt)}
+                  {v.from ? ` · from a key sent in a message (${v.from})` : ''}
+                </span>
+              </span>
+              {v.status === 'pending' && (
+                <Button
+                  size="sm"
+                  className="min-h-9"
+                  disabled={busy}
+                  onClick={() => run(`${v.name} allowed`, () => api.allowAppConfig(a.id, v.name))}
+                >
+                  Allow
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="min-h-9"
+                disabled={busy}
+                onClick={() => {
+                  setReplacing(v.name)
+                  setValue('')
+                }}
+              >
+                Replace
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="min-h-9 text-destructive"
+                disabled={busy}
+                onClick={() => run(`${v.name} deleted`, () => api.appConfig(a.id, { unset: [v.name] }))}
+              >
+                <Trash2 /> Delete
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void add()
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor="app-var-name" className="text-fg-tertiary">
+            Name
+          </label>
+          <Input
+            id="app-var-name"
+            value={replacing ?? name}
+            disabled={!!replacing}
+            onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))}
+            className="w-48 font-mono text-small"
+            placeholder="OPENAI_API_KEY"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <label htmlFor="app-var-value" className="text-fg-tertiary">
+            {replacing ? `New value of ${replacing}` : 'Value'}
+          </label>
+          <Input
+            id="app-var-value"
+            type={secret || replacing ? 'password' : 'text'}
+            autoComplete="off"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            className="min-w-40 font-mono text-small"
+          />
+        </div>
+        {!replacing && (
+          <div className="flex min-h-11 items-center gap-2">
+            <Switch id="app-var-secret" checked={secret} onCheckedChange={setSecret} />
+            <label htmlFor="app-var-secret">Secret</label>
+          </div>
+        )}
+        <Button type="submit" size="sm" className="min-h-9" disabled={busy || !value || !(replacing ?? name).trim()}>
+          {replacing ? 'Replace' : 'Add'}
+        </Button>
+        {replacing && (
+          <Button type="button" size="sm" variant="ghost" className="min-h-9" onClick={() => setReplacing(null)}>
+            Cancel
+          </Button>
+        )}
+      </form>
+    </section>
+  )
+}
 
 /** Deploy on push: on, from a branch, or off. Saved on its own (it doesn't restart the app). */
 function AutoDeploy({ app: a, onSaved }: { app: AppDetail; onSaved(next: AppDetail): void }) {

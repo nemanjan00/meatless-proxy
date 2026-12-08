@@ -90,6 +90,7 @@ import {
   type CapturedSecrets,
 } from './captured-secrets.ts'
 import { appSecretResolver } from './apps/secrets.ts'
+import { appConfigSecrets, capturedForApp, isCapturedValue } from './apps/config.ts'
 import { gitAncestry, gitSourceReader } from './apps/source.ts'
 import { routerKeeps, routerToolset } from './provision.ts'
 import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_ROLE, ASSISTANT_TOOL_PATTERN, ASSISTANT_TOOLSET } from './assistant/constants.ts'
@@ -518,6 +519,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       instanceId: `${hostname()}-${process.pid}-${randomBytes(3).toString('hex')}`,
     },
     readGit: gitSourceReader(appGitDeps),
+    // Its own secret config vars: the secret store, scoped to the app (src/apps/config.ts).
+    configSecrets: appConfigSecrets(secrets),
     // Deploy on push never goes back to an older commit than the one serving.
     isAncestor: async (app, older, newer) =>
       'repo' in app.data.source ? ancestry({ employeeId: app.data.runAs, repo: app.data.source.repo, older, newer }) : null,
@@ -1125,6 +1128,11 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       // Keys the person the work is for pasted into a message (src/captured-secrets.ts): theirs to use by name.
       ownSecrets: (ctx: { employeeId: string; requesterId: string }) =>
         capturedSecrets.usableNames(ctx.employeeId, ctx.requesterId),
+      // apps.config { secretFrom }: such a key, by name, as an app's secret config var (src/apps/config.ts).
+      appSecrets: {
+        captured: (ctx: { employeeId: string; requesterId?: string }, name: string) => capturedForApp(services, ctx, name),
+        isCaptured: (value: string) => isCapturedValue(capturedSecrets, value),
+      },
       // projects.create_local: a project on a repository the harness hosts, the employee a member (src/local-projects).
       localProjects: {
         create: (input: Parameters<typeof createLocalProjectForEmployee>[1]) => createLocalProjectForEmployee(services, input),

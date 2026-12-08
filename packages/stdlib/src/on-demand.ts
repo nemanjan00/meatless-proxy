@@ -174,7 +174,7 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
     about:
       'server apps people use at a stable address that sleep when idle: making one on a project, deploying a commit, logs, reading its database, rolling back',
     tools: ['apps.*'],
-    list: 'apps.create/deploy/list/get/logs/sql/rollback/restart/share',
+    list: 'apps.create/deploy/config/list/get/logs/sql/rollback/restart/share',
   },
   {
     name: 'environments',

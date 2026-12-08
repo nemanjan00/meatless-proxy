@@ -64,6 +64,28 @@ export function secretStoreContract(name: string, make: (ctx: SecretContractCont
       expect(await r({ employeeId: 'emp_1', requesterId: 'con_ana' })).toBe('employee-value')
     })
 
+    it("resolves an app's secrets only by naming its scope, and nothing wider through it", async () => {
+      await secrets.set('API_KEY', 'global-value', { type: 'global' })
+      await secrets.set('API_KEY', 'employee-value', { type: 'employee', id: 'emp_1' })
+      await secrets.set('API_KEY', 'app-value', { type: 'app', id: 'app_1' })
+      const app1 = { only: { type: 'app', id: 'app_1' } as const }
+      expect(await secrets.resolve(['API_KEY'], app1)).toEqual({ API_KEY: 'app-value' })
+      // Another app has none, and doesn't fall back to the global or an employee's.
+      expect(await secrets.resolve(['API_KEY'], { only: { type: 'app', id: 'app_2' } })).toEqual({})
+      // No other context reaches an app's secrets.
+      expect(await secrets.resolve(['API_KEY'], { employeeId: 'emp_1' })).toEqual({ API_KEY: 'employee-value' })
+      expect(await secrets.resolve(['API_KEY'], {})).toEqual({ API_KEY: 'global-value' })
+      // `only` is exactly one scope for any type: one person's key for one employee, without the employee's.
+      await secrets.set('K', 'ana-value', { type: 'requester', employeeId: 'emp_1', contactId: 'con_ana' })
+      await secrets.set('K', 'emp-value', { type: 'employee', id: 'emp_1' })
+      expect(
+        await secrets.resolve(['K', 'API_KEY'], { only: { type: 'requester', employeeId: 'emp_1', contactId: 'con_ana' } }),
+      ).toEqual({ K: 'ana-value' })
+      await secrets.delete('API_KEY', { type: 'app', id: 'app_1' })
+      expect(await secrets.resolve(['API_KEY'], app1)).toEqual({})
+      await expect(secrets.set('OK', 'v', { type: 'app', id: '' })).rejects.toBeInstanceOf(ValidationError)
+    })
+
     it('never leaks secrets from scopes outside the context', async () => {
       await secrets.set('DB_URL', 'postgres://example.invalid/a', { type: 'project', id: 'prj_a' })
       await secrets.set('KEY', 'employee-b-key', { type: 'employee', id: 'emp_b' })
