@@ -33,7 +33,9 @@ beforeAll(async () => {
       const last = req.messages.at(-1)!
       if (last.role === 'tool')
         return reply(
-          String(last.content).includes('employee.new') ? 'Drafted: an admin reviews it.' : 'Opened your notification settings.',
+          String(last.content).includes('employees.propose')
+            ? 'HR sets up employees: shall I ask it?'
+            : 'Opened your notification settings.',
         )
       const text = lastText(req)
       if (text.includes('take me to notifications'))
@@ -103,9 +105,17 @@ describe('dashboard assistant: tools are its own', () => {
     expect(theirs.filter((n) => n.startsWith('assistant.'))).toEqual([])
     const mine = s.tools.allowed(await s.toolListsFor(ASSISTANT_EMPLOYEE_ID)).map((x) => x.name)
     expect(mine.sort()).toEqual([...ASSISTANT_TOOLSET].sort())
-    // The opt-in employee-setup tools, and proposals.status (scoped to the conversation's person).
-    expect(mine).toContain('employees.propose')
+    // The opt-in employee tools, read-only, and proposals.status (scoped to the conversation's person). HR alone
+    // drafts employees: the assistant hands that to HR.
+    expect(mine).toContain('employees.list')
     expect(mine).toContain('proposals.status')
+    expect(mine).not.toContain('employees.propose')
+    expect(mine).not.toContain('employees.propose_change')
+    // The context tools every employee has, to read a big result on and keep a long conversation small.
+    expect(mine).toEqual(
+      expect.arrayContaining(['sessions.restore', 'sessions.offload', 'sessions.rewind', 'assistant.ask_employee']),
+    )
+    expect(mine).not.toContain('sessions.search')
     expect(theirs.filter((n) => n.startsWith('employees.'))).toEqual([])
   })
 
@@ -367,28 +377,40 @@ describe('dashboard assistant: the API as the person', () => {
   })
 })
 
+/** A proposal HR filed for a person (the assistant hands drafting to HR). */
+const filedByHr = (requesterId: string, title: string, sessionId = 'ses_01HRTEST') =>
+  t.a.services.records.create<any>('proposal', {
+    type: 'employee.new',
+    state: 'pending',
+    title,
+    payload: { name: title },
+    held: [],
+    proposedBy: { employeeId: 'emp_01HRTEST', sessionId },
+    requesterId,
+    requesterAccess: 'member',
+  })
+
 describe('dashboard assistant: proposals', () => {
-  it('drafts a new employee through the proposals flow, in the name of the person who asked', async () => {
+  it('never drafts an employee itself: HR does, and nothing is filed', async () => {
     const s = t.a.services
+    const before = (await s.records.query<any>('proposal', { limit: 1000 })).total
     const sent = await t.req('POST', '/api/assistant/messages', { text: 'draft a support employee' }, { 'x-mp-contact': bo })
     expect(sent.status).toBe(201)
     await t.settle()
-    const proposals = await s.records.query<any>('proposal', { limit: 100 })
-    const mine = proposals.items.find((p) => p.data.proposedBy?.sessionId === sent.body.sessionId)
-    expect(mine?.data).toMatchObject({
-      type: 'employee.new',
-      state: 'pending',
-      requesterId: bo,
-      proposedBy: { employeeId: ASSISTANT_EMPLOYEE_ID },
-    })
+    expect((await s.records.query<any>('proposal', { limit: 1000 })).total).toBe(before)
+    // The call was refused (not one of its tools), and it told the person HR does it.
+    const history = await s.sessions.history(sent.body.sessionId)
+    const result = history.find((e) => e.kind === 'tool_result' && String((e.content as any).name).includes('propose'))
+    expect((result?.content as any)?.isError).toBe(true)
     const thread = (await t.req('GET', '/api/assistant', undefined, { 'x-mp-contact': bo })).body
-    expect(thread.items.at(-1)).toMatchObject({ role: 'assistant', text: 'Drafted: an admin reviews it.' })
+    expect(thread.items.at(-1)).toMatchObject({ role: 'assistant', text: 'HR sets up employees: shall I ask it?' })
+    await filedByHr(bo, 'New employee: Sam Example')
   })
 
-  it("refuses a proposal in a run someone else's event started there", async () => {
+  it("refuses employee lookups in a run someone else's event started there", async () => {
     const s = t.a.services
     const session = await t.a.assistant.service.ensure(bo)
-    const decide = (requesterId: string | undefined, name = 'employees.propose') =>
+    const decide = (requesterId: string | undefined, name = 'employees.get') =>
       s.hooks.decide(beforeToolCall, {
         run: { id: 'run_x', data: { requesterId } } as any,
         session,
@@ -407,16 +429,11 @@ describe('dashboard assistant: proposals', () => {
   it("proposals.status shows a conversation only its person's proposals", async () => {
     const s = t.a.services
     const all = await s.records.query<any>('proposal', { limit: 100 })
-    const bos = all.items.find((p) => p.data.requesterId === bo && p.data.proposedBy.employeeId === ASSISTANT_EMPLOYEE_ID)!
+    const bos = all.items.find((p) => p.data.requesterId === bo && p.data.title === 'New employee: Sam Example')!
     expect(bos).toBeDefined()
     // A proposal another person asked the assistant for, in their own conversation.
     const anaSession = await t.a.assistant.service.ensure(ana)
-    const anas = await s.records.create<any>('proposal', {
-      ...bos.data,
-      title: 'New employee: Other Example',
-      requesterId: ana,
-      proposedBy: { employeeId: ASSISTANT_EMPLOYEE_ID, sessionId: anaSession.id, runId: 'run_other' },
-    })
+    const anas = await filedByHr(ana, 'New employee: Other Example', anaSession.id)
     const ids = (r: any) => (r.output.proposals as { id: string }[]).map((p) => p.id)
 
     const forBo = await run('proposals.status', {}, await ctxFor(bo))
@@ -441,7 +458,7 @@ describe('dashboard assistant: proposals', () => {
   it('proposals.status never lists what the harness drafted, even for the right person', async () => {
     const s = t.a.services
     const all = await s.records.query<any>('proposal', { limit: 100 })
-    const bos = all.items.find((p) => p.data.requesterId === bo && p.data.proposedBy.employeeId === ASSISTANT_EMPLOYEE_ID)!
+    const bos = all.items.find((p) => p.data.requesterId === bo && p.data.title === 'New employee: Sam Example')!
     // Housekeeping drafted one about the same employee, with Bo as its requester: still not the employee's own.
     const harness = await s.records.create<any>('proposal', {
       ...bos.data,
@@ -461,6 +478,13 @@ describe('dashboard assistant: proposals', () => {
 
   it('shows as "Assistant" wherever an employee is named, never as its bare id', async () => {
     const admin = { 'x-mp-contact': adminId }
+    // One the assistant drafted before HR alone did.
+    const all = await t.a.services.records.query<any>('proposal', { limit: 100 })
+    const bos = all.items.find((p) => p.data.requesterId === bo && p.data.title === 'New employee: Sam Example')!
+    await t.a.services.records.create<any>('proposal', {
+      ...bos.data,
+      proposedBy: { employeeId: ASSISTANT_EMPLOYEE_ID, sessionId: '' },
+    })
     const list = (await t.req('GET', '/api/proposals', undefined, admin)).body.items as any[]
     const drafted = list.find((p) => p.proposedBy.employee.id === ASSISTANT_EMPLOYEE_ID)
     expect(drafted.proposedBy.employee).toEqual({ id: ASSISTANT_EMPLOYEE_ID, name: 'Assistant', assistant: true })

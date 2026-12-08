@@ -581,24 +581,37 @@ employee: its conversations are sessions of the reserved `emp_assistant`
 (`meta.role: assistant`, `meta.assistantFor: <contact>`), one per person,
 private to them. `registerAssistant` (called by `createApp` once the app
 exists) registers its tools, the routes (`/api/assistant…`, `/api/docs…`)
-and a `beforeToolCall` guard for the proposal tools.
+a `beforeToolCall` guard for the employee tools and one that keeps the context
+tools (`sessions.restore`, `sessions.contents`) to the person's own
+conversations, and `services.assistantPrompt` (its prompt rebuilt before each
+run, with the employees).
 
 - `service.ts`: the conversation (`ensure`, `send`, `thread`, `reset`) and
   the changes it prepares (`assistant_change` records: `prepare`, `confirm`
   once with a claim, `cancel`, a 30-minute expiry), with a follow-up event to
-  the conversation after each decision.
+  the conversation after each decision. `currentPrompt` lists the employees
+  (HR marked: an employee with `employees.propose`).
+- `ask.ts`: `AssistantAsks`, behind `assistant.ask_employee`: the person's DM
+  with the employee opened and posted in through the API as them, an
+  `assistant_ask` record, a wait for the first reply, and a `chat.message`
+  listener that delivers later replies (each once, for a day) to the
+  conversation as `employee.replied` events.
 - `api-calls.ts`: `app.fetch` in-process as the person, through
   `asContact(req, contactId)` in `auth/guard.ts` (a `WeakMap` of `Request`
   objects: only this process can mark one). `ASSISTANT_BLOCKED` closes
   credentials, secret values, import/export and its own routes; secret-looking
-  string fields are redacted.
+  string fields are redacted. Answers go whole to the runner (a 5 MB safety
+  cap), which offloads what is too big for the context; `filterBody` is the
+  `filter` of `assistant.api_request`.
 - `tools.ts`: `assistant.pages`, `assistant.navigate` (a bus message on the
   person's `person:` live channel), `assistant.docs_search` /
   `assistant.docs_read`, `assistant.api_routes` / `assistant.api_request`
   (`apiRouteList` is shared with the admin MCP server). Each checks that the
   session is an assistant conversation and acts for its person, with their
-  access now. `toolListsFor` gives `emp_assistant` these plus the opt-in
-  `employees.*` proposal tools, and denies `assistant.*` to every employee.
+  access now. `toolListsFor` gives `emp_assistant` these plus the read-only
+  employee tools and the context tools (`ASSISTANT_TOOLSET`; HR alone drafts
+  employees), and denies `assistant.*` to every employee. Its conversations
+  follow that toolset (`currentToolset` in `services.ts`).
 - `docs.ts`: `DocsIndex` over `docs/*.md`, `CONTEXT.md`, `README.md` and the
   integrations' READMEs under `DOCS_ROOT` (default: the checkout; the image
   copies `docs/`). Sections by heading, anchors as on GitHub (`docAnchor` in

@@ -6,14 +6,14 @@ import {
   type LiveTopic,
   assistantStarters,
 } from '@mp/api'
-import { Check, Compass, RotateCcw, X } from 'lucide-react'
+import { Check, Compass, MessageSquareShare, RotateCcw, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { Spinner } from '@/components/chat-activity.tsx'
 import { Composer } from '@/components/chat-composer.tsx'
 import { Markdown } from '@/components/markdown.tsx'
-import { AssistantMark } from '@/components/people.tsx'
+import { AssistantMark, EmployeeAvatar } from '@/components/people.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
@@ -89,7 +89,54 @@ export function ChangeCard({ change, onDecided }: { change: AssistantChange; onD
   )
 }
 
+type AskItem = Extract<AssistantItem, { type: 'ask' }>
+type ReplyItem = Extract<AssistantItem, { type: 'employee_reply' }>
+
+/** A question it asked an employee for the person: who, what, and the thread in their DM. */
+export function AskCard({ item }: { item: AskItem }) {
+  return (
+    <div className="rounded-lg border bg-level-1 p-3" data-testid="assistant-ask" data-status={item.status}>
+      <div className="flex items-center gap-2 text-micro text-fg-tertiary">
+        <MessageSquareShare className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">
+          Asked <span className="font-medium text-fg-secondary">{item.employee.name}</span> for you
+        </span>
+        <Link to={item.path} className="doc-link shrink-0">
+          Open thread
+        </Link>
+      </div>
+      <p className="mt-1.5 line-clamp-4 text-small whitespace-pre-wrap text-foreground">{item.question}</p>
+      {item.status === 'waiting' && (
+        <p className="mt-1.5 flex items-center gap-1.5 text-micro text-[var(--status-running)]">
+          <Spinner className="size-3" /> Waiting for {item.employee.name}'s reply
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** An employee's reply to a question it asked: the employee's words, with its avatar and the thread. */
+export function EmployeeReply({ item }: { item: ReplyItem }) {
+  return (
+    <div className="flex gap-2" data-testid="assistant-employee-reply">
+      <EmployeeAvatar name={item.employee.name} id={item.employee.id} className="mt-0.5 size-5" />
+      <div className="min-w-0 flex-1 rounded-lg border px-3 py-2">
+        <div className="mb-1 flex items-center gap-2 text-micro text-fg-tertiary">
+          <span className="font-medium text-fg-secondary">{item.employee.name}</span>
+          <span>replied</span>
+          <Link to={item.path} className="doc-link ml-auto">
+            Open thread
+          </Link>
+        </div>
+        <Markdown text={item.text} className="text-small [&_pre]:overflow-x-auto" />
+      </div>
+    </div>
+  )
+}
+
 function Item({ item, onDecided }: { item: AssistantItem; onDecided(c: AssistantChange): void }) {
+  if (item.type === 'ask') return <AskCard item={item} />
+  if (item.type === 'employee_reply') return <EmployeeReply item={item} />
   if (item.type === 'navigate')
     return (
       <div className="flex items-center gap-1.5 text-micro text-fg-tertiary" data-testid="assistant-navigate">
@@ -271,8 +318,8 @@ export function AssistantPanel({ onClose, className }: { onClose(): void; classN
             <div className="flex gap-2">
               <AssistantMark className="mt-0.5" />
               <p className="text-small text-fg-secondary">
-                I can take you anywhere in the app, explain how things work from the docs, and change settings you are allowed to
-                change, with your confirmation.
+                I can take you anywhere in the app, explain how things work from the docs, change settings you are allowed to
+                change, with your confirmation, and ask an AI employee something for you.
               </p>
             </div>
             {member && (

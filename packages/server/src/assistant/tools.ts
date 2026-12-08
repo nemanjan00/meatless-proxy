@@ -1,15 +1,16 @@
 import { appPageFor } from '@mp/api'
-import { DeniedError, type Json } from '@mp/core'
+import { DeniedError, type Json, NotFoundError, ValidationError } from '@mp/core'
 import type { ToolContext, ToolResult } from '@mp/tools'
 import { type Access, atLeast } from '../auth/access.ts'
 import { GUARD_RULES, compileRules, matchRule } from '../auth/guard.ts'
 import { apiRouteList } from '../admin-mcp.ts'
 import type { Services } from '../services.ts'
-import { type AssistantApiCaller, blockedRoute } from './api-calls.ts'
+import { type AssistantApiCaller, blockedRoute, filterBody } from './api-calls.ts'
+import { ASK_WAIT_DEFAULT_S, ASK_WAIT_MAX_S } from './ask.ts'
 import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_RETIRED_ROLE, ASSISTANT_ROLE } from './constants.ts'
 import type { DocsIndex } from './docs.ts'
 import { pagesFor } from './prompt.ts'
-import type { AssistantService } from './service.ts'
+import { ASSISTANT_SOURCE, type AssistantService } from './service.ts'
 
 export interface AssistantToolDeps {
   service: AssistantService
@@ -200,7 +201,7 @@ export function registerAssistantTools(s: Services, d: AssistantToolDeps): void 
     {
       name: 'assistant.api_request',
       description:
-        'Calls an HTTP API route as the person, with their access. GET answers at once with { status, body }. POST, PUT, PATCH and DELETE only prepare the change: the person sees your summary with Confirm and Cancel, and it is applied, as them, only when they confirm. path has its :params filled in (e.g. /api/me/notifications); query is added to it; body is sent as JSON. summary (required for changes) says in one line what the change does.',
+        'Calls an HTTP API route as the person, with their access. GET answers at once with { status, body }. POST, PUT, PATCH and DELETE only prepare the change: the person sees your summary with Confirm and Cancel, and it is applied, as them, only when they confirm. path has its :params filled in (e.g. /api/me/notifications); query is added to it; body is sent as JSON. summary (required for changes) says in one line what the change does. filter (GET) keeps only the elements of a JSON list answer (or of its items) whose JSON contains the text, ignoring case, e.g. one tool of a long tool list; filtered says how many matched of how many. A long answer comes as a preview: read the rest with sessions.restore.',
       parameters: {
         type: 'object',
         properties: {
@@ -209,6 +210,7 @@ export function registerAssistantTools(s: Services, d: AssistantToolDeps): void 
           query: { type: 'object' },
           body: {},
           summary: { type: 'string' },
+          filter: { type: 'string', description: 'GET: keep only list elements containing this text (case-insensitive).' },
         },
         required: ['method', 'path'],
       },
@@ -216,7 +218,7 @@ export function registerAssistantTools(s: Services, d: AssistantToolDeps): void 
       source: 'stdlib',
       tags: ['assistant'],
     },
-    async (args: { method: string; path: string; query?: unknown; body?: unknown; summary?: string }, ctx) => {
+    async (args: { method: string; path: string; query?: unknown; body?: unknown; summary?: string; filter?: unknown }, ctx) => {
       const { contactId, access } = await personOf(ctx)
       const method = String(args.method ?? '').toUpperCase()
       if (method !== 'GET' && !WRITE_METHODS.has(method)) return fail('method must be GET, POST, PUT, PATCH or DELETE')
@@ -232,7 +234,15 @@ export function registerAssistantTools(s: Services, d: AssistantToolDeps): void 
       if (typeof url === 'string') return fail(url)
       if (method === 'GET') {
         const res = await d.api.call(contactId, { method, path: url.pathname, query })
-        return { output: res as unknown as Json, ...(res.status >= 400 ? { isError: true } : {}) }
+        const filter = typeof args.filter === 'string' ? args.filter.trim() : ''
+        let out: Record<string, Json> = res as unknown as Record<string, Json>
+        if (filter && !res.truncated && res.status < 400) {
+          const f = filterBody(res.body, filter)
+          out = f.filtered
+            ? { ...out, body: f.body, filtered: f.filtered }
+            : { ...out, note: 'filter applies to a JSON list answer (or its items); this one is not a list, so it is whole' }
+        }
+        return { output: out, ...(res.status >= 400 ? { isError: true } : {}) }
       }
       // A change: check the access the route needs now, so the person never gets a card that can only fail.
       const hit = matchRule(rules, method, url.pathname)
@@ -266,6 +276,64 @@ export function registerAssistantTools(s: Services, d: AssistantToolDeps): void 
           status: 'pending',
           note: 'Shown to the person with Confirm and Cancel. Nothing has changed yet: tell them it waits for their confirmation. You will get a message when they decide.',
         },
+      }
+    },
+    replace,
+  )
+
+  /** Whether the run works on a message the person sent (not on an employee's reply or another follow-up). */
+  const onPersonsMessage = async (ctx: ToolContext): Promise<boolean> => {
+    const run = await s.sessions.getRun(ctx.runId)
+    const eventId = run?.data.requests?.at(-1)?.eventId ?? run?.data.cause.eventId
+    const ev = eventId ? await s.rawEvents.get(eventId) : null
+    return ev?.data.source === ASSISTANT_SOURCE && ev.data.type === 'message.posted'
+  }
+
+  reg(
+    {
+      name: 'assistant.ask_employee',
+      description: `Asks an AI employee a question for the person: posted as them in their DM with the employee (tagging it, marked as asked via the assistant), exactly as if they wrote it in harness chat. employee: its @handle, name or id. Put everything the employee needs in question. Waits up to wait_seconds (default ${ASK_WAIT_DEFAULT_S}, at most ${ASK_WAIT_MAX_S}) and returns its answer; if it is still working you get status waiting and a link to the thread, and its reply reaches you here later. A follow-up goes in the same thread as your last question to that employee; new_topic starts a new thread, thread_id continues an older one. Only on the person's own request.`,
+      parameters: {
+        type: 'object',
+        properties: {
+          employee: { type: 'string' },
+          question: { type: 'string' },
+          new_topic: { type: 'boolean' },
+          thread_id: { type: 'string' },
+          wait_seconds: { type: 'integer' },
+        },
+        required: ['employee', 'question'],
+      },
+      effect: 'non_idempotent',
+      source: 'stdlib',
+      tags: ['assistant'],
+    },
+    async (args: { employee: string; question: string; new_topic?: boolean; thread_id?: string; wait_seconds?: number }, ctx) => {
+      const person = await personOf(ctx)
+      if (!(await onPersonsMessage(ctx)))
+        return fail(
+          "only right after a message from the person: an employee's reply or a change's outcome is not a reason to ask again. Tell the person, and ask only if they want you to.",
+        )
+      try {
+        const out = await d.service.asks.ask(
+          person,
+          { sessionId: ctx.sessionId, runId: ctx.runId, signal: ctx.signal },
+          {
+            employee: String(args.employee ?? ''),
+            question: String(args.question ?? ''),
+            ...(args.new_topic === true ? { newTopic: true } : {}),
+            ...(typeof args.thread_id === 'string' && args.thread_id ? { threadId: args.thread_id } : {}),
+            ...(typeof args.wait_seconds === 'number' ? { waitSeconds: args.wait_seconds } : {}),
+          },
+        )
+        return { output: out as unknown as Json }
+      } catch (err) {
+        if (err instanceof DeniedError || err instanceof NotFoundError || err instanceof ValidationError)
+          return fail(
+            err.message,
+            err instanceof NotFoundError ? { hint: 'the employees are listed in your prompt and in employees.list' } : {},
+          )
+        throw err
       }
     },
     replace,

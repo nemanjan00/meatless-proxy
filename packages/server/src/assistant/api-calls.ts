@@ -24,10 +24,17 @@ export interface ApiCallResult {
   body: Json
   /** The text was longer than `ASSISTANT_API_MAX_TEXT` and was cut. */
   truncated?: boolean
+  /** With `filter`: how many elements of the list matched, of how many. */
+  filtered?: { filter: string; kept: number; of: number }
 }
 
-/** A response longer than this (characters) is cut, with a note: the model's context is small. */
-export const ASSISTANT_API_MAX_TEXT = 30_000
+/**
+ * A hard safety cap (characters) on one answer. Below it the whole answer goes to the runner, which keeps a
+ * result too big for the context in full and shows the model a preview it reads on with `sessions.restore`, as
+ * for any employee (CONTEXT.md). Cutting earlier lost the rest: a long list was cut alphabetically and the
+ * assistant could not tell whether an item existed.
+ */
+export const ASSISTANT_API_MAX_TEXT = 5_000_000
 
 interface Blocked {
   method: string
@@ -71,6 +78,26 @@ export function redactSecrets(value: unknown, key = ''): Json {
   if (typeof value === 'string' && key && SECRET_KEY.test(key) && !NAME_KEY.test(key) && value.length > 0) return '[redacted]'
   if (value === undefined) return null
   return value as Json
+}
+
+/**
+ * Keeps the elements of a JSON list (the body itself, or its `items`) whose JSON contains `filter`, ignoring case.
+ * Anything else is returned as it is, with `filtered` unset.
+ */
+export function filterBody(body: Json, filter: string): { body: Json; filtered?: ApiCallResult['filtered'] } {
+  const needle = filter.trim().toLowerCase()
+  if (!needle) return { body }
+  const keep = (list: Json[]) => list.filter((x) => JSON.stringify(x).toLowerCase().includes(needle))
+  if (Array.isArray(body)) {
+    const kept = keep(body)
+    return { body: kept, filtered: { filter, kept: kept.length, of: body.length } }
+  }
+  if (body && typeof body === 'object' && Array.isArray((body as Record<string, Json>).items)) {
+    const items = (body as Record<string, Json[]>).items!
+    const kept = keep(items)
+    return { body: { ...body, items: kept }, filtered: { filter, kept: kept.length, of: items.length } }
+  }
+  return { body }
 }
 
 function clip(s: string): { text: string; truncated: boolean } {

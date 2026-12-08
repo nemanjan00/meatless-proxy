@@ -582,8 +582,8 @@ export interface ApiClient
   deleteMcpServer(id: string): Promise<void>
   /** `POST /api/mcp-servers/:id/reconnect` → the server, after trying to connect. */
   reconnectMcpServer(id: string): Promise<McpServerInfo>
-  /** `GET /api/mcp-servers/:id/tools` → its registered tools. */
-  mcpServerTools(id: string): Promise<McpServerTool[]>
+  /** `GET /api/mcp-servers/:id/tools?q=` → its registered tools; with `q`, those whose name or description contains it. */
+  mcpServerTools(id: string, q?: string): Promise<McpServerTool[]>
   /** `POST /api/mcp-servers/:id/oauth/start` body `{ returnTo? }` → the authorization URL to open. */
   startMcpOAuth(id: string, body?: { returnTo?: string }): Promise<McpOAuthStart>
   /** `POST /api/mcp-servers/:id/oauth/disconnect` → the server, with its OAuth tokens deleted. */
@@ -770,7 +770,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     updateMcpServer: (id, patch) => call('updateMcpServer', { id }, undefined, patch),
     deleteMcpServer: (id) => call('deleteMcpServer', { id }),
     reconnectMcpServer: (id) => call('reconnectMcpServer', { id }, undefined, {}),
-    mcpServerTools: (id) => call('mcpServerTools', { id }),
+    mcpServerTools: (id, q) => call('mcpServerTools', { id }, q ? { q } : undefined),
     startMcpOAuth: (id, body = {}) => call('startMcpOAuth', { id }, undefined, body),
     disconnectMcpOAuth: (id) => call('disconnectMcpOAuth', { id }, undefined, {}),
 

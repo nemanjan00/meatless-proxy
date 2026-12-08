@@ -1,4 +1,4 @@
-import { appPageFor, assistantStarters, docAnchor } from '@mp/api'
+import { type NowItem, appPageFor, assistantStarters, docAnchor } from '@mp/api'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,7 @@ import { App } from '../src/app.tsx'
 import { ASSISTANT_OPEN_KEY, highlightTarget, selectionFromUrl } from '../src/lib/assistant.tsx'
 import { createMockDataLayer, EMP } from '../src/mock/index.ts'
 import { docHref } from '../src/pages/docs.tsx'
+import { mineAssistant } from '../src/pages/now.tsx'
 
 let where = ''
 function Where() {
@@ -132,6 +133,19 @@ describe('assistant sidebar', () => {
     expect(confirm).toHaveBeenCalledTimes(1)
   })
 
+  it('shows a question it asked an employee for you, with the thread and the reply', async () => {
+    await renderAt('/now')
+    await openPanel()
+    await ask('ask support did the refund go out?')
+    const card = await within(panel()!).findByTestId('assistant-ask', {}, { timeout: 8000 })
+    expect(card).toHaveTextContent('Asked Support Bot for you')
+    expect(card).toHaveTextContent('did the refund go out?')
+    expect(within(card).getByRole('link', { name: 'Open thread' })).toHaveAttribute('href', expect.stringMatching(/^\/chat\//))
+    const reply = await within(panel()!).findByTestId('assistant-employee-reply')
+    expect(reply).toHaveTextContent('Support Bot')
+    expect(reply).toHaveTextContent('the refund went out this morning')
+  })
+
   it('starts a new conversation', async () => {
     await renderAt('/now')
     await openPanel()
@@ -158,6 +172,16 @@ describe('docs page', () => {
 })
 
 describe('assistant helpers', () => {
+  it("keeps your own assistant runs in Now whichever employee is selected, and nobody else's", () => {
+    const item = (employee: { id: string; name: string; assistant?: true }, assistantFor?: string) =>
+      ({ employee, session: { data: { meta: assistantFor ? { assistantFor } : {} } } }) as unknown as NowItem
+    const assistant = { id: 'emp_assistant', name: 'Assistant', assistant: true as const }
+    expect(mineAssistant(item(assistant, 'con_me'), 'con_me')).toBe(true)
+    expect(mineAssistant(item(assistant, 'con_other'), 'con_me')).toBe(false)
+    expect(mineAssistant(item({ id: EMP.billing, name: 'Billing Bot' }, 'con_me'), 'con_me')).toBe(false)
+    expect(mineAssistant(item(assistant, 'con_me'), undefined)).toBe(false)
+  })
+
   it('reads the records a URL is about', () => {
     expect(selectionFromUrl('/employees/emp_01X')).toEqual({ employee: 'emp_01X' })
     expect(selectionFromUrl('/chat/chn_01A/msg_01B')).toEqual({ channel: 'chn_01A', thread: 'msg_01B' })

@@ -189,6 +189,11 @@ export interface Services {
    * `waitingFor`), as the session tools show it (from the stdlib; null without it).
    */
   sessionOutcome: ((session: Session) => Promise<Api.SessionOutcome>) | null
+  /**
+   * The dashboard assistant's prompt as a conversation should see it now (src/assistant): set when the assistant
+   * is registered. Undefined when it is current.
+   */
+  assistantPrompt?: (session: Session, stored: string) => Promise<string | undefined>
   /** Scheduled tasks and follow-ups, as records (docs/spec.md#scheduled-tasks). */
   scheduledTasks: ScheduledTasks
   /** Creating, running and cancelling them, with their sessions (from the stdlib; null without it). */
@@ -655,6 +660,9 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
    */
   const currentToolset = async (session: Session): Promise<string[] | undefined> => {
     if (!services.stdlib) return undefined
+    // The dashboard assistant's conversations follow its toolset (src/assistant), also those started before a tool joined it.
+    if (session.data.employeeId === ASSISTANT_EMPLOYEE_ID && session.data.meta?.role === ASSISTANT_ROLE)
+      return ASSISTANT_TOOLSET.filter((n) => tools.get(n))
     const fixed = (x: Session) => !!(x.data.meta?.toolsetFixed || x.data.meta?.procedureContext)
     if (fixed(session) || session.data.meta?.role === 'router-retired') return undefined
     const root = session.data.rootId && session.data.rootId !== session.id ? await sessions.get(session.data.rootId) : session
@@ -694,7 +702,12 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     viewHistory: (session, history) =>
       session.data.meta?.role === 'router' && services.stdlib ? services.stdlib.routerLogView(history) : history,
     onDemand: (session) => (config.TOOLS_ON_DEMAND ? services.stdlib?.onDemandFor(session.data.toolset) : undefined),
-    currentPrompt: async (session, stored) => (sessionPrompt ? sessionPrompt(session, stored) : undefined),
+    currentPrompt: async (session, stored) =>
+      session.data.employeeId === ASSISTANT_EMPLOYEE_ID
+        ? services.assistantPrompt?.(session, stored)
+        : sessionPrompt
+          ? sessionPrompt(session, stored)
+          : undefined,
     projectOf,
     maxSteps: config.MAX_STEPS,
     limitsFor: runLimitsFor(usage),

@@ -1,4 +1,5 @@
 import type * as Api from '@mp/api'
+import { filterMcpTools } from '@mp/api'
 import { DeniedError, errorMessage, UnavailableError } from '@mp/core'
 import { Hono } from 'hono'
 import { authenticate, principalOf } from '../auth/guard.ts'
@@ -11,7 +12,7 @@ import { jsonBody } from './util.ts'
  * The MCP servers API (admins only, see GUARD_RULES) and the OAuth callback:
  *
  * - `GET /api/mcp-servers?employeeId=` (`global` for the global ones), `POST`, `PATCH /:id`, `DELETE /:id`
- * - `POST /:id/reconnect`, `GET /:id/tools`
+ * - `POST /:id/reconnect`, `GET /:id/tools` (`?q=` keeps the tools whose name or description contains it)
  * - `POST /:id/oauth/start` → `{ authorizationUrl }`, `POST /:id/oauth/disconnect`
  * - `GET /oauth/mcp/callback`: a plain GET on the harness origin (never a preview origin: those are
  *   refused before any route). It checks the sign-in itself: the state is single-use, 10 minutes, and
@@ -48,9 +49,10 @@ export function mcpServerRoutes(s: Services): Hono {
     c.json((await servers().reconnect(c.req.param('id'))) satisfies Api.McpServerInfo),
   )
 
-  app.get('/api/mcp-servers/:id/tools', async (c) =>
-    c.json((await servers().tools(c.req.param('id'))) satisfies Api.McpServerTool[]),
-  )
+  app.get('/api/mcp-servers/:id/tools', async (c) => {
+    const tools = await servers().tools(c.req.param('id'))
+    return c.json(filterMcpTools(tools, c.req.query('q')) satisfies Api.McpServerTool[])
+  })
 
   app.post('/api/mcp-servers/:id/oauth/start', async (c) => {
     const body = await jsonBody<{ returnTo?: unknown }>(c)
