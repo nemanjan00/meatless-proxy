@@ -77,7 +77,7 @@ describe('apps', () => {
       },
       sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 2))),
       secretValues: async (names) => {
-        for (const n of names) if (n !== 'API_KEY') throw new DeniedError(`secret ${n} is not allowed`)
+        for (const n of names) if (n !== 'API_KEY' || !allowKey) throw new DeniedError(`secret ${n} is not allowed`)
         return { API_KEY: SECRET }
       },
       readGit: async ({ repo: r, ref }) => {
@@ -93,6 +93,8 @@ describe('apps', () => {
         return i < 0 || j < 0 ? null : i <= j
       },
     })
+  /** Whether API_KEY is allowed for the employee (an admin can take it away). */
+  let allowKey = true
   /** Health checks wait for this (a deploy held in flight). */
   let gate: Promise<void> = Promise.resolve()
   /** The deploy branch's history, oldest first. */
@@ -133,6 +135,7 @@ describe('apps', () => {
     repo = new Map()
     gate = Promise.resolve()
     lineage = []
+    allowKey = true
     bus.subscribe(APP_CHANGED, (m) => void changes.push((m.payload as { op: string }).op))
     apps = make()
     await write('/apps/todo/server.js', 'console.log("v1")')
@@ -240,6 +243,27 @@ describe('apps', () => {
       const r = await apps.deploy({ name: 'board', employeeId: emp, start: 'node server.js' })
       expect(r.ok).toBe(true)
       expect(r.app.data.status).toBe('running')
+    })
+
+    it('a deploy refused for its secrets changes nothing, and a stored name no longer allowed says how to drop it', async () => {
+      const first = await deploy('todo')
+      const before = await apps.require(first.app.id)
+      await expect(deploy('todo', { secrets: ['API_KEY', 'NOPE'] })).rejects.toBeInstanceOf(DeniedError)
+      const after = await apps.require(first.app.id)
+      expect(after.data).toEqual(before.data)
+      expect(await apps.releases(first.app.id)).toHaveLength(1)
+      // The next deploy without secrets is not refused for the names of the one refused.
+      expect((await deploy('todo')).ok).toBe(true)
+      // A new app refused for its secrets isn't made at all.
+      await expect(deploy('fresh-one', { secrets: ['NOPE'] })).rejects.toBeInstanceOf(DeniedError)
+      expect(await apps.byName('fresh-one')).toBeNull()
+      // Allowed then, not now: a deploy that omits secrets names them and says how to drop them.
+      expect((await deploy('todo', { secrets: ['API_KEY'] })).ok).toBe(true)
+      allowKey = false
+      await expect(deploy('todo')).rejects.toThrow(/API_KEY.*secrets: \[\] for none/)
+      const dropped = await deploy('todo', { secrets: [] })
+      expect(dropped.ok).toBe(true)
+      expect(dropped.app.data.secrets).toEqual([])
     })
 
     it('keeps secrets out of records and logs: names only, values masked', async () => {

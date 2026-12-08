@@ -1053,6 +1053,27 @@ export function createApps(deps: AppsDeps): Apps {
     }
   }
 
+  /**
+   * The secrets a deploy will start with, checked as the employee it will run as: the ones given, else the ones the
+   * app has. A stored name that isn't allowed (any more) is refused with how to drop it, not silently kept or removed.
+   */
+  async function checkSecretsFor(existing: App | null, input: DeployInput, given: string[] | undefined) {
+    const names = given ?? existing?.data.secrets ?? []
+    if (!names.length || !deps.secretValues) return
+    const runAs = input.person && existing ? existing.data.runAs : input.employeeId
+    const probe = {
+      ...(existing ?? { id: `new:${input.name}`, version: 0 }),
+      data: { ...(existing?.data ?? { name: input.name }), runAs, secrets: names },
+    } as App
+    try {
+      await deps.secretValues(names, probe)
+    } catch (e) {
+      if (given !== undefined || !existing) throw e
+      const why = `${errorMessage(e)}. ${existing.data.name} has them from an earlier deploy: deploy with the secrets still allowed (secrets: [] for none) to drop them`
+      throw isMpError(e, 'denied') ? new DeniedError(why) : new ValidationError(why)
+    }
+  }
+
   /** A release (`deploy`), or one taken from the deploy-on-push queue (`auto`: the slot is claimed already). */
   async function deployWith(input: DeployInput, auto?: AutoJob): Promise<DeployResult> {
     const again = await findByCallKey(input.callKey)
@@ -1088,6 +1109,8 @@ export function createApps(deps: AppsDeps): Apps {
       (typeof input.dockerfile !== 'string' || input.dockerfile.includes('..') || input.dockerfile.startsWith('/'))
     )
       throw new ValidationError('dockerfile is a path in the source, e.g. Dockerfile')
+    // Secrets that can't be had are refused before anything is written: a refused deploy changes nothing.
+    await checkSecretsFor(existing, input, secrets)
     let app: App
     if (!existing) {
       if (!input.source && !input.projectId)
@@ -1194,8 +1217,8 @@ export function createApps(deps: AppsDeps): Apps {
         },
         input.actor,
       )
-      // Secrets that can't be had fail here, before anything is built.
-      if (app.data.secrets.length && deps.secretValues) await deps.secretValues(app.data.secrets, app)
+      // On push nothing checked them before (a deploy by hand did, before writing anything): fail before building.
+      if (auto && app.data.secrets.length && deps.secretValues) await deps.secretValues(app.data.secrets, app)
       rel = await records.create<AppReleaseData>(
         'app_release',
         clean({
