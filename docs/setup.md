@@ -83,14 +83,14 @@ an employee.
 
 | Variable | Default | What it does |
 |----------|---------|--------------|
-| `ROUTER_MODEL` | `MODEL` | the model of router contexts (same provider), e.g. a cheaper one: they only decide where work goes; the work they start uses `MODEL` |
+| `ROUTER_MODEL` | `MODEL` | the model of router contexts (same provider), e.g. a cheaper one: they only decide where work goes; the work they start uses the employee's model, else `MODEL`. Unset: router contexts run on their employee's model, else `MODEL` |
 | `ASSISTANT_MODEL` | `MODEL` | the model of the [dashboard assistant](spec.md#the-dashboard-assistant), the sidebar chat of the web UI (same provider) |
 | `DOCS_ROOT` | the checkout (`/app` in the image) | where the assistant and the Docs page read the docs from: a directory with `docs/`, `CONTEXT.md`, `README.md` and `packages/integration-*/README.md` |
 | `SKILL_SOURCES` | `anthropics/skills` | the default [public skill sources](spec.md#public-skill-sources), comma-separated `owner/repo[@ref][/path]` (`none` for none); admins change the list in Skills → Browse → Sources |
 | `GITHUB_TOKEN` | — | a GitHub token for reading public skill sources with a higher rate limit (a global `GITHUB_TOKEN` secret works too) |
 | `TASK_NAMES` | `model` | scheduled tasks and follow-ups made without a name: `model` names them with one short call, `off` takes the instruction's first line (also the fallback when the call fails) |
 | `TASK_NAME_MODEL` | `ROUTER_MODEL`, else `MODEL` | the model that names scheduled tasks, on the same provider |
-| `TASK_DEFAULT_MODEL` | the usual model | the model of [scheduled tasks](spec.md#scheduled-tasks) that don't pin one (same provider); `router` means `ROUTER_MODEL`. Cheaper for simple recurring jobs, weaker for ones that reason over a lot of data |
+| `TASK_DEFAULT_MODEL` | the usual model | the model of [scheduled tasks](spec.md#scheduled-tasks) that don't pin one, when their employee has no model of its own (same provider); `router` means `ROUTER_MODEL`. Cheaper for simple recurring jobs, weaker for ones that reason over a lot of data |
 | `TASK_COMPACT_TOKENS` | `50000` | a scheduled task that keeps one session compacts it before a run whose context is over this many tokens (`0`: never) |
 | `DREAMING_ENABLED` / `DREAMING_CRON` | `true` / `0 3 * * *` | dreaming: nightly memory maintenance per employee ([spec](spec.md#dreaming)) |
 | `DREAMING_MODEL` | `TASK_NAME_MODEL`, else `ROUTER_MODEL`, else `MODEL` | the model of dreaming's review calls (and of the review summary) |

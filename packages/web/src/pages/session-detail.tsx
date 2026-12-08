@@ -1,4 +1,4 @@
-import type { ApiEntry, Checklist, LiveEvent, Run, RunState, SessionDetail, SessionOutcome } from '@mp/api'
+import type { ApiEntry, Checklist, LiveEvent, Run, RunState, SessionDetail, SessionModelSource, SessionOutcome } from '@mp/api'
 import { TERMINAL_RUN_STATES } from '@mp/api'
 import {
   ChevronRight,
@@ -68,6 +68,15 @@ import { cn } from '@/lib/utils.ts'
 
 const TABS = ['history', 'preview', 'branches', 'tree', 'runs', 'checklist', 'threads', 'usage'] as const
 type Tab = (typeof TABS)[number]
+
+/** Where a session's model comes from (`SessionDetail.model.source`). */
+const MODEL_SOURCE_LABEL: Record<SessionModelSource, string> = {
+  session: 'pinned on this session',
+  router: 'router model',
+  assistant: 'assistant model',
+  employee: "employee's model",
+  default: 'deployment default',
+}
 
 function Prop({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -709,7 +718,24 @@ export function SessionDetailPage() {
                   </button>
                 </Prop>
               )}
-              <Prop label="Model">{s.model ?? 'employee default'}</Prop>
+              <Prop label="Model">
+                {d.model ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span data-testid="session-model">
+                        <span className="font-mono text-micro">{d.model.name}</span>
+                        <span className="text-fg-tertiary"> · {MODEL_SOURCE_LABEL[d.model.source]}</span>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-72 text-micro">
+                      The model this session's runs call now. Precedence: the session's own pin (a scheduled task's), the router
+                      or assistant model, the employee's model, the deployment default.
+                    </TooltipContent>
+                  </Tooltip>
+                ) : (
+                  (s.model ?? 'employee default')
+                )}
+              </Prop>
               <Prop label="Tools">
                 <Tooltip>
                   <TooltipTrigger asChild>

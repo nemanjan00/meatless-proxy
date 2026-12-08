@@ -138,7 +138,7 @@ export const configSchema = z.object({
   MODEL: optStr,
   /**
    * The model of router contexts, on the same provider: they only decide where work goes, so a cheaper one
-   * often does. The work they start uses MODEL. Default: MODEL.
+   * often does. The work they start uses the employee's model, else MODEL. Default: the employee's model, else MODEL.
    */
   ROUTER_MODEL: optStr,
   /** The model of the dashboard assistant (same provider). Default: MODEL. */

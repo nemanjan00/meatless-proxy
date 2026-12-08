@@ -430,6 +430,7 @@ export function apiRoutes(deps: ApiDeps): Hono {
       tokens,
       threads: guest ? [] : threads.filter((t) => !hidden.has(t.channelId)),
       ...(outcome ? { outcome } : {}),
+      model: await s.sessionModel(session),
     } satisfies Api.SessionDetail)
   })
 

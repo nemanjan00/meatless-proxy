@@ -156,9 +156,8 @@ describe('Settings → Limits', () => {
     )
 
     // Delete: the default applies again.
-    await userEvent.click(
-      within(await screen.findByTestId('limit-overrides')).getAllByRole('button', { name: 'Delete Every employee' })[0]!,
-    )
+    // The list refetches after the save: wait for its rows, not just the section.
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Delete Every employee' }))[0]!)
     await waitFor(() => expect(data.api.db.records.get('limit')!.has(created!.id)).toBe(false))
     await waitFor(() =>
       expect(

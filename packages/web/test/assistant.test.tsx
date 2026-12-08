@@ -153,7 +153,7 @@ describe('assistant sidebar', () => {
     await waitFor(() => expect(within(panel()!).getByText('hello')).toBeInTheDocument())
     fireEvent.click(within(panel()!).getByRole('button', { name: 'New conversation' }))
     expect(await within(panel()!).findByTestId('assistant-starters')).toBeInTheDocument()
-    expect(within(panel()!).queryByText('hello')).toBeNull()
+    await waitFor(() => expect(within(panel()!).queryByText('hello')).toBeNull())
   })
 })
 
@@ -162,7 +162,7 @@ describe('docs page', () => {
     await renderAt('/docs/spec')
     const h = await screen.findByRole('heading', { name: 'The dashboard assistant' })
     expect(h).toHaveAttribute('id', 'the-dashboard-assistant')
-    expect(screen.getByRole('link', { name: 'Setting up vegan' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Setting up vegan' })).toBeInTheDocument()
   })
 
   it('says so for a document that does not exist', async () => {
