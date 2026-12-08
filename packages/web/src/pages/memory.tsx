@@ -631,17 +631,12 @@ export function MemoryPage() {
           active={FILTER_PARAMS.filter((k) => k !== 'q' && k !== 'sort' && params.has(k)).length}
           onClear={clear}
           searching={!!text}
+          view={
+            <BarSelect label="Sort" value={sort} onChange={(v) => update({ sort: v === 'learned' ? null : v })} options={SORTS} />
+          }
           end={
-            <span className="flex items-center gap-1.5 text-micro text-fg-tertiary">
-              <BarSelect
-                label="Sort"
-                value={sort}
-                onChange={(v) => update({ sort: v === 'learned' ? null : v })}
-                options={SORTS}
-              />
-              <span className="text-fg-quaternary tabular-nums" data-testid="memory-count">
-                {list.data ? pluralize(list.data.total, 'memory', 'memories') : ''}
-              </span>
+            <span className="text-micro text-fg-quaternary tabular-nums" data-testid="memory-count">
+              {list.data ? pluralize(list.data.total, 'memory', 'memories') : ''}
             </span>
           }
         >

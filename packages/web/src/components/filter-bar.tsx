@@ -18,6 +18,7 @@ export function FilterBar({
   searching = false,
   onClear,
   end,
+  view,
   className,
   testId,
 }: {
@@ -32,6 +33,8 @@ export function FilterBar({
   onClear?: () => void
   /** Right-aligned, always in the bar: a count, an action. */
   end?: ReactNode
+  /** How the list is shown (a sort, a grouping): right-aligned when wide, in the sheet on a phone. */
+  view?: ReactNode
   className?: string
   testId?: string
 }) {
@@ -47,13 +50,18 @@ export function FilterBar({
             Clear filters
           </Button>
         )}
-        {end && <div className="ml-auto flex shrink-0 items-center gap-2">{end}</div>}
+        {(end || view) && (
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {view}
+            {end}
+          </div>
+        )}
       </div>
     )
   return (
     <div className={cn('flex w-full min-w-0 items-center gap-2', className)} data-testid={testId}>
       {search && <div className="min-w-0 flex-1 [&>*]:w-full">{search}</div>}
-      {children && (
+      {(children || view) && (
         <Button
           size="sm"
           variant="outline"
@@ -75,7 +83,10 @@ export function FilterBar({
             <SheetDescription className="sr-only">Narrow down what the page shows</SheetDescription>
           </div>
           {/* Each filter on its own row, full width. */}
-          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-4 [&>*]:w-full [&>*]:max-w-none">{children}</div>
+          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-4 [&>*]:w-full [&>*]:max-w-none">
+            {children}
+            {view}
+          </div>
           <div className="flex items-center gap-2 border-t px-4 py-3">
             {onClear && (
               <Button variant="ghost" size="sm" onClick={onClear} disabled={!active && !searching}>

@@ -24,7 +24,7 @@ const row = async (name: string) => (await screen.findAllByTestId('procedure-row
 describe('procedures list', () => {
   it('explains procedures and shows how each starts, its owner, approvals, runs and context', async () => {
     renderAt('/procedures')
-    expect(await screen.findByTestId('procedures-explainer')).toHaveTextContent(/each run starts with the procedure already read/)
+    expect(await screen.findByTestId('procedures-explainer')).toHaveTextContent(/begins with the procedure already read/)
     const rows = await screen.findAllByTestId('procedure-row')
     expect(rows).toHaveLength(6)
     const deploy = await row('Production deploy')

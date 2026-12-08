@@ -298,8 +298,8 @@ export function ProceduresPage() {
       }
     >
       <p className="border-b px-4 py-3 text-mini text-fg-tertiary sm:px-6" data-testid="procedures-explainer">
-        A procedure is a written, repeatable way of doing a task. The employee follows it in a fork of the procedure's context, so
-        each run starts with the procedure already read.
+        A procedure is a written, repeatable way of doing a task. Each run is a separate session that starts from the procedure's
+        own session, so it begins with the procedure already read.
       </p>
       {list.error && !list.data ? (
         <ErrorState error={list.error} retry={list.reload} />
@@ -1055,7 +1055,7 @@ function RunNowDialog({
         <DialogHeader>
           <DialogTitle className="text-title1">Run {detail.procedure.data.name}</DialogTitle>
           <DialogDescription className="text-mini text-fg-tertiary">
-            Starts a fork of the procedure's context, like a trigger would, with what you write here as its task.
+            Starts a separate session from the procedure's own, like a trigger would, with what you write here as its task.
           </DialogDescription>
         </DialogHeader>
         {started ? (

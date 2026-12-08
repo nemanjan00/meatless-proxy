@@ -650,7 +650,7 @@ function ViewSwitch({ view, onChange }: { view: View; onChange(v: View): void })
           )}
         >
           <Icon className="size-3.5" strokeWidth={1.75} />
-          {label}
+          <span className="max-sm:sr-only">{label}</span>
         </button>
       ))}
     </div>
