@@ -4000,8 +4000,8 @@ Records `app` and `app_release` (`@mp/apps`); serving in `@mp/server`
   employee. Its **owner** is the person accountable for it (by default whoever
   asked); its **maintainers** are the employees that deploy and operate it (by
   default the one that built it); its **project** is its code base (the app is
-  listed on the project's page); `deployBranch` names the branch a push will
-  deploy (deploy-on-push comes later). Owner, maintainers and project are also
+  listed on the project's page); `deployBranch` names the branch that
+  [deploys on push](#deploy-on-push). Owner, maintainers and project are also
   links (`app_owner`, `app_maintainer`, `app_project`). Names are global,
   unique DNS labels (3-32 characters; `www`, `api`, `admin`… are reserved).
 - **Who does what.**
@@ -4032,6 +4032,51 @@ Records `app` and `app_release` (`@mp/apps`); serving in `@mp/server`
   file count, size and the snapshot's sha256. **Rollback** (`apps.rollback`,
   the Releases tab) starts an earlier release that worked from its snapshot,
   the same way. Statuses: `building`, `current`, `previous`, `failed`.
+- <a id="deploy-on-push"></a>**Deploy on push.** An app with a `deployBranch`
+  deploys each new commit of that branch on its own, once it has had its
+  first release (by hand: that one chooses how it starts). Only for a
+  repository source.
+  - **What says the branch moved.** For a project the harness hosts: a
+    person's **Merge** on the project's page (into `main`), and an employee's
+    `git.push` of that branch (only its own branches: employees never push
+    `main` or another protected branch, so on a local project with the
+    default `deployBranch` it is people merging that deploys). For GitLab
+    and GitHub: their `push` webhook events for that repository (by path) and
+    branch, checked when the event is routed; a deleted branch deploys
+    nothing.
+  - **Default.** `apps.create` that makes the app's repository sets
+    `deployBranch` to its default branch (`main`). An app on an existing
+    project deploys on push only when given one (`apps.create { deployBranch
+    }`, `apps.deploy { deployBranch }`, or the app's Settings).
+  - **The queue.** The commit waits on the app record (`deployQueued`); a
+    newer push replaces one that hasn't started (a burst deploys only the
+    newest), a commit already waiting or serving is a no-op (a resent
+    webhook), and a commit older than the release serving or the one waiting
+    (an ancestor of it, by `git merge-base --is-ancestor` in the mirror of the
+    employee it runs as) is never deployed (webhooks arrive out of order).
+    One deploy at a time per app across instances: taking the queued commit
+    and claiming the deploy slot is one compare-and-swap on the app record;
+    whoever finishes a deploy (by hand or on push) deploys what waits next,
+    and the keeper deploys a commit left waiting over 30 seconds (its
+    instance died).
+  - **The release path is the same** as `apps.deploy`: one commit, its
+    snapshot, health before the switch, the release before kept serving if
+    it fails. It runs as the app's `runAs` maintainer; the app's source keeps
+    following the branch. The release records what started it (`trigger`:
+    `push` by an employee, `merge` by a person, `webhook` with the host's
+    user and the event) and is made by that employee or person (a webhook's
+    `system:deploy-on-push`). The Releases tab marks it **auto**; the tools
+    say `deployed on merge to main`.
+  - **Hearing about it.** Each one is an event (source `apps`,
+    `app.deployed` or `app.deploy_failed`, subject `{ system: 'app', id:
+    <name> }`, the `runAs` maintainer's): a session subscribed to the app
+    gets both, and with none a failure goes to that maintainer's router. A
+    failure also tags the app's owner in #alerts (their inbox), once per
+    commit.
+  - **Turning it on or off.** The app's Settings (its owner and admins;
+    `PUT /api/apps/:id/settings { deployBranch }`, null for off) has an
+    **Auto-deploy from a branch** switch. Off, or another branch, drops a
+    commit that was waiting.
 - **What runs.** The snapshot at `/app`, the start command run there under
   the [start supervisor](#what-survives-and-keeping-an-app-running) (restarted
   when it exits), listening on `0.0.0.0:$PORT` (default 3000). Limits: memory
@@ -4129,7 +4174,6 @@ Records `app` and `app_release` (`@mp/apps`); serving in `@mp/server`
 
 Open questions:
 
-- **Deploy on push** (phase 3): a push to `deployBranch` deploys it.
 - A diff between two releases' commits in the UI (the commits and subjects are
   shown; the host's compare view for a remote project).
 - Employees proposing a repository move or themselves as maintainers through a

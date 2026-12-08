@@ -83,7 +83,7 @@ function seed(now: number, h: MockAppsHelpers): MockApp[] {
         description: 'Vote for where the team eats on Fridays.',
         projectId: PRO.portal,
         projectName: name('project', PRO.portal, 'Customer portal'),
-        deployBranch: 'mp/support/lunch-poll',
+        deployBranch: 'main',
         version: 4,
         currentVersion: 3,
         lastRequestAt: new Date(now - 4 * MIN).toISOString(),
@@ -94,6 +94,8 @@ function seed(now: number, h: MockAppsHelpers): MockApp[] {
         sharing: { contacts: [], channels: [], company: true },
         releases: [
           release(4, 'failed', now - 30 * MIN, 'poll: closing time per office', {
+            trigger: { kind: 'merge', branch: 'main' },
+            createdBy: { kind: 'contact', id: CON.ana, name: name('contact', CON.ana, 'Ana Novak') },
             error: 'nothing answered on port 3000 within 120s: does it listen on 0.0.0.0:3000 (PORT)?',
           }),
           release(3, 'current', now - 2 * HOUR, 'poll: results chart'),
@@ -276,6 +278,7 @@ export function createMockAppsApi(h: MockAppsHelpers): AppsApi {
         ...(body.alwaysOn !== undefined ? { alwaysOn: body.alwaysOn } : {}),
         ...(body.limits ? { limits: { ...a.detail.limits, ...body.limits } } : {}),
         ...(body.description !== undefined ? { description: body.description } : {}),
+        ...(body.deployBranch !== undefined ? { deployBranch: body.deployBranch || undefined } : {}),
       })
     },
     shareApp: (id, body) =>

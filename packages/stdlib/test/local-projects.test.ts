@@ -1,4 +1,5 @@
 import { globMatch } from '@mp/core'
+import { GIT_PUSHED, type GitPushed } from '@mp/git'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_TOOLSET, ROUTER_EXCLUDED_TOOLS } from '../src/index.ts'
 import { stack } from './helpers.ts'
@@ -68,8 +69,21 @@ describe('local projects (projects.create_local and git on local:<slug>)', () =>
     expect(w).toMatchObject({ key: 'harness/parser', branch: `mp/billing-bot/${t.session.data.slug}` })
     await t.out('git.write_file', { path: 'a.txt', content: 'a' })
     await t.out('git.commit', { message: 'Add a' })
+    const told: GitPushed[] = []
+    t.bus.subscribe<GitPushed>(GIT_PUSHED, (m) => void told.push(m.payload))
     const pushed = await t.out('git.push', {})
     expect(pushed).toMatchObject({ pushed: w.branch, url: 'local:parser', review: expect.stringContaining('web UI') })
+    // Apps that deploy on push from this branch hear of it, with the commit that was pushed.
+    const [head] = await t.git.log(w.path ?? '', 1).catch(() => [])
+    expect(told).toEqual([
+      {
+        url: 'local:parser',
+        branch: w.branch,
+        sha: head?.sha ?? expect.any(String),
+        employeeId: t.employee.id,
+        sessionId: t.session.id,
+      },
+    ])
     expect(t.git.pushes).toEqual([expect.objectContaining({ url: 'local:parser', branch: w.branch })])
     // Local repositories need no credentials: the key never reaches git for them.
     expect(t.git.auths.every((a) => a.auth === undefined)).toBe(true)

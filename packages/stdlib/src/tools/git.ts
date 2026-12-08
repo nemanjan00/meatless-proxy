@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { ConflictError, DeniedError, NotFoundError, ValidationError, type Json } from '@mp/core'
 import {
+  GIT_PUSHED,
+  type GitPushed,
   assertPushAllowed,
   branchFromPattern,
   branchOwnedBy,
@@ -742,6 +744,18 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
       }
       // Recorded as what the session produced (sessions.get, sessions.tree, the session list).
       const shortName = branch.replace(/^refs\/heads\//, '')
+      // Apps that deploy on push from this branch hear of it (the checkout's own branch: its HEAD is what was pushed).
+      if (shortName === w.branch && deps.bus) {
+        const [head] = await git.log(w.path, 1).catch(() => [])
+        if (head?.sha)
+          deps.bus.publish<GitPushed>(GIT_PUSHED, {
+            url: w.url,
+            branch: shortName,
+            sha: head.sha,
+            employeeId: ctx.employeeId,
+            sessionId: ctx.sessionId,
+          })
+      }
       await kit.patchMeta(ctx.sessionId, (m) =>
         withProduced(m, { kind: 'branch', what: `${shortName} in ${slug ? `local:${slug}` : w.url}`, at: deps.clock.iso() }),
       )

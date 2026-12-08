@@ -175,6 +175,7 @@ export function createAppServing(s: Services, previews: Previews): AppServing {
       maintainers: await Promise.all(d.maintainers.map(async (id) => ({ id, name: (await nameOf('employee', id)) ?? id }))),
       ...(d.projectId ? { projectId: d.projectId, projectName: projectName ?? d.projectId } : {}),
       ...(d.deployBranch ? { deployBranch: d.deployBranch } : {}),
+      ...(d.deployQueued ? { deployQueued: { commit: d.deployQueued.commit, at: d.deployQueued.at } } : {}),
       ...(d.currentVersion ? { currentVersion: d.currentVersion } : {}),
       version: d.version,
       ...(last ? { lastRequestAt: last } : {}),
@@ -208,6 +209,15 @@ export function createAppServing(s: Services, previews: Previews): AppServing {
       ...(d.healthPath ? { healthPath: d.healthPath } : {}),
       ...(d.error ? { error: d.error } : {}),
       ...(d.rollbackOf ? { rollbackOf: d.rollbackOf } : {}),
+      ...(d.trigger
+        ? {
+            trigger: {
+              kind: d.trigger.kind,
+              branch: d.trigger.branch,
+              ...(d.trigger.actor ? { actor: d.trigger.actor } : {}),
+            },
+          }
+        : {}),
       createdBy: { kind: d.createdBy.kind, id: d.createdBy.id, ...(by ? { name: by } : {}) },
       createdAt: d.createdAt,
       ...(d.readyAt ? { readyAt: d.readyAt } : {}),
@@ -364,6 +374,7 @@ export function createAppServing(s: Services, previews: Previews): AppServing {
         ...(body.idleMinutes !== undefined ? { idleMinutes: body.idleMinutes } : {}),
         ...(body.alwaysOn !== undefined ? { alwaysOn: body.alwaysOn } : {}),
         ...(body.limits !== undefined ? { limits: body.limits } : {}),
+        ...(body.deployBranch !== undefined ? { deployBranch: body.deployBranch } : {}),
       },
       actorOf(p),
     )

@@ -243,6 +243,7 @@ export function AppPage() {
                 <Data app={a} />
               </TabsContent>
               <TabsContent value="settings" className="pt-4">
+                {'repo' in a.source && <AutoDeploy app={a} onSaved={setData} />}
                 <Settings app={a} onSaved={setData} />
               </TabsContent>
               <TabsContent value="access" className="pt-4">
@@ -321,7 +322,14 @@ function Overview({ app: a }: { app: AppDetail }) {
           </Field>
         )}
         {'files' in a.source && <Field label="Source">{a.source.files} (files)</Field>}
-        {a.deployBranch && <Field label="Deploys on push">{a.deployBranch}</Field>}
+        {a.deployBranch && (
+          <Field label="Deploys on push">
+            <span className="font-mono text-micro">{a.deployBranch}</span>
+            {a.deployQueued && (
+              <span className="ml-2 text-micro text-fg-tertiary">{a.deployQueued.commit.slice(0, 8)} waiting to deploy</span>
+            )}
+          </Field>
+        )}
         <Field label="Last request">{a.lastRequestAt ? timeAgo(a.lastRequestAt) : '—'}</Field>
         <Field label="Sleeps after">{a.alwaysOn ? 'never (always on)' : `${a.idleMinutes} idle minutes`}</Field>
         <Field label="Who opens it">{a.access.label}</Field>
@@ -375,6 +383,14 @@ function Releases({
             >
               {r.status}
             </span>
+            {r.trigger && (
+              <span
+                className="rounded-sm border px-1 text-micro text-fg-tertiary"
+                title={`Deployed on ${r.trigger.kind === 'merge' ? 'a merge into' : 'a push to'} ${r.trigger.branch}${r.trigger.actor ? ` by ${r.trigger.actor}` : ''}`}
+              >
+                auto
+              </span>
+            )}
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-fg-secondary">
                 {r.commit && <span className="mr-2 font-mono text-micro text-fg-tertiary">{r.commit.slice(0, 8)}</span>}
@@ -518,6 +534,61 @@ const parseEnv = (text: string): Record<string, string> =>
       .filter((l) => l && !l.startsWith('#') && l.includes('='))
       .map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1)]),
   )
+
+/** Deploy on push: on, from a branch, or off. Saved on its own (it doesn't restart the app). */
+function AutoDeploy({ app: a, onSaved }: { app: AppDetail; onSaved(next: AppDetail): void }) {
+  const api = useApi()
+  const [on, setOn] = useState(!!a.deployBranch)
+  const [branch, setBranch] = useState(a.deployBranch ?? 'main')
+  const [saving, setSaving] = useState(false)
+  const changed = on !== !!a.deployBranch || (on && branch.trim() !== a.deployBranch)
+  const save = async () => {
+    setSaving(true)
+    try {
+      onSaved(await api.appSettings(a.id, { deployBranch: on ? branch.trim() : null }))
+      toast(on ? `Deploys every new commit of ${branch.trim()}` : 'Deploys only when asked')
+    } catch (e) {
+      toast.error(errText(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <form
+      className="mb-6 flex max-w-xl flex-col gap-2 text-mini"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save()
+      }}
+    >
+      <div className="flex min-h-11 items-center gap-2">
+        <Switch id="app-auto-deploy" checked={on} onCheckedChange={setOn} />
+        <label htmlFor="app-auto-deploy">Auto-deploy from a branch</label>
+      </div>
+      {on && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor="app-deploy-branch" className="text-fg-tertiary">
+            Each new commit of this branch is deployed (a merge on the project's page, or a push the git host reports)
+          </label>
+          <Input
+            id="app-deploy-branch"
+            value={branch}
+            onChange={(e) => setBranch(e.target.value)}
+            className="w-60 font-mono text-small"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+        </div>
+      )}
+      {changed && (
+        <Button type="submit" size="sm" className="min-h-9 self-start" disabled={saving || (on && !branch.trim())}>
+          Save
+        </Button>
+      )}
+    </form>
+  )
+}
 
 function Settings({ app: a, onSaved }: { app: AppDetail; onSaved(next: AppDetail): void }) {
   const api = useApi()

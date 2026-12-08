@@ -17,6 +17,7 @@ import { type Context, Hono } from 'hono'
 import { type Principal, principalOf } from '../auth/guard.ts'
 import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import { actorOf } from '../http/views.ts'
+import { deployOnPush } from '../apps/autodeploy.ts'
 import { createProject, projectByRepository, repoKey } from '../projects/index.ts'
 import type { Services } from '../services.ts'
 import { sshPrivateKey } from '../ssh.ts'
@@ -205,6 +206,14 @@ export async function mergeLocalBranch(
     payload: { into: r.into, sha: r.sha, mode: r.mode },
     text: `${by.name} merged ${r.branch} into ${r.into} of ${project.data.name} (${r.mode === 'fast-forward' ? 'fast-forward' : 'merge commit'} ${r.sha.slice(0, 12)}).`,
   })
+  // Apps that deploy on push from the branch merged into (src/apps/autodeploy.ts): in the background.
+  const key = repoKey(localRepoUrl(slug))
+  void deployOnPush(s, {
+    repo: (k) => k === key,
+    branch: r.into,
+    commit: r.sha,
+    trigger: { kind: 'merge', branch: r.into, by: { kind: 'contact', id: by.contactId } },
+  }).catch((err) => s.logger.warn('deploy on push failed', { projectId, err: err instanceof Error ? err.message : String(err) }))
   return r
 }
 

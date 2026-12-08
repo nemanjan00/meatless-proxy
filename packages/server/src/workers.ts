@@ -2,6 +2,7 @@ import { errorMessage, isMpError, type Json } from '@mp/core'
 import type { WorkerHandle } from '@mp/queue'
 import type { RouteResult } from '@mp/router'
 import { dependencyOf, startAlerts } from './alerts.ts'
+import { deployOnPushEvent, wireAutoDeploy } from './apps/autodeploy.ts'
 import { wireAppMaintainers } from './apps/maintainers.ts'
 import { wireBudgetAlerts } from './budget-alerts.ts'
 import { asEmployee } from './git-store.ts'
@@ -68,6 +69,16 @@ async function recordFeedback(s: Services, eventId: string) {
   }
 }
 
+/** A push the git host reported deploys the apps that deploy on push from that branch. Never fails routing. */
+export async function deployOnPushOf(s: Services, eventId: string) {
+  try {
+    const event = await s.rawEvents.get(eventId)
+    if (event?.data.type === 'push' && !event.data.routed) await deployOnPushEvent(s, event)
+  } catch (err) {
+    s.logger.warn('deploy on push: could not check an event', { eventId, err: errorMessage(err) })
+  }
+}
+
 /** Routes an event and stores the result on it. */
 export async function routeEvent(s: Services, eventId: string): Promise<RouteResult> {
   const feedback = await recordFeedback(s, eventId)
@@ -124,6 +135,9 @@ export function startWorkers(s: Services): Workers {
   // Employees that leave come off the apps they maintained; the owners hear of it (src/apps/maintainers.ts).
   const offApps = wireAppMaintainers(s, alerts)
   handles.push({ close: async () => offApps() })
+  // Deploy on push: employees' pushes deploy apps, and each deploy on push is reported (src/apps/autodeploy.ts).
+  const offAuto = wireAutoDeploy(s, alerts)
+  handles.push({ close: async () => offAuto() })
   // A runtime MCP server that needs a new sign-in is an alert too (src/mcp-servers/alerts.ts).
   if (alerts) {
     const off = wireMcpAlerts(s, alerts)
@@ -140,6 +154,7 @@ export function startWorkers(s: Services): Workers {
     s.queue.process<{ eventId: string }>(
       QUEUES.events,
       async (job) => {
+        await deployOnPushOf(s, job.data.eventId)
         await routeEvent(s, job.data.eventId)
       },
       { concurrency: 1 },

@@ -29,6 +29,7 @@ const releaseView = (r: AppRelease) => ({
   start: r.data.start,
   port: r.data.port,
   ...(r.data.error ? { error: clip(r.data.error, 500) } : {}),
+  ...(r.data.trigger ? { auto: `deployed on ${r.data.trigger.kind} to ${r.data.trigger.branch}` } : {}),
   createdAt: r.data.createdAt,
 })
 
@@ -128,7 +129,11 @@ export function registerAppTools(kit: Kit, apps: Apps) {
           },
           description: { type: 'string', description: 'One sentence: what it is for.' },
           projectId: { type: 'string', description: 'An existing project to use as its code instead of making one.' },
-          deployBranch: { type: 'string', description: 'The branch that will deploy on push (later). Optional.' },
+          deployBranch: {
+            type: 'string',
+            description:
+              "Deploy on push: each new commit of this branch is deployed once the app has its first release. Default for a new repository: its default branch (main), so a person's merge on the project's page deploys it; for an existing project, none unless given.",
+          },
         },
         required: ['name'],
       },
@@ -154,12 +159,14 @@ export function registerAppTools(kit: Kit, apps: Apps) {
             created = p
           }
           const asked = await whereAskedFor(kit, ctx)
+          // A repository made for it deploys on push from its default branch: people merge there, employees never push it.
+          const deployBranch = str(a.deployBranch) ?? created?.defaultBranch
           const app = await apps.create({
             name,
             employeeId: ctx.employeeId,
             projectId,
             ...(str(a.description) ? { description: str(a.description)! } : {}),
-            ...(str(a.deployBranch) ? { deployBranch: str(a.deployBranch)! } : {}),
+            ...(deployBranch ? { deployBranch } : {}),
             ...(ctx.requesterId ? { ownerContactId: ctx.requesterId } : {}),
             ...(asked ? { sharing: asked.sharing } : {}),
             sessionId: ctx.sessionId,
@@ -169,7 +176,7 @@ export function registerAppTools(kit: Kit, apps: Apps) {
             ...view(apps, app),
             projectId,
             ...(created ? { repository: created.url, defaultBranch: created.defaultBranch } : {}),
-            note: `Created ${name} (not deployed yet). Next: git.checkout { projectId: "${projectId}" }, build it in your environment, git.commit and git.push your branch, then apps.deploy { name: "${name}", ref: <your branch>, start, port }.`,
+            note: `Created ${name} (not deployed yet). Next: git.checkout { projectId: "${projectId}" }, build it in your environment, git.commit and git.push your branch, then apps.deploy { name: "${name}", ref: <your branch>, start, port }.${app.data.deployBranch ? ` After its first release, every new commit of ${app.data.deployBranch} deploys on its own (deploy on push): subscribe to { system: "app", id: "${name}" } to hear how each went.` : ''}`,
           } as unknown as Json
         })
         .then(ok),

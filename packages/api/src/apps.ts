@@ -29,8 +29,10 @@ export interface AppSummary {
   /** The project whose repository is its code. */
   projectId?: string
   projectName?: string
-  /** The branch a push to deploys (deploy-on-push). */
+  /** The branch a push to deploys (deploy on push). Unset: it deploys only when asked. */
   deployBranch?: string
+  /** A commit of `deployBranch` waiting to be deployed on push. */
+  deployQueued?: { commit: string; at: string }
   /** The release serving it. */
   currentVersion?: number
   version: number
@@ -61,6 +63,8 @@ export interface AppReleaseView {
   healthPath?: string
   error?: string
   rollbackOf?: number
+  /** Deployed on push ("auto"): what started it. */
+  trigger?: { kind: 'push' | 'merge' | 'webhook'; branch: string; actor?: string }
   createdBy: { kind: string; id: string; name?: string }
   createdAt: string
   readyAt?: string
@@ -123,6 +127,8 @@ export interface AppSettingsInput {
   idleMinutes?: number
   alwaysOn?: boolean
   limits?: { memoryMb?: number; cpus?: number }
+  /** Deploy on push from this branch; null or '' turns it off. */
+  deployBranch?: string | null
 }
 
 export interface AppListQuery {

@@ -82,7 +82,7 @@ import { createFeedback, type FeedbackService } from './feedback/index.ts'
 import { defineSshFields, ensureSshKey, sshPrivateKey } from './ssh.ts'
 import { envSecretValues } from './env-secrets.ts'
 import { appSecretResolver } from './apps/secrets.ts'
-import { gitSourceReader } from './apps/source.ts'
+import { gitAncestry, gitSourceReader } from './apps/source.ts'
 import { routerKeeps, routerToolset } from './provision.ts'
 import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_ROLE, ASSISTANT_TOOL_PATTERN, ASSISTANT_TOOLSET } from './assistant/constants.ts'
 import { createWantsFallback } from './integrations/fallback.ts'
@@ -453,6 +453,13 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
   })
   // Apps: release snapshots on the files volume under `apps/`, a container each while they run (src/apps).
+  const appGitDeps = {
+    git,
+    directory,
+    worktreesRoot: config.WORKTREES_DIR,
+    sshKeyFor: async (employeeId: string) => (await sshPrivateKey({ secrets }, employeeId)) ?? undefined,
+  }
+  const ancestry = gitAncestry(appGitDeps)
   const apps = createApps({
     records,
     storage: fileStorage,
@@ -471,12 +478,10 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       defaultImage: config.APPS_DEFAULT_IMAGE,
       instanceId: `${hostname()}-${process.pid}-${randomBytes(3).toString('hex')}`,
     },
-    readGit: gitSourceReader({
-      git,
-      directory,
-      worktreesRoot: config.WORKTREES_DIR,
-      sshKeyFor: async (employeeId) => (await sshPrivateKey({ secrets }, employeeId)) ?? undefined,
-    }),
+    readGit: gitSourceReader(appGitDeps),
+    // Deploy on push never goes back to an older commit than the one serving.
+    isAncestor: async (app, older, newer) =>
+      'repo' in app.data.source ? ancestry({ employeeId: app.data.runAs, repo: app.data.source.repo, older, newer }) : null,
     secretValues: appSecretResolver({ directory, secrets, logger: logger.child({ component: 'apps' }) }),
   })
   // Set once vision is known (below); `upload` mode queues a describe job per posted image.

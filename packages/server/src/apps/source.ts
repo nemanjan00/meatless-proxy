@@ -5,6 +5,8 @@ import type { SnapshotFile } from '@mp/apps'
 import { DeniedError, LimitError, NotFoundError, ValidationError } from '@mp/core'
 import type { Directory } from '@mp/directory'
 import { type GitAuth, type GitCache, isLocalRepoUrl } from '@mp/git'
+import { type GitRun, gitRunner } from '@mp/git-cli'
+import { asEmployee } from '../git-store.ts'
 
 /** The most files and bytes a repository snapshot reads (the app's own limits apply after). */
 const MAX_FILES = 10_000
@@ -25,30 +27,58 @@ export interface GitSourceDeps {
  * into a temporary worktree, read (without `.git`), and removed.
  */
 export function gitSourceReader(deps: GitSourceDeps) {
-  return async (o: { employeeId: string; repo: string; ref?: string; path?: string }) => {
-    const url = await repoUrl(deps, o.repo)
-    const auth: GitAuth | undefined = isLocalRepoUrl(url)
-      ? undefined
-      : await deps.sshKeyFor?.(o.employeeId).then((k) => (k ? { sshPrivateKey: k } : undefined))
-    await deps.git.fetch(url, auth)
-    const path = join(deps.worktreesRoot, '_apps', randomBytes(8).toString('hex'))
-    const info = await deps.git.createWorktree(url, { path, ...(o.ref ? { ref: o.ref } : {}), ...(auth ? { auth } : {}) })
-    try {
-      const sub = (o.path ?? '').replace(/^\/+|\/+$/g, '')
-      if (sub.split('/').includes('..')) throw new ValidationError('source.path must stay inside the repository')
-      const files = await readTree(sub ? join(info.path, sub) : info.path)
-      const [head] = await deps.git.log(info.path, 1).catch(() => [])
-      return {
-        commit: info.head,
-        ...(head?.subject ? { subject: head.subject } : {}),
-        ...(head?.author ? { author: head.author } : {}),
-        files,
-      }
-    } finally {
-      await deps.git.removeWorktree(url, info.path).catch(() => undefined)
-      await rm(path, { recursive: true, force: true }).catch(() => undefined)
+  return (o: { employeeId: string; repo: string; ref?: string; path?: string }) =>
+    // The employee's own store and key: outside a run (a deploy from the API, deploy on push) there is no other.
+    asEmployee(o.employeeId, () => readAt(deps, o))
+}
+
+async function readAt(deps: GitSourceDeps, o: { employeeId: string; repo: string; ref?: string; path?: string }) {
+  const url = await repoUrl(deps, o.repo)
+  const auth: GitAuth | undefined = isLocalRepoUrl(url)
+    ? undefined
+    : await deps.sshKeyFor?.(o.employeeId).then((k) => (k ? { sshPrivateKey: k } : undefined))
+  await deps.git.fetch(url, auth)
+  const path = join(deps.worktreesRoot, '_apps', randomBytes(8).toString('hex'))
+  const info = await deps.git.createWorktree(url, { path, ...(o.ref ? { ref: o.ref } : {}), ...(auth ? { auth } : {}) })
+  try {
+    const sub = (o.path ?? '').replace(/^\/+|\/+$/g, '')
+    if (sub.split('/').includes('..')) throw new ValidationError('source.path must stay inside the repository')
+    const files = await readTree(sub ? join(info.path, sub) : info.path)
+    const [head] = await deps.git.log(info.path, 1).catch(() => [])
+    return {
+      commit: info.head,
+      ...(head?.subject ? { subject: head.subject } : {}),
+      ...(head?.author ? { author: head.author } : {}),
+      files,
     }
+  } finally {
+    await deps.git.removeWorktree(url, info.path).catch(() => undefined)
+    await rm(path, { recursive: true, force: true }).catch(() => undefined)
   }
+}
+
+const SHA_RE = /^[0-9a-f]{7,64}$/i
+
+/**
+ * Whether `older` is `newer` or one of its ancestors, in the employee's mirror of the app's repository (fetched first):
+ * deploy on push never goes back to an older commit. null when it can't tell (a commit the mirror doesn't have).
+ */
+export function gitAncestry(deps: GitSourceDeps & { run?: GitRun }) {
+  const run = deps.run ?? gitRunner({ git: 'git', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
+  return (o: { employeeId: string; repo: string; older: string; newer: string }): Promise<boolean | null> =>
+    asEmployee(o.employeeId, async () => {
+      if (!SHA_RE.test(o.older) || !SHA_RE.test(o.newer)) return null
+      if (o.older.toLowerCase() === o.newer.toLowerCase()) return true
+      const url = await repoUrl(deps, o.repo)
+      const auth: GitAuth | undefined = isLocalRepoUrl(url)
+        ? undefined
+        : await deps.sshKeyFor?.(o.employeeId).then((k) => (k ? { sshPrivateKey: k } : undefined))
+      await deps.git.fetch(url, auth).catch(() => undefined)
+      const r = await run(['--git-dir', deps.git.mirrorPath(url), 'merge-base', '--is-ancestor', o.older, o.newer], {
+        allowFail: true,
+      }).catch(() => null)
+      return r?.code === 0 ? true : r?.code === 1 ? false : null
+    })
 }
 
 /** A project id, or the URL of one of a project's repositories. */
