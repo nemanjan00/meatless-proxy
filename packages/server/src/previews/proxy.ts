@@ -73,7 +73,13 @@ const STRIPPED_REQUEST = new Set(['authorization', 'cookie', 'host', 'x-mp-csrf'
 export interface PreviewProxyDeps {
   mode: PreviewMode
   signer: PreviewSigner
-  containers: ContainerRuntime
+  /** Null when live previews are off (the listener then serves only what `reserved` handles, e.g. artifacts). */
+  containers: ContainerRuntime | null
+  /**
+   * Handlers for paths under the reserved `/__mp_preview/` prefix besides the desktop viewer (artifacts,
+   * src/artifacts). Each returns true when it answered.
+   */
+  reserved?: ((req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>)[]
   directory: Pick<Directory, 'contacts'>
   logger: Logger
   now: () => number
@@ -125,6 +131,16 @@ export function safeLocalPath(p: string | null | undefined): string | null {
     if (c < 0x20 || c === 0x7f) return null
   }
   return p
+}
+
+/** The host a request was made to: the first `x-forwarded-host` behind a trusted proxy, else `Host`. */
+export function requestHost(req: IncomingMessage, trustProxy: boolean): string {
+  const fwd = trustProxy
+    ? String(req.headers['x-forwarded-host'] ?? '')
+        .split(',')[0]
+        ?.trim()
+    : ''
+  return fwd || req.headers.host || ''
 }
 
 /** Parses a `cookie` header into name/value pairs, keeping the raw pairs for rebuilding. */
@@ -218,14 +234,7 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
     return ok
   }
 
-  const hostOf = (req: IncomingMessage) => {
-    const fwd = deps.trustProxy
-      ? String(req.headers['x-forwarded-host'] ?? '')
-          .split(',')[0]
-          ?.trim()
-      : ''
-    return fwd || req.headers.host || ''
-  }
+  const hostOf = (req: IncomingMessage) => requestHost(req, deps.trustProxy)
 
   /** In domain mode the host names the preview; the grant must be for that very one. */
   const hostMatches = (req: IncomingMessage, scope: PreviewScope) => {
@@ -235,6 +244,7 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
   }
 
   const target = async (scope: PreviewScope): Promise<PreviewTarget | { status: number; message: string }> => {
+    if (!deps.containers?.previewTarget) return { status: 404, message: 'live previews are off' }
     try {
       return await deps.containers.previewTarget!(scope.envId, scope.port)
     } catch (e) {
@@ -612,6 +622,7 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
       return shareExchange(req, res, url)
     }
     if (await desktopAsset(req, res, url)) return
+    for (const h of deps.reserved ?? []) if (await h(req, res, url)) return
     if (url.pathname.startsWith(RESERVED_PREFIX)) return page(req, res, 404, 'not found')
     return proxy(req, res)
   }

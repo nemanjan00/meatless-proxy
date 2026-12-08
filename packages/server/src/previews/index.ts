@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net'
-import type { IncomingMessage, Server } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { DesktopToken, PreviewToken, SessionPreview } from '@mp/api'
 import { DESKTOP_PORTS } from '@mp/containers'
 import { DeniedError, NotFoundError, UnavailableError, errorMessage, type Json } from '@mp/core'
@@ -11,7 +11,7 @@ import { ENV_USED_TOPIC, mayControlEnv } from '../environments/access.ts'
 import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import type { Services } from '../services.ts'
 import { previewMode, previewOrigin, previewsOff, refusePreviewOrigins, splitHost, type PreviewMode } from './origins.ts'
-import { PREVIEW_AUTH_PATH, createPreviewProxy } from './proxy.ts'
+import { PREVIEW_AUTH_PATH, createPreviewProxy, requestHost } from './proxy.ts'
 import { type ShareRoutesOptions, shareChecks, shareRoutes } from './share-routes.ts'
 import { PREVIEW_SHARE_TOPIC } from './shares.ts'
 import { PreviewSigner } from './tokens.ts'
@@ -23,6 +23,7 @@ export {
   allowedSetCookie,
   frameAncestors,
   previewRequestCookies,
+  requestHost,
 } from './proxy.ts'
 export * from './shares.ts'
 export * from './desktop.ts'
@@ -66,6 +67,22 @@ export interface Previews {
   routes: Hono
   /** Whether previews can be served: a runtime with `previewTarget`, and a place to serve them. */
   enabled: boolean
+  /**
+   * Whether the listener can run at all (a preview port, or a domain with `PUBLIC_URL`), whatever the runtime: what
+   * else it serves (artifacts) needs only this.
+   */
+  listenerAvailable: boolean
+  /**
+   * Adds a handler for paths under the listener's reserved `/__mp_preview/` prefix (artifacts, src/artifacts), before
+   * `listen`. With one, the listener runs even while previews are off.
+   */
+  mount(handler: (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>): void
+  /** The harness origin allowed to frame what the listener serves, for a request to `host`. */
+  harnessOrigin(host: string): string | null
+  /** Whether a request to the listener came over https. */
+  secure(req: IncomingMessage): boolean
+  /** The host a request to the listener was made to (`x-forwarded-host` with TRUST_PROXY). */
+  hostOf(req: IncomingMessage): string
   /** Starts the preview listener (when enabled). Resolves with its port, or null. */
   listen(host: string, port?: number): Promise<number | null>
   /** The listener's bound port, when listening. */
@@ -94,6 +111,8 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
 
   const reasonOff = previewsOff(config, !!runtime?.previewTarget)
   const enabled = reasonOff === null
+  const listenerAvailable = mode.kind === 'port' ? !!mode.port : !!config.PUBLIC_URL
+  const mounted: ((req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>)[] = []
 
   /** The harness origin allowed to frame previews. */
   const harnessOrigin = (previewHost: string): string | null => {
@@ -257,16 +276,20 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
     refuse: refusePreviewOrigins(config),
     routes,
     enabled,
+    listenerAvailable,
+    mount: (h) => void mounted.push(h),
+    harnessOrigin,
+    secure,
+    hostOf: (req) => requestHost(req, config.TRUST_PROXY),
     port: () => boundPort,
     async listen(host, port) {
-      if (!enabled) {
-        if (runtime) log.warn('live previews are off', { reason: reasonOff })
-        return null
-      }
+      if (!enabled && runtime) log.warn('live previews are off', { reason: reasonOff })
+      if (!enabled && !(mounted.length && listenerAvailable)) return null
       const p = createPreviewProxy({
         mode,
         signer,
-        containers: runtime!,
+        containers: enabled ? runtime! : null,
+        reserved: mounted,
         directory: s.directory,
         logger: log,
         now: () => s.clock.now(),

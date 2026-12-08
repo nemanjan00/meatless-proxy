@@ -241,6 +241,12 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'DELETE', path: '/api/previews/shares/:id/people/:contactId', need: 'member' },
   { method: 'POST', path: '/api/previews/shares/:id/approve', need: 'admin' },
   { method: 'GET', path: '/api/previews/shares', need: 'admin' },
+  // Artifacts (src/artifacts): opening one is a token for yourself (viewers too: the handler checks it's shared with
+  // you); sharing is for members (the handler: admins and the person it was made for); deleting for admins.
+  { method: 'POST', path: '/api/artifacts/:id/open', need: 'viewer' },
+  { method: 'PUT', path: '/api/artifacts/:id/sharing', need: 'member' },
+  { method: 'POST', path: '/api/artifacts/:id/public', need: 'member' },
+  { method: 'DELETE', path: '/api/artifacts/:id', need: 'admin' },
   // Environments (src/environments): stopping one is for admins and the session's requester, checked by the handler;
   // a desktop's viewer is for members (control: admins and the requester, checked by the handler too).
   { method: 'POST', path: '/api/environments/:id/stop', need: 'member' },

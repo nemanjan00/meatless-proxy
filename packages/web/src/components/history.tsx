@@ -1,6 +1,7 @@
 import type { ApiEntry, AssistantContent, EventEntryContent, PointerContent, SummaryContent, ToolResultContent } from '@mp/api'
 import {
   Bookmark,
+  Braces,
   ChevronRight,
   CornerDownRight,
   FileSymlink,
@@ -27,12 +28,31 @@ export interface TimelineItem {
   results?: Map<string, ApiEntry>
 }
 
+/** A tool call made from inside a code.run cell (code mode): recorded beside the history, under its cell's call. */
+export const isNestedCall = (e: ApiEntry) => e.meta.aside === true && typeof e.meta.nestedIn === 'string'
+
+/** The calls code.run cells made, by the id of the code.run call, in call order. */
+export function nestedCalls(entries: ApiEntry[]): Map<string, ApiEntry[]> {
+  const by = new Map<string, ApiEntry[]>()
+  const seen = new Set<string>()
+  for (const e of entries) {
+    if (!isNestedCall(e) || seen.has(e.id)) continue
+    seen.add(e.id)
+    const key = e.meta.nestedIn as string
+    by.set(key, [...(by.get(key) ?? []), e])
+  }
+  for (const list of by.values()) list.sort((a, b) => Number(a.meta.nestedSeq ?? 0) - Number(b.meta.nestedSeq ?? 0))
+  return by
+}
+
 /** Pairs tool results with the assistant entry that made the calls, so each call renders once with its output. */
 export function pairToolResults(entries: ApiEntry[]): TimelineItem[] {
   const items: TimelineItem[] = []
   // A result belongs to the nearest earlier assistant entry that made a call with its id.
   const pending = new Map<string, TimelineItem>()
   for (const e of entries) {
+    // Calls from code show under their code.run call (`nestedCalls`), not as entries of their own.
+    if (isNestedCall(e)) continue
     if (e.kind === 'assistant') {
       const item: TimelineItem = { entry: e, results: new Map() }
       for (const c of (e.content as unknown as AssistantContent).toolCalls ?? []) pending.set(c.id, item)
@@ -91,7 +111,16 @@ function Output({ value }: { value: unknown }) {
   )
 }
 
-function ToolCall({ call, result }: { call: { id: string; name: string; arguments: string }; result?: ApiEntry }) {
+function ToolCall({
+  call,
+  result,
+  nested,
+}: {
+  call: { id: string; name: string; arguments: string }
+  result?: ApiEntry
+  /** Tool calls its code made (code.run, code mode). */
+  nested?: ApiEntry[]
+}) {
   const [open, setOpen] = useState(false)
   const offloaded = result?.kind === 'pointer' ? (result.content as unknown as PointerContent) : undefined
   const r = offloaded ? undefined : (result?.content as unknown as ToolResultContent | undefined)
@@ -117,21 +146,56 @@ function ToolCall({ call, result }: { call: { id: string; name: string; argument
         <Wrench className="size-3 shrink-0 text-fg-tertiary" />
         <span className="shrink-0">{call.name}</span>
         <span className="min-w-0 truncate text-fg-quaternary">({argText})</span>
+        {nested?.length ? (
+          <span
+            className="ml-auto inline-flex shrink-0 items-center gap-0.5 font-sans text-fg-quaternary"
+            data-testid="nested-count"
+          >
+            <Braces className="size-3" />
+            {nested.length} {nested.length === 1 ? 'call' : 'calls'} from code
+          </span>
+        ) : null}
         {offloaded ? (
-          <span className="ml-auto shrink-0 font-sans text-fg-quaternary" data-testid="offloaded-result">
+          <span
+            className={cn('shrink-0 font-sans text-fg-quaternary', !nested?.length && 'ml-auto')}
+            data-testid="offloaded-result"
+          >
             offloaded
           </span>
         ) : r ? (
-          <span className={cn('ml-auto shrink-0 font-sans', r.isError ? 'text-[var(--red)]' : 'text-fg-quaternary')}>
+          <span
+            className={cn(
+              'shrink-0 font-sans',
+              !nested?.length && 'ml-auto',
+              r.isError ? 'text-[var(--red)]' : 'text-fg-quaternary',
+            )}
+          >
             {r.isError ? 'error' : 'ok'}
           </span>
         ) : (
-          <span className="ml-auto shrink-0 font-sans text-[var(--yellow)]">running</span>
+          <span className={cn('shrink-0 font-sans text-[var(--yellow)]', !nested?.length && 'ml-auto')}>running</span>
         )}
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-1 mb-2 flex flex-col gap-1.5 pl-4">
         <div className="text-micro text-fg-quaternary">Arguments</div>
         <Output value={args} />
+        {nested?.length ? (
+          <>
+            <div className="text-micro text-fg-quaternary">Calls from its code (the model sees only the cell's output)</div>
+            <div className="flex flex-col border-l pl-2" data-testid="nested-calls">
+              {nested.map((n) => {
+                const c = n.content as unknown as ToolResultContent
+                return (
+                  <ToolCall
+                    key={n.id}
+                    call={{ id: c.toolCallId, name: c.name, arguments: JSON.stringify(n.meta.args ?? {}) }}
+                    result={n}
+                  />
+                )
+              })}
+            </div>
+          </>
+        ) : null}
         {r && (
           <>
             <div className="text-micro text-fg-quaternary">Output</div>
@@ -168,7 +232,16 @@ function Reasoning({ text }: { text: string }) {
   )
 }
 
-export function TimelineEntry({ item, onShowBranch }: { item: TimelineItem; onShowBranch?: (entryId: string) => void }) {
+export function TimelineEntry({
+  item,
+  onShowBranch,
+  nested,
+}: {
+  item: TimelineItem
+  onShowBranch?: (entryId: string) => void
+  /** Tool calls made from code.run cells, by the code.run call's id. */
+  nested?: Map<string, ApiEntry[]>
+}) {
   const e = item.entry
   const time = clockOrDate(e.createdAt)
   const usage = e.meta.usage as { input: number; output: number; cached: number } | undefined
@@ -231,7 +304,7 @@ export function TimelineEntry({ item, onShowBranch }: { item: TimelineItem; onSh
             {c.reasoning && <Reasoning text={c.reasoning} />}
             {c.text && <Markdown text={c.text} className="text-small" tags />}
             {(c.toolCalls ?? []).map((call) => (
-              <ToolCall key={call.id} call={call} result={item.results?.get(call.id)} />
+              <ToolCall key={call.id} call={call} result={item.results?.get(call.id)} nested={nested?.get(call.id)} />
             ))}
           </div>
         </Row>
@@ -310,18 +383,22 @@ export function TimelineEntry({ item, onShowBranch }: { item: TimelineItem; onSh
 /** The full timeline. `runStart` marks where uncommitted run entries begin. */
 export function Timeline({
   entries,
+  aside,
   runStart,
   runLabel,
   streaming,
   onShowBranch,
 }: {
   entries: ApiEntry[]
+  /** Entries beside the history (e.g. the session's entry tree): the calls code.run cells made are shown under them. */
+  aside?: ApiEntry[]
   runStart?: string | null
   runLabel?: ReactNode
   streaming?: { content: string; reasoning: string } | null
   onShowBranch?: (entryId: string) => void
 }) {
   const items = pairToolResults(entries)
+  const nested = nestedCalls([...(aside ?? []), ...entries])
   const startIdx = runStart ? items.findIndex((i) => i.entry.parent === runStart) : -1
   return (
     <div className="relative" data-testid="timeline">
@@ -335,7 +412,7 @@ export function Timeline({
               <span className="h-px flex-1 bg-[var(--yellow)]/30" />
             </div>
           )}
-          <TimelineEntry item={it} onShowBranch={onShowBranch} />
+          <TimelineEntry item={it} onShowBranch={onShowBranch} nested={nested} />
         </div>
       ))}
       {streaming && (streaming.content || streaming.reasoning) && (

@@ -96,7 +96,14 @@ DOTENV_PATH=.env npm run evals                         # the model from a .env f
 
 Live previews of what employees are building are served on their own origin:
 port 3001 by default (`PREVIEW_HOST_PORT`), or `<env>-<port>.<PREVIEW_DOMAIN>`
-with a wildcard DNS name and certificate for production. See
+with a wildcard DNS name and certificate for production. A wildcard
+certificate (`*.<PREVIEW_DOMAIN>`) can only come from an ACME **DNS-01**
+challenge, not HTTP-01: with Traefik, add a resolver with `dnsChallenge` and
+your DNS provider (e.g. `provider: cloudflare` with a token limited to DNS edit
+on that zone, given as `CF_DNS_API_TOKEN_FILE`), and on the preview router set
+`tls.certresolver` to it with `tls.domains[0].main=<PREVIEW_DOMAIN>` and
+`tls.domains[0].sans=*.<PREVIEW_DOMAIN>`. Without it, previews get the proxy's
+default certificate and browsers refuse them. See
 [packages/server/README.md](../packages/server/README.md#live-previews). An
 environment can also have a **desktop** (`env.up { desktop: true }`): a
 virtual screen for headed browsers and GUI apps that people watch live in the
@@ -236,6 +243,8 @@ its working directory, so a chart it saves is a file it can share.
 | `PREVIEW_PUBLIC_SHARES` | `false` | `true` allows public shares of a port (`env.share { audience: 'public' }`: no sign-in), each still approved by an admin |
 | `DOCKER_NAME_PREFIX` | `mp-` | prefix of every container and network (and their `mp.deployment` label); give each deployment on one Docker host its own, e.g. `mp-e2e-` |
 | `SANDBOX_ENABLED` | `true` | turn code execution off (it also needs `DOCKER_ENABLED`) |
+| `CODE_MAX_TOOL_CALLS` | 200 | code mode: tool calls one `code.run` cell may make from its code (more are refused with an error the code sees) |
+| `CODE_MAX_TOOL_CALLS_PER_RUN` | 1000 | code mode: tool calls from code per run, all cells together |
 | `SANDBOX_CPUS`, `SANDBOX_MEMORY_MB`, `SANDBOX_PIDS` | 1, 1024, 256 | limits per employee's container |
 | `SANDBOX_IDLE_MINUTES` | 15 | idle kernels, then containers, are stopped |
 | `FILES_DIR` | `<DATA_DIR>/files` | where employee files live, one directory per employee |
@@ -282,6 +291,18 @@ within two minutes is told so instead of posting it again.
 | `FEEDBACK_REACTIONS` | | reactions on an employee's own message that are feedback, over the defaults (`+1`/👍 positive, `-1`/👎 negative, `memo`/📝 note): `name=positive\|negative\|note\|off` pairs, e.g. `heart=positive,memo=off` |
 | `CHAT_ATTACHMENT_MAX_BYTES` | 10 MB | per attached file or image |
 | `CHAT_ATTACHMENTS_PER_MESSAGE` | 10 | attachments per message |
+
+Employees publish reports, dashboards and exports as **artifacts**, pages
+people open by link (`<PUBLIC_URL>/a/<id>`). They are served on the preview
+listener's origin (the preview port, or `artifacts.<PREVIEW_DOMAIN>`: add it
+to the wildcard DNS and proxy like the previews), never the harness's, and
+are private to the person the work was for and admins until shared.
+
+| Variable | Default | What it does |
+|----------|---------|--------------|
+| `ARTIFACTS_PUBLIC_LINKS` | `false` | allow public links (no sign-in); an admin still approves each one |
+| `ARTIFACT_CDNS` | | https origins artifact pages may load scripts, styles and fonts from, comma-separated (pages never reach the network otherwise) |
+| `ARTIFACT_MAX_BYTES` | 25 MB | per artifact version (10 MB per file, 200 files) |
 
 ## Context size
 

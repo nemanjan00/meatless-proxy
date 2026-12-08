@@ -91,8 +91,11 @@ first by a small built-in loader; variables already set win.
 | `OIDC_HOSTED_DOMAIN` | none | With the four above: only accounts of this Google Workspace domain sign in (a bare domain, e.g. `example.com`) |
 | `METRICS_TOKEN` | none | A bearer token (16+ characters) that may read `/metrics`, besides admins |
 | `PREVIEW_DOMAIN` | none | Live previews' domain: each preview is `<env>-<port>.<PREVIEW_DOMAIN>` (needs `PUBLIC_URL`, wildcard DNS and a wildcard certificate), and the UI may frame `https://*.<PREVIEW_DOMAIN>` and nothing else. See [Live previews](#live-previews) |
+| `PREVIEW_PORT` | `3001` | The preview listener. Without `PREVIEW_DOMAIN` it is the previews' (and artifacts') origin (the harness's host on this port); with it, the reverse proxy sends `*.<PREVIEW_DOMAIN>` here. `0` turns previews and artifacts off |
 | `PREVIEW_PUBLIC_SHARES` | `false` | Public shares of a port (no sign-in), each approved by an admin. See [Live previews](#live-previews) |
-| `PREVIEW_PORT` | `3001` | The preview listener. Without `PREVIEW_DOMAIN` it is the previews' origin (the harness's host on this port); with it, the reverse proxy sends `*.<PREVIEW_DOMAIN>` here. `0` turns previews off |
+| `ARTIFACTS_PUBLIC_LINKS` | `false` | Artifacts may get a public link (no sign-in), each approved by an admin. See [Artifacts](#artifacts) |
+| `ARTIFACT_CDNS` | none | Comma-separated https origins artifact pages may load scripts, styles, fonts and images from (e.g. `https://cdn.jsdelivr.net`). Never `connect-src`: pages reach no network |
+| `ARTIFACT_MAX_BYTES` | 25 MB | The most one artifact version holds (one file at most 10 MB, 200 files) |
 | `SELF_CONTAINER` | the host name in Docker | The container the harness runs in, so it can join environments' preview networks |
 | `NODE_ENV` | | `production` disables `.env` loading |
 | `DOTENV_PATH` | `.env` | Where the development `.env` is |
@@ -451,6 +454,28 @@ by the preview listener, so the VNC connection never touches the harness origin.
   access) and tunnels to the bridge at `/`, without the harness's cookies.
 - `POST /api/previews/token` now also needs the viewer to be able to read the
   environment's session (private sessions' previews are for their DM's members).
+
+## Artifacts
+
+`src/artifacts` (docs/spec.md#artifacts) serves what employees publish with `artifacts.publish` (`@mp/artifacts`
+keeps the records and the bytes, on the files volume under `artifacts/`).
+
+- **API** (`index.ts`): `GET /api/artifacts` (what you may open; `employeeId`, `sessionId`, `q`), `GET /api/artifacts/:id`
+  (versions, sharing, history, `canManage`), `POST /api/artifacts/:id/open` (`{ version?, download? }` → a 5-minute,
+  single-use token URL on the artifact origin), `PUT /api/artifacts/:id/sharing` (admins and the person it was for),
+  `POST /api/artifacts/:id/public` (`request`, `approve` (admins), `revoke`), `DELETE /api/artifacts/:id` (admins).
+  Anyone who may not see an artifact gets 404. `GET /a/:id` without a sign-in sends a public artifact's visitors to its
+  public address; otherwise the web UI answers.
+- **On the artifact origin** (`serve.ts`, mounted on the preview listener under `/__mp_preview/artifacts/`, at
+  `artifacts.<PREVIEW_DOMAIN>` in domain mode): `open?token=` → a redirect to `v/<signed path>/<entry>`, where the
+  path (`tokens.ts`, 4 hours, one version, one viewer) is the access: relative files resolve under it, the viewer's
+  access is checked again on each request (cached 30 s, dropped on a sharing change), and no cookie is read or set.
+  `p/<public secret>/…` serves approved public links. Every response has a strict CSP (`artifactCsp`): only the
+  version's own path and `ARTIFACT_CDNS` for code, `connect-src` its own path, `frame-ancestors` the harness, and a CSP
+  `sandbox` without `allow-same-origin`; Markdown, tables and file pages run no script.
+- The listener runs for artifacts even without a container runtime (live previews off); `PREVIEW_PORT=0` turns it off.
+
+Tests: `test/artifacts.test.ts`.
 
 ## Metrics
 

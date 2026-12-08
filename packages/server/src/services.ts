@@ -19,6 +19,7 @@ import {
 } from '@mp/core'
 import { createDirectory, watchesChannel, type Directory, type Employee } from '@mp/directory'
 import { createEvents, createScheduledTasks, type Events, type MpEvent, type ScheduledTasks } from '@mp/events'
+import { createArtifacts, type Artifacts } from '@mp/artifacts'
 import { createFiles, directoryStorage, migrateFileRecords, type FileStorage, type FilesService } from '@mp/files'
 import type { GitCache, LocalRepos } from '@mp/git'
 import { gitCliLocalRepos } from '@mp/git-cli'
@@ -221,6 +222,8 @@ export interface Services {
   feedback: FeedbackService
   /** Shares of a port of an environment: `/p/<id>` links (src/previews/shares.ts, docs/spec.md "Sharing a port"). */
   previewShares: PreviewShares
+  /** Shareable artifacts (docs/spec.md#artifacts): their versions' bytes on the files volume, under `artifacts/`. */
+  artifacts: Artifacts
   /** Postgres pool, when the store is Postgres. */
   pool: pg.Pool | null
   /** The employee's router session, or the default router. */
@@ -406,6 +409,18 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     clock,
     logger: logger.child({ component: 'attachments' }),
     limits: { maxBytes: config.CHAT_ATTACHMENT_MAX_BYTES, maxPerMessage: config.CHAT_ATTACHMENTS_PER_MESSAGE },
+  })
+  // Artifacts' versions are copied onto the files volume too, under `artifacts/`, where no employee tool reaches.
+  const artifacts = createArtifacts({
+    records,
+    storage: fileStorage,
+    files,
+    clock,
+    bus,
+    logger: logger.child({ component: 'artifacts' }),
+    publicLinks: config.ARTIFACTS_PUBLIC_LINKS,
+    limits: { maxBytes: config.ARTIFACT_MAX_BYTES },
+    ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
   })
   // Set once vision is known (below); `upload` mode queues a describe job per posted image.
   let describer: ImageDescriber | null = null
@@ -780,6 +795,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
           : undefined,
     projectOf,
     maxSteps: config.MAX_STEPS,
+    maxNestedCalls: config.CODE_MAX_TOOL_CALLS_PER_RUN,
     limitsFor: runLimitsFor(usage),
     ...(config.MAX_TOKENS ? { maxTokens: config.MAX_TOKENS } : {}),
     contextWindow: contextWindowFor(config),
@@ -879,6 +895,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     integrations: null,
     feedback,
     previewShares,
+    artifacts,
     pool,
     routerSessionFor,
     toolListsFor,
@@ -914,6 +931,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       checklists,
       usage,
       attachments,
+      artifacts,
+      artifactCdns: config.ARTIFACT_CDNS,
       vision: { enabled: vision.enabled, maxSide: vision.maxSide, maxBytes: vision.maxBytes },
       describer,
       // web.fetch summarize: one model call, billed to the session's run.
@@ -1004,6 +1023,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         toolsOnDemand: config.TOOLS_ON_DEMAND,
         // Links the model gets (previews, desktops, shares) are absolute with it.
         ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
+        codeMaxToolCalls: config.CODE_MAX_TOOL_CALLS,
       },
     }
     const names = stdlib.registerStdlib(tools, deps)

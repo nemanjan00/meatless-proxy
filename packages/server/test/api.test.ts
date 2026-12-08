@@ -682,3 +682,42 @@ describe('the signed-in person', () => {
     await quiet(t)
   })
 })
+
+describe('code mode in the entry tree', () => {
+  it('shows the calls a code.run cell made beside the history, not in it', async () => {
+    const s = t.a.services
+    const session = await s.sessions.create({
+      employeeId,
+      title: 'Export',
+      toolset: ['code.run'],
+      entries: [{ kind: 'system', content: { text: 'You are a test employee.' } }],
+    })
+    const run = await s.sessions.createRun({
+      sessionId: session.id,
+      cause: { type: 'manual' },
+      input: [{ kind: 'user', content: { text: 'export the orders' } }],
+    })
+    await s.sessions.transition(run.id, 'queued', 'running')
+    const call = await s.sessions.append(run.id, {
+      kind: 'assistant',
+      content: { text: null, toolCalls: [{ id: 'call_c1', name: 'code.run', arguments: '{}' }] },
+    })
+    const nested = await s.sessions.appendAside(run.id, call.id, {
+      kind: 'tool_result',
+      content: { toolCallId: 'call_c1.1', name: 'fs.read', output: { content: 'rows' } },
+      meta: { nestedIn: 'call_c1', nestedSeq: 1, args: { path: '/a.csv' } },
+    })
+    await s.sessions.append(run.id, {
+      kind: 'tool_result',
+      content: { toolCallId: 'call_c1', name: 'code.run', output: { result: '1' } },
+      meta: { nestedCalls: 1, nestedTip: nested.id },
+    })
+    const history = await t.req('GET', `/api/runs/${run.id}/history`)
+    expect(history.body.map((e: any) => e.id)).not.toContain(nested.id)
+    const tree = await t.req('GET', `/api/sessions/${session.id}/entry-tree`)
+    expect(tree.body.entries.find((e: any) => e.id === nested.id)).toMatchObject({
+      parent: call.id,
+      meta: { aside: true, nestedIn: 'call_c1' },
+    })
+  })
+})

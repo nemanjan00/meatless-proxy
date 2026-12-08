@@ -45,6 +45,45 @@ export interface ToolContext {
   clock: Clock
   /** Publishes a bus message (the runner wires this to the event bus). */
   emit(topic: string, payload: unknown): void
+  /**
+   * Code mode: other tools of this session, callable from inside this call (code.run's `tools` bindings). Set by
+   * the runner on direct calls only (a nested call gets none, so nesting stops at one level).
+   */
+  nested?: NestedTools
+}
+
+/**
+ * Tool calls made from inside another tool call (code.run's cells). Each goes through the runner's own tool-call
+ * path, like a call of the model: the session's toolset and the employee's lists, `beforeToolCall` (policies),
+ * secrets injected at call time, `afterToolCall`, output redaction, events. Each is recorded as its own
+ * `tool_result` entry beside the history (`meta.nestedIn`: the outer call's id), never on the path the model sees.
+ */
+export interface NestedTools {
+  /** The tools a nested call may name now: the session's toolset, registered, allowed by the lists, usable by this model. */
+  available(): Promise<ToolDefinition[]>
+  /**
+   * Calls one tool (by name or provider-safe name). Never throws for a tool's own failure: refusals, unknown tools,
+   * limits and handler errors come back as `{ isError: true, output: { error } }`. Throws only for errors the run
+   * itself must handle (`unavailable`, an aborted signal).
+   */
+  call(name: string, args: unknown, opts?: NestedCallOptions): Promise<NestedCallResult>
+}
+
+export interface NestedCallOptions {
+  /** A caller's own gate, checked after the session's checks and before any hook: a reason refuses the call. */
+  refuse?: (def: ToolDefinition) => string | undefined
+  /** Aborts the call (e.g. the cell timed out). Default: the outer call's signal. */
+  signal?: AbortSignal
+}
+
+export interface NestedCallResult {
+  /** The id the nested call was recorded under (`<outer call id>.<n>`). */
+  callId: string
+  /** The tool's registered name; the name as asked when it is unknown. */
+  name: string
+  /** The output, redacted. */
+  output: Json
+  isError?: boolean
 }
 
 /** What a tool asks the runner to do after it returns. Applied in order. */

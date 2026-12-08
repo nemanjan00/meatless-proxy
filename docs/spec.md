@@ -2263,7 +2263,8 @@ being built.
     viewer, who must be able to read the environment's session. The preview origin exchanges it for its own cookie, scoped to that
     preview only. The harness session cookie never reaches a preview origin.
   - The preview origin serves nothing but the proxied app, and the
-    [desktop viewer](#desktops) under its reserved `/__mp_preview/` prefix. The harness API,
+    [desktop viewer](#desktops) and [artifacts](#artifacts) under its
+    reserved `/__mp_preview/` prefix. The harness API,
     WebSocket and MCP server refuse requests from preview origins (checked by
     `Origin` and `Host`), and CORS never allows them.
   - The UI frames previews with `sandbox="allow-scripts allow-forms
@@ -3035,6 +3036,117 @@ Open questions:
 
 - Size limits per employee (a quota per directory)?
 
+### Artifacts
+
+An employee turns work people will open again or pass on into an
+**artifact**: a page opened by link, like a report, a dashboard, a chart
+page, a table viewer for an export, or a small interactive tool. The link is
+`<PUBLIC_URL>/a/<id>`; it opens the artifact page of the web UI, which shows
+the artifact in a sandboxed frame.
+
+- **Kinds.** `html` (a whole page with its scripts, styles and files, served
+  as it is, sandboxed), `markdown` (rendered by the harness to a styled page,
+  GitHub-flavoured, raw HTML escaped, `javascript:` links dropped) and `file`
+  (a CSV or TSV shown as a table of its first 5,000 rows, an image shown, any
+  other file a page with its name, size and a download). The kind follows
+  from the entry file.
+- **Versions are immutable.** Publishing again with the artifact's id makes
+  the next version at the same link; every version stays and can be opened
+  (the version picker). Only the employee that published an artifact
+  publishes new versions of it.
+- **Storage.** An `artifact` record (title, description, kind, owner
+  employee, the session and run that published it, the person it was for,
+  the current version, sharing, created and updated) and an
+  `artifact_version` record per version (its entry, and a manifest of its
+  files: path, size, type, sha256). The **bytes are on the files volume, not
+  in the database**, like chat attachments: they are copied at publishing
+  out of the employee's filesystem into `<FILES_DIR>/artifacts/<artifact
+  id>/<version record id>/…`, where no employee tool reaches, so the employee
+  changing its file later never changes a published version. Pages and their
+  files are working files that code writes (a chart matplotlib saved, a CSV
+  pandas wrote), which is what the files volume is for
+  ([database first](#database-first)); everything about them that is state
+  (versions, manifests, who may see them, sharing history) is records.
+  At most `ARTIFACT_MAX_BYTES` (25 MB) per version, 10 MB per file and 200
+  files. A retried tool call returns the version it made instead of making
+  another; two publishes at once both land, one after the other.
+- **Who sees it.** Private by default: the person the work was for (the
+  run's requester) and admins. The employee (`artifacts.share`), that person
+  and admins (the share dialog) can add **people**, **harness chat channels**
+  (their members, checked when the artifact is opened, so leaving the
+  channel ends access) and **everyone signed in** ("company"). Only admins
+  and the person it was for change sharing in the UI; being shared with
+  doesn't let you share further. Everyone else gets 404, in lists too. Every
+  change is recorded as an `artifact_sharing` record (who, what, when) and
+  shown in the artifact's sharing history.
+- **Public links** (no sign-in) only when the deployment allows them
+  (`ARTIFACTS_PUBLIC_LINKS`, off by default), and then only once an **admin
+  approves** that artifact's link; the employee or the person it was for may
+  ask. The link carries a random secret; turning it off (admins and the
+  person it was for) clears the secret, and turning the deployment flag off
+  closes every public link at once. Someone not signed in who follows
+  `/a/<id>` of a public artifact is sent to its public address; everyone
+  else gets the web UI.
+- **Served on the untrusted origin, never the harness's.** Artifacts run code
+  an employee wrote, so they are served only by the [preview
+  listener](#live-previews), under its reserved prefix
+  (`/__mp_preview/artifacts/`), at `artifacts.<PREVIEW_DOMAIN>` in domain mode
+  or the preview port otherwise. The listener runs for artifacts even when
+  live previews are off (no container runtime); `PREVIEW_PORT=0` turns both
+  off, and artifacts then can't be opened. The harness never serves artifact
+  bytes, and refuses requests from or to that origin like any preview's.
+- **Access by token, then by path, never by cookie.** The UI asks
+  `POST /api/artifacts/:id/open` for a short-lived (5 minutes), single-use
+  token, signed with a key derived from `SECRETS_KEY` and scoped to one
+  version and one viewer who may see the artifact. The artifact origin
+  exchanges it for a path, `/__mp_preview/artifacts/v/<signed path>/…`, valid
+  4 hours for that version and viewer, and redirects to the entry file there.
+  Every request under it checks the signature and the viewer's access again
+  (cached 30 s, dropped when the sharing changes). Relative links resolve
+  under the path, so pages, images, scripts and data need no cookie; nothing
+  on the artifact origin reads or sets one.
+- **A strict CSP on every response.** `default-src 'none'`; an HTML page may
+  load scripts, styles, images, fonts and media only from its own version's
+  path and the origins in `ARTIFACT_CDNS` (none by default), and may fetch
+  only its own files (`connect-src` is that path: a page can read its
+  `data.csv`, and reach nothing else, CDNs included); no forms, no base
+  element, no frames; `frame-ancestors` is the harness's origin only; and the
+  CSP's `sandbox` (scripts, popups that escape the sandbox, downloads,
+  dialogs; never same-origin) makes the page an opaque origin even when it's
+  opened in a tab of its own. The pages the harness renders (Markdown,
+  tables, file pages) and every non-HTML file run no script at all. Responses
+  carry `nosniff` and `Referrer-Policy: no-referrer`. Downloads
+  (`?download=1`) are attachments, with anything a browser could render
+  served as `application/octet-stream`.
+- **In the web UI.** An **Artifacts** page (a gallery of what you may open:
+  title, owner, updated, version, who can see it; filtered by title and
+  employee), and the artifact page at `/a/<id>`: the frame
+  (`sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox
+  allow-downloads allow-modals"`, never `allow-same-origin`), the version
+  picker, **Share** (people, channels, everyone signed in, the public link),
+  **Open** in a new tab and **Download** (each with a fresh token), the link
+  to copy, its files, the sharing history, and the session that made it.
+  The session page lists the artifacts it published, and a harness chat
+  message with an artifact link shows a preview card (title, owner, version,
+  who can see it) to whoever may open it. In Slack the employee posts the
+  link with its title: no unfurling is set up.
+
+| Tool | What it does |
+|------|--------------|
+| artifacts.publish | `{ id?, title, description?, html? \| markdown? \| path?, files?, entry? }` → a new artifact, or a new version of one of yours (`id`), and its link. `path` is a file or directory of the employee's filesystem (a directory needs `index.html` or `index.md`, or `entry`); `files` adds supporting files (`path`, or `{ path, as }`) next to the page so relative links resolve. Paths follow the [one path convention](#employee-filesystem), so files `code.run` wrote under `/work/files` publish as they are. |
+| artifacts.list | `{ query? }` → the employee's artifacts, newest first, with links and sharing |
+| artifacts.get | `{ id, version? }` → versions, files, sharing and the entry page's text (to change it and publish again) |
+| artifacts.share | `{ id, with, unshare? }`: people (contact ids, @handles, emails, `slack:U…`), `#channels` the employee can see, `company`, or `public` (asks an admin) |
+
+The employee prompt says when to publish one: anything someone will open
+again or share, and a big table as a CSV published as an artifact instead of
+pasted into chat; then post the link with its title where it was asked.
+
+Open questions:
+
+- A zip download of a whole version (today: each file, and the page).
+- Quotas per employee, and deleting old versions.
+
 ### Time
 
 The model has no clock of its own, so the harness gives it the time without
@@ -3097,7 +3209,7 @@ hand.
 
 | Tool        | What it does |
 |-------------|--------------|
-| code.run    | `{ language: 'python' \| 'node', code, timeoutMs?, fresh? }` → `{ stdout, stderr, result?, error?, files_changed, duration_ms }`. Non-idempotent. |
+| code.run    | `{ language: 'python' \| 'node', code, timeoutMs?, fresh?, allowWrites? }` → `{ stdout, stderr, result?, error?, files_changed, duration_ms, tool_calls?, tool_errors? }`. Non-idempotent. |
 | code.reset  | restart this session's kernel for a language (or both). Idempotent. |
 
 - **Like a notebook.** Each session has one long-lived kernel per language.
@@ -3131,6 +3243,88 @@ hand.
   copied: what changed since the last cell goes in before it, and what the
   cell changed comes back after it (files over 25 MB are skipped, with a
   note); shares are then read-only copies.
+
+#### Code mode: tools from code
+
+A cell can call the session's tools itself, so data goes tool → code → file
+without passing through the model's context: one `code.run` reads thousands of
+rows from a data tool, joins them with another tool's result in pandas, writes
+`/work/files/tmp/out.csv` and returns a two-line summary. The model sees the
+cell's output only, never the rows.
+
+```python
+orders = pd.DataFrame(tools.shop_db.execute_sql(sql="select * from orders"))
+customers = pd.DataFrame(tools.crm.list_customers())
+out = orders.merge(customers, left_on="customer", right_on="id")
+out.to_csv("/work/files/tmp/out.csv", index=False)
+{"rows": len(out), "total": float(out.amount.sum())}
+```
+
+- **Bindings.** Every cell gets a `tools` object: in Python
+  `tools.<namespace>.<tool>(arg=…)` (keyword arguments, a signature and a
+  docstring from the tool's JSON schema, so `help()` works), in Node
+  `await tools.<namespace>.<tool>({ arg })`. The path is the tool's name with
+  each segment made an identifier (`clients-db` → `clients_db`, `from` →
+  `from_`); an MCP tool `mcp.<server>.<tool>` is `tools.<server>.<tool>`,
+  or `tools.mcp.<server>.<tool>` when the server's name is one of the
+  harness's namespaces. The value is the tool's output, JSON text parsed;
+  a failure raises `tools.ToolError` with the tool's error. Discovery inside
+  code, not in the prompt: `tools.search(words)`, `tools.describe(name)`
+  (the signature and description), and `tools.list()` / `tools.help()`.
+  The bindings are the session's tools as the runner sees them at that
+  moment: its toolset, the employee's allow and deny lists (opt-in tools
+  only when named), tools of integrations without a token left out, vision
+  tools only for a model that can see. On-demand tools don't need loading.
+- **One path for every check.** A call from code is a tool call of the run:
+  the runner's own path checks the toolset and lists, runs `beforeToolCall`
+  (policies such as the protected-branch gate), injects secrets at call time,
+  runs the handler and `afterToolCall`, redacts the output and publishes
+  `tool.called` and `tool.result` (with `nestedIn`, the code.run call's id).
+  Hooks get `nestedIn` too; notes meant for the model (progress reminders)
+  aren't added to what code gets. Nothing is checked twice or differently.
+- **Transport.** No network: the call travels over the kernel's own
+  stdin/stdout, the channel the harness already drives it with. The cell
+  writes a `call` frame with its capability token and waits; the harness
+  answers with one line. The token is new for each cell and valid only while
+  that cell runs: a thread or a timer left over from an earlier cell gets an
+  error (Node keeps each cell in its own async scope; Python refuses threads
+  that already existed when the cell started), and so does any frame with
+  another token. Secrets never enter the sandbox: not in its environment, not
+  in the arguments, not in what comes back.
+- **What code may call.** By default only reading tools (effect `read`) and
+  writes to the employee's own files (`fs.write`, `fs.move`, `fs.delete`).
+  Anything else that changes the world (posting in chat or Slack, docs,
+  memories, tickets, schedules, git, MCP tools not marked `read`) needs
+  `allowWrites: true` on the `code.run`; `idempotent` doesn't count as
+  harmless. Never callable from code, whatever the cell says: `sessions.*`
+  (they steer the run: suspend, end, rewind, fork), `code.*`, `tools.*`,
+  `assistant.*`, `employees.*`, `proposals.*`, `procedures.*` and
+  `skills.propose_install`; the model calls those itself. Pushing to a
+  protected branch stays impossible either way (the gate is a
+  `beforeToolCall` policy). An MCP tool's effect is its server's `effects`
+  (per tool) or `effect` when an admin set them, else what the server's MCP
+  annotations say (`readOnlyHint` → `read`, `idempotentHint` without
+  `destructiveHint` → `idempotent`), else `non_idempotent`: mark a server's
+  reading tools `read` when its annotations don't, for code to use them freely.
+- **Accounting.** Each call from code is a tool call: at most
+  `CODE_MAX_TOOL_CALLS` (200) per cell and `CODE_MAX_TOOL_CALLS_PER_RUN`
+  (1000) per run (`run.data.nestedCalls`); calls over either are refused with
+  an error the code sees. Calls run one at a time. The cell's timeout covers
+  them, and a cell that ends aborts a call still running. The result says how
+  many calls the cell made (`tool_calls`) and how many failed
+  (`tool_errors`).
+- **Recorded beside the history.** Each call is a `tool_result` entry of its
+  own (the redacted output, `meta.args`, `meta.nestedIn`), chained under the
+  entry the run was at when the cell started, never on the run's path: the
+  model never sees them, and the code.run result points at the chain
+  (`meta.nestedTip`, `meta.nestedCalls`). The session view shows them
+  collapsed under their `code.run` call, and the entry tree as a "calls from
+  code" branch.
+- **Crash safety.** `code.run` stays non-idempotent: after a restart in the
+  middle of a cell it isn't run again, it's marked uncertain, and the note
+  lists the calls its code had already made (`calls_made`), so the model can
+  check before running it again. Each call from code has its own idempotency
+  key (`<run>:<step>:<call>.<n>`).
 
 #### Sandbox security model
 
@@ -3581,6 +3775,7 @@ defaults, set by environment variables and changed by admins in
 | fan-out (children per loop) | 20 |
 | runs working at once, per employee (more wait in the queue) | 8 |
 | model calls per run | 150 (`MAX_STEPS`) |
+| tool calls from code per `code.run` cell, and per run | 200 and 1000 (`CODE_MAX_TOOL_CALLS`, `CODE_MAX_TOOL_CALLS_PER_RUN`) |
 | wall-clock time a run works | 60 minutes |
 | tokens per employee per day | 5 million |
 | cost per employee per day | off (it needs prices) |

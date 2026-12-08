@@ -10,14 +10,18 @@
  *   hang()                        never finishes (for timeouts)
  *   die(code)                     the kernel process exits
  *   raw(text), rawErr(text)       write straight to stdout/stderr, like a subprocess
+ *   tools                         code mode: the bindings the cell was given (NODE_TOOLS, as in Node cells)
+ *   callTool(name, args)          a call by the tool's registered name, as the bindings make it
+ *   toolToken(), rawFrame(obj)    the running cell's tool token, and a frame written as is (forged calls)
  *
  * Only for tests: nothing here is a sandbox.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { inspect } from 'node:util'
 import vm from 'node:vm'
 import { fakeRuntime, type FakeRuntime, type FakeRuntimeOptions } from '@mp/containers'
 import type { FileStorage } from '@mp/files'
-import { FRAME_MARK, MANIFEST_SCRIPT, NODE_DRIVER, PYTHON_DRIVER } from './drivers.ts'
+import { FRAME_MARK, MANIFEST_SCRIPT, NODE_DRIVER, NODE_TOOLS, PYTHON_DRIVER } from './drivers.ts'
 
 export interface FakeSandboxRuntimeOptions extends FakeRuntimeOptions {
   /** The storage behind the files volume, for mount mode: fake kernels write through volume mounts into it. */
@@ -128,12 +132,48 @@ export function fakeSandboxRuntime(opts: FakeSandboxRuntimeOptions = {}): FakeSa
         raw: (t: string) => host.stdout(t),
         rawErr: (t: string) => host.stderr(t),
       }
+      // Code mode, as the drivers do it: the running cell's token, calls waiting for their answer.
+      const cellScope = new AsyncLocalStorage<{ token: string | null; id: number }>()
+      let callSeq = 0
+      const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+      class ToolError extends Error {
+        override name = 'ToolError'
+      }
+      const toolCall = (name: string, args: unknown) => {
+        const c = cellScope.getStore()
+        if (!c?.token) return Promise.reject(new ToolError('tool calls only work while the cell that makes them runs'))
+        const k = ++callSeq
+        return new Promise((resolve, reject) => {
+          waiting.set(k, { resolve, reject })
+          frame({ call: k, cell: c.id, token: c.token, tool: name, args })
+        })
+      }
+      Object.assign(helpers, {
+        callTool: toolCall,
+        toolToken: () => cellScope.getStore()?.token ?? null,
+        rawFrame: (o: object) => frame(o),
+      })
       const ctx = vm.createContext({ ...helpers })
+      const makeTools = vm.runInContext(NODE_TOOLS, ctx) as (list: unknown, call: unknown, err: unknown) => unknown
+      let toolsObj: unknown = null
       let queue = Promise.resolve()
       let buf = ''
-      const cell = async (id: number, code: string) => {
+      const cell = async (id: number, code: string, spec?: { token?: string; list?: unknown[] }) => {
+        const scope = { token: spec?.token ?? null, id }
+        return cellScope.run(scope, () => cellIn(scope, id, code, spec))
+      }
+      const cellIn = async (
+        scope: { token: string | null },
+        id: number,
+        code: string,
+        spec?: { token?: string; list?: unknown[] },
+      ) => {
         out = ''
         err = ''
+        if (spec) {
+          if (spec.list) toolsObj = makeTools(spec.list, toolCall, ToolError)
+          if (toolsObj) ctx.tools = toolsObj
+        }
         const res: Record<string, unknown> = { id }
         try {
           let v = vm.runInContext(code, ctx)
@@ -146,6 +186,7 @@ export function fakeSandboxRuntime(opts: FakeSandboxRuntimeOptions = {}): FakeSa
         } catch (e) {
           res.error = `${(e as Error).name ?? 'Error'}: ${(e as Error).message ?? String(e)}`
         }
+        scope.token = null
         if (host.ended) return
         frame({ ...res, stdout: out.slice(0, max), stderr: err.slice(0, max), stdoutTotal: out.length, stderrTotal: err.length })
       }
@@ -156,8 +197,21 @@ export function fakeSandboxRuntime(opts: FakeSandboxRuntimeOptions = {}): FakeSa
           const line = buf.slice(0, nl)
           buf = buf.slice(nl + 1)
           if (line.trim()) {
-            const req = JSON.parse(line) as { id: number; code: string }
-            queue = queue.then(() => cell(req.id, req.code))
+            const req = JSON.parse(line) as {
+              id: number
+              code: string
+              tools?: { token?: string; list?: unknown[] }
+              reply?: number
+              ok?: boolean
+              value?: unknown
+              error?: string
+            }
+            if (req.reply !== undefined) {
+              const w = waiting.get(req.reply)
+              waiting.delete(req.reply)
+              if (w && req.ok) w.resolve(req.value)
+              else if (w) w.reject(new ToolError(req.error ?? 'failed'))
+            } else queue = queue.then(() => cell(req.id, req.code, req.tools))
           }
           nl = buf.indexOf('\n')
         }

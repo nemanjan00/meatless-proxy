@@ -290,6 +290,7 @@ export function createMcpHub(opts: CreateMcpHubOptions = {}): SdkMcpHub {
             name: t.name,
             description: t.description ?? '',
             inputSchema: t.inputSchema as Record<string, unknown>,
+            ...(t.annotations ? { annotations: t.annotations as McpToolInfo['annotations'] } : {}),
           })
         }
         cursor = page.nextCursor

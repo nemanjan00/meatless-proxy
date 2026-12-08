@@ -17,6 +17,9 @@ export const LOADER_TOOLS: readonly string[] = ['tools.find', 'tools.load']
  * first-party integration. Every other MCP server's tools load on demand, one group per server.
  */
 export const CORE_TOOLS: readonly string[] = [
+  // Reports, dashboards and big tables become an artifact people open by link, then are shared.
+  'artifacts.publish',
+  'artifacts.share',
   'chat.attachment_text',
   'chat.post',
   'chat.react',
@@ -157,6 +160,12 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
     about: 'moving files, git history, merging new base commits',
     tools: ['fs.*', 'code.*', 'git.*'],
     list: 'fs.move/delete, code.reset, git.log/sync',
+  },
+  {
+    name: 'artifacts',
+    about: 'your published artifacts: listing them, reading one back to change it',
+    tools: ['artifacts.*'],
+    list: 'artifacts.list/get',
   },
   {
     name: 'environments',

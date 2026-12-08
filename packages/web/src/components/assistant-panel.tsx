@@ -281,7 +281,7 @@ export function AssistantPanel({ onClose, className }: { onClose(): void; classN
 
   return (
     <aside
-      className={cn('flex h-full min-h-0 flex-col bg-background', className)}
+      className={cn('flex h-full min-h-0 flex-col overflow-hidden bg-background', className)}
       aria-label="Assistant"
       data-testid="assistant-panel"
     >
@@ -364,7 +364,7 @@ export function AssistantPanel({ onClose, className }: { onClose(): void; classN
         )}
       </div>
       {member ? (
-        <Composer placeholder="Ask the assistant…" onSend={(text) => send(text)} compact className="m-3 mt-0" />
+        <Composer placeholder="Ask the assistant…" onSend={(text) => send(text)} compact className="m-3 mt-0 shrink-0" />
       ) : (
         <p className="border-t px-3 py-3 text-micro text-fg-tertiary">Viewers can read the app but not ask the assistant.</p>
       )}

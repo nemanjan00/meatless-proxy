@@ -704,6 +704,34 @@ export function createSessions(opts: SessionsOptions): Sessions {
         return e
       }),
 
+    appendAside: (runId, parent, entry) =>
+      atomic(async (t) => {
+        checkEntry(entry)
+        const run = await liveRun(t, runId)
+        const at = await t.store.entries.get(parent)
+        if (!at) throw new NotFoundError('entry', parent)
+        // Beside this run's own work: an entry of its path, or one appended beside it before.
+        const ours = at.meta.runId === run.id || (await runPath(t.store, run)).some((e) => e.id === parent)
+        if (!ours) throw new ValidationError(`entry ${parent} is not part of run ${runId}`)
+        return appendOne(t.store, parent, entry, runWho(run), { aside: true })
+      }),
+
+    async asideOf(parent) {
+      const out: Entry[] = []
+      let level = [parent]
+      while (level.length) {
+        const next: string[] = []
+        for (const id of level)
+          for (const c of await store.entries.children(id))
+            if (c.meta.aside === true) {
+              out.push(c)
+              next.push(c.id)
+            }
+        level = next
+      }
+      return out
+    },
+
     commit: (runId) =>
       atomic(async (t) => {
         const run = await runIn(t.store, runId)

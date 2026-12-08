@@ -1,5 +1,6 @@
 import type { ToolRegistry } from '@mp/tools'
 import { createKit } from './kit.ts'
+import { registerArtifactTools } from './tools/artifacts.ts'
 import { registerChatTools } from './tools/chat.ts'
 import { registerChecklistTools } from './tools/checklist.ts'
 import { registerCodeTools } from './tools/code.ts'
@@ -42,10 +43,14 @@ export function registerStdlib(registry: ToolRegistry, deps: StdlibDeps): string
   registerWebTools(kit)
   registerProposalTools(kit)
   registerSkillSourceTools(kit)
+  if (deps.artifacts) registerArtifactTools(kit, deps.artifacts)
   if (deps.config.toolsOnDemand !== false) registerToolTools(kit)
   if (deps.localProjects) registerProjectTools(kit, deps.localProjects)
   if (deps.git) registerGitTools(kit, deps.git, deps.worktreeFs ?? nodeWorktreeFs())
   if (deps.containers) registerEnvTools(kit, deps.containers)
-  if (deps.sandbox) registerCodeTools(kit, deps.sandbox)
+  if (deps.sandbox)
+    registerCodeTools(kit, deps.sandbox, {
+      ...(deps.config.codeMaxToolCalls !== undefined ? { maxToolCalls: deps.config.codeMaxToolCalls } : {}),
+    })
   return [...kit.names]
 }

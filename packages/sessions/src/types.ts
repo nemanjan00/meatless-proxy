@@ -213,6 +213,8 @@ export interface RunData extends Record<string, unknown> {
   context?: RunContextSize
   /** Tool results too long for the context that the runner kept as previews in this run (set by the runner). */
   offloaded?: number
+  /** Tool calls made from inside code.run cells in this run (code mode; set by the runner). */
+  nestedCalls?: number
   /** How fast it answered the person whose message started it (set by the stdlib's response-time policy). */
   response?: RunResponse
 }
@@ -489,6 +491,18 @@ export interface Sessions {
   runHistory(runId: string): Promise<Entry[]>
   /** Appends an entry on top of the run's tip (or base) and moves the tip. */
   append(runId: string, entry: { kind: EntryKind; content: Json; meta?: Record<string, Json> }): Promise<Entry>
+  /**
+   * Appends an entry beside the run's history: a child of `parent` (an entry of the run's path, or an entry appended
+   * beside it before), without moving the tip, so the model never sees it. For tool calls made from inside a tool
+   * call (code mode), recorded under the outer call. `ConflictError` once the run has ended.
+   */
+  appendAside(
+    runId: string,
+    parent: string,
+    entry: { kind: EntryKind; content: Json; meta?: Record<string, Json> },
+  ): Promise<Entry>
+  /** Entries appended beside `parent` with `appendAside` (`meta.aside`), and their own aside children, level by level (a chain in order). */
+  asideOf(parent: string): Promise<Entry[]>
 
   /**
    * Moves the session's head from the run's base to its tip. If the head moved

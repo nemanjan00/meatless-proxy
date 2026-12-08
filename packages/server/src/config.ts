@@ -179,6 +179,10 @@ export const configSchema = z.object({
   ),
   /** code.run: Python and Node in a sandbox container per employee. Needs DOCKER_ENABLED. */
   SANDBOX_ENABLED: bool(true),
+  /** Code mode: tool calls one code.run cell may make from its code. */
+  CODE_MAX_TOOL_CALLS: z.coerce.number().int().min(0).default(200),
+  /** Code mode: tool calls from code.run cells per run, all cells together. */
+  CODE_MAX_TOOL_CALLS_PER_RUN: z.coerce.number().int().min(0).default(1000),
   /** The sandbox image (docker/sandbox/Dockerfile). */
   SANDBOX_IMAGE: optStr.transform((v) => v ?? 'ghcr.io/nemanjan00/meatless-proxy-sandbox:latest'),
   /** The desktop sidecar of `env.up { desktop: true }` (docker/desktop/Dockerfile): Xvfb, x11vnc and websockify. */
@@ -570,6 +574,43 @@ export const configSchema = z.object({
    */
   PREVIEW_PUBLIC_SHARES: bool(false),
   /**
+   * Artifacts (src/artifacts): public links, which open without signing in. Off by default; with it on, an admin
+   * still approves each artifact's public link.
+   */
+  ARTIFACTS_PUBLIC_LINKS: bool(false),
+  /**
+   * Origins an artifact page may load scripts, styles, fonts and images from (comma-separated, e.g.
+   * `https://cdn.jsdelivr.net,https://cdnjs.cloudflare.com`). Default none: artifacts carry their own files, and they
+   * never reach the network (no fetch, no WebSocket) whatever this says.
+   */
+  ARTIFACT_CDNS: optStr.transform((v, ctx) => {
+    const out: string[] = []
+    for (const raw of (v ?? '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean)) {
+      let u: URL
+      try {
+        u = new URL(raw)
+      } catch {
+        ctx.addIssue({ code: 'custom', message: `${raw} is not an origin, e.g. https://cdn.jsdelivr.net` })
+        return z.NEVER
+      }
+      if (u.protocol !== 'https:' || u.pathname.replace(/\/$/, '') !== '' || u.search || u.hash || u.username) {
+        ctx.addIssue({ code: 'custom', message: `${raw} must be an https origin, e.g. https://cdn.jsdelivr.net` })
+        return z.NEVER
+      }
+      out.push(u.origin)
+    }
+    return out
+  }),
+  /** The most an artifact version may hold, all files together (bytes). Default 25 MB; one file at most 10 MB. */
+  ARTIFACT_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1024)
+    .default(25 * 1024 * 1024),
+  /**
    * The container the harness runs in (id or name), so it can join environments' preview networks.
    * Default: this host name when running in Docker (`/.dockerenv`), else none.
    */
@@ -702,7 +743,10 @@ export function describeConfig(c: Config): Record<string, unknown> {
     },
     toolsOnDemand: c.TOOLS_ON_DEMAND,
     imageDescriptions: c.IMAGE_DESCRIBE === 'off' ? 'off' : { when: c.IMAGE_DESCRIBE, model: c.IMAGE_DESCRIBE_MODEL ?? c.MODEL },
-    sandbox: c.DOCKER_ENABLED && c.SANDBOX_ENABLED ? { image: c.SANDBOX_IMAGE } : 'off',
+    sandbox:
+      c.DOCKER_ENABLED && c.SANDBOX_ENABLED
+        ? { image: c.SANDBOX_IMAGE, codeToolCalls: { perCell: c.CODE_MAX_TOOL_CALLS, perRun: c.CODE_MAX_TOOL_CALLS_PER_RUN } }
+        : 'off',
     envIdleStopMinutes: c.ENV_IDLE_STOP_MINUTES || 'off',
     mcpServers: c.MCP_SERVERS.map((s) => s.name),
     skillSources: { defaults: c.SKILL_SOURCES, githubToken: c.GITHUB_TOKEN ? 'set' : 'unset' },

@@ -14,6 +14,7 @@ import { matches as matchesAll, normalizeWhere, type Condition, type StoredRecor
 import type { UsageData } from '@mp/usage'
 import { Hono, type Context } from 'hono'
 import { AUTH_KINDS } from '../auth/access.ts'
+import { ARTIFACT_RECORD_KINDS } from '@mp/artifacts'
 import { PersonInbox } from '../inbox.ts'
 import { principalOf, viewerOf } from '../auth/guard.ts'
 import { type ChatVisibility, PRIVATE_TITLE, type Viewer, redactSession } from '../auth/visibility.ts'
@@ -63,6 +64,8 @@ HIDDEN_KINDS.add('feedback')
 HIDDEN_KINDS.add('chat_post')
 // Shares of a port have their own API (src/previews/share-routes.ts): a public share's key is derived from its salt.
 HIDDEN_KINDS.add('preview_share')
+// Artifacts have their own API (src/artifacts): who may see one is decided per viewer.
+for (const k of ARTIFACT_RECORD_KINDS) HIDDEN_KINDS.add(k)
 // The dashboard assistant's prepared changes are the person's own (src/assistant).
 HIDDEN_KINDS.add('assistant_change')
 HIDDEN_KINDS.add('assistant_ask')
@@ -486,6 +489,9 @@ export function apiRoutes(deps: ApiDeps): Hono {
         const orig = await s.store.entries.get(content.original)
         if (orig) add([orig as Api.ApiEntry])
       }
+      // Tool calls a code.run cell made (code mode) hang beside the history, as a chain its result points at.
+      if (e.kind === 'tool_result' && typeof e.meta.nestedTip === 'string')
+        add(((await s.store.entries.path(e.meta.nestedTip)) as Api.ApiEntry[]).filter((x) => x.meta.aside === true))
     }
     const entries = (await vis.redactEntries(viewer(c), [...byId.values()] as never[])) as Api.ApiEntry[]
     entries.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1))

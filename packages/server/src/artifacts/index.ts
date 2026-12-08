@@ -1,0 +1,335 @@
+import type * as Api from '@mp/api'
+import { type Artifact, type ArtifactViewer, type ViewFacts, ARTIFACT_CHANGED } from '@mp/artifacts'
+import { DeniedError, NotFoundError, UnavailableError } from '@mp/core'
+import type { ContactData } from '@mp/directory'
+import type { StoredRecord } from '@mp/store'
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { accessOf } from '../auth/access.ts'
+import { SESSION_COOKIE, principalOf, type Principal } from '../auth/guard.ts'
+import { ChatVisibility } from '../auth/visibility.ts'
+import { BadRequestError, jsonBody } from '../http/util.ts'
+import { previewOrigin } from '../previews/origins.ts'
+import type { Previews } from '../previews/index.ts'
+import type { Services } from '../services.ts'
+import { ARTIFACT_OPEN_PATH, ARTIFACT_PREFIX, ARTIFACT_SANDBOX, artifactsHost, createArtifactHandler } from './serve.ts'
+import { ArtifactSigner } from './tokens.ts'
+
+export * from './serve.ts'
+export * from './tokens.ts'
+
+/** How long a viewer's access to an artifact is trusted on the artifact origin before it is checked again. */
+const ACCESS_CACHE_MS = 30_000
+
+export interface ArtifactServing {
+  signer: ArtifactSigner
+  /** The harness API (`/api/artifacts…`) and `/a/:id` for public links. */
+  routes: Hono
+  /** Whether artifacts can be opened: the preview listener can run. */
+  viewable: boolean
+  /** The artifact origin for a request that reached the harness at `host`. */
+  origin(host: string): string
+}
+
+/**
+ * Artifacts (docs/spec.md#artifacts) on the harness and on the artifact origin. The harness only mints short-lived
+ * tokens for signed-in viewers who may see an artifact; the bytes are served by the preview listener, on its own
+ * origin (`artifacts.<PREVIEW_DOMAIN>`, or the preview port), never on the harness's.
+ */
+export function createArtifactServing(s: Services, previews: Previews): ArtifactServing {
+  const config = s.config
+  const arts = s.artifacts
+  const signer = new ArtifactSigner({
+    ...(config.SECRETS_KEY ? { secretsKey: config.SECRETS_KEY } : {}),
+    now: () => s.clock.now(),
+  })
+  const visibility = new ChatVisibility(s)
+  const viewable = previews.listenerAvailable
+
+  const facts: ViewFacts = {
+    async inChannel(channelId, ids) {
+      const members = await s.chat.members(channelId).catch(() => [])
+      return members.some((m) => m.kind === 'contact' && ids.includes(m.id))
+    },
+  }
+
+  // ── Access on the artifact origin: cached briefly, dropped when sharing changes ──
+  const cache = new Map<string, { at: number; ok: boolean }>()
+  s.bus.subscribe<{ artifactId?: string }>(ARTIFACT_CHANGED, (m) => {
+    for (const k of cache.keys()) if (k.startsWith(`${m.payload.artifactId}:`)) cache.delete(k)
+  })
+  const mayView = async (a: Artifact, contactId: string) => {
+    const key = `${a.id}:${contactId}`
+    const hit = cache.get(key)
+    if (hit && s.clock.now() - hit.at < ACCESS_CACHE_MS) return hit.ok
+    const contact = (await s.directory.contacts.get(contactId)) as StoredRecord<ContactData> | null
+    const access = accessOf(contact)
+    const ok = !!access && (await arts.canView(a, { contactId, admin: access === 'admin' }, facts))
+    if (cache.size > 10_000) cache.clear()
+    cache.set(key, { at: s.clock.now(), ok })
+    return ok
+  }
+
+  if (viewable)
+    previews.mount(
+      createArtifactHandler({
+        artifacts: arts,
+        signer,
+        mode: previews.mode,
+        cdns: config.ARTIFACT_CDNS,
+        harnessOrigin: (h) => previews.harnessOrigin(h),
+        hostOf: (req) => previews.hostOf(req),
+        secure: (req) => previews.secure(req),
+        mayView,
+        logger: s.logger.child({ component: 'artifacts' }),
+      }).handle,
+    )
+
+  const origin = (host: string) => {
+    const dom = artifactsHost(previews.mode)
+    if (dom && previews.mode.kind === 'domain') return `${previews.mode.scheme}://${dom}`
+    return previewOrigin(config, { envId: '', port: 0 }, host, previews.port() ?? config.PREVIEW_PORT)
+  }
+
+  // ── The harness API ───────────────────────────────────────────────────────
+  const viewerOfPrincipal = async (p: Principal): Promise<ArtifactViewer> => ({
+    contactId: p.contactId,
+    admin: p.access === 'admin',
+    also: (await visibility.selfAndAgents(p.contactId)).filter((id) => id !== p.contactId),
+  })
+
+  /** The artifact, when the viewer may see it; 404 otherwise (its existence is private too). */
+  const visible = async (id: string, v: ArtifactViewer) => {
+    const a = await arts.get(id)
+    if (!a || !(await arts.canView(a, v, facts))) throw new NotFoundError('artifact', id)
+    return a
+  }
+
+  const names = new Map<string, Promise<string | undefined>>()
+  const nameOf = (kind: string, id: string): Promise<string | undefined> => {
+    const key = `${kind}:${id}`
+    let p = names.get(key)
+    if (!p) {
+      p = (async () => {
+        if (kind === 'contact') return (await s.directory.contacts.get(id))?.data.name
+        if (kind === 'employee') return (await s.directory.employees.get(id))?.data.name
+        if (kind === 'channel') {
+          const ch = await s.chat.getChannel(id)
+          return ch ? (ch.data.dm ? 'a direct message' : `#${ch.data.name}`) : undefined
+        }
+        return undefined
+      })().catch(() => undefined)
+      names.set(key, p)
+      if (names.size > 2000) names.clear()
+    }
+    return p
+  }
+
+  const accessSummary = async (a: Artifact): Promise<Api.ArtifactAccessSummary> => {
+    const sh = a.data.sharing
+    if (arts.isPublic(a))
+      return { level: 'public', people: sh.contacts.length, channels: sh.channels.length, label: 'Anyone with the link' }
+    if (sh.company)
+      return { level: 'company', people: sh.contacts.length, channels: sh.channels.length, label: 'Everyone signed in' }
+    const requester = a.data.requesterId ? await nameOf('contact', a.data.requesterId) : undefined
+    if (!sh.contacts.length && !sh.channels.length)
+      return { level: 'private', people: 0, channels: 0, label: requester ? `${requester} and admins` : 'Admins only' }
+    const parts: string[] = []
+    if (sh.contacts.length) parts.push(sh.contacts.length === 1 ? '1 person' : `${sh.contacts.length} people`)
+    for (const ch of sh.channels.slice(0, 2)) parts.push((await nameOf('channel', ch)) ?? 'a channel')
+    if (sh.channels.length > 2) parts.push(`${sh.channels.length - 2} more channels`)
+    return {
+      level: 'shared',
+      people: sh.contacts.length,
+      channels: sh.channels.length,
+      label: `${requester ? `${requester}, ` : ''}${parts.join(', ')}`,
+    }
+  }
+
+  const summary = async (a: Artifact): Promise<Api.ArtifactSummary> => {
+    const d = a.data
+    const requesterName = d.requesterId ? await nameOf('contact', d.requesterId) : undefined
+    return {
+      id: a.id,
+      title: d.title,
+      ...(d.description ? { description: d.description } : {}),
+      kind: d.kind,
+      ownerEmployeeId: d.ownerEmployeeId,
+      ownerName: (await nameOf('employee', d.ownerEmployeeId)) ?? d.ownerEmployeeId,
+      version: d.version,
+      entry: d.entry,
+      size: d.size,
+      files: d.files,
+      ...(d.sessionId ? { sessionId: d.sessionId } : {}),
+      ...(d.requesterId ? { requesterId: d.requesterId } : {}),
+      ...(requesterName ? { requesterName } : {}),
+      createdAt: d.createdAt,
+      updatedAt: d.updatedAt,
+      access: await accessSummary(a),
+      link: arts.link(a.id),
+    }
+  }
+
+  const detail = async (a: Artifact, v: ArtifactViewer, host: string): Promise<Api.ArtifactDetail> => {
+    const manage = arts.canManage(a, v)
+    const versions = await arts.versions(a.id)
+    const history = await arts.history(a.id)
+    const named = async (r: { kind: string; id: string }) => {
+      const name = await nameOf(r.kind === 'session' ? 'employee' : r.kind, r.id)
+      return { kind: r.kind, id: r.id, ...(name ? { name } : {}) }
+    }
+    const pub = a.data.public ?? {}
+    return {
+      ...(await summary(a)),
+      versions: versions.map((x) => ({
+        version: x.data.version,
+        title: x.data.title,
+        entry: x.data.entry,
+        size: x.data.size,
+        files: x.data.files,
+        ...(x.data.sessionId ? { sessionId: x.data.sessionId } : {}),
+        ...(x.data.runId ? { runId: x.data.runId } : {}),
+        ...(x.data.source ? { source: x.data.source } : {}),
+        createdAt: x.data.createdAt,
+      })),
+      sharing: {
+        contacts: await Promise.all(
+          a.data.sharing.contacts.map(async (id) => ({ id, name: (await nameOf('contact', id)) ?? id })),
+        ),
+        channels: await Promise.all(
+          a.data.sharing.channels.map(async (id) => ({ id, name: (await nameOf('channel', id)) ?? id })),
+        ),
+        company: a.data.sharing.company,
+      },
+      public: {
+        enabled: arts.publicLinks,
+        ...(pub.requestedAt ? { requestedAt: pub.requestedAt } : {}),
+        ...(pub.approvedAt ? { approvedAt: pub.approvedAt } : {}),
+        ...(manage && arts.isPublic(a) ? { url: `${origin(host)}${ARTIFACT_PREFIX}p/${pub.token}/` } : {}),
+      },
+      history: await Promise.all(
+        history.map(async (h) => ({
+          action: h.data.action,
+          ...(h.data.target ? { target: await named(h.data.target) } : {}),
+          by: await named(h.data.by),
+          at: h.data.at,
+        })),
+      ),
+      canManage: manage,
+      canApprovePublic: !!v.admin && arts.publicLinks,
+      viewable,
+    }
+  }
+
+  const hostOf = (c: { req: { header(n: string): string | undefined; url: string } }) =>
+    c.req.header('host') ?? new URL(c.req.url).host
+
+  const routes = new Hono()
+
+  routes.get('/api/artifacts', async (c) => {
+    const v = await viewerOfPrincipal(principalOf(c))
+    const all = await arts.list({
+      ...(c.req.query('employeeId') ? { ownerEmployeeId: c.req.query('employeeId')! } : {}),
+      ...(c.req.query('sessionId') ? { sessionId: c.req.query('sessionId')! } : {}),
+      ...(c.req.query('q') ? { text: c.req.query('q')! } : {}),
+    })
+    const out: Api.ArtifactSummary[] = []
+    for (const a of all) if (await arts.canView(a, v, facts)) out.push(await summary(a))
+    return c.json(out)
+  })
+
+  routes.get('/api/artifacts/:id', async (c) => {
+    const v = await viewerOfPrincipal(principalOf(c))
+    const a = await visible(c.req.param('id'), v)
+    return c.json((await detail(a, v, hostOf(c))) satisfies Api.ArtifactDetail)
+  })
+
+  routes.post('/api/artifacts/:id/open', async (c) => {
+    const p = principalOf(c)
+    const v = await viewerOfPrincipal(p)
+    const a = await visible(c.req.param('id'), v)
+    if (!viewable) throw new UnavailableError('artifacts are served on the preview listener, which is off (PREVIEW_PORT is 0)')
+    const body = await jsonBody<{ version?: unknown; download?: unknown }>(c)
+    if (body.version !== undefined && (!Number.isInteger(body.version) || (body.version as number) < 1))
+      throw new BadRequestError('version must be a version number')
+    const version = (body.version as number | undefined) ?? a.data.version
+    await arts.version(a.id, version) // 404 for a version it doesn't have
+    const { token, expiresAt } = signer.token({
+      artifactId: a.id,
+      version,
+      contactId: p.contactId,
+      ...(body.download === true ? { download: true } : {}),
+    })
+    const o = origin(hostOf(c))
+    return c.json({
+      url: `${o}${ARTIFACT_OPEN_PATH}?token=${encodeURIComponent(token)}`,
+      origin: o,
+      expiresAt: new Date(expiresAt).toISOString(),
+      sandbox: ARTIFACT_SANDBOX,
+    } satisfies Api.ArtifactOpen)
+  })
+
+  routes.put('/api/artifacts/:id/sharing', async (c) => {
+    const p = principalOf(c)
+    const v = await viewerOfPrincipal(p)
+    const a = await visible(c.req.param('id'), v)
+    if (!arts.canManage(a, v)) throw new DeniedError('only admins and the person it was made for can change who sees it')
+    const body = await jsonBody<{ contacts?: unknown; channels?: unknown; company?: unknown }>(c)
+    const list = (x: unknown, name: string) => {
+      if (!Array.isArray(x) || x.some((i) => typeof i !== 'string')) throw new BadRequestError(`${name} must be a list of ids`)
+      return x as string[]
+    }
+    const contacts = list(body.contacts ?? [], 'contacts')
+    const channels = list(body.channels ?? [], 'channels')
+    for (const id of contacts) if (!(await s.directory.contacts.get(id))) throw new NotFoundError('contact', id)
+    for (const id of channels) {
+      // Sharing with a channel you can't see (someone else's DM) would reveal nothing to you, but it isn't yours to share with.
+      if (!(await s.chat.getChannel(id)) || !(await visibility.canSeeChannel(p.contactId, id)))
+        throw new NotFoundError('channel', id)
+    }
+    const next = await arts.setSharing(
+      a.id,
+      { contacts, channels, company: body.company === true },
+      { kind: 'contact', id: p.contactId },
+    )
+    return c.json(await detail(next, v, hostOf(c)))
+  })
+
+  routes.post('/api/artifacts/:id/public', async (c) => {
+    const p = principalOf(c)
+    const v = await viewerOfPrincipal(p)
+    const a = await visible(c.req.param('id'), v)
+    const { action } = await jsonBody<{ action?: unknown }>(c)
+    const by = { kind: 'contact', id: p.contactId }
+    let next: Artifact
+    if (action === 'request') {
+      if (!arts.canManage(a, v)) throw new DeniedError('only admins and the person it was made for can ask for a public link')
+      next = await arts.requestPublic(a.id, by)
+    } else if (action === 'approve') {
+      if (!v.admin) throw new DeniedError('only admins approve public links')
+      next = await arts.approvePublic(a.id, p.contactId)
+    } else if (action === 'revoke') {
+      if (!arts.canManage(a, v)) throw new DeniedError('only admins and the person it was made for can take a public link back')
+      next = await arts.revokePublic(a.id, by)
+    } else throw new BadRequestError('action must be request, approve or revoke')
+    return c.json(await detail(next, v, hostOf(c)))
+  })
+
+  routes.delete('/api/artifacts/:id', async (c) => {
+    const p = principalOf(c)
+    const a = await visible(c.req.param('id'), await viewerOfPrincipal(p))
+    await arts.delete(a.id, { type: 'contact', id: p.contactId })
+    return c.body(null, 204)
+  })
+
+  // The link people get (`<PUBLIC_URL>/a/<id>`) is a page of the web UI. Someone not signed in, following the link of
+  // an artifact an admin made public, goes straight to its public address; everyone else gets the UI (and signs in).
+  routes.get('/a/:id', async (c, next) => {
+    if (getCookie(c, SESSION_COOKIE) || c.req.header('authorization') || !viewable) return next()
+    const a = await arts.get(c.req.param('id'))
+    if (!a || !arts.isPublic(a)) return next()
+    return c.redirect(`${origin(hostOf(c))}${ARTIFACT_PREFIX}p/${a.data.public!.token}/`, 302)
+  })
+
+  return { signer, routes, viewable, origin }
+}

@@ -68,7 +68,14 @@ export async function testApp(opts: TestAppOptions = {}): Promise<TestApp & { po
   const script = typeof opts.script === 'function' && !(opts.script as any).raw ? routerAware(opts.script as any) : opts.script
   const model = scriptedModel(script ?? [])
   const a = await createApp(config, { model, git: fakeGitCache(), logger: memoryLogger(logs), ...opts.overrides })
-  const { port } = await a.start({ http: opts.http ?? false, port: 0, workers: opts.workers ?? true })
+  // The preview listener (live previews, and artifacts even without a container runtime): on the port the test names,
+  // else on a free one for tests with a runtime, else none (fewer listeners while test files run side by side).
+  const { port } = await a.start({
+    http: opts.http ?? false,
+    port: 0,
+    workers: opts.workers ?? true,
+    ...(opts.env?.PREVIEW_PORT !== undefined ? {} : { previewPort: opts.overrides?.containers ? 0 : false }),
+  })
   let adminP: Promise<{ contactId: string; headers: Record<string, string> }> | null = null
   const admin = () =>
     (adminP ??= (async () => {

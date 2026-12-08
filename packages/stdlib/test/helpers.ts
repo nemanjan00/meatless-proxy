@@ -4,6 +4,7 @@ import { createChecklists } from '@mp/checklists'
 import { fakeRuntime } from '@mp/containers'
 import { createDirectory } from '@mp/directory'
 import { createEvents } from '@mp/events'
+import { createArtifacts } from '@mp/artifacts'
 import { createFiles } from '@mp/files'
 import { fakeGitCache } from '@mp/git'
 import { createMemory } from '@mp/memory'
@@ -84,6 +85,8 @@ export interface StackOptions {
   previewShares?: boolean
   /** The preview origin's domain: previews get their own address there (deps.previewUrl). Default: none. */
   previewDomain?: string
+  /** Tool calls one code.run cell may make (code mode). Default: the stdlib's (200). */
+  codeMaxToolCalls?: number
 }
 
 /** Where a session's checkout is on disk (git.checkout no longer says: it isn't a path for the model). */
@@ -107,6 +110,7 @@ export async function stack(opts: StackOptions = {}) {
   const events = createEvents({ records, clock, bus })
   const files = createFiles({ records })
   const attachments = createChatAttachments({ records, storage: files.storage, clock })
+  const artifacts = createArtifacts({ records, storage: files.storage, files, clock, bus })
   const chat = createChat({
     records,
     events,
@@ -247,6 +251,7 @@ export async function stack(opts: StackOptions = {}) {
     checklists,
     usage,
     attachments,
+    artifacts,
     vision: { enabled: opts.vision ?? true },
     ...(describer ? { describer } : {}),
     ...(opts.git === false ? {} : { git }),
@@ -273,6 +278,7 @@ export async function stack(opts: StackOptions = {}) {
       ...(opts.filesDir ? { filesDir: opts.filesDir } : {}),
       ...(opts.toolsOnDemand === false ? { toolsOnDemand: false } : {}),
       ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}),
+      ...(opts.codeMaxToolCalls !== undefined ? { codeMaxToolCalls: opts.codeMaxToolCalls } : {}),
     },
     worktreeFs,
   }
@@ -372,6 +378,7 @@ export async function stack(opts: StackOptions = {}) {
     skills,
     files,
     attachments,
+    artifacts,
     describer,
     checklists,
     usage,

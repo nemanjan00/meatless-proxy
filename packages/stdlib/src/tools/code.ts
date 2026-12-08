@@ -1,16 +1,27 @@
 import { errorMessage } from '@mp/core'
 import { LANGUAGES, type Language, type Sandbox } from '@mp/sandbox'
 import type { SessionData } from '@mp/sessions'
+import { DEFAULT_CODE_MAX_TOOL_CALLS, cellTools } from '../code-mode.ts'
 import { fail, ok, type Kit } from '../kit.ts'
 
 const ENDED: readonly SessionData['status'][] = ['done', 'abandoned']
 
-export function registerCodeTools(kit: Kit, sandbox: Sandbox): void {
+export interface CodeToolOptions {
+  /** Tool calls one cell may make (code mode). Default `DEFAULT_CODE_MAX_TOOL_CALLS` (200). */
+  maxToolCalls?: number
+}
+
+export function registerCodeTools(kit: Kit, sandbox: Sandbox, o: CodeToolOptions = {}): void {
+  const maxCalls = o.maxToolCalls ?? DEFAULT_CODE_MAX_TOOL_CALLS
   kit.tool(
     {
       name: 'code.run',
       description:
-        "Run Python or Node in your sandbox, like a notebook: variables, imports and functions stay for your next code.run in this session (one kernel per language), and the last expression's value comes back as result. Use it for math, data and charts instead of working things out in your head. The working directory is /work/files: your own files (the same ones as fs.*), so read inputs there and save outputs there to keep them (e.g. plt.savefig('chart.png')), then attach them to a chat message or fs.share them. /work/files in code.run is your filesystem root: /work/files/a.txt is /a.txt for fs.* and attachments; files_changed lists both (path and sandboxPath). Files shared with you are under /work/shared/<owner>/… (read-only unless shared for writing). Python has numpy, pandas, sympy and matplotlib. No network unless the deployment allows some hosts. A timeout (default 30 s, at most 300 s) restarts the kernel and loses its state; fresh: true runs in a throwaway kernel.",
+        "Run Python or Node in your sandbox, like a notebook: variables, imports and functions stay for your next code.run in this session (one kernel per language), and the last expression's value comes back as result. Use it for math, data and charts instead of working things out in your head. " +
+        "Your tools are callable from the code as `tools`: Python `rows = tools.fs.read(path='/a.json')`, Node `await tools.fs.read({ path: '/a.json' })` (MCP tools as tools.<server>.<tool>); the value is the tool's output (JSON parsed), a failure raises tools.ToolError. tools.search('words') finds tools, tools.describe('name') shows one's arguments. " +
+        'For 3+ data calls, joins, aggregation or exporting data to a file, write ONE code.run that calls the tools, saves what people need under /work/files (e.g. /work/files/tmp/out.csv) and returns a short summary, not the rows: tool results inside code never enter your context. ' +
+        'Code may call read tools and write your own files; tools that change anything else (posting, docs, tickets, MCP writes) need allowWrites: true, and session, proposal and HR tools only work called directly. ' +
+        "The working directory is /work/files: your own files (the same ones as fs.*), so read inputs there and save outputs there to keep them (e.g. plt.savefig('chart.png')), then attach them to a chat message or fs.share them. /work/files in code.run is your filesystem root: /work/files/a.txt is /a.txt for fs.* and attachments; files_changed lists both (path and sandboxPath). Files shared with you are under /work/shared/<owner>/… (read-only unless shared for writing). Python has numpy, pandas, sympy and matplotlib. No network unless the deployment allows some hosts. A timeout (default 30 s, at most 300 s) restarts the kernel and loses its state; fresh: true runs in a throwaway kernel.",
       effect: 'non_idempotent',
       params: {
         properties: {
@@ -18,12 +29,19 @@ export function registerCodeTools(kit: Kit, sandbox: Sandbox): void {
           code: { type: 'string' },
           timeoutMs: { type: 'number', description: 'Default 30000, at most 300000.' },
           fresh: { type: 'boolean', description: 'Run in a new, throwaway kernel instead of this session’s.' },
+          allowWrites: {
+            type: 'boolean',
+            description:
+              'Let the code call tools that change things beyond your own files (post, write docs, create tickets). Default false: only reads and fs.* writes.',
+          },
         },
         required: ['language', 'code'],
       },
     },
     async (a, ctx) => {
       await kit.ownSession(undefined, ctx)
+      // Code mode: the session's tools, through the runner's own tool-call path, for as long as this cell runs.
+      const code = ctx.nested ? await cellTools(ctx.nested, { allowWrites: a.allowWrites === true, maxCalls }) : undefined
       const r = await sandbox.run({
         employeeId: ctx.employeeId,
         sessionId: ctx.sessionId,
@@ -33,8 +51,15 @@ export function registerCodeTools(kit: Kit, sandbox: Sandbox): void {
         ...(a.fresh === true ? { fresh: true } : {}),
         signal: ctx.signal,
         actor: kit.actor(ctx),
+        ...(code ? { tools: code.tools } : {}),
       })
-      return { output: r as unknown as Record<string, never>, ...(r.error ? { isError: true } : {}) }
+      const calls = code?.count.calls ?? 0
+      const output = {
+        ...r,
+        ...(calls ? { tool_calls: calls } : {}),
+        ...(code?.count.errors ? { tool_errors: code.count.errors } : {}),
+      }
+      return { output: output as unknown as Record<string, never>, ...(r.error ? { isError: true } : {}) }
     },
   )
 

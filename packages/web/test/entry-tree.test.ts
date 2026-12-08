@@ -87,6 +87,33 @@ describe('buildEntryRows', () => {
     ])
   })
 
+  it('draws the calls of a code.run cell as one branch beside the path', () => {
+    const n1 = {
+      ...e('n1', 'k', 'tool_result', { toolCallId: 'c.1', name: 'fs.read', output: 'x' }),
+      meta: { aside: true, nestedIn: 'c' },
+    }
+    const n2 = {
+      ...e('n2', 'n1', 'tool_result', { toolCallId: 'c.2', name: 'fs.read', output: 'y' }),
+      meta: { aside: true, nestedIn: 'c' },
+    }
+    const rows = buildEntryRows({
+      sessionId: 's',
+      head: 'kr',
+      entries: [
+        e('root', null, 'system'),
+        e('k', 'root'),
+        n1,
+        n2,
+        e('kr', 'k', 'tool_result', { toolCallId: 'c', name: 'code.run', output: '1' }),
+      ],
+      runs: [],
+    })
+    const code = rows.find((r) => r.entry.id === 'n1')!
+    expect(code).toMatchObject({ lane: 1, onPath: false, branchStart: { kind: 'code', size: 2 } })
+    expect(rows.find((r) => r.entry.id === 'n2')).toMatchObject({ lane: 1 })
+    expect(rows.find((r) => r.entry.id === 'kr')).toMatchObject({ lane: 0, isHead: true })
+  })
+
   it('handles an empty tree and a missing head', () => {
     expect(buildEntryRows({ sessionId: 's', head: null, entries: [], runs: [] })).toEqual([])
     const r = buildEntryRows({ sessionId: 's', head: null, entries: [e('a', null), e('b', 'a')], runs: [] })

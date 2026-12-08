@@ -9,6 +9,7 @@ import {
   ChevronsUpDown,
   Container,
   FileText,
+  LayoutGrid,
   FolderKanban,
   IdCard,
   Inbox,
@@ -319,6 +320,7 @@ export function AppSidebar({ onSearch }: { onSearch: () => void }) {
             { to: '/memory', label: 'Memory', icon: <Brain /> },
             { to: '/skills', label: 'Skills', icon: <Sparkles /> },
             { to: '/files', label: 'Files', icon: <FileText /> },
+            { to: '/artifacts', label: 'Artifacts', icon: <LayoutGrid /> },
           ]}
         />
         <NavGroup
@@ -370,13 +372,15 @@ function ShellBody() {
           <SheetContent side="right" showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-md">
             <SheetTitle className="sr-only">Assistant</SheetTitle>
             <SheetDescription className="sr-only">Ask the assistant about the app</SheetDescription>
-            <AssistantPanel onClose={close} />
+            <div className="h-svh min-h-0 overflow-hidden">
+              <AssistantPanel onClose={close} />
+            </div>
           </SheetContent>
         </Sheet>
       </>
     )
   return (
-    <ResizablePanelGroup orientation="horizontal" className="h-svh">
+    <ResizablePanelGroup orientation="horizontal" className="h-svh overflow-hidden">
       <ResizablePanel id="page" minSize={360}>
         <div className="h-full min-w-0 overflow-hidden">{page}</div>
       </ResizablePanel>
@@ -384,7 +388,10 @@ function ShellBody() {
         <>
           <ResizableHandle />
           <ResizablePanel id="assistant" defaultSize={380} minSize={300} maxSize={640}>
-            <AssistantPanel onClose={close} className="border-l-0" />
+            {/* Its own height and scroll: the header and the composer stay put, only the thread scrolls. */}
+            <div className="h-svh min-h-0 overflow-hidden">
+              <AssistantPanel onClose={close} className="border-l-0" />
+            </div>
           </ResizablePanel>
         </>
       )}

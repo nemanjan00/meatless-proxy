@@ -542,3 +542,13 @@ describe('notifications from runtime servers', () => {
     }
   })
 })
+
+describe('effects from MCP tool hints', () => {
+  it('reads readOnlyHint and idempotentHint when the admin set no effect', async () => {
+    const { effectFromHints } = await import('../src/mcp-servers/manager.ts')
+    expect(effectFromHints({ annotations: { readOnlyHint: true } })).toBe('read')
+    expect(effectFromHints({ annotations: { idempotentHint: true } })).toBe('idempotent')
+    expect(effectFromHints({ annotations: { idempotentHint: true, destructiveHint: true } })).toBe('non_idempotent')
+    expect(effectFromHints({})).toBe('non_idempotent')
+  })
+})

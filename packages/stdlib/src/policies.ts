@@ -207,6 +207,8 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
           quiet.set(run.id, { n: 0, since: now, noted: 0 })
           return p
         }
+        // A call from code (code mode) counts as part of its code.run, and its output goes to code, not the model.
+        if (p.nestedIn) return p
         const q = quiet.get(run.id) ?? { n: 0, since: Date.parse(run.createdAt) || now, noted: 0 }
         q.n++
         quiet.set(run.id, q)

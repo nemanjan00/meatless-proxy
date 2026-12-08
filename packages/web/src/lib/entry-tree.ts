@@ -5,10 +5,10 @@ import type { ApiEntry, EntryTree, PointerContent, RunMode, RunState, SummaryCon
  * committed path (root → head) is lane 0. Everything else hangs off it as
  * branches: ephemeral or uncommitted run branches, rewound branches (which a
  * summary on the main path stands for), and offloaded entries (replaced by a
- * pointer). Rows are in history order; a branch's rows follow the entry it
- * leaves from.
+ * pointer), and the tool calls code.run cells made (code mode). Rows are in
+ * history order; a branch's rows follow the entry it leaves from.
  */
-export type BranchKind = 'run' | 'rewound' | 'offloaded' | 'other'
+export type BranchKind = 'run' | 'rewound' | 'offloaded' | 'code' | 'other'
 
 export interface EntryRow {
   entry: ApiEntry
@@ -53,7 +53,9 @@ export function buildEntryRows(tree: EntryTree): EntryRow[] {
   const rows: EntryRow[] = []
   const emitBranch = (start: ApiEntry, lane: number) => {
     let kind: BranchKind = 'other'
-    if (offloaded.has(start.id)) kind = 'offloaded'
+    // Tool calls made from inside a code.run cell (code mode), recorded beside the history.
+    if (typeof start.meta.nestedIn === 'string') kind = 'code'
+    else if (offloaded.has(start.id)) kind = 'offloaded'
     else if (containsAny(start.id, rewoundTips)) kind = 'rewound'
     else if (runByEntry.has(start.id)) kind = 'run'
     const run = runByEntry.get(start.id)

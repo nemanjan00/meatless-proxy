@@ -22,7 +22,7 @@ const MAX_PRODUCED = 30
 const LINE_CHARS = 200
 
 export interface ProducedItem {
-  kind: 'branch' | 'merge_request' | 'file'
+  kind: 'branch' | 'merge_request' | 'file' | 'artifact'
   /** What it is: `mp/fix-login in local:portal`, a merge request URL, `/reports/q3.csv shared with Ana`. */
   what: string
   url?: string
@@ -91,7 +91,7 @@ export async function requestLine(deps: Deps, run: Run): Promise<string | undefi
   const entries = deps.records.store.entries
   let at: string | null = run.data.base
   for (let i = 0; i < 4 && at; i++) {
-    const next: Entry | undefined = (await entries.children(at)).find((e) => e.meta?.runId === run.id)
+    const next: Entry | undefined = (await entries.children(at)).find((e) => e.meta?.runId === run.id && e.meta?.aside !== true)
     if (!next) break
     const c = next.content as { text?: unknown } | null
     if ((next.kind === 'user' || next.kind === 'event') && typeof c?.text === 'string') return line(c.text, LINE_CHARS)

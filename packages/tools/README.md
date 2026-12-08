@@ -5,6 +5,7 @@ The tool registry and the execution contract between the runner (which calls too
 ## API
 
 - Types: `EffectClass`, `ToolDefinition`, `ToolContext`, `ControlSignal`, `ToolResult`, `ToolHandler`, `ToolLists`, `ToolRegistry`, `RETHROWN_ERROR_CODES`.
+- Code mode: `ToolContext.nested` (`NestedTools`: `available()`, `call(name, args, { refuse?, signal? })` → `NestedCallResult`), set by the runner on direct calls, so a tool (code.run) can call other tools of the session through the runner's own path. Never on a nested call, so nesting stops at one level.
 - `createToolRegistry()` -> `ToolRegistry`:
   - `register(def, handler, { replace? })` (`ConflictError` on duplicates or provider-name clashes), `unregister`, `get`, `list()` (sorted).
   - `allowed({ allow, deny })`, `isAllowed(name, lists)`: `globMatch` patterns, deny wins, nothing allowed by default. `*` stays within a dot segment (`mcp.linear.*`), `**` crosses segments (`mcp.**`). A definition with `optIn: true` (the HR tools) is allowed only by a pattern that names its namespace (`employees.*`, `employees.propose`), never by one that starts with a wildcard (`**`, `*.propose`); `namesNamespace(pattern, name)`.
