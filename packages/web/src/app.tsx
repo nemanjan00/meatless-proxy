@@ -29,9 +29,12 @@ const SkillPage = page(() => import('@/pages/skills.tsx'), 'SkillPage')
 const SkillsPage = page(() => import('@/pages/skills.tsx'), 'SkillsPage')
 const NowPage = page(() => import('@/pages/now.tsx'), 'NowPage')
 const ProcedurePage = page(() => import('@/pages/procedures.tsx'), 'ProcedurePage')
+const ProposalPage = page(() => import('@/pages/proposals.tsx'), 'ProposalPage')
+const ProposalsPage = page(() => import('@/pages/proposals.tsx'), 'ProposalsPage')
 const ProceduresPage = page(() => import('@/pages/procedures.tsx'), 'ProceduresPage')
 const RecordDetailPage = page(() => import('@/pages/records.tsx'), 'RecordDetailPage')
 const RecordListPage = page(() => import('@/pages/records.tsx'), 'RecordListPage')
+const ProjectListPage = page(() => import('@/pages/projects.tsx'), 'ProjectListPage')
 const SchedulesPage = page(() => import('@/pages/schedules.tsx'), 'SchedulesPage')
 const SessionDetailPage = page(() => import('@/pages/session-detail.tsx'), 'SessionDetailPage')
 const SessionsPage = page(() => import('@/pages/sessions.tsx'), 'SessionsPage')
@@ -78,7 +81,18 @@ export function AppRoutes() {
         <Route path="chat/:channelId" element={<ChatPage />} />
         <Route path="chat/:channelId/:threadId" element={<ChatPage />} />
         {KNOWLEDGE.map((k) => (
-          <Route key={k.path} path={k.path} element={<RecordListPage kind={k.kind} title={k.title} basePath={`/${k.path}`} />} />
+          <Route
+            key={k.path}
+            path={k.path}
+            element={
+              k.kind === 'project' ? (
+                // Projects are a tree by repository group, with fuzzy search.
+                <ProjectListPage title={k.title} basePath={`/${k.path}`} />
+              ) : (
+                <RecordListPage kind={k.kind} title={k.title} basePath={`/${k.path}`} />
+              )
+            }
+          />
         ))}
         {KNOWLEDGE.map((k) => (
           <Route
@@ -97,6 +111,8 @@ export function AppRoutes() {
         <Route path="procedures/:id" element={<ProcedurePage />} />
         <Route path="records/:kind/:id" element={<RecordDetailPage />} />
         <Route path="employees/:id" element={<EmployeePage />} />
+        <Route path="proposals" element={<ProposalsPage />} />
+        <Route path="proposals/:id" element={<ProposalPage />} />
         <Route path="files" element={<FilesPage />} />
         <Route path="usage" element={<UsagePage />} />
         <Route path="settings" element={<SettingsPage />} />

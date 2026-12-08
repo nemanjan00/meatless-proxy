@@ -18,6 +18,7 @@ import {
 import { EMP, type MockDb, mockId } from './data.ts'
 import { type MockGitlabProject, mockGitlabPage, mockGitlabProtection, moreGitlabProjects } from './gitlab-projects.ts'
 import { mockRepoKey } from './projects.ts'
+import { MOCK_PRESETS } from './proposals.ts'
 
 /** What the setup mock borrows from the mock API. */
 export interface MockSetupHelpers {
@@ -94,6 +95,7 @@ type Stage = Record<string, Record<string, SetupStep['status']>>
 const INITIAL: Record<string, Stage> = {
   [EMP.billing]: {
     slack: { app: 'done', tokens: 'done', events: 'done', channels: 'done', routing: 'done' },
+    telegram: { bot: 'done', webhook: 'done', groups: 'todo', routing: 'done' },
     gitlab: {
       instance: 'done',
       account: 'done',
@@ -116,6 +118,7 @@ const INITIAL: Record<string, Stage> = {
   },
   [EMP.infra]: {
     slack: { app: 'done', tokens: 'done', events: 'todo', channels: 'todo', routing: 'todo' },
+    telegram: { bot: 'todo', webhook: 'todo', groups: 'todo', routing: 'todo' },
     gitlab: {
       instance: 'done',
       account: 'done',
@@ -140,6 +143,7 @@ const INITIAL: Record<string, Stage> = {
 
 const blank = (): Stage => ({
   slack: { app: 'todo', tokens: 'todo', events: 'todo', channels: 'todo', routing: 'todo' },
+  telegram: { bot: 'todo', webhook: 'todo', groups: 'todo', routing: 'todo' },
   gitlab: {
     instance: 'done',
     account: 'todo',
@@ -161,14 +165,24 @@ const blank = (): Stage => ({
   linear: { 'api-key': 'todo', webhook: 'todo', routing: 'todo' },
 })
 
-const TOKEN_OF: Record<string, string> = { slack: 'tokens', gitlab: 'token', github: 'token', linear: 'api-key' }
-const LABEL: Record<string, string> = { slack: 'Slack', gitlab: 'GitLab', github: 'GitHub', linear: 'Linear' }
+const TOKEN_OF: Record<string, string> = { slack: 'tokens', telegram: 'bot', gitlab: 'token', github: 'token', linear: 'api-key' }
+const LABEL: Record<string, string> = {
+  slack: 'Slack',
+  telegram: 'Telegram',
+  gitlab: 'GitLab',
+  github: 'GitHub',
+  linear: 'Linear',
+}
 /** The integrations in the order the employee page shows them. */
-const NAMES = ['slack', 'gitlab', 'github', 'linear']
+const NAMES = ['slack', 'telegram', 'gitlab', 'github', 'linear']
 const SECRETS: Record<string, { name: string; label: string; placeholder: string }[]> = {
   slack: [
     { name: 'SLACK_BOT_TOKEN', label: 'Bot User OAuth Token', placeholder: 'xoxb-…' },
     { name: 'SLACK_SIGNING_SECRET', label: 'Signing Secret', placeholder: '32 hex characters' },
+  ],
+  telegram: [
+    { name: 'TELEGRAM_BOT_TOKEN', label: 'Bot token', placeholder: '123456789:AA…' },
+    { name: 'TELEGRAM_WEBHOOK_SECRET', label: 'Webhook secret token (optional: “Register webhook” makes one)', placeholder: '' },
   ],
   gitlab: [
     { name: 'GITLAB_TOKEN', label: 'Personal access token (api scope)', placeholder: 'glpat-…' },
@@ -360,6 +374,59 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
           'Slack',
           'Slack: mentions and DMs',
           'The recommended trigger sends mentions and DMs to the router context.',
+        ),
+      ]
+    }
+    if (name === 'telegram') {
+      const bot = `${handle.replace(/-/g, '_')}_bot`
+      return [
+        st.bot === 'done'
+          ? s('bot', 'Create the bot and paste its token', 'done', `Connected as @${bot}.`, { botId: 7000001, username: bot })
+          : s('bot', 'Create the bot and paste its token', 'todo', 'Create a bot with @BotFather and paste the token it gives.'),
+        st.webhook === 'done'
+          ? s('webhook', 'Register the webhook', 'done', 'Registered; the last update arrived 4 minutes ago.', {
+              url: hookUrl('telegram', id),
+              secretSet: true,
+              allowedUpdates: ['message', 'edited_message', 'channel_post', 'edited_channel_post', 'message_reaction'],
+            })
+          : s(
+              'webhook',
+              'Register the webhook',
+              'todo',
+              'Register the webhook: the harness sets it with a secret token it generates.',
+              {
+                url: hookUrl('telegram', id),
+                secretSet: false,
+                allowedUpdates: ['message', 'edited_message', 'channel_post', 'edited_channel_post', 'message_reaction'],
+              },
+            ),
+        ...(st.bot === 'done'
+          ? [
+              st.groups === 'done'
+                ? s(
+                    'groups',
+                    'Add it to groups',
+                    'done',
+                    'Privacy mode is off: in groups it reads every message, and answers when mentioned or replied to.',
+                    {
+                      optional: true,
+                      readsAll: true,
+                    },
+                  )
+                : s(
+                    'groups',
+                    'Add it to groups',
+                    'todo',
+                    'Privacy mode is on: in groups it sees only mentions of it, replies to it and commands. That’s enough to answer when asked; turn it off with BotFather’s /setprivacy for read_messages to see whole conversations.',
+                    { optional: true, readsAll: false },
+                  ),
+            ]
+          : []),
+        routing(
+          st.routing!,
+          'Telegram',
+          'Telegram: mentions and DMs',
+          'The recommended trigger sends its mentions and DMs to the router context.',
         ),
       ]
     }
@@ -608,6 +675,10 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
     const actions: string[] = []
     const open = (step: string) => st[step] !== 'done'
     if (name === 'slack' && tokenSet && open('routing')) actions.push('add-trigger')
+    if (name === 'telegram' && tokenSet) {
+      if (open('webhook')) actions.push('register-webhook')
+      if (open('routing')) actions.push('add-trigger')
+    }
     if (name === 'gitlab' && tokenSet) {
       if (open('ssh-key')) actions.push('add-ssh-key')
       actions.push('add-projects')
@@ -628,7 +699,11 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
       name,
       label: LABEL[name]!,
       enabled: true,
-      state: !tokenSet ? 'not_set_up' : steps.every((x) => x.status === 'done') ? 'connected' : 'needs_attention',
+      state: !tokenSet
+        ? 'not_set_up'
+        : steps.every((x) => x.status === 'done' || (x.status === 'todo' && x.data?.optional === true))
+          ? 'connected'
+          : 'needs_attention',
       steps,
       secrets: SECRETS[name]!.map((f) => ({ ...f, set: /_BASE_URL$/.test(f.name) ? false : tokenSet, global: false })),
       actions,
@@ -653,7 +728,20 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
     Promise.reject(new ApiRequestError(status, code, message))
 
   return {
-    async createEmployee(body) {
+    async createEmployee(input) {
+      // A preset (Start from: HR) fills what the body leaves out, and gives its tool lists.
+      const preset = input.preset ? MOCK_PRESETS.find((p) => p.id === input.preset) : undefined
+      if (input.preset && !preset) return reject(422, 'validation', `unknown preset ${input.preset}`)
+      const body = preset
+        ? {
+            ...input,
+            name: input.name || preset.name,
+            role: input.role ?? preset.role,
+            description: input.description ?? preset.description,
+            personality: input.personality ?? preset.personality,
+            instructions: input.instructions ?? preset.instructions,
+          }
+        : input
       const name = body.name?.trim()
       if (!name) return reject(422, 'validation', 'name is required')
       const handle = (body.handle?.trim() || name)
@@ -680,7 +768,9 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         contactId,
         ...(body.personality ? { personality: body.personality } : {}),
         ...(body.model ? { model: body.model } : {}),
+        ...(body.instructions ? { instructions: body.instructions } : {}),
         tools: { allow: ['**'], deny: [] },
+        ...(preset ? { toolAllow: preset.toolAllow, toolDeny: preset.toolDeny } : {}),
         routerSessionId,
       })
       rec.key = handle
@@ -729,6 +819,21 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         if (t?.includes('bad')) return bad('Slack rejected the bot token (invalid_auth). It was not saved.')
         if (t) st.tokens = st.app = st.channels = 'done'
         return result(id, name, t ? `Connected as @${handleOf(employee(id))} in Example Corp.` : 'Signing secret saved.')
+      }
+      if (name === 'telegram') {
+        const t = values.TELEGRAM_BOT_TOKEN
+        if (t?.includes('bad')) return bad('Telegram rejected the bot token. It was not saved.')
+        const w = values.TELEGRAM_WEBHOOK_SECRET
+        if (w !== undefined && !/^[A-Za-z0-9_-]{1,256}$/.test(w))
+          return bad('The webhook secret token is 1-256 characters of letters, digits, _ and -.')
+        if (t) st.bot = 'done'
+        return result(
+          id,
+          name,
+          t
+            ? `Connected as @${handleOf(employee(id)).replace(/-/g, '_')}_bot.`
+            : 'Webhook secret saved. Register the webhook again to use it.',
+        )
       }
       if (name === 'gitlab') {
         const t = values.GITLAB_TOKEN
@@ -810,6 +915,14 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         st.webhooks = 'done'
         return result(id, name, 'Webhooks are in place on 1 repository.')
       }
+      if (name === 'telegram' && action === 'register-webhook') {
+        st.webhook = 'done'
+        return result(
+          id,
+          name,
+          `Registered the webhook at ${hookUrl('telegram', id)} with a new secret token, saved for this employee.`,
+        )
+      }
       if (name === 'linear' && action === 'create-webhook') {
         st.webhook = 'done'
         return result(id, name, 'Registered the webhook; its signing secret is saved.')
@@ -850,12 +963,14 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
     async integrationsStatus() {
       const TOKEN: Record<string, string> = {
         slack: 'SLACK_BOT_TOKEN',
+        telegram: 'TELEGRAM_BOT_TOKEN',
         gitlab: 'GITLAB_TOKEN',
         github: 'GITHUB_TOKEN',
         linear: 'LINEAR_API_KEY',
       }
       const HOOK: Record<string, string> = {
         slack: 'SLACK_SIGNING_SECRET',
+        telegram: 'TELEGRAM_WEBHOOK_SECRET',
         gitlab: 'GITLAB_WEBHOOK_SECRET',
         github: 'GITHUB_WEBHOOK_SECRET',
         linear: 'LINEAR_WEBHOOK_SECRET',
@@ -899,7 +1014,7 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         }
       })
       return h.delay({
-        enabled: ['slack', 'linear', 'gitlab', 'github'],
+        enabled: ['slack', 'linear', 'gitlab', 'github', 'telegram'],
         gitlabHooks: { enabled: true, provisioningToken: true, lastRunAt: h.iso() },
         githubHooks: { enabled: true, provisioningToken: false, lastRunAt: h.iso() },
         employees,

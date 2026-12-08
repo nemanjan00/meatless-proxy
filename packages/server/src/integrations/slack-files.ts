@@ -49,22 +49,7 @@ export function slackGetFileHandler(deps: {
     const slack = instance.integration as SlackIntegration
     try {
       const file = await slack.downloadFile(fileId, { maxBytes: SLACK_FILE_MAX_BYTES, signal: ctx.signal })
-      const info = sniffFile(file.bytes, file.name)
-      const path = slackFilePath(file.id, file.name)
-      const { content, encoding } = encodeContent(file.bytes)
-      await deps.files.write(ctx.employeeId, path, content, {
-        encoding,
-        mime: info.mime,
-        actor: { type: 'session', id: ctx.sessionId },
-      })
-      const out: Record<string, Json> = { path, name: file.name, mime: info.mime, size: file.bytes.byteLength }
-      if (info.kind === 'image') out.view = `image.view { path: "${path}" }`
-      if (info.text && file.bytes.byteLength <= SLACK_TEXT_INLINE_MAX_BYTES) {
-        const text = new TextDecoder().decode(file.bytes)
-        out.text = text.length > TEXT_INLINE_MAX_CHARS ? text.slice(0, TEXT_INLINE_MAX_CHARS) : text
-        if (text.length > TEXT_INLINE_MAX_CHARS) out.truncated = true
-      }
-      return { output: out }
+      return { output: await saveDownloadedFile(deps.files, ctx, slackFilePath(file.id, file.name), file.name, file.bytes) }
     } catch (err) {
       deps.logger.warn('slack get_file failed', { fileId, err: errorMessage(err) })
       return {
@@ -73,6 +58,57 @@ export function slackGetFileHandler(deps: {
       }
     }
   }
+}
+
+/**
+ * Writes a file downloaded from a chat into the employee's files at `path`, with its sniffed type. What the
+ * model gets: `{ path, name, mime, size }`, how to view an image, and the text of a small text file.
+ */
+export async function saveDownloadedFile(
+  files: FilesService,
+  ctx: { employeeId: string; sessionId: string },
+  path: string,
+  name: string,
+  bytes: Uint8Array,
+): Promise<Record<string, Json>> {
+  const info = sniffFile(bytes, name)
+  const { content, encoding } = encodeContent(bytes)
+  await files.write(ctx.employeeId, path, content, { encoding, mime: info.mime, actor: { type: 'session', id: ctx.sessionId } })
+  const out: Record<string, Json> = { path, name, mime: info.mime, size: bytes.byteLength }
+  if (info.kind === 'image') out.view = `image.view { path: "${path}" }`
+  if (info.text && bytes.byteLength <= SLACK_TEXT_INLINE_MAX_BYTES) {
+    const text = new TextDecoder().decode(bytes)
+    out.text = text.length > TEXT_INLINE_MAX_CHARS ? text.slice(0, TEXT_INLINE_MAX_CHARS) : text
+    if (text.length > TEXT_INLINE_MAX_CHARS) out.truncated = true
+  }
+  return out
+}
+
+/**
+ * Reads a file the employee shares into a chat: its own, or shared with it for reading (the same paths and
+ * grants as chat attachments, through `FilesService.read`), refused when it's larger than `maxBytes`.
+ */
+export async function readFileToShare(
+  files: FilesService,
+  employeeId: string,
+  rawPath: string,
+  maxBytes: number,
+): Promise<{ path: string; name: string; mime?: string; bytes: Uint8Array }> {
+  const listed = async (p: string) => (await files.list(employeeId, p).catch(() => [])).find((e) => e.path === p)
+  let path = employeePath(rawPath)
+  // An environment mounts the employee's files at /files: live, a model wrote /files/x there and asked for
+  // /files/x here, where it's /x. The literal path wins when it exists.
+  if (path.startsWith(`${ENV_FILES_MOUNT}/`) && !(await listed(path)) && (await listed(path.slice(ENV_FILES_MOUNT.length))))
+    path = path.slice(ENV_FILES_MOUNT.length)
+  // The size first, so a huge file isn't read only to be refused (listing checks the read grant too).
+  const entry = await listed(path)
+  if (entry?.size !== undefined && entry.size > maxBytes)
+    throw new LimitError(`${path} is ${entry.size} bytes; the limit is ${maxBytes}`)
+  // Missing files and directories fail here (NotFoundError, ValidationError), as for attachments.
+  const file = await files.read(employeeId, path)
+  const bytes = decodeContent(file.content, file.encoding)
+  const mime = sniffFile(bytes, basename(file.path)).mime
+  return { path: file.path, name: basename(file.path), ...(mime ? { mime } : {}), bytes }
 }
 
 const optStr = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined)
@@ -103,26 +139,15 @@ export function slackUploadFileHandler(deps: {
       return { output: { error: "Slack isn't set up for this employee: set the SLACK_BOT_TOKEN secret" }, isError: true }
     const slack = instance.integration as SlackIntegration
     try {
-      const listed = async (p: string) => (await deps.files.list(ctx.employeeId, p).catch(() => [])).find((e) => e.path === p)
-      let path = employeePath(rawPath)
-      // An environment mounts the employee's files at /files: live, a model wrote /files/x there and asked for
-      // /files/x here, where it's /x. The literal path wins when it exists.
-      if (path.startsWith(`${ENV_FILES_MOUNT}/`) && !(await listed(path)) && (await listed(path.slice(ENV_FILES_MOUNT.length))))
-        path = path.slice(ENV_FILES_MOUNT.length)
-      // The size first, so a huge file isn't read only to be refused (listing checks the read grant too).
-      const entry = await listed(path)
-      if (entry?.size !== undefined && entry.size > SLACK_UPLOAD_MAX_BYTES)
-        throw new LimitError(`${path} is ${entry.size} bytes; the limit is ${SLACK_UPLOAD_MAX_BYTES}`)
-      // Missing files and directories fail here (NotFoundError, ValidationError), as for attachments.
-      const file = await deps.files.read(ctx.employeeId, path)
-      const bytes = decodeContent(file.content, file.encoding)
+      const file = await readFileToShare(deps.files, ctx.employeeId, rawPath, SLACK_UPLOAD_MAX_BYTES)
+      const bytes = file.bytes
       const thread = optStr(a.thread_ts)
       const title = optStr(a.title)
       const comment = optStr(a.comment)
       const r = await slack.uploadFile(
         {
           bytes,
-          filename: basename(file.path),
+          filename: file.name,
           channel,
           ...(thread ? { thread_ts: thread } : {}),
           ...(title ? { title } : {}),

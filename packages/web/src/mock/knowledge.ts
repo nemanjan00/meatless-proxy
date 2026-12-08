@@ -564,6 +564,14 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
         })
       return delay(items)
     },
+    personAvatars: () =>
+      delay(
+        Object.fromEntries(
+          all<PersonRecordData>('contact')
+            .filter((c) => c.data.avatarUrl)
+            .map((c) => [c.id, c.data.avatarUrl!]),
+        ),
+      ),
     person: (id) => {
       const c = contact(id)
       return c ? delay(personDetail(c)) : fail(404, 'not_found', `person ${id} not found`)
@@ -596,8 +604,18 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
       if (body.access !== undefined && !isAdmin()) return fail(403, 'denied', "only admins can change someone's access")
       if (body.version !== undefined && body.version !== c.version)
         return fail(409, 'conflict', 'someone else changed them meanwhile')
-      const { version: _v, ...patch } = body
+      if ((body.avatarUrl !== undefined || body.avatarSync) && !isAdmin())
+        return fail(403, 'denied', "only admins change someone's profile picture")
+      const { version: _v, avatarSync, avatarUrl, ...patch } = body
       const next = { ...c.data } as Record<string, unknown>
+      // As the server: an admin's picture (or none) stays; going back to Slack's reads it again (here: none).
+      if (avatarSync) for (const k of ['avatarUrl', 'avatarSource', 'avatarFetchedAt']) delete next[k]
+      else if (avatarUrl !== undefined) {
+        if (avatarUrl) next.avatarUrl = avatarUrl
+        else delete next.avatarUrl
+        next.avatarSource = 'admin'
+        delete next.avatarFetchedAt
+      }
       for (const [k, v] of Object.entries(patch)) {
         if (v === null || v === '') delete next[k]
         else next[k] = v

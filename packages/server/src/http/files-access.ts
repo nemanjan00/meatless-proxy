@@ -50,6 +50,7 @@ const content = (f: FileView, path = f.path): Api.FileContent => {
     ...(info.width && info.height ? { width: info.width, height: info.height } : {}),
     version: f.version,
     updatedAt: f.updatedAt,
+    ...(f.expiresAt ? { expiresAt: f.expiresAt } : {}),
   }
 }
 
@@ -61,6 +62,7 @@ const entry = (e: DirEntry, path = e.path, shared?: Api.FileEntry['shared']): Ap
   updatedAt: e.updatedAt ?? '',
   ...(e.type === 'file' && e.version !== undefined ? { version: e.version } : {}),
   ...(shared ? { shared } : {}),
+  ...(e.expiresAt ? { expiresAt: e.expiresAt } : {}),
 })
 
 /** An employee's files as this person may reach them. */

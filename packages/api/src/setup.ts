@@ -23,6 +23,11 @@ export interface CreateEmployeeBody {
   projects?: string[]
   /** Harness chat channel ids it joins (it always joins #general). */
   channels?: string[]
+  /**
+   * A built-in preset it starts from (`GET /api/employee-presets`), e.g. `hr`: its tool lists, and its
+   * fields where the body leaves them out.
+   */
+  preset?: string
 }
 
 /** `POST /api/employees` → the employee, with what provisioning gave it. */

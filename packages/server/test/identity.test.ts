@@ -92,7 +92,13 @@ describe('identity resolver', () => {
   })
 
   it('a known handle needs no lookup', async () => {
-    const ana = await w.directory.contacts.create({ name: 'Ana', handles: [{ system: 'slack', id: 'U1' }] })
+    // (Their picture was read just now, so it isn't read again either: see avatars.test.ts.)
+    const ana = await w.directory.contacts.create({
+      name: 'Ana',
+      handles: [{ system: 'slack', id: 'U1' }],
+      avatarSource: 'slack',
+      avatarFetchedAt: w.clock.iso(),
+    })
     expect(await w.resolver.resolve(integration, f.lookup, { system: 'slack', id: 'U1' })).toEqual({
       contactId: ana.id,
       name: 'Ana',
@@ -132,8 +138,18 @@ describe('identity resolver', () => {
     expect(c.data.deactivatedAt).toBeUndefined()
     expect(accessOf(c)).toBeNull()
     expect((await w.link('slack', 'U2'))?.data).toMatchObject({ status: 'created', contactId: c.id, name: 'Bo Example' })
-    // Nothing else is stored about them.
-    expect(Object.keys(c.data).sort()).toEqual(['access', 'email', 'handles', 'kind', 'name', 'source', 'status'])
+    // Nothing else is stored about them (but that their Slack profile has no picture, and when that was read).
+    expect(Object.keys(c.data).sort()).toEqual([
+      'access',
+      'avatarFetchedAt',
+      'avatarSource',
+      'email',
+      'handles',
+      'kind',
+      'name',
+      'source',
+      'status',
+    ])
   })
 
   it('a user without a name gets a placeholder name', async () => {

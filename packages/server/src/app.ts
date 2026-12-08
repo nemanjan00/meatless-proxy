@@ -36,7 +36,9 @@ import {
 import { createPreviews, type Previews } from './previews/index.ts'
 import { EnvironmentMonitor, EnvironmentViews, IdleEnvironmentStopper, environmentRoutes } from './environments/index.ts'
 import { procedureRoutes } from './procedures/index.ts'
-import { scheduleRoutes, trackScheduledRuns } from './schedules/index.ts'
+import { Proposals, proposalRoutes } from './proposals/index.ts'
+import { Views } from './http/views.ts'
+import { backfillTaskNames, scheduleRoutes, trackScheduledRuns } from './schedules/index.ts'
 import { knowledgeRoutes, registerKnowledgeUse } from './knowledge/index.ts'
 import { projectRoutes } from './projects/index.ts'
 import { localProjectRoutes } from './local-projects/index.ts'
@@ -119,6 +121,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   await upgradeEmployees(services)
   // Work from DMs handled before sessions were marked private gets its mark once.
   await backfillPrivateWork(services)
+  // Scheduled tasks from before names existed get one, in the background: naming may take a model call each.
+  void backfillTaskNames(services).catch((err) => log.warn('could not name scheduled tasks', { err: errorMessage(err) }))
   // An edited employee (personality, instructions, name, role) gets a router context with its current prompt.
   watchEmployeePrompts(services)
   // Router contexts created before a stdlib tool existed (time.now, code.run) get it now.
@@ -211,6 +215,11 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', projectRoutes(services))
   app.route('/', localProjectRoutes(services)) // repositories the harness hosts (src/local-projects)
   app.route('/', procedureRoutes(services))
+  // Proposals an employee drafted (new employees, changes), for admins to approve (src/proposals).
+  app.route(
+    '/',
+    proposalRoutes(new Proposals(services), () => new Views(services)),
+  )
   app.route('/', scheduleRoutes(services, auth.visibility)) // scheduled tasks and follow-ups (src/schedules)
   app.route('/', knowledgeRoutes(services, auth.visibility)) // Memory, Skills and People (src/knowledge)
   app.route('/', notificationPrefsRoutes(services))
@@ -227,6 +236,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   let server: ServerType | null = null
   let workers: Workers | null = null
   let stopping: Promise<void> | null = null
+  let stopAvatars: (() => void) | null = null
 
   return {
     app,
@@ -250,6 +260,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         hookProvisioning?.start()
         githubProvisioning?.start()
         idleStopper.start()
+        // People's profile pictures from Slack: the ones missing or a week old, one lookup a second, then daily.
+        stopAvatars = services.integrations?.avatars.start() ?? null
       }
       environments.start()
       if (opts.http === false) return { port: null }
@@ -274,6 +286,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         log.info('shutting down')
         live.close()
         idleStopper.stop()
+        stopAvatars?.()
         environments.close()
         metrics.close()
         await mcp.close()

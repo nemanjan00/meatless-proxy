@@ -93,6 +93,10 @@ describe('nobody is trusted on their word', () => {
           'gitlabProjectProtection',
           'integrationsStatus',
           'identityLinks',
+          // Proposals (src/proposals): what a person asked for and who drafted it are for the admins who decide.
+          'proposals',
+          'proposal',
+          'employeePresets',
         ].includes(name)
       )
         expect(['viewer', 'public'], name).toContain(need)
@@ -574,6 +578,8 @@ describe('security headers', () => {
       expect(csp).toContain("default-src 'self'")
       expect(csp).toContain("script-src 'self'")
       expect(csp).toContain('frame-src https://*.preview.example.com')
+      // People's profile pictures load from Slack's image CDN, and no other image host.
+      expect(csp).toContain("img-src 'self' data: blob: https://*.slack-edge.com;")
       expect(page.headers.get('x-content-type-options')).toBe('nosniff')
       expect(page.headers.get('referrer-policy')).toBe('same-origin')
       expect(page.headers.get('x-frame-options')).toBe('DENY')

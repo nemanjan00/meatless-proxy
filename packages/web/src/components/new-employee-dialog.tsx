@@ -1,4 +1,4 @@
-import type { ProjectData } from '@mp/api'
+import type { EmployeePresetInfo, ProjectData } from '@mp/api'
 import { ApiRequestError } from '@mp/api'
 import { ChevronRight, UserPlus } from 'lucide-react'
 import { type FormEvent, type ReactNode, useState } from 'react'
@@ -84,6 +84,7 @@ export function NewEmployeeDialog({ open, onOpenChange }: { open: boolean; onOpe
   const [projects, setProjects] = useState<string[]>([])
   const [channels, setChannels] = useState<string[]>([])
   const [more, setMore] = useState(false)
+  const [preset, setPreset] = useState<EmployeePresetInfo | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ field: 'name' | 'handle' | 'form'; message: string } | null>(null)
   const projectList = useLoad(
@@ -91,6 +92,22 @@ export function NewEmployeeDialog({ open, onOpenChange }: { open: boolean; onOpe
     [open],
   )
   const channelList = useLoad((a) => (open ? a.channels() : Promise.resolve(null)), [open])
+  const presets = useLoad((a) => (open ? a.employeePresets().catch(() => []) : Promise.resolve([])), [open])
+
+  /** Starts from a preset: fills the fields (still editable); its tool lists come with it. */
+  const startFrom = (id: string) => {
+    const p = (presets.data ?? []).find((x) => x.id === id) ?? null
+    setPreset(p)
+    if (!p) return
+    setName(p.name)
+    setHandle(p.handle)
+    setHandleEdited(true)
+    setRole(p.role)
+    setDescription(p.description)
+    setPersonality(p.personality)
+    setInstructions(p.instructions)
+    setMore(true)
+  }
 
   const effectiveHandle = handleEdited ? handle : employeeHandle(name)
   const reset = () => {
@@ -105,6 +122,7 @@ export function NewEmployeeDialog({ open, onOpenChange }: { open: boolean; onOpe
     setProjects([])
     setChannels([])
     setMore(false)
+    setPreset(null)
     setError(null)
   }
 
@@ -126,6 +144,7 @@ export function NewEmployeeDialog({ open, onOpenChange }: { open: boolean; onOpe
         ...(model.trim() ? { model: model.trim() } : {}),
         ...(projects.length ? { projects } : {}),
         ...(channels.length ? { channels } : {}),
+        ...(preset ? { preset: preset.id } : {}),
       })
       toast(`${r.employee.data.name} is ready`, { description: 'Next: connect its integrations.' })
       reload()
@@ -160,6 +179,23 @@ export function NewEmployeeDialog({ open, onOpenChange }: { open: boolean; onOpe
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
+          {!!presets.data?.length && (
+            <Row id="ne-preset" label="Start from" hint={preset?.about ?? 'A blank employee, or a built-in one'}>
+              <select
+                id="ne-preset"
+                value={preset?.id ?? ''}
+                onChange={(e) => startFrom(e.target.value)}
+                className="h-8 rounded-md border bg-transparent px-2 text-mini dark:bg-input/30"
+              >
+                <option value="">Blank</option>
+                {presets.data.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </Row>
+          )}
           <Row
             id="ne-name"
             label="Name"

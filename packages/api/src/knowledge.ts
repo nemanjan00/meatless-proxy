@@ -372,7 +372,16 @@ export interface PersonRecordData extends Record<string, unknown> {
   online?: boolean
   /** Where learned fields and bio notes came from (read `PersonDetail.learned`, which leaves out stale ones). */
   learned?: unknown[]
+  /** Their profile picture: a public https image URL (Slack's), shown with `referrerPolicy="no-referrer"`. */
+  avatarUrl?: string
+  /** Where the picture comes from: an integration (`slack`), or `admin` when an admin set or hid it. */
+  avatarSource?: string
+  /** When it was last read from the integration. */
+  avatarFetchedAt?: string
 }
+
+/** `GET /api/people/avatars`: profile picture URLs by contact id (only contacts that have one). */
+export type PersonAvatars = Record<string, string>
 
 /** A `GET /api/people` row. */
 export interface PersonItem {
@@ -492,6 +501,13 @@ export interface UpdatePersonBody {
   manager?: string | null
   handles?: PersonHandle[]
   access?: Access
+  /**
+   * Admins: the profile picture. Null hides it, a URL (https, Slack's image CDN) replaces it; either way it's
+   * no longer read from Slack.
+   */
+  avatarUrl?: string | null
+  /** Admins: go back to the picture from Slack (read again now). */
+  avatarSync?: true
   version?: number
 }
 
@@ -527,6 +543,7 @@ export const KNOWLEDGE_ROUTES = {
   restoreSkill: ['POST', '/api/skills/:id/restore'],
   deleteSkill: ['DELETE', '/api/skills/:id'],
   listPeople: ['GET', '/api/people'],
+  personAvatars: ['GET', '/api/people/avatars'],
   getPerson: ['GET', '/api/people/:id'],
   createPerson: ['POST', '/api/people'],
   updatePerson: ['PATCH', '/api/people/:id'],
@@ -567,6 +584,8 @@ export interface KnowledgeApi {
 
   /** `GET /api/people?text=&type=&access=&team=&deactivated=` → people, AI employees and agents, by name. */
   people(q?: PeopleQuery): Promise<PersonItem[]>
+  /** `GET /api/people/avatars` → profile picture URLs by contact id (only those with one). */
+  personAvatars(): Promise<PersonAvatars>
   /** `GET /api/people/:id` → the person with their manager, reports, memories count and tokens. */
   person(id: string): Promise<PersonDetail>
   /** `POST /api/people` → 201 with the person (admins), and a sign-in link when `sendSignInLink`. 409 for a taken email or handle. */
@@ -608,6 +627,7 @@ export function knowledgeMethods(call: Call): KnowledgeApi {
     restoreSkill: (id, version) => call('restoreSkill', { id }, undefined, { version }),
     deleteSkill: (id) => call('deleteSkill', { id }),
     people: (q = {}) => call('listPeople', undefined, { ...q }),
+    personAvatars: () => call('personAvatars'),
     person: (id) => call('getPerson', { id }),
     createPerson: (body) => call('createPerson', undefined, undefined, body),
     updatePerson: (id, body) => call('updatePerson', { id }, undefined, body),

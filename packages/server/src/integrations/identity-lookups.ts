@@ -9,6 +9,11 @@ export interface IdentityLookup {
   readonly system: string
   /** The user, looked up with the instance's own credentials; null when the system has no such user. */
   lookup(integration: Integration, id: string): Promise<ExternalUser | null>
+  /**
+   * Whether `lookup` gives profile pictures (`ExternalUser.avatarUrl`): the contact's picture is then kept in
+   * step with this system (./avatars.ts). A system without pictures never clears one.
+   */
+  readonly avatars?: boolean
   /** Ids of the users mentioned in an event's text (e.g. Slack's `<@U123>`), in order, without duplicates. */
   mentions?(text: string): string[]
   /**
@@ -29,6 +34,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export const slackIdentity: IdentityLookup = {
   system: 'slack',
   lookup: viaResolveUser,
+  avatars: true,
   mentions(text) {
     return [...new Set([...text.matchAll(SLACK_MENTION)].map((m) => m[1]!))]
   },
@@ -50,3 +56,6 @@ export const gitlabIdentity: IdentityLookup = { system: 'gitlab', lookup: viaRes
 export const githubIdentity: IdentityLookup = { system: 'github', lookup: viaResolveUser }
 
 export const linearIdentity: IdentityLookup = { system: 'linear', lookup: viaResolveUser }
+
+/** Telegram users by their numeric id; names come from the updates themselves, or getChat for people who messaged the bot. */
+export const telegramIdentity: IdentityLookup = { system: 'telegram', lookup: viaResolveUser }

@@ -109,7 +109,7 @@ function Who({
       {person.kind === 'ai' ? (
         <EmployeeAvatar name={person.name} className="size-4" />
       ) : (
-        <PersonAvatar name={person.name} className="size-4" />
+        <PersonAvatar name={person.name} contactId={person.contactId} className="size-4" />
       )}
       <span className="truncate">{person.name}</span>
     </Link>
@@ -944,7 +944,7 @@ function ApprovalsPanel({ detail, onSaved }: { detail: ProcedureDetail; onSaved(
             // biome-ignore lint/suspicious/noArrayIndexKey: approvers have no id
             <li key={i} className="flex min-w-0 items-start gap-2">
               {a.contactId ? (
-                <PersonAvatar name={a.name ?? a.contactId} className="mt-0.5 size-4" />
+                <PersonAvatar name={a.name ?? a.contactId} contactId={a.contactId} className="mt-0.5 size-4" />
               ) : (
                 <User className="mt-0.5 size-4 text-fg-tertiary" />
               )}

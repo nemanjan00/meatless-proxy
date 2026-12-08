@@ -4,9 +4,18 @@ import { createGithubIntegration } from '@mp/integration-github'
 import { createGitlabIntegration } from '@mp/integration-gitlab'
 import { createLinearIntegration } from '@mp/integration-linear'
 import { createSlackIntegration, type SlackInteractionStore } from '@mp/integration-slack'
+import { createTelegramIntegration } from '@mp/integration-telegram'
 import type { Integration } from '@mp/mcp'
 import type { EffectClass } from '@mp/tools'
-import { githubIdentity, gitlabIdentity, type IdentityLookup, linearIdentity, slackIdentity } from './identity-lookups.ts'
+import { type ChatPolicy, slackChat, telegramChat } from './chat.ts'
+import {
+  githubIdentity,
+  gitlabIdentity,
+  type IdentityLookup,
+  linearIdentity,
+  slackIdentity,
+  telegramIdentity,
+} from './identity-lookups.ts'
 
 /** What an integration factory gets besides its secrets. */
 export interface IntegrationFactoryDeps {
@@ -24,11 +33,11 @@ export interface IntegrationFactoryDeps {
 
 /**
  * How the server builds one first-party integration from secrets. Everything
- * integration-specific in the server lives in these specs, so adding a fourth
+ * integration-specific in the server lives in these specs, so adding another
  * integration is one more entry.
  */
 export interface IntegrationSpec {
-  /** `slack`, `linear`, `gitlab`, `github`: the MCP server name and the webhook path segment. */
+  /** `slack`, `linear`, `gitlab`, `github`, `telegram`: the MCP server name and the webhook path segment. */
   name: string
   /** For messages: `Slack`. */
   label: string
@@ -46,6 +55,8 @@ export interface IntegrationSpec {
   answerTools?: string[]
   /** How the system's users are looked up and named, for linking them to contacts (./identity-lookups.ts). */
   identity?: IdentityLookup
+  /** For a chat (Slack, Telegram): the 👀, answering where asked, and following conversations (./chat.ts). */
+  chat?: ChatPolicy
   /** Builds an instance. Missing values are empty strings. */
   create(values: Record<string, string>, deps: IntegrationFactoryDeps): Integration
 }
@@ -77,6 +88,7 @@ export const slackSpec: IntegrationSpec = {
   },
   answerTools: ['post_message', 'reply', 'update_message', 'ask', 'post_blocks', 'upload_file'],
   identity: slackIdentity,
+  chat: slackChat,
   create: (v, d) =>
     createSlackIntegration({
       secrets: { botToken: v.SLACK_BOT_TOKEN || UNSET, signingSecret: v.SLACK_SIGNING_SECRET ?? '' },
@@ -203,12 +215,47 @@ export const githubSpec: IntegrationSpec = {
   },
 }
 
+export const telegramSpec: IntegrationSpec = {
+  name: 'telegram',
+  label: 'Telegram',
+  tokenSecret: 'TELEGRAM_BOT_TOKEN',
+  webhookSecret: 'TELEGRAM_WEBHOOK_SECRET',
+  optionalSecrets: [],
+  effects: {
+    send_message: 'non_idempotent',
+    reply: 'non_idempotent',
+    edit_message: 'idempotent',
+    react: 'idempotent',
+    unreact: 'idempotent',
+    get_chat: 'read',
+    read_messages: 'read',
+    get_file: 'idempotent',
+    upload_file: 'non_idempotent',
+  },
+  answerTools: ['send_message', 'reply', 'edit_message', 'upload_file'],
+  identity: telegramIdentity,
+  chat: telegramChat,
+  create: (v, d) =>
+    createTelegramIntegration({
+      // A random placeholder when the webhook secret is unset: no request can match it.
+      secrets: {
+        botToken: v.TELEGRAM_BOT_TOKEN || UNSET,
+        webhookSecret: v.TELEGRAM_WEBHOOK_SECRET || `${UNSET}:${randomUUID()}`,
+      },
+      clock: d.clock,
+      logger: d.logger,
+      ...(d.fetch ? { fetch: d.fetch } : {}),
+      ...(d.baseUrl ? { baseUrl: d.baseUrl } : {}),
+    }),
+}
+
 /** The first-party integrations, by name. */
 export const INTEGRATION_SPECS: Record<string, IntegrationSpec> = {
   slack: slackSpec,
   linear: linearSpec,
   gitlab: gitlabSpec,
   github: githubSpec,
+  telegram: telegramSpec,
 }
 
 /** Every secret name an integration reads. */

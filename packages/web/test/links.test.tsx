@@ -99,6 +99,21 @@ describe('subjectView', () => {
     expect(view('local-git:mdtoc/mp/x')).toEqual({ label: 'branch mp/x · mdtoc', raw: 'local-git:mdtoc/mp/x' })
   })
 
+  it('Telegram conversations in supergroups link to their message or topic; DMs stay plain text', () => {
+    expect(view('telegram:-1001234567890/42')).toEqual({
+      label: 'Telegram conversation in a group',
+      raw: 'telegram:-1001234567890/42',
+      href: 'https://t.me/c/1234567890/42',
+    })
+    expect(view('telegram:-1001234567890/t7')).toMatchObject({
+      label: 'Telegram topic in a group',
+      href: 'https://t.me/c/1234567890/7',
+    })
+    expect(view('telegram:1001/10')).toEqual({ label: 'Telegram conversation in a DM', raw: 'telegram:1001/10' })
+    expect(view('telegram:-12345/3')).toEqual({ label: 'Telegram conversation in a group', raw: 'telegram:-12345/3' })
+    expect(view('telegram:nonsense')).toEqual({ label: 'telegram:nonsense', raw: 'telegram:nonsense' })
+  })
+
   it('Linear issues and unknown systems stay plain text', () => {
     expect(view('linear:PAY-123', { title: 'Charged twice' })).toEqual({
       label: 'PAY-123 · Charged twice',
@@ -159,6 +174,15 @@ describe('handles and repositories', () => {
       host: 'github',
       mergeRequests: 'https://ghe.example.com/acme/tool/pulls',
     })
+  })
+
+  it('a Telegram username opens their profile; a numeric id is plain', () => {
+    expect(handleView({ system: 'telegram', id: 'ana_tg' })).toEqual({
+      label: '@ana_tg',
+      raw: 'telegram:ana_tg',
+      href: 'https://t.me/ana_tg',
+    })
+    expect(handleView({ system: 'telegram', id: '1001' })).toEqual({ label: '1001', raw: 'telegram:1001' })
   })
 
   it('a GitHub user opens their profile', () => {

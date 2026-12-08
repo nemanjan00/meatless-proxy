@@ -1,6 +1,8 @@
 export * from './types.ts'
 export { DEFAULT_ENV_PROFILES, describeProfiles, envProfile, type EnvProfile } from './env-profiles.ts'
 export { registerStdlib } from './register.ts'
+export * from './proposals.ts'
+export * from './employee-presets.ts'
 export { employeePrompt, type EmployeePromptInput } from './prompt.ts'
 export { currentSessionPrompt } from './session-prompt.ts'
 export {

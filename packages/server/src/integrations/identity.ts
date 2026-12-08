@@ -15,6 +15,7 @@ import type { ExternalUser, Integration, IntegrationEvent } from '@mp/mcp'
 import type { Records } from '@mp/records'
 import type { Actor, StoredRecord } from '@mp/store'
 import { NO_ACCESS } from '../auth/access.ts'
+import { AVATAR_RETRY_MS, applyAvatar, avatarFields, avatarPatch, avatarStale, defineAvatarFields } from './avatars.ts'
 import type { IdentityLookup } from './identity-lookups.ts'
 
 /** How long a lookup's outcome (a miss, a suggestion or a bot included) is reused before asking the system again. */
@@ -92,12 +93,13 @@ export const contactOutsideField: FieldDef = {
     'Not a full member of the company: a guest (e.g. a Slack guest) or someone from another organisation (Slack Connect).',
 }
 
-/** Defines the `identity_link` kind and the contact's `source` and `outside` fields (idempotent). */
+/** Defines the `identity_link` kind and the contact's `source`, `outside` and avatar fields (idempotent). */
 export function defineIdentityKinds(records: Records) {
   if (!records.kinds.has(IDENTITY_KIND)) records.kinds.define(identityLinkSchema)
   const have = (n: string) => (records.kinds.get('contact').extensions ?? []).some((f) => f.name === n)
   if (!have('source')) records.kinds.extend('contact', [contactSourceField])
   if (!have('outside')) records.kinds.extend('contact', [contactOutsideField])
+  defineAvatarFields(records)
 }
 
 const keyOf = (system: string, id: string) => `${system.trim().toLowerCase()}:${id.trim()}`
@@ -166,6 +168,8 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
   const cache = new Map<string, { until: number; result: ResolvedUser | undefined }>()
   const inflight = new Map<string, Promise<ResolvedUser | undefined>>()
   const touched = new Map<string, number>()
+  /** When each contact's picture was last tried (freshenAvatar). */
+  const avatarTried = new Map<string, number>()
   const pending = new Set<Promise<unknown>>()
 
   const track = (p: Promise<unknown>) => {
@@ -211,7 +215,14 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
    * Records the user's handles on a contact it matched, and what the system knows that the contact doesn't:
    * that they're a guest or from another organisation, and an email (for a contact that had none).
    */
-  const addHandles = async (contact: Contact, handles: Handle[], system: string, user?: ExternalUser, email?: string) => {
+  const addHandles = async (
+    contact: Contact,
+    handles: Handle[],
+    system: string,
+    user: ExternalUser,
+    avatars: boolean,
+    email?: string,
+  ) => {
     const have = contact.data.handles ?? []
     const add = handles.filter(
       (h, i) =>
@@ -222,6 +233,9 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
     if (add.length) patch.handles = [...have, ...add]
     if (user?.outside && contact.data.outside !== user.outside) patch.outside = user.outside
     if (email && !contact.data.email) patch.email = email
+    // Their profile picture, when the system has pictures and nobody chose another one.
+    if (avatars && avatarStale(contact.data, system, clock.now()))
+      Object.assign(patch, avatarPatch(contact.data, system, user, clock.iso()))
     if (!Object.keys(patch).length) return
     try {
       await directory.contacts.update(contact.id, patch, { actor: SYSTEM_ACTOR(system) })
@@ -279,10 +293,24 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
         ...(user.outside ? { outside: user.outside } : {}),
       }
 
+      // 0. A contact with one of the user's other ids in the system (a Telegram username an admin typed in for a
+      // user whose handle is their numeric id): the same person, and the id is recorded with it.
+      for (const alias of user.aliases ?? []) {
+        const a = alias.trim().replace(/^@/, '')
+        if (!a || a === handle.id) continue
+        const byAlias =
+          (await directory.contacts.byHandle(system, a)) ??
+          (a.toLowerCase() !== a ? await directory.contacts.byHandle(system, a.toLowerCase()) : null)
+        if (!byAlias) continue
+        await addHandles(byAlias, handles, system, user, !!lookup?.avatars)
+        await note(handle, { status: 'linked', contactId: byAlias.id, ...info })
+        logger.info('contact matched by another id in the system: linked', { contactId: byAlias.id, system })
+        return { contactId: byAlias.id, name: cleanName(byAlias.data.name) ?? name }
+      }
       // 1. The same email: the same person.
       const byEmail = user.email ? await directory.contacts.byEmail(user.email) : null
       if (byEmail) {
-        await addHandles(byEmail, handles, system, user)
+        await addHandles(byEmail, handles, system, user, !!lookup?.avatars)
         await note(handle, { status: 'linked', contactId: byEmail.id, ...info })
         return { contactId: byEmail.id, name: cleanName(byEmail.data.name) ?? name }
       }
@@ -292,7 +320,7 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
       // colleague who first appeared in GitLab stayed anonymous in Slack until an admin linked them.
       const made = same.length === 1 ? same[0]! : null
       if (made?.data.source && made.data.source !== system && !made.data.email && user.email) {
-        await addHandles(made, handles, system, user, user.email.trim().toLowerCase())
+        await addHandles(made, handles, system, user, !!lookup?.avatars, user.email.trim().toLowerCase())
         await note(handle, { status: 'linked', contactId: made.id, ...info })
         logger.info('contact made from another system matched by name: linked', { contactId: made.id, system })
         return { contactId: made.id, name: cleanName(made.data.name) ?? name }
@@ -315,6 +343,7 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
             access: NO_ACCESS,
             source: system,
             ...(user.outside ? { outside: user.outside } : {}),
+            ...(lookup?.avatars ? avatarFields(system, user, clock.iso()) : {}),
           },
           { actor: SYSTEM_ACTOR(system) },
         )
@@ -333,10 +362,37 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
     }
   }
 
+  /**
+   * A known contact's profile picture, read again in the background when it's a week old (./avatars.ts). One
+   * try per contact an hour, so a failing lookup doesn't run on every event.
+   */
+  const freshenAvatar = (integration: Integration, lookup: IdentityLookup | undefined, contact: Contact, handle: Handle) => {
+    if (!lookup?.avatars || contact.data.kind !== 'person') return
+    const system = lookup.system
+    if (!avatarStale(contact.data, system, clock.now())) return
+    const last = avatarTried.get(contact.id)
+    if (last !== undefined && clock.now() - last < AVATAR_RETRY_MS) return
+    avatarTried.set(contact.id, clock.now())
+    if (avatarTried.size > CACHE_MAX) avatarTried.delete(avatarTried.keys().next().value as string)
+    track(
+      (async () => {
+        try {
+          const user = await lookup.lookup(integration, handle.id)
+          if (user && !user.bot) await applyAvatar(directory, contact.id, system, user, clock.iso())
+        } catch (err) {
+          logger.debug('could not read the profile picture', { system, contactId: contact.id, err: errorMessage(err) })
+        }
+      })(),
+    )
+  }
+
   const resolve: IdentityResolver['resolve'] = async (integration, lookup, handle) => {
     if (!handle?.id?.trim() || !handle.system) return undefined
     const contact = await directory.contacts.byHandle(handle.system, handle.id)
-    if (contact) return { contactId: contact.id, name: cleanName(contact.data.name) }
+    if (contact) {
+      freshenAvatar(integration, lookup, contact, { system: handle.system, id: handle.id.trim() })
+      return { contactId: contact.id, name: cleanName(contact.data.name) }
+    }
     const key = keyOf(handle.system, handle.id)
     const hit = cache.get(key)
     if (hit && hit.until > clock.now()) {

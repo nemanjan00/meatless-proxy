@@ -45,6 +45,7 @@ import pg from 'pg'
 import { cacheMarkersOn, contextWindowFor, type Config } from './config.ts'
 import { imageLoader, resolveVision, type VisionSettings } from './attachments.ts'
 import { webSummarizer } from './web-summary.ts'
+import { taskNamer } from './schedules/names.ts'
 import { buildDescriber, describedEvent, enqueueDescriptions } from './image-descriptions.ts'
 import { createControl, type Control } from './control.ts'
 import { wireMcpNotifications } from './mcp-in.ts'
@@ -61,7 +62,7 @@ import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_ROLE, ASSISTANT_TOOL_PATTERN, ASSISTAN
 import { createWantsFallback } from './integrations/fallback.ts'
 import { Webhooks } from './webhooks/service.ts'
 import { wireOutsiderDms } from './integrations/outsiders.ts'
-import { DM_FOLLOW_MS, isSlackDm, slackDmSubject } from './integrations/policies.ts'
+import { DM_FOLLOW_MS, dmFollowSubject } from './integrations/policies.ts'
 import { defineAuthKinds } from './auth/access.ts'
 import type { AuthOptions } from './auth/index.ts'
 import { selfContainer } from './previews/self.ts'
@@ -91,7 +92,10 @@ export function isAcknowledgement(text: unknown): boolean {
     )
   )
 }
-const OWN_COPY_SECRETS: Record<string, string> = { [SLACK_SOURCE]: 'SLACK_SIGNING_SECRET' }
+const OWN_COPY_SECRETS: Record<string, string> = {
+  [SLACK_SOURCE]: 'SLACK_SIGNING_SECRET',
+  'integration:telegram': 'TELEGRAM_WEBHOOK_SECRET',
+}
 
 /** Replacements for adapters and ambient services, mostly for tests. */
 export interface AppOverrides {
@@ -184,7 +188,7 @@ export interface Services {
   mcpServers: McpServers | null
   /** Employees' own incoming webhooks (src/webhooks). */
   webhooks: Webhooks
-  /** The first-party integrations (Slack, Linear, GitLab, GitHub), null when none is enabled. */
+  /** The first-party integrations (Slack, Linear, GitLab, GitHub, Telegram), null when none is enabled. */
   integrations: Integrations | null
   /** Postgres pool, when the store is Postgres. */
   pool: pg.Pool | null
@@ -300,7 +304,14 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
   const skills = createSkills({ records })
   // Employee files live on disk (the files volume); only sharing grants are records.
   const fileStorage = o.fileStorage ?? directoryStorage({ root: config.FILES_DIR })
-  const files = createFiles({ records, storage: fileStorage, bus })
+  const files = createFiles({
+    records,
+    storage: fileStorage,
+    bus,
+    clock,
+    tmpTtlMs: config.FILES_TMP_TTL_DAYS * 86_400_000,
+    logger: logger.child({ component: 'files' }),
+  })
   await migrateFileRecords({ records: store.records, storage: fileStorage, logger: logger.child({ component: 'files' }) })
   // Work from direct messages is private: marked when it happens (src/private-work.ts).
   const privacy = { records, logger: logger.child({ component: 'privacy' }) }
@@ -455,14 +466,13 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       .map((m) => ({ sessionId: m.id, reason: 'member' as const, expectedToAct: false, trusted: true, fork: false }))
   }
 
-  // A person's new message in a Slack DM goes to the session that last posted there while that session is
-  // working, or for a few minutes after it posted (src/integrations/policies.ts followSlackDm); otherwise
+  // A person's new message in a Slack or Telegram DM goes to the session that last posted there while that
+  // session is working, or for a few minutes after it posted (src/integrations/policies.ts followDm); otherwise
   // the router, which can forward it to that session when it's about the same thing.
-  const slackDmFollower: RecipientResolver = async (event) => {
-    if (event.data.source !== SLACK_SOURCE || event.data.type !== 'message.direct') return []
-    const p = event.data.payload as { channel?: unknown; is_reply?: unknown } | undefined
-    if (!isSlackDm(p?.channel) || p.is_reply === true) return []
-    const subs = await rawEvents.subscriptions.forSubject(slackDmSubject(p.channel))
+  const dmFollower: RecipientResolver = async (event) => {
+    const dm = dmFollowSubject(event.data)
+    if (!dm) return []
+    const subs = await rawEvents.subscriptions.forSubject(dm)
     const latest = subs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
     if (!latest) return []
     const session = await sessions.get(latest.data.sessionId)
@@ -551,7 +561,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         toolsetFor: async (employeeId) => tools.allowed(await toolListsFor(employeeId)).map((t) => t.name),
         logger: logger.child({ component: 'schedules' }),
       }),
-      slackDmFollower,
+      dmFollower,
       webhookRoute,
     ],
     // An employee with its own webhook secret for an integration (e.g. its own Slack app) gets its own copy of
@@ -790,6 +800,17 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       describer,
       // web.fetch summarize: one model call, billed to the session's run.
       summarize: webSummarizer({ model, modelName: config.WEB_SUMMARY_MODEL, sessions, usage }),
+      // Scheduled tasks made without a name: one short model call names them (src/schedules/names.ts).
+      ...(config.TASK_NAMES === 'model'
+        ? {
+            nameTask: taskNamer({
+              model,
+              modelName: config.TASK_NAME_MODEL ?? config.ROUTER_MODEL,
+              sessions,
+              usage,
+            }),
+          }
+        : {}),
       git,
       ...(containers ? { containers } : {}),
       // Work a router context starts gets the employee's full toolset, not the router's routing-only one.
@@ -872,6 +893,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     const baseUrls = {
       ...(config.GITLAB_BASE_URL ? { gitlab: config.GITLAB_BASE_URL } : {}),
       ...(config.GITHUB_BASE_URL ? { github: config.GITHUB_BASE_URL } : {}),
+      ...(config.TELEGRAM_API_URL ? { telegram: config.TELEGRAM_API_URL } : {}),
       ...o.integrations?.baseUrls,
     }
     services.integrations = await createIntegrations(

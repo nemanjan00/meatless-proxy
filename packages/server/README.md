@@ -41,6 +41,8 @@ first by a small built-in loader; variables already set win.
 | `DOCKER_DIRECT_NETWORK` | `true` | Whether an employee's `direct` network setting gives its sandbox and environments a real network with no proxy. `false` turns it into no network, with a reason |
 | `FILES_DIR` | `$DATA_DIR/files` | Employee files, `<dir>/<employeeId>/<path>` (only sharing grants are in the database) |
 | `FILES_VOLUME` | none | The named Docker volume mounted at `FILES_DIR` (`mp-files`). With it, `code.run` sandboxes mount each employee's directory of it (Docker Engine 26+) instead of copying files |
+| `FILES_TMP_TTL_DAYS` | `7` | Days a file under an employee's `/tmp` lives after its last change, unless a write gave it its own lifetime (`fs.write` `expiresIn`). Must be more than 0 |
+| `FILES_TMP_SWEEP_MINUTES` | `10` | Minutes between sweeps of expired `/tmp` files (at least 1) |
 | `SANDBOX_ENABLED` | `true` | `code.run`/`code.reset` (needs `DOCKER_ENABLED`) |
 | `SANDBOX_IMAGE` | `ghcr.io/nemanjan00/meatless-proxy-sandbox:latest` | The sandbox image (`docker/sandbox/Dockerfile`) |
 | `DESKTOP_IMAGE` | `ghcr.io/nemanjan00/meatless-proxy-desktop:latest` | The desktop sidecar of `env.up { desktop: true }` (`docker/desktop/Dockerfile`) |
@@ -327,7 +329,8 @@ table), `sessions.ts` (links and sessions), `routes.ts`, `oidc.ts`,
   `{ content, version?, encoding? }`: `encoding: 'base64'` for binary uploads
   (malformed base64 is 422), at most `FILE_WRITE_MAX_BYTES` (10 MB) after
   decoding, else 413 (refused from `Content-Length` before the body is read
-  when it can be). Reads return `encoding` and `size`.
+  when it can be). Reads return `encoding` and `size`. Files under `/tmp` carry `expiresAt`, in listings
+  and reads.
 - **CSRF**: a cookie-authenticated POST, PUT, PATCH or DELETE needs an `Origin`
   matching `PUBLIC_URL` (else the request's host), or `x-mp-csrf` repeating the
   `mp_csrf` cookie (the web UI sends it). A cookie-authenticated WebSocket must
@@ -581,8 +584,8 @@ claude mcp add --transport http vegan-admin <PUBLIC_URL>/mcp/admin --header "Aut
   employee (`src/git-store.ts`, chosen by the run's employee); `containers-docker`
   when `DOCKER_ENABLED`; the `mcp-sdk` hub from `MCP_SERVERS` plus the runtime
   servers (`src/mcp-servers`), resolving secrets from the secret store. Tests replace any of them with `overrides`.
-- Employee files: `directoryStorage` on `FILES_DIR` (or `overrides.fileStorage`),
-  and at every start `migrateFileRecords` moves file contents left in the
+- Employee files: `directoryStorage` on `FILES_DIR` (or `overrides.fileStorage`), with the clock and
+  `FILES_TMP_TTL_DAYS` for `/tmp` expiry, and at every start `migrateFileRecords` moves file contents left in the
   database by older versions onto it. The `@mp/sandbox` sandbox (when
   containers are on and `SANDBOX_ENABLED`) gets the runtime, the files and the
   `SANDBOX_*` settings and `DOCKER_NAME_PREFIX`, and each employee's network from `networkFor` (its
@@ -612,6 +615,13 @@ claude mcp add --transport http vegan-admin <PUBLIC_URL>/mcp/admin --header "Aut
 - Shutdown (SIGTERM, SIGINT): stop the WebSocket and MCP sessions, stop taking
   jobs, wait up to 30 s for running jobs, close the queue, MCP and the store.
   A run interrupted at shutdown resumes from its journal at the next start.
+
+## Expiring files
+
+`src/files-tmp.ts` runs a repeatable job (queue `files-tmp`, job id `files-tmp-sweep`, every
+`FILES_TMP_SWEEP_MINUTES`) that calls `files.sweepTmp` for every employee (`sweepTmpFiles`): expired files
+under `/tmp` are deleted with their grants and `file.changed` deletes are published. The queue runs one
+repetition at a time across instances; an overlapping sweep is still safe (see `@mp/files`).
 
 ## Schedules
 
@@ -649,12 +659,28 @@ so concurrent calls give one router session. `createEmployee(s, input, actor)` c
 is a `ConflictError`; two creates with the same handle at once give one) and provisions it: that's
 `POST /api/employees` (admins). `bootstrap()` provisions the default employee the same way.
 
+`POST /api/employees` takes `preset` (`GET /api/employee-presets`, from `@mp/stdlib`'s `EMPLOYEE_PRESETS`, e.g. `hr`):
+its tool lists, and its fields where the body leaves them out.
+
+`src/proposals` is the approval side of proposals (docs/spec.md#proposals): `Proposals` lists them, shows one for
+review (`detail`: the payload, held items, names for project and channel ids, a change's current values) and decides.
+`approve(id, by, { payload?, note? })` checks the (edited) payload with the type's `ProposalHandler`, claims the
+record (compare-and-swap to `approving`), applies it once and marks it `approved`; a second approval, a double click
+or another admin gets `applied: false`, a failure puts it back to `pending` with `error` (progress saved with `save`
+is resumed), and a claim older than 5 minutes is resumed by the next approval. `reject(id, by, note)`. Either way
+an event (`source: harness`, `proposal.approved` / `proposal.rejected`, subject `{ mp, <id> }`) reaches the proposing
+session through its subscription. `employeeHandlers(s)`: `employee.new` runs `createEmployee` (with the tool lists,
+watched channels and `proposalId`), then the schedules and a daily limit; `employee.change` updates the employee and
+its contact, adds projects, channels and schedules, and refuses a change to the proposer itself. Routes:
+`GET /api/proposals?state=`, `GET /api/proposals/:id`, `POST /api/proposals/:id/approve`, `POST …/reject` (admins);
+`proposal` records are hidden from the records API. Pending ones are `approval` items in admins' inboxes, live too.
+
 `src/setup` is the employee page's guided integration setup (docs/spec.md#guided-setup):
 
-- `setup/slack.ts`, `setup/gitlab.ts`, `setup/github.ts`, `setup/linear.ts`: one `IntegrationSetupModule` each: its secret fields, a
+- `setup/slack.ts`, `setup/telegram.ts`, `setup/gitlab.ts`, `setup/github.ts`, `setup/linear.ts`: one `IntegrationSetupModule` each: its secret fields, a
   `check(ctx)` returning the steps, `validate(ctx, values)` before secrets are stored (a rejected token or a missing
   scope is a 422 and nothing is stored), and actions (`add-trigger`, `add-ssh-key`, `add-projects`,
-  `register-webhooks`, `create-webhook`), each given the request's JSON body as its input. Every external call goes through the injected `fetch` (the integrations' `fetch` and base URL
+  `register-webhooks`, `create-webhook`, Telegram's `register-webhook`), each given the request's JSON body as its input. Every external call goes through the injected `fetch` (the integrations' `fetch` and base URL
   overrides apply), with a 10 s timeout; secret values are masked in every message, never returned and never logged.
 - `setup/index.ts`: `createSetup(s, { integrations, provisioning, githubProvisioning })` runs the checks, cached per employee for 30 s
   (`?refresh=1` runs them again; a changed secret or trigger drops the cache), and `setupRoutes(s, setup)` serves the
@@ -738,7 +764,7 @@ The same module registers GitHub repository webhooks, over a hook provider per h
 
 ## Identity from integrations
 
-`src/integrations/identity.ts` links Slack, GitLab, GitHub and Linear users to contacts
+`src/integrations/identity.ts` links Slack, Telegram, GitLab, GitHub and Linear users to contacts
 (docs/spec.md#identity-from-integrations). Every webhook event goes through
 `identity.annotate(integration, lookup, event)` before it's ingested: the actor
 and the users mentioned in the text are resolved, `actorContactId` and
@@ -748,7 +774,8 @@ and the users mentioned in the text are resolved, `actorContactId` and
 - **Resolving** a handle no contact has: the integration's `IdentityLookup`
   (`src/integrations/identity-lookups.ts`, set as `identity` on its
   `IntegrationSpec`; `slackIdentity` also finds and renders `<@U…>` mentions)
-  looks the user up with that employee's instance. Same email: the handle goes
+  looks the user up with that employee's instance. One of the user's other ids in the system as a contact's handle
+  (`ExternalUser.aliases`: a Telegram username): the id goes on that contact. Same email: the handle goes
   on that contact. Same name only (a person with no handle in that system):
   a suggestion, no link. Else a person contact with `access: 'none'` (which
   `accessOf` refuses: no sign-in) and `source: '<system>'`. Bots: no contact.
@@ -796,6 +823,26 @@ and the users mentioned in the text are resolved, `actorContactId` and
   size before it's read, and the instance's `uploadFile` shares it (Slack's external upload flow, Slack hosts only,
   scope `files:write`). The model gets `{ fileId, channel, thread_ts?, permalink? }`. It's one of Slack's `answerTools`,
   so a run that shared a file doesn't also get its final text posted.
+
+## Chat policies and Telegram
+
+- **One policy for every chat** (`src/integrations/chat.ts`, used by `src/integrations/policies.ts`): an
+  `IntegrationSpec` with `chat: ChatPolicy` (Slack's `slackChat`, Telegram's `telegramChat`) gets the instant 👀
+  (`ack(payload)`: the tool call that reacts), its runs' final answers posted where they were asked
+  (`answer(subject, payload, text)`: Slack's thread or a DM's top level; Telegram's reply to the message, or a DM's
+  top level), and sessions following what they post in (`posted[tool](output)`: the conversation and the whole DM).
+  The answer's own conversation is followed too, so a reply to a DM's top-level answer comes back. The DM follower
+  in `services.ts` (`dmFollowSubject(event)`) hands a person's new top-level DM to the session that last posted there
+  (`DM_FOLLOW_MS`), for Slack and Telegram alike.
+- **Telegram tools the server does** (`src/integrations/telegram-tools.ts`): `get_file` (the instance downloads by
+  file id, at most 20 MB, into `/telegram/<unique id>-<safe name>`, through the same `saveDownloadedFile` as Slack),
+  `upload_file` (read with `readFileToShare`, the same paths and grants as Slack's, at most 50 MB, sent as a photo or
+  a document), and `read_messages` (the employee's stored `integration:telegram` message events of a chat, or one
+  forum topic, over `since_hours`, one entry per message with its latest text; bots have no history to fetch).
+- **Own copies:** an employee with its own `TELEGRAM_WEBHOOK_SECRET` gets its own copy of Telegram events, like
+  Slack's signing secret (`OWN_COPY_SECRETS`).
+- **Config:** `TELEGRAM_API_URL` points every Telegram call at a self-hosted Bot API server; the bot token and
+  webhook secret are secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`), per employee or deployment-wide.
 
 ## Alerts
 

@@ -1,0 +1,249 @@
+import {
+  type ApiRecord,
+  ApiRequestError,
+  type CreatedEmployee,
+  type CreateEmployeeBody,
+  type EmployeePresetInfo,
+  type EmployeeSetup,
+  type ProposalDetail,
+  type ProposalsApi,
+  type ProposalState,
+  type ProposalSummary,
+} from '@mp/api'
+import { CHN, CON, EMP, type MockDb, mockId, PRO } from './data.ts'
+
+/**
+ * Proposals for the mock API (the server: packages/server/src/proposals): a pending new employee an HR
+ * employee drafted for Ana, with items held for an admin, a pending change, and a rejected one.
+ */
+
+export interface MockProposalsHelpers {
+  db: MockDb
+  iso(): string
+  delay<T>(v: T): Promise<T>
+  get<T>(kind: string, id: string): ApiRecord<T> | undefined
+  createEmployee(body: CreateEmployeeBody): Promise<CreatedEmployee>
+}
+
+/** The HR employee that drafted them (no record of its own in the mock data). */
+export const MOCK_HR = { id: mockId('emp', 'H1'), name: 'HR' }
+export const PRP = { goals: mockId('prp', 1), billingChange: mockId('prp', 2), standup: mockId('prp', 3) }
+
+/** The built-in presets, as the server lists them (packages/stdlib/src/employee-presets.ts). */
+export const MOCK_PRESETS: EmployeePresetInfo[] = [
+  {
+    id: 'hr',
+    label: 'HR',
+    about: 'Sets up new employees, and changes to existing ones, through conversation. An admin approves every proposal.',
+    name: 'HR',
+    handle: 'hr',
+    role: 'HR: sets up AI employees',
+    description:
+      'Interviews people who want a new AI employee, or a change to one, drafts the full setup, shows it back in plain language and proposes it for an admin to approve.',
+    personality: 'Warm, curious and brief. Asks one thing at a time and repeats back what it heard.',
+    instructions:
+      'You are HR: you set up new AI employees, and changes to existing ones, for the people who ask. Interview them, draft the whole setup, show it back in plain language, then propose it. An admin approves.',
+    toolAllow: ['chat.reply', 'chat.post', 'chat.read', 'memory.*', 'schedule.*', 'sessions.*', 'employees.*', 'proposals.*'],
+    toolDeny: [],
+  },
+]
+
+const ago = (db: MockDb, minutes: number) => new Date(db.now() - minutes * 60_000).toISOString()
+
+function seed(db: MockDb): ProposalDetail[] {
+  const base = {
+    requester: { id: CON.ana, name: 'Ana Novak' },
+    requesterAccess: 'member' as const,
+    proposedBy: { employee: MOCK_HR, sessionId: mockId('ses', 'H1') },
+    names: {
+      [PRO.payments]: 'Payments',
+      [PRO.platform]: 'Platform',
+      [CHN.billing]: '#billing',
+      [CHN.deploys]: '#deploys',
+    },
+  }
+  return [
+    {
+      ...base,
+      id: PRP.goals,
+      type: 'employee.new',
+      state: 'pending',
+      title: 'New employee: Goal Coach',
+      summary:
+        'A goal coach for anyone who wants one: it keeps each person’s goals in its own notes, checks in every Monday with people who opted in, and answers “how am I doing” with a short summary. No code tools.',
+      createdAt: ago(db, 42),
+      updatedAt: ago(db, 42),
+      payload: {
+        name: 'Goal Coach',
+        handle: 'goal-coach',
+        role: 'Goal coach',
+        description: 'Helps people set goals, checks in weekly with those who opt in, and summarises progress on request.',
+        personality: 'Encouraging and brief. Celebrates small wins.',
+        instructions:
+          'You help each person keep track of their own goals. Remember each person’s goals and check-ins as memories about them, visible to them only. Every Monday, DM each person who opted in and ask how their goals went. When someone asks “how am I doing”, summarise their goals and the last check-ins in a few lines.',
+        toolAllow: ['chat.reply', 'chat.post', 'chat.read', 'memory.*', 'schedule.*', 'sessions.*', 'time.*'],
+        toolDeny: [],
+        projects: [PRO.payments],
+        channels: [CHN.billing],
+        schedules: [
+          {
+            instruction: 'DM each person who opted in to weekly check-ins and ask how their goals went this week.',
+            every: 'monday at 09:00',
+            timezone: 'Europe/Belgrade',
+          },
+        ],
+        integrations: ['slack'],
+      },
+      held: [
+        {
+          field: 'toolAllow',
+          value: ['mcp.slack.*'],
+          reason: 'only an admin grants code, environments, automation, integrations, the HR tools and wildcards',
+        },
+        {
+          field: 'projects',
+          value: [PRO.platform],
+          reason: "the requester doesn't work on these projects; an admin may add them",
+        },
+        { field: 'limits', value: { maxCostUsdPerDay: 2 }, reason: 'only an admin sets limits' },
+      ],
+      heldCount: 3,
+    },
+    {
+      ...base,
+      id: PRP.billingChange,
+      type: 'employee.change',
+      state: 'pending',
+      title: 'Change to Billing Bot',
+      summary: 'Billing Bot also answers questions about refunds, and posts a Friday summary in #billing.',
+      createdAt: ago(db, 180),
+      updatedAt: ago(db, 180),
+      target: { kind: 'employee', id: EMP.billing, name: 'Billing Bot' },
+      payload: {
+        instructions: 'Answer refund questions too, and follow the refund procedure.',
+        schedules: [
+          {
+            instruction: 'Post a summary of the week’s billing questions in #billing.',
+            every: 'friday at 16:00',
+            channel: 'billing',
+          },
+        ],
+      },
+      current: { instructions: 'Handle billing bugs and invoice questions.', toolAllow: ['**'], toolDeny: [] },
+      held: [],
+      heldCount: 0,
+    },
+    {
+      ...base,
+      requester: { id: CON.bob, name: 'Bob Smith' },
+      id: PRP.standup,
+      type: 'employee.new',
+      state: 'rejected',
+      title: 'New employee: Standup Bot',
+      summary: 'Collects standup notes every morning.',
+      createdAt: ago(db, 60 * 26),
+      updatedAt: ago(db, 60 * 25),
+      payload: { name: 'Standup Bot', role: 'Standups', toolAllow: ['chat.*'] },
+      held: [],
+      heldCount: 0,
+      note: 'Teams run their own standups; let’s not add a bot for it.',
+      decidedBy: { id: CON.ana, name: 'Ana Novak' },
+      decidedAt: ago(db, 60 * 25),
+    },
+  ]
+}
+
+const fail = (status: number, code: 'not_found' | 'validation' | 'conflict', message: string) =>
+  Promise.reject(new ApiRequestError(status, code, message))
+
+const summaryOf = (p: ProposalDetail): ProposalSummary => {
+  const { payload: _p, held, note: _n, decidedBy: _d, decidedAt: _a, result: _r, error: _e, names: _x, current: _c, ...rest } = p
+  return { ...rest, heldCount: held.length }
+}
+
+export function createMockProposalsApi(h: MockProposalsHelpers): ProposalsApi {
+  const items = new Map(seed(h.db).map((p) => [p.id, p]))
+  // The pending ones wait in the admin's inbox.
+  for (const p of items.values())
+    if (p.state === 'pending')
+      h.db.inbox.push({
+        id: `proposal:${p.id}`,
+        type: 'approval',
+        title: `Approve: ${p.title}`,
+        detail: `${p.requester.name} asked ${p.proposedBy.employee.name}${p.held.length ? `; ${p.held.length} items held for you` : ''}`,
+        at: p.createdAt,
+        read: false,
+        employee: p.proposedBy.employee,
+        proposalId: p.id,
+      })
+  const require = (id: string) => items.get(id)
+  const decided = (p: ProposalDetail) => {
+    h.db.inbox = h.db.inbox.filter((i) => i.id !== `proposal:${p.id}`)
+  }
+
+  return {
+    proposals: (q: { state?: ProposalState } = {}) =>
+      h.delay({
+        items: [...items.values()]
+          .filter((p) => !q.state || p.state === q.state)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map(summaryOf),
+      }),
+    async proposal(id) {
+      const p = require(id)
+      return p ? h.delay(structuredClone(p)) : fail(404, 'not_found', `proposal ${id} not found`)
+    },
+    async approveProposal(id, body = {}) {
+      const p = require(id)
+      if (!p) return fail(404, 'not_found', `proposal ${id} not found`)
+      if (p.state === 'approved') return h.delay({ proposal: structuredClone(p), applied: false })
+      if (p.state === 'rejected') return fail(409, 'conflict', 'this proposal was rejected')
+      const payload: EmployeeSetup = body.payload ?? p.payload
+      if (p.type === 'employee.new') {
+        if (!payload.name?.trim()) return fail(422, 'validation', 'name is required')
+        const r = await h.createEmployee({
+          name: payload.name,
+          ...(payload.handle ? { handle: payload.handle } : {}),
+          ...(payload.role ? { role: payload.role } : {}),
+          ...(payload.description ? { description: payload.description } : {}),
+          ...(payload.personality ? { personality: payload.personality } : {}),
+          ...(payload.instructions ? { instructions: payload.instructions } : {}),
+          ...(payload.model ? { model: payload.model } : {}),
+        })
+        p.result = { employeeId: r.employee.id, routerSessionId: r.routerSessionId, scheduleIds: [] }
+      } else {
+        const e = p.target ? h.get<Record<string, unknown>>('employee', p.target.id) : undefined
+        if (e) {
+          if (payload.instructions !== undefined) e.data.instructions = payload.instructions
+          if (payload.personality !== undefined) e.data.personality = payload.personality
+        }
+        p.result = { employeeId: p.target?.id ?? '', applied: Object.keys(payload) }
+      }
+      p.payload = payload
+      p.state = 'approved'
+      p.decidedBy = { id: CON.ana, name: 'Ana Novak' }
+      p.decidedAt = h.iso()
+      p.updatedAt = p.decidedAt
+      if (body.note) p.note = body.note
+      decided(p)
+      return h.delay({ proposal: structuredClone(p), applied: true })
+    },
+    async rejectProposal(id, note) {
+      const p = require(id)
+      if (!p) return fail(404, 'not_found', `proposal ${id} not found`)
+      if (!note?.trim()) return fail(422, 'validation', 'note is required')
+      if (p.state === 'rejected') return h.delay(structuredClone(p))
+      if (p.state !== 'pending') return fail(409, 'conflict', `this proposal is ${p.state}`)
+      Object.assign(p, {
+        state: 'rejected',
+        note: note.trim(),
+        decidedBy: { id: CON.ana, name: 'Ana Novak' },
+        decidedAt: h.iso(),
+        updatedAt: h.iso(),
+      })
+      decided(p)
+      return h.delay(structuredClone(p))
+    },
+    employeePresets: () => h.delay(structuredClone(MOCK_PRESETS)),
+  }
+}

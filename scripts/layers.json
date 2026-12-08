@@ -38,6 +38,7 @@
     "@mp/integration-linear": 2,
     "@mp/integration-gitlab": 2,
     "@mp/integration-github": 2,
+    "@mp/integration-telegram": 2,
     "@mp/sandbox": 3
   },
   "domainOrder": [

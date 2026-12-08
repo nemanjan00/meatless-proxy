@@ -72,6 +72,7 @@ touching the rest.
 | L2 | `@mp/containers-docker` | Docker adapter (dockerode) for `@mp/containers`, including the allowlisting egress proxy sidecar |
 | L2 | `@mp/git-cli` | git CLI adapter for `@mp/git` (`GitCache` and `LocalRepos`) |
 | L2 | `@mp/secrets-store` | encrypted secrets stored through `@mp/store` |
+| L2 | `@mp/integration-slack`, `-telegram`, `-gitlab`, `-github`, `-linear` | the first-party integrations, each an `Integration` from `@mp/mcp`: an MCP server with the system's tools, its webhooks verified and mapped to events, and user lookup. Only the server builds them (`src/integrations/specs.ts`); what chat integrations share (the 👀, answering where asked, following a conversation) is one policy over a `ChatPolicy` per chat (`src/integrations/chat.ts`) |
 | L3 | `@mp/records` | generic extendable records: kinds, schemas, validation, links with roles, docs with id links, backlinks, revisions |
 | L3 | `@mp/directory` | contacts, employees (identity, personality, scope, tool lists), projects, procedures |
 | L3 | `@mp/memory` | memory entries, recall, scoping |

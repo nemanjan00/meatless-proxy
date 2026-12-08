@@ -50,7 +50,7 @@ import { createMockSetupApi } from './setup.ts'
 import { createMockMcpApi } from './mcp.ts'
 import { createMockWebhooksApi } from './webhooks.ts'
 import { createMockAttachmentsApi } from './attachments.ts'
-import { mockFileUrl, mockSniff } from './files.ts'
+import { mockExpiry, mockFileUrl, mockSniff } from './files.ts'
 import { createMockProjectsApi } from './projects.ts'
 import { createMockProceduresApi } from './procedures.ts'
 import { createMockKnowledgeApi } from './knowledge.ts'
@@ -59,6 +59,7 @@ import { createMockActivityApi } from './activity.ts'
 import { createMockLimitsApi } from './limits.ts'
 import { createMockEnvironmentsApi } from './environments.ts'
 import { createMockSchedulesApi } from './schedules.ts'
+import { createMockProposalsApi } from './proposals.ts'
 import { createMockNotificationsApi } from './notifications.ts'
 import { createMockModelsApi } from './models.ts'
 import { createMockChatActivity } from './chat-activity.ts'
@@ -1223,6 +1224,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
             updatedAt: f.updatedAt,
             version: f.version,
             ...(p.startsWith('/shared/') ? { shared: { ownerEmployeeId: mockId('emp', 2), permission: 'read' as const } } : {}),
+            ...mockExpiry(f),
           })
       }
       return delay(
@@ -1231,7 +1233,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
     },
     readFile: (employeeId, p) => {
       const f = db.files.get(employeeId)?.get(p)
-      return f ? delay({ ...f, ...mockSniff(f) }) : fail(notFound('file'))
+      return f ? delay({ ...f, ...mockSniff(f), ...mockExpiry(f) }) : fail(notFound('file'))
     },
     fileUrl: (employeeId, p) => mockFileUrl(db.files.get(employeeId)?.get(p)),
     writeFile: (employeeId, p, content, version, opts = {}) => {
@@ -1253,7 +1255,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
         return fail(new ApiRequestError(409, 'conflict', `${p} changed`, prev ? { version: prev.version } : undefined))
       const next = { path: p, content, encoding, size, version: (prev?.version ?? 0) + 1, updatedAt: iso() }
       files.set(p, next)
-      return delay({ ...next, ...mockSniff(next) })
+      return delay({ ...next, ...mockSniff(next), ...mockExpiry(next) })
     },
 
     secrets: () => delay(db.secrets),
@@ -1329,6 +1331,9 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
 
     // Scheduled tasks and follow-ups (./schedules.ts).
     ...createMockSchedulesApi({ db, delay, get, whoami: () => api.me() }),
+
+    // Proposals an HR employee drafted, and the employee presets (./proposals.ts).
+    ...createMockProposalsApi({ db, iso, delay, get, createEmployee: (b) => api.createEmployee(b) }),
 
     // Who is working on chat threads, and a small simulation when you post (./chat-activity.ts).
     channelActivity: chatActivity.channelActivity,

@@ -1,8 +1,20 @@
-import { ConflictError, DeniedError, NotFoundError, ValidationError, type EventBus, type KindSchema } from '@mp/core'
+import {
+  ConflictError,
+  DeniedError,
+  NotFoundError,
+  ValidationError,
+  errorMessage,
+  systemClock,
+  type Clock,
+  type EventBus,
+  type KindSchema,
+  type Logger,
+} from '@mp/core'
 import type { Records } from '@mp/records'
 import type { Actor, StoredRecord } from '@mp/store'
 import { SHARED_DIR, basename, employeePath, guessMime, isWithin } from './paths.ts'
 import { memoryStorage, type FileStorage, type StoredStat } from './storage.ts'
+import { DEFAULT_TMP_TTL_MS, TMP_DIR, checkTtl, expiryKey, expirySchema, isTmpPath, type Expiry, type ExpiryData } from './tmp.ts'
 
 export type Encoding = 'utf8' | 'base64'
 export type SharePermission = 'read' | 'write'
@@ -62,6 +74,8 @@ export interface FileView {
   /** Changes with every write (the modification time in ms). Pass it back as `expectedVersion`. */
   version: number
   updatedAt: string
+  /** Files under `/tmp`: when the file expires and is deleted. */
+  expiresAt?: string
 }
 
 export interface DirEntry {
@@ -72,11 +86,18 @@ export interface DirEntry {
   mime?: string
   version?: number
   updatedAt?: string
+  /** Files under `/tmp`: when the file expires and is deleted. */
+  expiresAt?: string
 }
 
 export interface WriteFileOptions {
   encoding?: Encoding
   mime?: string
+  /**
+   * Files under `/tmp` only: the file expires this long after the write instead of the default TTL after
+   * its last modification. A later write without it puts the file back on the default.
+   */
+  expiresInMs?: number
   /** Compare-and-swap against the current file version. */
   expectedVersion?: number
   actor?: Actor
@@ -122,6 +143,14 @@ export interface FilesService {
   contactOf(employeeId: string): Promise<string | null>
   /** Publishes `FILE_CHANGED` for changes made outside the service (e.g. by code in a sandbox). */
   notifyChanged(change: FileChanged): void
+  /**
+   * Deletes the expired files under `/tmp` of each owner (and empty directories there older than the TTL),
+   * with their grants, publishing `FILE_CHANGED` deletes. Safe to run concurrently and to interrupt: a file
+   * changed since it was looked at is kept, and what another sweep deleted first is skipped.
+   */
+  sweepTmp(opts: { owners: string[]; now?: number; actor?: Actor }): Promise<{ deleted: number }>
+  /** How long a file under `/tmp` lives after its last modification by default. */
+  readonly tmpTtlMs: number
   /** The same operations for an employee, bound to it. */
   forEmployee(employeeId: string): FsView
   /** Access for a person (a contact without a filesystem of its own): only `/shared` paths. */
@@ -139,6 +168,12 @@ export interface FilesDeps {
    * `contactId` of the `employee` record, when that kind is registered.
    */
   contactOf?: (employeeId: string) => Promise<string | null | undefined> | string | null | undefined
+  /** For expiry under `/tmp`. Default: the system clock. */
+  clock?: Clock
+  /** How long a file under `/tmp` lives after its last modification. Default `DEFAULT_TMP_TTL_MS` (7 days). */
+  tmpTtlMs?: number
+  /** Reports what a sweep couldn't delete. */
+  logger?: Logger
 }
 
 interface Reader {
@@ -187,8 +222,18 @@ export function decodeContent(content: string, encoding: Encoding): Uint8Array {
 export const versionOf = (s: StoredStat) => Math.floor(s.mtimeMs)
 
 /** Registers the `fs_share` kind and returns the filesystem service. */
-export function createFiles({ records, storage = memoryStorage(), bus, contactOf }: FilesDeps): FilesService {
+export function createFiles({
+  records,
+  storage = memoryStorage(),
+  bus,
+  contactOf,
+  clock = systemClock,
+  tmpTtlMs = DEFAULT_TMP_TTL_MS,
+  logger,
+}: FilesDeps): FilesService {
   if (!records.kinds.has('fs_share')) records.kinds.define(shareSchema)
+  if (!records.kinds.has('fs_expiry')) records.kinds.define(expirySchema)
+  if (!(tmpTtlMs > 0)) throw new ValidationError('tmpTtlMs must be positive')
 
   const resolveContact = async (employeeId: string): Promise<string | null> => {
     if (contactOf) return (await contactOf(employeeId)) ?? null
@@ -239,12 +284,67 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
 
   const isDangling = async (s: Share) => (await storage.stat(s.data.ownerEmployeeId, s.data.path).catch(() => null)) === null
 
-  const entryOf = (s: StoredStat, prefix: string): DirEntry => ({
+  // ─── /tmp expiry ───
+  // The default needs no state: a file's expiry is its modification time plus the TTL. Only a lifetime a
+  // write asked for is a record, and only for the version it was written as.
+
+  /** The expiry records of an owner under a path, by path. */
+  const expiriesOf = async (owner: string, under = TMP_DIR): Promise<Map<string, Expiry>> => {
+    const { items } = await records.query<ExpiryData>('fs_expiry', { where: { ownerEmployeeId: owner } })
+    return new Map(items.filter((r) => isWithin(under, r.data.path)).map((r) => [r.data.path, r]))
+  }
+
+  /** When a file under `/tmp` expires, in ms. */
+  const expiryOf = (s: StoredStat, rec: Expiry | null | undefined) =>
+    rec && rec.data.version === versionOf(s) ? Date.parse(rec.data.expiresAt) : versionOf(s) + tmpTtlMs
+
+  const dropRecord = async (kind: string, id: string, actor?: Actor) => {
+    try {
+      await records.delete(kind, id, { cascade: true, ...(actor ? { actor } : {}) })
+    } catch (e) {
+      // Another sweep or delete got there first.
+      if (!(e instanceof NotFoundError)) throw e
+    }
+  }
+
+  /** Gives one version of a file a lifetime of its own. */
+  const setExpiry = async (owner: string, path: string, version: number, expiresAt: number, actor?: Actor) => {
+    const data: ExpiryData = { ownerEmployeeId: owner, path, version, expiresAt: new Date(expiresAt).toISOString() }
+    const key = expiryKey(owner, path)
+    const o = actor ? { actor } : {}
+    const existing = await records.getByKey<ExpiryData>('fs_expiry', key)
+    if (existing) return records.update<ExpiryData>('fs_expiry', existing.id, data, o)
+    try {
+      return await records.create<ExpiryData>('fs_expiry', data, { ...o, key })
+    } catch (e) {
+      if (!(e instanceof ConflictError)) throw e
+      const again = await records.getByKey<ExpiryData>('fs_expiry', key)
+      if (!again) throw e
+      return records.update<ExpiryData>('fs_expiry', again.id, data, o)
+    }
+  }
+
+  /** Puts a file back on the default lifetime. */
+  const clearExpiry = async (owner: string, path: string, actor?: Actor) => {
+    const r = await records.getByKey<ExpiryData>('fs_expiry', expiryKey(owner, path))
+    if (r) await dropRecord('fs_expiry', r.id, actor)
+  }
+
+  const expiresAtField = (s: StoredStat, recs: Map<string, Expiry> | null) =>
+    recs && s.type === 'file' && isTmpPath(s.path) ? { expiresAt: new Date(expiryOf(s, recs.get(s.path))).toISOString() } : {}
+
+  const entryOf = (s: StoredStat, prefix: string, recs: Map<string, Expiry> | null = null): DirEntry => ({
     name: basename(s.path),
     path: `${prefix}${s.path}`,
     type: s.type,
     ...(s.type === 'file'
-      ? { size: s.size, mime: guessMime(s.path, 'utf8'), version: versionOf(s), updatedAt: new Date(s.mtimeMs).toISOString() }
+      ? {
+          size: s.size,
+          mime: guessMime(s.path, 'utf8'),
+          version: versionOf(s),
+          updatedAt: new Date(s.mtimeMs).toISOString(),
+          ...expiresAtField(s, recs),
+        }
       : {}),
   })
 
@@ -277,9 +377,10 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
     }
     const here = await storage.stat(t.owner, t.path)
     if (!here) return []
+    const recs = isWithin(TMP_DIR, t.path) ? await expiriesOf(t.owner) : null
     if (here.type === 'file') {
       if (t.shared && !permission(shares, here.path)) throw new DeniedError(`no read access to ${t.prefix}${t.path}`)
-      return [entryOf(here, t.prefix)]
+      return [entryOf(here, t.prefix, recs)]
     }
     const entries: DirEntry[] = []
     for (const child of await storage.list(t.owner, t.path)) {
@@ -289,7 +390,7 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
         const onTheWay = child.type === 'dir' && shares.some((s) => isWithin(child.path, s.data.path))
         if (!inside && !onTheWay) continue
       }
-      entries.push(entryOf(child, t.prefix))
+      entries.push(entryOf(child, t.prefix, recs))
     }
     if (!t.shared && t.path === '/') {
       // An own directory can't be called `shared`: that name is where shares show up.
@@ -305,7 +406,14 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
     return t
   }
 
-  const view = (owner: string, s: StoredStat, prefix: string, bytes: Uint8Array, encoding?: Encoding): FileView => {
+  const view = (
+    owner: string,
+    s: StoredStat,
+    prefix: string,
+    bytes: Uint8Array,
+    encoding?: Encoding,
+    expiry?: Expiry | null,
+  ): FileView => {
     const c = encoding === 'utf8' ? { content: new TextDecoder().decode(bytes), encoding } : encodeContent(bytes)
     return {
       id: `${owner}:${s.path}`,
@@ -318,6 +426,7 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
       mime: guessMime(s.path, c.encoding),
       version: versionOf(s),
       updatedAt: new Date(s.mtimeMs).toISOString(),
+      ...(isTmpPath(s.path) ? { expiresAt: new Date(expiryOf(s, expiry)).toISOString() } : {}),
     }
   }
 
@@ -328,7 +437,8 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
     if (!s) throw new NotFoundError('file', `${t.prefix}${t.path}`)
     if (s.type === 'dir') throw new ValidationError(`${t.prefix}${t.path} is a directory`)
     const bytes = await storage.read(t.owner, t.path)
-    return view(t.owner, { ...s, size: bytes.length }, t.prefix, bytes)
+    const expiry = isTmpPath(t.path) ? await records.getByKey<ExpiryData>('fs_expiry', expiryKey(t.owner, t.path)) : null
+    return view(t.owner, { ...s, size: bytes.length }, t.prefix, bytes, undefined, expiry)
   }
 
   const write = async (reader: Reader, path: string, content: string, opts: WriteFileOptions = {}): Promise<FileView> => {
@@ -337,6 +447,16 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
     if (t.path === '/') throw new ValidationError('/ is a directory')
     const encoding = opts.encoding ?? 'utf8'
     const bytes = decodeContent(content, encoding)
+    let ttl: number | undefined
+    if (opts.expiresInMs !== undefined) {
+      if (!isTmpPath(t.path))
+        throw new ValidationError(
+          `only files under ${TMP_DIR} expire; write to ${t.prefix}${TMP_DIR}/${basename(t.path)} for a file that should`,
+        )
+      const checked = checkTtl(opts.expiresInMs)
+      if (typeof checked === 'string') throw new ValidationError(checked)
+      ttl = checked
+    }
     if (opts.expectedVersion !== undefined) {
       const cur = await storage.stat(t.owner, t.path)
       if (!cur && opts.expectedVersion > 0) throw new NotFoundError('file', `${t.prefix}${t.path}`)
@@ -344,8 +464,11 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
         throw new ConflictError(`${t.prefix}${t.path} changed since version ${opts.expectedVersion}`, { version: versionOf(cur) })
     }
     const s = await storage.write(t.owner, t.path, bytes)
+    let expiry: Expiry | null = null
+    if (ttl !== undefined) expiry = await setExpiry(t.owner, t.path, versionOf(s), clock.now() + ttl, opts.actor)
+    else if (isTmpPath(t.path)) await clearExpiry(t.owner, t.path, opts.actor)
     changed({ ownerEmployeeId: t.owner, op: 'write', path: t.path, ...(opts.actor ? { actor: opts.actor } : {}) })
-    return view(t.owner, s, t.prefix, bytes, encoding)
+    return view(t.owner, s, t.prefix, bytes, encoding, expiry)
   }
 
   /** Grants of `owner` on `path` or anything under it. */
@@ -360,8 +483,11 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
     await authorize(reader, dst, 'write')
     if (src.path === '/' || dst.path === '/') throw new ValidationError("/ can't be moved")
     if (src.path === dst.path) return
+    const touchesTmp = isWithin(TMP_DIR, src.path) || isWithin(TMP_DIR, dst.path)
+    const before = touchesTmp ? await expiriesOf(src.owner, src.path) : new Map<string, Expiry>()
     await storage.move(src.owner, src.path, dst.path, opts.overwrite ? { overwrite: true } : {})
     const o = opts.actor ? { actor: opts.actor } : {}
+    if (touchesTmp) await moveExpiries(src.owner, src.path, dst.path, before, opts.actor)
     // Grants follow what they grant.
     for (const g of await grantsUnder(src.owner, src.path)) {
       const path = `${dst.path}${g.data.path.slice(src.path.length)}`
@@ -371,6 +497,26 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
       await records.update<ShareData>('fs_share', g.id, { path }, { ...o, key })
     }
     changed({ ownerEmployeeId: src.owner, op: 'move', path: dst.path, from: src.path, ...o })
+  }
+
+  /**
+   * Lifetimes follow a move. A file moved into `/tmp` from outside gets the default lifetime from now, not
+   * from its (maybe old) modification time; one moved out of `/tmp` no longer expires.
+   */
+  const moveExpiries = async (owner: string, from: string, to: string, before: Map<string, Expiry>, actor?: Actor) => {
+    for (const r of before.values()) await dropRecord('fs_expiry', r.id, actor)
+    if (!isWithin(TMP_DIR, to)) return
+    const now = clock.now()
+    for (const f of await storage.walk(owner, to)) {
+      if (!isTmpPath(f.path)) continue
+      const old = `${from}${f.path.slice(to.length)}`
+      const rec = before.get(old)
+      if (rec && rec.data.version === versionOf(f))
+        await setExpiry(owner, f.path, versionOf(f), Date.parse(rec.data.expiresAt), actor)
+      else if (!isTmpPath(old)) await setExpiry(owner, f.path, versionOf(f), now + tmpTtlMs, actor)
+      // A file moved over another: the replaced one's lifetime isn't this one's.
+      else await clearExpiry(owner, f.path, actor)
+    }
   }
 
   const del = async (reader: Reader, path: string, opts: { recursive?: boolean; actor?: Actor } = {}) => {
@@ -387,7 +533,56 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
     }
     const o = opts.actor ? { actor: opts.actor } : {}
     for (const g of await grantsUnder(t.owner, t.path)) await records.delete('fs_share', g.id, { cascade: true, ...o })
+    if (isWithin(TMP_DIR, t.path))
+      for (const r of (await expiriesOf(t.owner, t.path)).values()) await dropRecord('fs_expiry', r.id, opts.actor)
     changed({ ownerEmployeeId: t.owner, op: 'delete', path: t.path, ...o })
+  }
+
+  /** Directories under `dir`, deepest first. Storage never lists links, so none is followed. */
+  const dirsUnder = async (owner: string, dir: string): Promise<StoredStat[]> => {
+    const out: StoredStat[] = []
+    for (const c of await storage.list(owner, dir)) if (c.type === 'dir') out.push(...(await dirsUnder(owner, c.path)), c)
+    return out
+  }
+
+  const sweepOwner = async (owner: string, now: number, actor: Actor): Promise<number> => {
+    const top = await storage.stat(owner, TMP_DIR)
+    const recs = await expiriesOf(owner)
+    let deleted = 0
+    if (top?.type === 'dir') {
+      for (const f of await storage.walk(owner, TMP_DIR)) {
+        if (!isTmpPath(f.path) || now < expiryOf(f, recs.get(f.path))) continue
+        // A write since the walk renews the file: delete only the version that expired.
+        const cur = await storage.stat(owner, f.path)
+        if (cur?.type !== 'file' || versionOf(cur) !== versionOf(f)) continue
+        try {
+          await storage.delete(owner, f.path)
+        } catch (e) {
+          // Another sweep deleted it, or a link appeared on the way: neither is ours to delete.
+          if (e instanceof NotFoundError || e instanceof DeniedError) continue
+          throw e
+        }
+        for (const g of await grantsUnder(owner, f.path)) await dropRecord('fs_share', g.id, actor)
+        const rec = recs.get(f.path)
+        if (rec) await dropRecord('fs_expiry', rec.id, actor)
+        recs.delete(f.path)
+        changed({ ownerEmployeeId: owner, op: 'delete', path: f.path, actor })
+        deleted++
+      }
+      // Empty directories code left behind, once they are as old as a file would be. Deleting one
+      // without `recursive` fails if anything was written into it meanwhile.
+      for (const d of await dirsUnder(owner, TMP_DIR)) {
+        if (now < Math.floor(d.mtimeMs) + tmpTtlMs) continue
+        if ((await storage.list(owner, d.path)).length) continue
+        await storage.delete(owner, d.path).catch(() => undefined)
+      }
+    }
+    // Lifetimes of files that are gone (deleted by code, or /tmp replaced by something else).
+    for (const r of recs.values()) {
+      const s = await storage.stat(owner, r.data.path).catch(() => null)
+      if (s?.type !== 'file') await dropRecord('fs_expiry', r.id, actor)
+    }
+    return deleted
   }
 
   const bind = (getReader: () => Promise<Reader>): FsView => ({
@@ -446,6 +641,21 @@ export function createFiles({ records, storage = memoryStorage(), bus, contactOf
     },
 
     isDangling,
+    tmpTtlMs,
+
+    async sweepTmp({ owners, now = clock.now(), actor = { type: 'system', id: 'files.tmp-sweep' } }) {
+      let deleted = 0
+      for (const owner of owners) {
+        try {
+          deleted += await sweepOwner(owner, now, actor)
+        } catch (e) {
+          // One owner's trouble (a link where /tmp should be, a bad id) doesn't stop the others.
+          logger?.warn('could not sweep expired files', { owner, err: errorMessage(e) })
+        }
+      }
+      return { deleted }
+    },
+
     contactOf: resolveContact,
     notifyChanged: changed,
     forEmployee: (employeeId) => bind(() => readerOf(employeeId)),

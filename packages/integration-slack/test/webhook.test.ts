@@ -623,6 +623,41 @@ describe('resolveUser', () => {
     slack.users.set('U3', { id: 'U3', name: 'nomail' })
     expect(await slackIntegration.resolveUser?.('U3')).toEqual({ handle: { system: 'slack', id: 'U3' }, displayName: 'nomail' })
   })
+  it("returns a profile picture the user chose, never Slack's default one", async () => {
+    const pic = 'https://avatars.slack-edge.com/2026-01-01/1_abc_192.png'
+    slack.users.set('U6', {
+      id: 'U6',
+      name: 'bo',
+      real_name: 'Bo',
+      profile: { is_custom_image: true, image_72: 'https://avatars.slack-edge.com/2026-01-01/1_abc_72.png', image_192: pic },
+    })
+    expect((await slackIntegration.resolveUser?.('U6'))?.avatarUrl).toBe(pic)
+    // Only image_72: that one.
+    slack.users.set('U6', { id: 'U6', name: 'bo', profile: { image_72: 'https://avatars.slack-edge.com/x_72.png' } })
+    expect((await slackIntegration.resolveUser?.('U6'))?.avatarUrl).toBe('https://avatars.slack-edge.com/x_72.png')
+    // The generated default (a Gravatar falling back to Slack's placeholder): no picture.
+    slack.users.set('U6', {
+      id: 'U6',
+      name: 'bo',
+      profile: {
+        is_custom_image: false,
+        image_192: 'https://secure.gravatar.com/avatar/0123.jpg?s=192&d=https%3A%2F%2Fa.slack-edge.com%2Fava_0001-192.png',
+      },
+    })
+    expect(await slackIntegration.resolveUser?.('U6')).not.toHaveProperty('avatarUrl')
+    // Not on Slack's image CDN, or not https: left out.
+    slack.users.set('U6', { id: 'U6', name: 'bo', profile: { image_192: 'https://secure.gravatar.com/avatar/0123.jpg' } })
+    expect(await slackIntegration.resolveUser?.('U6')).not.toHaveProperty('avatarUrl')
+    slack.users.set('U6', {
+      id: 'U6',
+      name: 'bo',
+      profile: { image_192: 'http://avatars.slack-edge.com/x.png', image_72: 'not a url' },
+    })
+    expect(await slackIntegration.resolveUser?.('U6')).not.toHaveProperty('avatarUrl')
+    // Bots get no picture (they never become people).
+    slack.users.set('UB2', { id: 'UB2', name: 'ci', is_bot: true, profile: { is_custom_image: true, image_192: pic } })
+    expect(await slackIntegration.resolveUser?.('UB2')).not.toHaveProperty('avatarUrl')
+  })
   it('leaves out a display name equal to the real name, and marks bots and Slackbot', async () => {
     slack.users.set('U5', { id: 'U5', name: 'Same', real_name: 'Same' })
     expect((await slackIntegration.resolveUser?.('U5'))?.displayName).toBeUndefined()

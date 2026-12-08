@@ -102,8 +102,13 @@ const received = (args: unknown) => {
   return text.length > 300 ? `${text.slice(0, 300)}…` : text
 }
 
-const allowedBy = (name: string, lists: ToolLists) =>
-  (lists.allow ?? []).some((p) => globMatch(p, name)) && !(lists.deny ?? []).some((p) => globMatch(p, name))
+/** Whether an allow pattern names the tool's namespace literally (`employees.*` for `employees.propose`), not by a wildcard. */
+export const namesNamespace = (pattern: string, name: string): boolean =>
+  pattern.split('.')[0] === name.split('.')[0] && !/[*?]/.test(pattern.split('.')[0] ?? '')
+
+const allowedBy = (def: ToolDefinition, lists: ToolLists) =>
+  (lists.allow ?? []).some((p) => globMatch(p, def.name) && (!def.optIn || namesNamespace(p, def.name))) &&
+  !(lists.deny ?? []).some((p) => globMatch(p, def.name))
 
 /** An in-process tool registry. */
 export function createToolRegistry(): ToolRegistry {
@@ -129,8 +134,11 @@ export function createToolRegistry(): ToolRegistry {
     },
     get: (name) => tools.get(name) ?? null,
     list: () => [...tools.values()].map((t) => t.def).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
-    allowed: (lists) => registry.list().filter((d) => allowedBy(d.name, lists)),
-    isAllowed: (name, lists) => tools.has(name) && allowedBy(name, lists),
+    allowed: (lists) => registry.list().filter((d) => allowedBy(d, lists)),
+    isAllowed: (name, lists) => {
+      const t = tools.get(name)
+      return !!t && allowedBy(t.def, lists)
+    },
     specs(names) {
       return [...new Set(names)].sort().map((n) => {
         const t = tools.get(n)

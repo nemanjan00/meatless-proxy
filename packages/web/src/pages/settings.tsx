@@ -30,6 +30,7 @@ import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { NetworkSetting } from '@/components/network-setting.tsx'
 import { WatchedChannels, cleanWatch } from '@/components/watched-channels.tsx'
 import { NewEmployeeButton } from '@/components/new-employee-dialog.tsx'
+import { ProposalsLink } from '@/pages/proposals.tsx'
 import { RecordPicker } from '@/components/record-picker.tsx'
 import { ModelPicker } from '@/components/model-picker.tsx'
 import { Button } from '@/components/ui/button.tsx'
@@ -291,8 +292,9 @@ function Employees() {
   return (
     <div className="flex flex-col gap-6 md:flex-row">
       <div className="flex shrink-0 flex-col md:w-48">
-        <div className="mb-2">
+        <div className="mb-2 flex flex-col gap-1">
           <NewEmployeeButton />
+          <ProposalsLink />
         </div>
         {employees.map((e) => (
           <button
@@ -447,6 +449,7 @@ function Secrets() {
 /** The first-party integrations, in the order the employee page shows them (docs/spec.md#integrations). */
 const INTEGRATIONS = [
   { name: 'slack', label: 'Slack' },
+  { name: 'telegram', label: 'Telegram' },
   { name: 'gitlab', label: 'GitLab' },
   { name: 'github', label: 'GitHub' },
   { name: 'linear', label: 'Linear' },
@@ -465,8 +468,8 @@ function Integrations() {
   return (
     <div className="max-w-[760px]" data-testid="integrations-overview">
       <p className="mb-4 text-fg-tertiary">
-        Each employee connects Slack, GitLab, GitHub and Linear as its own account, with a guided setup on its page that checks
-        every step. GitLab webhooks register themselves{' '}
+        Each employee connects Slack, Telegram, GitLab, GitHub and Linear as its own account, with a guided setup on its page that
+        checks every step. GitLab webhooks register themselves{' '}
         {d.gitlabHooks.enabled ? (
           <>
             with {d.gitlabHooks.provisioningToken ? 'the provisioning token' : 'each employee’s own token'}
@@ -491,7 +494,7 @@ function Integrations() {
         )}
       </p>
       <div className="overflow-hidden rounded-xl border">
-        <div className="grid h-8 grid-cols-[1fr_repeat(4,6.5rem)_5rem] items-center gap-2 border-b bg-level-1 px-3 text-micro text-fg-tertiary">
+        <div className="grid h-8 grid-cols-[1fr_repeat(5,5.75rem)_5rem] items-center gap-2 border-b bg-level-1 px-3 text-micro text-fg-tertiary">
           <span>Employee</span>
           {INTEGRATIONS.map((i) => (
             <span key={i.name}>{i.label}</span>
@@ -509,7 +512,7 @@ function Integrations() {
           ]
           return (
             <div key={e.id} className="border-b last:border-0" data-testid="integrations-row">
-              <div className="grid h-9 grid-cols-[1fr_repeat(4,6.5rem)_5rem] items-center gap-2 px-3">
+              <div className="grid h-9 grid-cols-[1fr_repeat(5,5.75rem)_5rem] items-center gap-2 px-3">
                 <NavLink
                   to={`/employees/${e.id}`}
                   className="flex min-w-0 items-center gap-2 text-fg-secondary hover:text-foreground"

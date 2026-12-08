@@ -182,3 +182,98 @@ describe('schedule tools and the router', () => {
       expect(excluded(n), n).toBe(true)
   })
 })
+
+describe('task names', () => {
+  const SYSTEM = { type: 'system' as const, id: 'test' }
+
+  it('takes a name when given, without asking the model', async () => {
+    const t = await stack()
+    const calls: string[] = []
+    t.deps.nameTask = async (i) => {
+      calls.push(i.instruction)
+      return 'Model name'
+    }
+    const out = await t.out('schedule.create', {
+      instruction: 'Every weekday, collect merged MRs and open incidents and post a brief for the team',
+      name: '  Daily   engineering brief ',
+      every: 'weekday at 09:00',
+    })
+    expect(out.name).toBe('Daily engineering brief')
+    const task = await scheduleService(t.deps).tasks.require(out.id)
+    expect(task.data.name).toBe('Daily engineering brief')
+    expect((await t.sessions.require(task.data.sessionId!)).data.title).toBe('Scheduled: Daily engineering brief')
+    const f = await t.out('sessions.follow_up', { note: 'check CI on !42', name: 'Recheck CI on !42', in: '1 hour' })
+    expect(f.name).toBe('Recheck CI on !42')
+    expect(calls).toEqual([])
+    expect(errorOf(await t.call('schedule.create', { instruction: 'x', name: ' ', in: '1 hour' }))).toMatch(/name/)
+    expect(errorOf(await t.call('schedule.create', { instruction: 'x', name: 'n'.repeat(81), in: '1 hour' }))).toMatch(
+      /at most 80/,
+    )
+  })
+
+  it('asks the model for one when none is given, and cleans its answer', async () => {
+    const t = await stack()
+    const seen: Record<string, unknown>[] = []
+    t.deps.nameTask = async ({ signal, ...i }) => {
+      seen.push(i)
+      expect(signal.aborted).toBe(false)
+      return i.kind === 'follow_up' ? 'Name: "Recheck CI on !42."' : '**Daily engineering brief**\nbecause it runs daily'
+    }
+    const out = await t.out('schedule.create', {
+      instruction: 'Every weekday, collect merged MRs and open incidents and post a brief for the team',
+      every: 'weekday at 09:00',
+    })
+    expect(out.name).toBe('Daily engineering brief')
+    const f = await t.out('sessions.follow_up', { note: 'check CI on !42 and poke the reviewer', in: '1 hour' })
+    expect(f.name).toBe('Recheck CI on !42')
+    expect(seen).toEqual([
+      expect.objectContaining({ kind: 'task', employeeId: t.employee.id, requesterId: t.ana.id, sessionId: t.session.id }),
+      expect.objectContaining({ kind: 'follow_up', instruction: 'check CI on !42 and poke the reviewer' }),
+    ])
+  })
+
+  it('falls back to the start of the instruction when the model fails, answers nothing, or is too slow', async () => {
+    const t = await stack()
+    const svc = scheduleService(t.deps)
+    const instruction = '## Weekly numbers\nPost revenue, refunds and churn for the week in #billing, with a chart.'
+    t.deps.nameTask = async () => {
+      throw new Error('model unavailable')
+    }
+    expect((await t.out('schedule.create', { instruction, every: 'friday at 16:00' })).name).toBe('Weekly numbers')
+    t.deps.nameTask = async () => '  \n '
+    expect((await t.out('schedule.create', { instruction: 'ping Bo: lunch anyone?', in: '1 hour' })).name).toBe(
+      'Ping Bo: lunch anyone?',
+    )
+    let aborted = false
+    t.deps.nameTaskTimeoutMs = 20
+    t.deps.nameTask = ({ signal }) =>
+      new Promise((resolve) => {
+        signal.addEventListener('abort', () => {
+          aborted = true
+        })
+        setTimeout(() => resolve('Too late'), 5_000).unref?.()
+      })
+    const long = 'Look through every open merge request in the payments project and leave a short review comment on each one'
+    const slow = await svc.create(
+      { employeeId: t.employee.id, instruction: long, when: { type: 'cron', cron: '0 9 * * 1' }, timezone: 'UTC' },
+      SYSTEM,
+    )
+    expect(slow.data.name).toBe('Look through every open merge request in the payments…')
+    expect(aborted).toBe(true)
+    // Without a namer at all, the same.
+    t.deps.nameTask = undefined
+    expect(await svc.nameFor({ instruction: '- check the queue', kind: 'task', employeeId: t.employee.id })).toBe(
+      'Check the queue',
+    )
+  })
+
+  it('renames with schedule.update, and refuses an empty name', async () => {
+    const t = await stack()
+    const a = await t.out('schedule.create', { instruction: 'Weekly numbers for Ana', every: 'friday at 16:00' })
+    expect(a.name).toBe('Weekly numbers for Ana')
+    const renamed = await t.out('schedule.update', { id: a.id, name: 'Friday numbers' })
+    expect(renamed).toMatchObject({ name: 'Friday numbers', instruction: 'Weekly numbers for Ana' })
+    expect(errorOf(await t.call('schedule.update', { id: a.id, name: '' }))).toMatch(/name must not be empty/)
+    expect((await scheduleService(t.deps).tasks.require(a.id)).data.name).toBe('Friday numbers')
+  })
+})

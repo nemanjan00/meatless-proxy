@@ -8,6 +8,7 @@ import { listApiTokens, revokeApiToken } from '../auth/api-tokens.ts'
 import { principalOf } from '../auth/guard.ts'
 import { LOGIN_LINK_TTL_MS, contactByEmail, createLoginLink } from '../auth/sessions.ts'
 import type { ChatVisibility } from '../auth/visibility.ts'
+import { ADMIN_AVATAR_SOURCE, allowedAvatarUrl, defineAvatarFields } from '../integrations/avatars.ts'
 import { BadRequestError, boolParam, jsonBody, requireString } from '../http/util.ts'
 import { actorOf } from '../http/views.ts'
 import type { Services } from '../services.ts'
@@ -278,6 +279,7 @@ export async function sendSignInDm(
 export function peopleRoutes(s: Services, vis: ChatVisibility): Hono {
   const app = new Hono()
   defineAuthKinds(s.records)
+  defineAvatarFields(s.records)
   if (!s.records.kinds.has(REQUEST_KIND)) s.records.kinds.define(requestSchema)
   const me = (c: Context) => {
     const p = principalOf(c)
@@ -330,6 +332,16 @@ export function peopleRoutes(s: Services, vis: ChatVisibility): Hono {
         c.req.query(),
       ),
     )
+  })
+
+  // Everyone's profile picture by contact id, for avatars anywhere in the UI (only those with one).
+  app.get('/api/people/avatars', async (c) => {
+    const out: Api.PersonAvatars = {}
+    for (const x of await readAll<ContactData>(s, 'contact')) {
+      const url = x.data.avatarUrl
+      if (typeof url === 'string' && url) out[x.id] = url
+    }
+    return c.json(out)
   })
 
   app.get('/api/people/:id', async (c) => c.json(await detail(c, c.req.param('id'))))
@@ -431,6 +443,21 @@ export function peopleRoutes(s: Services, vis: ChatVisibility): Hono {
       }
       patch.access = access
     }
+    // The profile picture: an admin hides it (null), sets another one, or goes back to the integration's (avatarSync).
+    let syncAvatar = false
+    if (body.avatarUrl !== undefined || body.avatarSync !== undefined) {
+      if (me(c).access !== 'admin') throw new DeniedError("only admins change someone's profile picture")
+      if (body.avatarSync !== undefined && body.avatarSync !== true) throw new BadRequestError('avatarSync must be true')
+      if (body.avatarSync && body.avatarUrl !== undefined) throw new BadRequestError('send avatarUrl or avatarSync, not both')
+      if (body.avatarSync) {
+        Object.assign(patch, { avatarUrl: undefined, avatarSource: undefined, avatarFetchedAt: undefined })
+        syncAvatar = true
+      } else if (body.avatarUrl === null) {
+        Object.assign(patch, { avatarUrl: undefined, avatarSource: ADMIN_AVATAR_SOURCE, avatarFetchedAt: undefined })
+      } else if (typeof body.avatarUrl === 'string' && allowedAvatarUrl(body.avatarUrl.trim())) {
+        Object.assign(patch, { avatarUrl: body.avatarUrl.trim(), avatarSource: ADMIN_AVATAR_SOURCE, avatarFetchedAt: undefined })
+      } else throw new BadRequestError("avatarUrl must be an https link to Slack's image CDN (*.slack-edge.com), or null")
+    }
     if (!Object.keys(patch).length) throw new BadRequestError('nothing to change')
     try {
       await s.directory.contacts.update(contact.id, patch, {
@@ -442,6 +469,12 @@ export function peopleRoutes(s: Services, vis: ChatVisibility): Hono {
         throw new ConflictError('someone else changed them meanwhile: reload and try again')
       throw e
     }
+    if (syncAvatar && s.integrations)
+      await s.integrations.avatars
+        .refresh(contact.id)
+        .catch((err) =>
+          s.logger.warn('could not read the profile picture again', { contactId: contact.id, err: errorMessage(err) }),
+        )
     return c.json(await detail(c, contact.id))
   })
 

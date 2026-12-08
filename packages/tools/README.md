@@ -7,7 +7,7 @@ The tool registry and the execution contract between the runner (which calls too
 - Types: `EffectClass`, `ToolDefinition`, `ToolContext`, `ControlSignal`, `ToolResult`, `ToolHandler`, `ToolLists`, `ToolRegistry`, `RETHROWN_ERROR_CODES`.
 - `createToolRegistry()` -> `ToolRegistry`:
   - `register(def, handler, { replace? })` (`ConflictError` on duplicates or provider-name clashes), `unregister`, `get`, `list()` (sorted).
-  - `allowed({ allow, deny })`, `isAllowed(name, lists)`: `globMatch` patterns, deny wins, nothing allowed by default. `*` stays within a dot segment (`mcp.linear.*`), `**` crosses segments (`mcp.**`).
+  - `allowed({ allow, deny })`, `isAllowed(name, lists)`: `globMatch` patterns, deny wins, nothing allowed by default. `*` stays within a dot segment (`mcp.linear.*`), `**` crosses segments (`mcp.**`). A definition with `optIn: true` (the HR tools) is allowed only by a pattern that names its namespace (`employees.*`, `employees.propose`), never by one that starts with a wildcard (`**`, `*.propose`); `namesNamespace(pattern, name)`.
   - `specs(names)`: OpenAI tool specs sorted by tool name with provider-safe names (`.` -> `__`, other invalid chars -> `_`, >64 chars shortened with a hash). `providerName(name)`, `resolveProviderName(providerName)`.
   - `execute(name, args, ctx)`: unknown tool throws `NotFoundError`; bad arguments (not an object, missing `required`, wrong top-level `type`) return `{ output: { error }, isError: true }` without calling the handler; handler errors are returned the same way, **except** `MpError`s with code `denied`, `limit` or `unavailable` and any error after `ctx.signal` aborted, which are rethrown for the runner (policy, pause, retry, cancellation).
 - `checkArgs(schema, args)`, `toProviderName(name)`.

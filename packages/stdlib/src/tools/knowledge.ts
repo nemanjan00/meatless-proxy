@@ -1,4 +1,5 @@
 import { NotFoundError, ValidationError, isMpError, type Json } from '@mp/core'
+import { parseDuration } from '@mp/events'
 import type { Memory, MemoryKind } from '@mp/memory'
 import { chapters, type DocData } from '@mp/records'
 import { snippet } from '@mp/sessions'
@@ -386,20 +387,26 @@ export function registerKnowledgeTools(kit: Kit): void {
   // ─── files ───
 
   const fsOf = (ctx: ToolContext) => files.forEmployee(ctx.employeeId)
+  const ttlDays = Math.round((files.tmpTtlMs / 86_400_000) * 10) / 10
+  const TMP_NOTE = `Files under /tmp expire ${ttlDays} days after their last change (fs.write expiresIn sets another lifetime) and are then deleted: use it for scratch output, exports and one-off files people need only briefly, e.g. a CSV you attach in a thread.`
 
   kit.tool(
     {
       name: 'fs.list',
-      description: `List a directory of your own filesystem (default /). What others share with you is under /shared/<owner>/…. ${SANDBOX_PATHS_NOTE}`,
+      description: `List a directory of your own filesystem (default /). What others share with you is under /shared/<owner>/…. Files under /tmp show when they expire. ${SANDBOX_PATHS_NOTE}`,
       effect: 'read',
       params: { properties: { path: { type: 'string' } } },
     },
     async (a, ctx) => {
       const entries = await fsOf(ctx).list(a.path ?? '/')
       return ok({
-        entries: entries
-          .slice(0, 500)
-          .map((e) => ({ name: e.name, path: e.path, type: e.type, ...(e.size !== undefined ? { size: e.size } : {}) })),
+        entries: entries.slice(0, 500).map((e) => ({
+          name: e.name,
+          path: e.path,
+          type: e.type,
+          ...(e.size !== undefined ? { size: e.size } : {}),
+          ...(e.expiresAt ? { expiresAt: e.expiresAt } : {}),
+        })),
         ...(entries.length > 500 ? { note: `showing 500 of ${entries.length}` } : {}),
       })
     },
@@ -420,6 +427,7 @@ export function registerKnowledgeTools(kit: Kit): void {
         mime: f.mime,
         encoding: f.encoding,
         version: f.version,
+        ...(f.expiresAt ? { expiresAt: f.expiresAt } : {}),
         content: f.encoding === 'utf8' ? clip(f.content, 20000) : f.size > 15000 ? '(binary; too large to show)' : f.content,
       })
     },
@@ -428,13 +436,17 @@ export function registerKnowledgeTools(kit: Kit): void {
   kit.tool(
     {
       name: 'fs.write',
-      description: `Create or replace a file in your filesystem. Writing under /shared/<owner>/… needs a write share. Binary files, e.g. a PNG to attach to a chat message, go in as base64 with encoding: 'base64'. ${SANDBOX_PATHS_NOTE}`,
+      description: `Create or replace a file in your filesystem. Writing under /shared/<owner>/… needs a write share. Binary files, e.g. a PNG to attach to a chat message, go in as base64 with encoding: 'base64'. ${TMP_NOTE} ${SANDBOX_PATHS_NOTE}`,
       effect: 'idempotent',
       params: {
         properties: {
           path: { type: 'string' },
           content: { type: 'string' },
           encoding: { type: 'string', enum: ['utf8', 'base64'] },
+          expiresIn: {
+            type: 'string',
+            description: `Only for files under /tmp: delete the file this long after this write instead of ${ttlDays} days after its last change, e.g. "2 hours" or "30 days".`,
+          },
         },
         required: ['path', 'content'],
       },
@@ -442,9 +454,10 @@ export function registerKnowledgeTools(kit: Kit): void {
     async (a, ctx) => {
       const f = await fsOf(ctx).write(a.path, a.content, {
         ...(a.encoding ? { encoding: a.encoding } : {}),
+        ...(a.expiresIn !== undefined ? { expiresInMs: parseDuration(a.expiresIn) } : {}),
         actor: kit.actor(ctx),
       })
-      return ok({ path: f.path, size: f.size, version: f.version })
+      return ok({ path: f.path, size: f.size, version: f.version, ...(f.expiresAt ? { expiresAt: f.expiresAt } : {}) })
     },
   )
 

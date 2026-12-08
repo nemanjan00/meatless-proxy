@@ -32,6 +32,7 @@ import type {
 import { seedProcedures } from './procedures-data.ts'
 import { seedKnowledge } from './knowledge-data.ts'
 import { seedListSessions } from './session-list.ts'
+import { catalogProjects } from './project-catalog.ts'
 
 /**
  * Fake data for the mock API: a small company (people named Ana, Bob, …,
@@ -579,6 +580,9 @@ Webhooks are retried with exponential backoff for 24 hours. See [[session:${SES.
     tier: 'tier-3',
     document: '# Support Portal\n\nIn maintenance mode: bug fixes only.\n',
   })
+  // Many more, in nested repository groups, for the Projects tree and its search.
+  for (const p of catalogProjects((n) => mockId('pro', n)))
+    put<ProjectData>('project', p.id, p.data, { created: p.updated + 60 * 24 * 30, updated: p.updated })
 
   // Procedures (their triggers, instances and context states: ./procedures-data.ts).
   put<ProcedureRecordData>('procedure', PRC.refund, {
@@ -2655,6 +2659,8 @@ A customer was charged twice for INV-1002 on Sep 27. Find out why, refund the du
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="7" fill="#5e6ad2"/></svg>\n',
     60 * 25,
   )
+  // An export people needed briefly: under /tmp, so it expires.
+  file(EMP.billing, '/tmp/open-invoices.csv', 'invoice,amount\nINV-1002,412.00\nINV-1007,95.50\n', 60 * 24 * 4)
   file(EMP.infra, '/notes/inc-42.md', '# INC-42\n\n- /var/lib/postgresql 212G\n- check replication slots\n', 20)
   file(
     EMP.infra,

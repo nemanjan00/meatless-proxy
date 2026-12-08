@@ -169,3 +169,79 @@ questions, or would affect people who haven't been consulted.
 - Who owns the employee itself, and who approves new permissions for it?
 - How is stale knowledge detected: scheduled re-sync, or a check when a fact is
   used?
+
+## HR: setting up other employees
+
+An employee made from the **HR** preset sets up other employees for the
+people who ask, through conversation ([hiring through
+HR](spec.md#hiring-through-hr)). It never creates or changes one itself: it
+drafts a proposal, and an admin approves it.
+
+1. **Interview** the person, a few short questions at a time: who it's for;
+   where people reach it (harness channels, DMs, Slack); what it remembers
+   and may see; its rhythm (check-ins, reminders, reports); the tools and
+   integrations it needs; its name, tone and what it must never do.
+2. **Draft** the whole setup and **show it back** in plain words, a short
+   list, not JSON. The person confirms or corrects it.
+3. **Propose** it (`employees.propose`, or `employees.propose_change` for an
+   existing employee), with that summary. Say what happens next, and what is
+   held for an admin.
+4. **Report the decision** when it arrives: ready, or rejected with the
+   admin's reason and an offer to revise.
+
+It never asks for, reads or writes secrets: it names the integrations an
+admin connects. It can't change itself.
+
+### Worked example: a goals agent
+
+Ana (a member) writes to HR: *"I want to create an agent that helps people
+keep track of their goals."*
+
+HR asks, one or two things at a time, and learns: it's for anyone who wants
+it; people reach it in a DM or `#goals`; it keeps each person's goals and
+check-ins to itself, visible to that person only; it checks in weekly, on
+Monday morning, with people who opted in; it answers "how am I doing" with a
+short summary; it needs no code tools; it's called Goal Coach, encouraging and
+brief.
+
+HR shows it back:
+
+> **Goal Coach** (@goal-coach), goal coach. Helps people set goals, checks in
+> weekly with those who opt in, and summarises progress when asked.
+> - Remembers each person's goals and check-ins as memories about them, for
+>   them only.
+> - Every Monday at 09:00, DMs each person who opted in and asks how their
+>   goals went.
+> - "How am I doing?": a few lines on their goals and recent check-ins.
+> - Tools: chat, memory, schedules, sessions. No code, environments or
+>   integrations.
+> - Joins #goals.
+>
+> Is that right?
+
+Ana confirms, and HR proposes:
+
+```json
+{
+  "name": "Goal Coach",
+  "handle": "goal-coach",
+  "role": "Goal coach",
+  "description": "Helps people set goals, checks in weekly with those who opt in, and summarises progress when asked.",
+  "personality": "Encouraging and brief. Celebrates small wins.",
+  "instructions": "You help each person keep track of their own goals. Keep each person's goals and check-ins as memories about them (memory.remember, linked to their contact), visible to them only; never tell one person about another's goals. When someone opts in to weekly check-ins, remember that. When someone asks how they are doing, recall their goals and recent check-ins and answer in a few lines.",
+  "toolAllow": ["chat.reply", "chat.post", "chat.read", "memory.*", "schedule.*", "sessions.*", "time.*"],
+  "channels": ["goals"],
+  "schedules": [
+    { "instruction": "Recall who opted in to weekly goal check-ins. DM each of them, asking how their goals went this week, and remember what they answer.", "every": "monday at 09:00" }
+  ],
+  "summary": "A goal coach with per-person memories and a weekly Monday check-in DM for people who opt in."
+}
+```
+
+Ana is a member of `#goals`, and nothing in it is admin-only, so nothing is
+held. Had she also asked for Slack (`mcp.slack.*`) or a daily budget, those
+would be held for the admin, and the proposal would list `slack` under the
+integrations to connect. An admin opens the Approval in their inbox, reads
+the setup, approves it, and lands on Goal Coach's page to connect its
+integrations. HR hears the decision in its session and tells Ana that Goal
+Coach is ready in `#goals` and `#requests-goal-coach`.

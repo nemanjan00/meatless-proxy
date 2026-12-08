@@ -162,6 +162,10 @@ export const configSchema = z.object({
     ),
   /** Employee files: `<FILES_DIR>/<employeeId>/<path>`. Default `<DATA_DIR>/files`. */
   FILES_DIR: optStr,
+  /** Days a file under an employee's `/tmp` lives after its last change, unless a write asked otherwise (fs.write expiresIn). */
+  FILES_TMP_TTL_DAYS: numOr(7).refine((v) => v > 0, 'must be more than 0'),
+  /** Minutes between sweeps that delete expired files under `/tmp` (one instance sweeps at a time). */
+  FILES_TMP_SWEEP_MINUTES: numOr(10).refine((v) => v >= 1, 'must be at least 1'),
   /**
    * The named Docker volume mounted at FILES_DIR (compose: `mp-files`). With it, code.run sandboxes mount
    * each employee's directory of it (volume subpaths, Docker Engine 26+) instead of copying files.
@@ -359,6 +363,20 @@ export const configSchema = z.object({
     .string()
     .optional()
     .transform((v) => v?.trim() || undefined),
+  /**
+   * Scheduled tasks and follow-ups made without a name: `model` names them with one short call (a few words
+   * for lists), `off` takes the start of the instruction. A failed or slow call also falls back to that.
+   */
+  TASK_NAMES: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? '').trim().toLowerCase() || 'model')
+    .pipe(z.enum(['model', 'off'])),
+  /** The model that names scheduled tasks, on the same provider. Default: ROUTER_MODEL, else MODEL. */
+  TASK_NAME_MODEL: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim() || undefined),
   /** Chat attachments: bytes per image (PNG, JPEG, GIF, WebP). */
   CHAT_ATTACHMENT_MAX_BYTES: z.coerce
     .number()
@@ -374,7 +392,7 @@ export const configSchema = z.object({
   ALERT_UNAVAILABLE_MINUTES: z.coerce.number().min(0.01).default(10),
   /** First-party integrations to enable (src/integrations): comma-separated, or `none`. Default all. */
   INTEGRATIONS: optStr.transform((v) => {
-    if (v === undefined) return ['slack', 'linear', 'gitlab', 'github']
+    if (v === undefined) return ['slack', 'linear', 'gitlab', 'github', 'telegram']
     if (v === 'none') return []
     return v
       .split(',')
@@ -385,6 +403,8 @@ export const configSchema = z.object({
   GITLAB_BASE_URL: url(['http:', 'https:']),
   /** GitHub Enterprise Server's URL; a `GITHUB_BASE_URL` secret overrides it per employee. Default https://github.com. */
   GITHUB_BASE_URL: url(['http:', 'https:']),
+  /** A self-hosted Telegram Bot API server (telegram-bot-api) to use instead of https://api.telegram.org. */
+  TELEGRAM_API_URL: url(['http:', 'https:']),
   /** Webhook requests per minute per client address. */
   WEBHOOK_RATE_LIMIT: z.coerce.number().int().min(1).default(300),
   // ── Sign-in (src/auth) ──
@@ -530,7 +550,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
     docker: c.DOCKER_ENABLED ? { namePrefix: c.DOCKER_NAME_PREFIX } : false,
     defaultEgress: c.DEFAULT_EGRESS.length ? c.DEFAULT_EGRESS : 'none',
     directNetwork: c.DOCKER_DIRECT_NETWORK,
-    files: { dir: c.FILES_DIR, volume: c.FILES_VOLUME ?? null },
+    files: { dir: c.FILES_DIR, volume: c.FILES_VOLUME ?? null, tmpTtlDays: c.FILES_TMP_TTL_DAYS },
     vision: c.MODEL_VISION,
     cacheMarkers: cacheMarkersOn(c),
     context: {

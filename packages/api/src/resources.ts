@@ -900,7 +900,8 @@ export interface InboxItem {
   id: string
   /**
    * `reply`: someone answered in a thread you're in. `dm`: a message in a DM you're in. `alert`: an
-   * alert in `#alerts` that tags you. `waiting`: a run you asked for waits on a reply.
+   * alert in `#alerts` that tags you. `waiting`: a run you asked for waits on a reply. `approval`: a
+   * proposal waiting for an admin (admins only).
    */
   type: 'mention' | 'reply' | 'dm' | 'alert' | 'approval' | 'paused_run' | 'waiting' | 'review' | 'limit'
   title: string
@@ -917,6 +918,8 @@ export interface InboxItem {
   author?: MessageData['author']
   /** Where it happened, for chat items: the channel's name, and whether it is a DM. */
   channel?: { id: string; name: string; dm: boolean }
+  /** For `approval` items: the proposal to review (admins), at `/proposals/<id>`. */
+  proposalId?: string
 }
 
 // ─── Usage ──────────────────────────────────────────────────────────────────
@@ -1004,6 +1007,8 @@ export interface FileEntry {
   version?: number
   /** For entries under `/shared`. */
   shared?: { ownerEmployeeId: string; permission: 'read' | 'write' }
+  /** Files under `/tmp`: when the file expires and is deleted (ISO time). */
+  expiresAt?: string
 }
 
 /** How a file's `content` is carried: text as is, anything else (binary) as base64. */
@@ -1030,6 +1035,8 @@ export interface FileContent {
   height?: number
   version: number
   updatedAt: string
+  /** Files under `/tmp`: when the file expires and is deleted (ISO time). */
+  expiresAt?: string
 }
 
 export interface WriteFileOptions {

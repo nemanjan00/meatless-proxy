@@ -118,6 +118,8 @@ export interface ToolSpecInput {
   params?: ParamSpec
   /** Registry tags, e.g. `vision` for tools that need a model that can see images. */
   tags?: string[]
+  /** Off unless an allow pattern names its namespace (`ToolDefinition.optIn`), e.g. the HR tools. */
+  optIn?: boolean
 }
 
 export type Handler = (args: any, ctx: ToolContext) => Promise<ToolResult>
@@ -324,6 +326,7 @@ export function createKit(registry: ToolRegistry, deps: StdlibDeps): Kit {
           effect: spec.effect,
           source: 'stdlib',
           ...(spec.tags?.length ? { tags: spec.tags } : {}),
+          ...(spec.optIn ? { optIn: true } : {}),
           parameters: {
             type: 'object',
             properties: spec.params?.properties ?? {},

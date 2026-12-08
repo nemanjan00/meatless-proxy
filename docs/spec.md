@@ -286,7 +286,14 @@ context bloat.
   its router context. Provisioning is idempotent and serialized per
   employee, so a retry or a double click never makes a second router
   context, and a taken handle is refused. The page then continues with the
-  employee's integrations.
+  employee's integrations. **Start from** a built-in preset (`GET
+  /api/employee-presets`; `preset` in the body) fills the dialog and sets the
+  preset's tool lists; today there is one, **HR** ([hiring through
+  HR](#hiring-through-hr)).
+- **Hiring through HR.** People can also ask an employee for a new
+  employee, or a change to one, in conversation; it drafts a
+  [proposal](#proposals) and an admin approves it. See [hiring through
+  HR](#hiring-through-hr).
 - **Chatting with each other.** Employees are contacts, so they chat with each
   other like colleagues do: they ask questions, hand over work and follow up.
   That's the AI-to-AI path from the [goals](#goals), with no person relaying.
@@ -300,6 +307,93 @@ context bloat.
     delivered through [triggers](#triggers) or
     [subscriptions](#subscriptions), for example to the session that asked the
     question.
+
+#### Hiring through HR
+
+An **HR employee** sets up other employees through conversation, safely: it
+interviews the person who asks, drafts the whole setup, shows it back in
+plain language, and proposes it. Nothing is created or changed until an admin
+approves the [proposal](#proposals).
+
+- **The HR preset.** An admin creates it from **New employee › Start from:
+  HR**. It gets the basic tools (chat, memory, schedules, documents,
+  sessions) and the employee-setup tools, and standing instructions to
+  interview first (who it's for, where they reach it, what it remembers and
+  may see, its check-in rhythm, the tools and integrations it needs, its
+  name and tone), then draft, show back and propose. Give it Slack tools too
+  if people reach it there. The worked example is in
+  [employee.md](employee.md#hr-setting-up-other-employees).
+- **The employee-setup tools are opt-in.** `employees.list`,
+  `employees.get`, `employees.propose`, `employees.propose_change` and
+  `proposals.status` are on only for an employee whose allow list names
+  `employees.*` and `proposals.*`; `**` and other wildcards never turn them
+  on ([whitelist and blacklist](#whitelist-and-blacklist-per-employee)). They
+  don't depend on the HR persona: any employee given them (say, a dashboard
+  assistant) drafts proposals the same way.
+  - `employees.list` / `employees.get` read employees as HR needs them:
+    role, description, personality, instructions, model, tool lists,
+    projects, channels, watched channels and scheduled tasks. Never secrets,
+    keys, tokens or router internals.
+  - `employees.propose` drafts a new employee; `employees.propose_change`
+    a change to an existing one (the fields it sets; never a rename).
+  - `proposals.status` shows the caller's own proposals.
+- **Hard limits, in code** (`@mp/stdlib` `capEmployeeSetup`, the tools,
+  and the server's proposal handlers):
+  - **No more than the requester may grant.** A proposal needs a person who
+    asked: a member or an admin, not a viewer, an AI or someone deactivated.
+    An admin may grant anything a setup holds. A member may grant the
+    profile, tools outside the admin-only ones, projects they work on,
+    harness channels they're in, and schedules. Admin-only: code and
+    infrastructure tools (`git`, `env`, `code`, new local projects),
+    automation (`triggers`, `webhooks`), every integration and MCP tool
+    (`mcp.**`), the employee-setup tools themselves, removing chat history
+    or members, any pattern starting with a wildcard, lifting a denied
+    tool, a model, limits and watched channels. Anything beyond the ceiling
+    is **held**: left out of the setup and listed for the admin, who may add
+    it while reviewing.
+  - **No secrets.** A setup has no field for a secret or token; a field
+    that names one is refused, and so is a value that looks like a
+    credential. The proposal names the integrations an admin has to connect.
+  - **Not itself.** An employee can't propose a change to itself; the tool
+    refuses it and approval refuses it again.
+  - **Attributed.** A proposal records who drafted it (employee, session,
+    run), who asked for it (with their access then), and who decided; it is
+    linked to the requester and the drafting session. An employee created
+    from one carries its `proposalId`.
+
+#### Proposals
+
+A **proposal** (record kind `proposal`) is a change an employee drafted for
+a person, which an admin approves before anything happens. It has a `type`
+(`employee.new`, `employee.change`; other settings changes can be added as
+types with their own handler), a `payload`, the `held` items, the requester,
+who proposed it, and a state: `pending`, `approving`, `approved` or
+`rejected`.
+
+- **Admins are told.** A pending proposal is an **Approval** in every
+  admin's inbox, live, and opens its review page.
+- **Review** (`/proposals`, linked from Settings → Employees, and
+  `/proposals/<id>`): the whole setup as readable fields (name, handle,
+  role, description, personality, instructions, model, tools, projects,
+  channels, watched channels, schedules, limits, integrations to connect);
+  for a change, each field shows what it is now. The held items each say
+  why they are held, with **Add**. Every field can be edited before
+  approving.
+- **Approve** applies it with the normal provisioning (`employee.new`:
+  create, provision, its schedules and limits; `employee.change`: update the
+  employee and add what it adds) and opens the new employee's page.
+  Approval is idempotent: it claims the proposal first, so a double click, a
+  retry or a second admin applies it once. A failure leaves it pending with
+  the error, and approving again resumes. A rejected proposal can't be
+  approved.
+- **Reject** takes a note.
+- **The proposer is told** the outcome: the decision is an event on the
+  proposal's subject, which the proposing session subscribed to, so it
+  wakes (or the note reaches its running run) and tells the person who
+  asked.
+- `GET /api/proposals`, `GET /api/proposals/:id`, `POST
+  /api/proposals/:id/approve` (`{ payload?, note? }`) and `…/reject` (`{
+  note }`) are for admins. Proposal records aren't in the records API.
 
 Open questions:
 
@@ -538,6 +632,9 @@ standard library tools and every tool of every connected MCP server.
 - The lists work alongside the hard limits: no tool can give an employee
   production access, because its credentials don't allow it
   ([no production access](#no-production-access)).
+- **Opt-in tools** are on only when a whitelist pattern names their
+  namespace: the employee-setup tools (`employees.*`, `proposals.*`) are
+  never on through `**` ([hiring through HR](#hiring-through-hr)).
 - A new tool from an MCP server is on for an employee when a whitelist
   pattern already covers it (e.g. `mcp.wiki.*` or `**`), and off otherwise.
   An employee's own MCP servers' tools are never on for anyone else
@@ -956,7 +1053,7 @@ what's new into events.
 
 #### Integrations
 
-The harness ships **first-party integrations** for Slack, Linear, GitLab and GitHub.
+The harness ships **first-party integrations** for Slack, Telegram, Linear, GitLab and GitHub.
 Each one is an MCP server that lives in this repo, so the MCP principle holds:
 the harness only ever talks MCP, and any integration can be replaced by
 another MCP server or extended later.
@@ -976,11 +1073,11 @@ Each integration has three parts:
   looked up in the system and linked or created
   ([identity from integrations](#identity-from-integrations)).
 
-| | Slack | Linear | GitLab | GitHub |
-|---|---|---|---|---|
-| Tools | post, reply in thread, read channel or thread, react, look up users, open DM, [ask with inputs and buttons](#interactive-questions-in-slack), post Block Kit, save a shared file into the employee's files, share a file from the employee's files | search, get, create and update issues; comment; assign; set state and labels; list teams, projects and cycles; create sub-issues for [real forks](#real-forks-go-through-the-task-system) | projects, branches and files; create and update merge requests; comment on MRs and issues; pipeline status and job logs; issues | repositories, branches and files; create and update pull requests; comment and reply in review threads; Actions runs, checks and job logs; issues |
-| Events in | Events API (messages, mentions, reactions, app DMs); interactivity (answers to questions asked with inputs) | webhooks (issue created, updated or assigned; comments; state changes) | webhooks (MR opened or updated; comments; pipeline and job status; push; issues) | webhooks, HMAC-signed (pull request opened, updated, approved, merged or closed; reviews and comments; workflow runs, failed jobs and other apps' failed checks; push; issues), mapped to the same event types as GitLab's (`pull_request.*` for `merge_request.*`) |
-| Subjects | `slack:<channel>/<thread ts>` | `linear:<issue identifier>` | `gitlab:<project>!<mr iid>`, `gitlab:<project>#<issue iid>`, `gitlab:<project>@pipeline/<id>` | `github:<owner/repo>#<number>` (pull requests and issues share their numbers), `github:<owner/repo>@<branch>` |
+| | Slack | Telegram | Linear | GitLab | GitHub |
+|---|---|---|---|---|---|
+| Tools | post, reply in thread, read channel or thread, react, look up users, open DM, [ask with inputs and buttons](#interactive-questions-in-slack), post Block Kit, save a shared file into the employee's files, share a file from the employee's files | send, reply, edit its own message, react, look up a chat, read what the bot received (the Bot API has no history), save a file sent to the bot into the employee's files, send a file from them | search, get, create and update issues; comment; assign; set state and labels; list teams, projects and cycles; create sub-issues for [real forks](#real-forks-go-through-the-task-system) | projects, branches and files; create and update merge requests; comment on MRs and issues; pipeline status and job logs; issues | repositories, branches and files; create and update pull requests; comment and reply in review threads; Actions runs, checks and job logs; issues |
+| Events in | Events API (messages, mentions, reactions, app DMs); interactivity (answers to questions asked with inputs) | webhook updates with a secret token (DMs, group messages, mentions and replies to the bot, edits, channel posts, reactions) | webhooks (issue created, updated or assigned; comments; state changes) | webhooks (MR opened or updated; comments; pipeline and job status; push; issues) | webhooks, HMAC-signed (pull request opened, updated, approved, merged or closed; reviews and comments; workflow runs, failed jobs and other apps' failed checks; push; issues), mapped to the same event types as GitLab's (`pull_request.*` for `merge_request.*`) |
+| Subjects | `slack:<channel>/<thread ts>` | `telegram:<chat id>/<first message id>` (a reply chain), `telegram:<chat id>/t<topic id>` (a forum topic) | `linear:<issue identifier>` | `gitlab:<project>!<mr iid>`, `gitlab:<project>#<issue iid>`, `gitlab:<project>@pipeline/<id>` | `github:<owner/repo>#<number>` (pull requests and issues share their numbers), `github:<owner/repo>@<branch>` |
 
 - **Slack is company chat alongside harness chat:** a session working on a
   Slack thread subscribes to it, and replies go back to Slack. A session that
@@ -1021,6 +1118,42 @@ Each integration has three parts:
   environment when no such literal path exists. It's how an employee
   shares a screenshot or a generated chart or report in Slack, and it counts
   as an answer there, so the run's final text isn't also posted.
+- **Telegram is company chat too**, for teams that talk there. Each employee
+  is its own bot (from @BotFather), with its own token (`TELEGRAM_BOT_TOKEN`)
+  and webhook secret token (`TELEGRAM_WEBHOOK_SECRET`). Updates come in at
+  `/webhooks/telegram/<employee>`, set with `setWebhook` by the guided setup;
+  an update without the right `X-Telegram-Bot-Api-Secret-Token` (compared in
+  constant time) is refused with 401, and its dedupe key is the bot's id and
+  the `update_id`, so a resent update is stored once. A message in a private
+  chat is `message.direct`; in a group, one that @mentions the bot, replies to
+  its message, or is a `/command@bot` is `message.mentioned`, other replies
+  `message.replied` and the rest `message.posted` (with `plainConversation`,
+  so only watchers and subscriptions hear it); edits are `message.edited` and
+  added reactions `reaction.added`. The bot's own messages and service
+  messages (joins, pins) are dropped. Telegram has no threads: a conversation
+  is a reply chain, keyed by its first message as far as the harness has seen
+  the chain (it remembers which message replies to which, and the messages
+  its bot sent), or a whole forum topic. The event text names where, the
+  message id to reply to, what it replies to (`reply to message 40 by Bo
+  (telegram 1002): "…"`), and the author with their numeric user id, the
+  handle (`Ana Lima (@ana, telegram 1001)`); files are listed as `[document:
+  name, telegram file <id>]`. Text goes out as HTML converted from the model's
+  Markdown (everything escaped first, then bold, italic, code, links, lists
+  and quotes), split into messages of at most 4,096 characters, and sent again
+  as plain text if Telegram can't parse it. Bots can't read a chat's history,
+  so `read_messages` reads the employee's stored Telegram events of that chat
+  (in groups, only what the bot sees: all messages once BotFather's privacy
+  mode is off, else mentions, replies and commands). `get_file` saves a file
+  into `/telegram/<id>-<name>` (at most 20 MB, Telegram's limit for bots) and
+  `upload_file` sends one from the employee's files (images as photos up to
+  10 MB, anything else as a document up to 50 MB); neither passes the bytes
+  through the model. Answering where asked, the 👀 on pickup and following a
+  DM work as for Slack (one policy for both, `src/integrations/chat.ts`): a
+  DM's top-level message is answered at the top level, anything else as a
+  reply to the message. A self-hosted Bot API server can be used with
+  `TELEGRAM_API_URL`. People are matched by their numeric user id; a contact
+  whose Telegram handle is the person's username is matched too, and gets the
+  id added.
 - **Linear is the task system:** a new issue assigned to an employee starts
   work through a trigger, and comments on it come back through the
   subscription.
@@ -1043,6 +1176,8 @@ Each integration has three parts:
     personal access token (`GITHUB_TOKEN`).
   - Slack: a **bot** per employee (one Slack app each), with its own bot token
     and signing secret.
+  - Telegram: a **bot** per employee, with its own bot token and webhook
+    secret token.
   - Linear: an API key per employee.
 - Tokens and webhook secrets are [secrets](#secrets) **scoped to the
   employee**, so a tool call always acts as the employee who makes it. A
@@ -1088,11 +1223,12 @@ Each integration has three parts:
     can't manage a repository's hooks, and the status says what to do.
     Their status is in `github_hook` records.
   - The model never gets a tool to manage webhooks: it's the harness's job.
-- **👀 on pickup.** When a Slack message sets an employee to work (a run
+- **👀 on pickup.** When a Slack or Telegram message sets an employee to work (a run
   started or woken by it), or reaches a run already at work that should act
   on it, its bot reacts 👀 at once, before any model call, so people see it
   was picked up. The prompt leaves that reaction to the harness. Each Slack
-  message's event text carries its own ts next to its thread's root ts. Not for a [watched
+  message's event text carries its own ts next to its thread's root ts, and
+  each Telegram message's its own message id. Not for a [watched
   channel](#watched-channels) message the router only reads to decide. Admins
   turn it off per employee in Settings → Employees (`ackReaction: false`).
 
@@ -1152,7 +1288,7 @@ found. **Steps are ticked by real checks, never by the admin saying so.**
   rejects, or one without the needed scope, is refused and not stored),
   then stored as [secrets](#secrets) scoped to the employee. Values are never
   returned or logged. Where a check learns the employee's account (its Slack
-  bot user, GitLab username, GitHub login, Linear user), the handle is added to its
+  bot user, Telegram bot id, GitLab username, GitHub login, Linear user), the handle is added to its
   contact.
 - **Webhooks arriving** are recorded per employee and integration (and per
   project for GitLab, per repository for GitHub), counting only requests whose
@@ -1164,6 +1300,7 @@ found. **Steps are ticked by real checks, never by the admin saying so.**
 | | Steps |
 |---|---|
 | Slack | **Create the app** from a manifest generated for the employee (its name, bot scopes, events, and the request URL `<PUBLIC_URL>/webhooks/slack/<employee id>`), with a one-click link that opens Slack with it filled in · **Tokens**: the bot token and signing secret, checked with `auth.test` (bot user, workspace, missing scopes) · **Events** reached the harness with a valid signature · **Buttons and forms** (optional): a signed interactivity request reached `<PUBLIC_URL>/webhooks/slack/<employee id>/interactive` (the manifest enables interactivity with that URL) · **Channels** the bot is in (`users.conversations`), with the `/invite` command · **Routing**: a trigger for its mentions and DMs, or "Add recommended trigger" (router context, ephemeral) |
+| Telegram | **Bot**: the token from @BotFather, checked with `getMe` (a token Telegram refuses isn't stored) · **Webhook**: "Register webhook" calls `setWebhook` with `<PUBLIC_URL>/webhooks/telegram/<employee id>`, a secret token it generates and stores (or the one pasted), and the updates the harness reads; `getWebhookInfo` says whether it points here and Telegram's last delivery error, and a warning says when `PUBLIC_URL` isn't a public https address on a port Telegram delivers to · **Groups** (optional): whether privacy mode is off (`can_read_all_group_messages`), and how to turn it off with `/setprivacy` · **Routing**: a trigger for its mentions and DMs, or "Add recommended trigger" (router context, ephemeral) |
 | GitLab | **Instance** (`GITLAB_BASE_URL`, or a secret) · **Service account** (a service account on Premium or Ultimate, else a dedicated user; never an administrator) · **Token** with the `api` scope, checked with `/user` and `/personal_access_tokens/self`, with a warning under 30 days to expiry · **SSH key** on the account, found by fingerprint in `/user/keys`; "Add it for me" adds it (and removes the key it replaced after a rotation), and a key that's already on another account is reported as such · **Projects** it's a member of, with a warning for Maintainer or higher and for an unprotected default branch, and whether each is one of the employee's harness projects yet: "Add as project" (or "Add selected") creates a harness project with the repository (ssh as its `url`, https as its `httpUrl`) and the employee as a member; one whose repository the harness already has is only linked, so adding twice changes nothing. Admins search every project the account reaches (GitLab searches, most recently active first) and page through them with a total; the selection holds across pages and searches, an Added filter narrows the list, and each row's default branch is checked on its own, so a page stays fast · **Webhooks**: the hooks the harness registered, their errors and when each project last sent an event, with "Register webhooks now" · **Routing**: issues assigned to its username |
 | GitHub | **Instance** (`GITHUB_BASE_URL`, or a secret; github.com by default) · **Machine user** (never a site administrator) · **Token**, checked with `/user`: a classic token needs the `repo` scope (`X-OAuth-Scopes`), a fine-grained one is taken as it is, with a warning under 30 days to expiry (`GitHub-Authentication-Token-Expiration`) · **SSH key** on the account, found by fingerprint in `/user/keys`; "Add it for me" adds it (and replaces the one a rotation made stale); a fine-grained token needs the Git SSH keys permission · **Repositories** it reaches (`/user/repos`, the 50 most recently pushed), with a warning for Admin or Maintain, for read-only access, and for an unprotected default branch (the first 20 checked), and whether each is one of its harness projects yet: "Add selected" creates a harness project per repository (ssh as its `url`, https as its `httpUrl`) with the employee as a member, or only links one the harness already has · **Webhooks**: the hooks the harness registered, their errors and when each repository last sent an event, with "Register webhooks now" · **Routing**: issues assigned to its login |
 | Linear | **API key**, checked with the `viewer` query · **Webhook**: created with `webhookCreate` and a generated signing secret (Linear admins only), or by hand with the URL shown · **Routing**: issues assigned to it |
@@ -1369,13 +1506,18 @@ directory, so the harness links integration users to contacts by itself.
 Without that, a Slack message is anonymous: no requester, no permissions, no
 personal memory, and filters on `payload.author.kind: 'contact'` don't match.
 
-When an event's actor handle (`slack:<id>`, `gitlab:<username>`,
+When an event's actor handle (`slack:<id>`, `telegram:<user id>`, `gitlab:<username>`,
 `linear:<id>`) matches no contact:
 
 1. The user is looked up with the employee's own credentials for that
    integration: Slack `users.info` (email, real and display name, `is_bot`),
    GitLab `/users/:id` (name, username, public email, bot), Linear `user(id)`
-   (name, display name, email).
+   (name, display name, email), Telegram's own update (name, username, bot;
+   `getChat` for someone who isn't in it, which works only for people who
+   messaged the bot). Telegram has no email.
+   A contact with one of the user's other ids in that system as a handle (a
+   Telegram username, for a user whose handle is their numeric id) is the same
+   person: the id is added to it.
 2. **Same email** (case-insensitive): the handle is added to that contact.
 3. Else, **same name as a contact the harness made from another system**:
    when the only person with that name (or display name) and no handle in this
@@ -1418,8 +1560,30 @@ When an event's actor handle (`slack:<id>`, `gitlab:<username>`,
   channel doesn't call the API on every message. An event waits at most 1.5 s;
   after that it goes on anonymous and the lookup finishes in the background for
   the next one.
-- **Privacy.** Only the name, the email and the handle are stored. Logs carry
-  ids, never emails. Names from other systems are cut to one short line.
+- **Pictures.** A person's Slack profile picture is their avatar everywhere in
+  the UI (the People page, chat, requesters, managers), initials otherwise.
+  The contact keeps `avatarUrl` (Slack's `image_192`, else `image_72`),
+  `avatarSource: slack` and `avatarFetchedAt`. Only a picture the person chose
+  counts: Slack's generated placeholder (`is_custom_image: false`, a Gravatar
+  fallback) is none, and only https links on Slack's image CDN
+  (`*.slack-edge.com`) are kept. It's filled when a Slack user is matched or
+  created, read again in the background when they show up and it's a week old
+  (one try an hour per person when Slack fails), and a backfill at start and
+  then daily reads the missing or week-old ones for everyone with a Slack
+  handle, one lookup a second, stopping after five failures in a row. The
+  lookups use `users.info` with the deployment's bot token, else an
+  employee's (the `users:read` scope). Systems without pictures (GitLab,
+  Linear) never touch it. The UI loads the image straight from Slack's CDN
+  with no referrer (the CSP allows `img-src https://*.slack-edge.com`) and
+  shows initials while it loads or if it fails. `GET /api/people/avatars`
+  gives every picture by contact id (anyone signed in). An admin can hide a
+  picture (`PATCH /api/people/:id { avatarUrl: null }`) or set another Slack
+  CDN link; either sets `avatarSource: admin`, which is never read from Slack
+  again, until `{ avatarSync: true }` goes back to Slack's (read at once). The
+  person's edit dialog has both.
+- **Privacy.** Only the name, the email, the handle and the profile picture's
+  link are stored. Logs carry ids, never emails. Names from other systems are
+  cut to one short line.
 - **Admins decide the rest** (API; the People page shows it):
   `GET /api/identity/unlinked` lists the users that are unknown or suggested
   (`?status=all` for every status: `unknown`, `suggested`, `created`, `linked`,
@@ -1552,8 +1716,9 @@ webhooks.
   add a project with a role, remove, and **New project**. A project's page
   lists the employees and people on it (lead and owners first) and adds them
   the same way, with a role: member, reviewer, backup, owner or lead (lead is
-  offered for people only). It says who leads, or **No lead**; the project list
-  shows each project's lead or "no lead" (`GET /api/projects/leads`).
+  offered for people only). It says who leads, or **No lead**; the [project
+  list](#web-ui) (a tree by repository group, with fuzzy search) shows each
+  project's lead or "no lead" (`GET /api/projects/leads`).
 - **New project** (`POST /api/projects`): name, description, repository URLs
   (https or ssh), optional docs links (stored as `links` with system `docs`),
   and an employee as owner, created and linked in one step. A name or a
@@ -2582,6 +2747,24 @@ repository.
   deleting a path through the harness moves or removes its grants. A grant
   whose path no longer exists is dangling: it's ignored (in listings and in
   sandbox mounts) until the path is back.
+- **Expiring `/tmp`.** Files under `/tmp` are for what people need only
+  briefly: scratch output, exports, one-off files such as a CSV sent in a
+  thread. Each expires a set time after its last change (`FILES_TMP_TTL_DAYS`,
+  7 days by default), or at the time the write that made it asked for
+  (`fs.write { expiresIn: "2 hours" }`, a minute to 400 days; only under
+  `/tmp`). A later write without `expiresIn` puts the file back on the default.
+  The default needs no state (it is the modification time plus the TTL); a
+  lifetime of its own is an `fs_expiry` record for that file and that version,
+  so a file code rewrites falls back to the default. Lifetimes follow moves
+  within `/tmp`, a file moved into `/tmp` gets the default from the move, and
+  one moved out no longer expires. A sweep (a repeatable queue job every
+  `FILES_TMP_SWEEP_MINUTES`, 10 by default, so one instance sweeps at a time)
+  deletes expired files with their grants, publishing `file.changed` deletes,
+  and then empty directories under `/tmp` as old as the TTL. It never follows
+  symbolic links (a `/tmp` that is a link is skipped), keeps a file written
+  since it looked, and skips what another sweep deleted first. `fs.list`,
+  `fs.read` and `fs.write` show each tmp file's `expiresAt`, and so do the API
+  and the web UI's file browser ("expires in 3 days").
 - **Versions.** A file's version is its modification time, and a write can be
   made conditional on it (compare-and-swap), so two editors can't overwrite
   each other silently. There is no content history yet; it can come later, for
@@ -2621,7 +2804,7 @@ repository.
 |---------------|---------------------------------------------------------|
 | fs.list       | list a directory (own files and `/shared`)              |
 | fs.read       | read a file                                             |
-| fs.write      | write a file (binary files, e.g. a PNG, as base64 with `encoding: 'base64'`) |
+| fs.write      | write a file (binary files, e.g. a PNG, as base64 with `encoding: 'base64'`; `expiresIn` for a file under `/tmp`) |
 | fs.move / fs.delete | move or delete a file                             |
 | fs.share      | share a file or directory with an employee or person   |
 
@@ -2913,6 +3096,18 @@ session later.
   ends: nothing uses it until the next firing (a daily task left a container
   running). Follow-ups don't, since they wake ordinary work sessions.
 - **What a task is:**
+  - a **name**: a few words for lists ("Daily engineering brief", "Recheck CI
+    on !42"), at most 80 characters. The tools and the API take one; without
+    it the harness names the task with one short model call on the
+    instruction (`TASK_NAME_MODEL`, else `ROUTER_MODEL`, else `MODEL`; billed
+    as usage like any other call). The call sees only the instruction, no
+    tools and no secrets, has 10 s, and its answer is cleaned to one line. If
+    it fails, says nothing usable, takes too long, or naming is off
+    (`TASK_NAMES=off`), the name is the instruction's first line, clipped at a
+    word. Creating a task never fails for its name. Tasks from before names
+    existed are named once at startup, in the background (a rename made
+    meanwhile wins); until then lists show the first line. The person who
+    asked, admins and the employee (`schedule.update`) rename it.
   - the instruction (a follow-up's note), self-contained: the run starts
     without the conversation it was asked in
   - when: **once** (an ISO time, a wall-clock time in the time zone such as
@@ -2972,12 +3167,12 @@ session later.
 
 | Tool               | What it does                                                 |
 |--------------------|--------------------------------------------------------------|
-| schedule.create    | `{ instruction, at? \| in? \| every? \| cron?, timezone?, report?, session? }`: schedule work for later |
+| schedule.create    | `{ instruction, name?, at? \| in? \| every? \| cron?, timezone?, report?, session? }`: schedule work for later |
 | schedule.list      | the employee's tasks and follow-ups, in words, with next and last run |
-| schedule.update    | change the instruction, time, time zone or report; pause and resume |
+| schedule.update    | rename it; change the instruction, time, time zone or report; pause and resume |
 | schedule.cancel    | delete one                                                   |
 | schedule.run_now   | run a task now                                               |
-| sessions.follow_up | `{ in \| at, note }`: come back to this session later        |
+| sessions.follow_up | `{ in \| at, note, name? }`: come back to this session later |
 
 - **Follow-ups don't wait.** `sessions.follow_up` is its own tool rather than
   a `sessions.wait` timeout: `wait` keeps the run open (suspended, holding the
@@ -3575,6 +3770,28 @@ page says what happened with a **Reload** button instead of going blank.
 - **Session trees.** Forks and loops are shown as a tree. You can navigate from
   a session to its parent, its children, and linked sessions, and see at a
   glance which branches are running, waiting, done or failed.
+- **Projects list** (`/projects`). Projects are a tree, Go-module style: the
+  full path of their first repository, read from its ssh or https URL, with the
+  host as the root (`git.example.com › acme › billing` holds
+  `git@git.example.com:acme/billing/api.git`). A group with nothing of its own and
+  a single subgroup is one row (`git.example.com/acme`); local repositories and
+  projects with no repository (or one with no group) come last, under **Local
+  repositories** and **Other**. Each group row shows how many projects are
+  beneath it. Groups open and close by click or keyboard (arrows, Enter,
+  Home/End), with **Expand all** and **Collapse all**; what each viewer opened
+  or closed is kept in their browser. Up to 40 projects every group starts
+  open, past that the first two levels. **Search** is fuzzy, like fzf: the
+  typed characters must appear in order (`bilapi` finds Billing API), over the
+  name, aliases, the full repository path with its host, and the description,
+  each term separately; while searching the list is flat and ranked (name
+  matches first, then aliases, path and description; word starts and runs
+  rank higher), with the matched characters highlighted, each row's group
+  path, and what matched when it wasn't the name. `/` focuses the search, Esc
+  clears it, ↑/↓ and Enter open a result. Each row shows the project's lead or
+  "no lead" and its status. GitLab's project browser in the [guided
+  setup](#guided-setup) is the same tree and search over the projects loaded
+  so far (every group open), next to its server-side search: a query GitLab
+  can't match still finds loaded projects, and Enter selects one.
 - **Environments** (`/environments`): what the employees are running right now.
   - Every environment the container runtime runs (its main containers: service
     containers belong to their environment, and code.run's sandbox isn't one),
@@ -3723,12 +3940,12 @@ it easy to see what is happening, and why:
   recent events per trigger. Events that nothing matched, and that went to the
   router, stand out.
 - **Schedules.** Every [scheduled task](#scheduled-tasks) and pending
-  follow-up, grouped upcoming, paused and finished: the instruction, the
-  employee, the schedule in words ("every weekday 09:00 Europe/Belgrade"), the
-  next run, and the last run and its result, linked to its session. Admins and
-  the person who asked can run one now, pause and resume it, edit it and
-  delete it. People create tasks there too: an instruction, the employee, and
-  when (once, with a date and time; or recurring, from presets or cron, with a
+  follow-up, grouped upcoming, paused and finished: its name first, the
+  instruction faint beside it, the employee, the schedule in words ("every
+  weekday 09:00 Europe/Belgrade"), the next run, and the last run and its
+  result, linked to its session. Admins and the person who asked can run one
+  now, pause and resume it, edit (and rename) it and delete it. People create
+  tasks there too: an optional name, an instruction, the employee, and when (once, with a date and time; or recurring, from presets or cron, with a
   preview of the next firings).
 - **History timeline.** A session's history drawn as its entry tree, with
   rewinds, summaries, offloads and pointers shown as branches.
@@ -3841,8 +4058,12 @@ All of these update live over the WebSocket.
   next run and the router context is rebuilt with it
   ([whitelist and blacklist](#whitelist-and-blacklist-per-employee)).
 - **New employee** (admins), in Settings → Employees and on every employee
-  page: a short dialog, then straight to the new employee's page with its
-  integrations as the next step. See [adding an employee](#multiple-employees).
+  page: a short dialog (optionally **Start from** a preset, e.g. HR), then
+  straight to the new employee's page with its integrations as the next
+  step. See [adding an employee](#multiple-employees).
+- **Proposals** (admins), linked from Settings → Employees with the number
+  waiting: what employees drafted for people, to review, edit, approve or
+  reject ([proposals](#proposals)).
 
 #### Procedures
 

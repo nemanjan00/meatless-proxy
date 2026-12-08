@@ -1,5 +1,5 @@
 import { NotFoundError, ValidationError, type Json } from '@mp/core'
-import { checkTimeZone, type ScheduledTask, type ScheduledTaskPatch } from '@mp/events'
+import { checkTimeZone, taskName, type ScheduledTask, type ScheduledTaskPatch } from '@mp/events'
 import type { ToolContext } from '@mp/tools'
 import { fail, ok, str, type Kit } from '../kit.ts'
 import { scheduleService, scheduleSummary, type WhenInput } from '../schedules.ts'
@@ -26,6 +26,12 @@ const whenProps = {
 const reportProp = {
   description:
     'Where each run reports: "here" (default: the conversation this run was asked in, or the thread this session owns), "none", {threadId} (a harness chat thread), {channel} (a harness chat channel, name or id) or {subject: {system, id}} (e.g. {system:"slack", id:"C123/1700000000.000100"} for a Slack thread, {system:"slack", id:"C123"} for a channel).',
+}
+
+const nameProp = {
+  type: 'string',
+  description:
+    'A short name for lists, a few words (at most 80 characters), e.g. "Daily engineering brief" or "Recheck CI on !42". Default: made from the instruction.',
 }
 
 const idProp = { id: { type: 'string', description: 'The task or follow-up id (tsk_…), from schedule.list.' } }
@@ -69,6 +75,7 @@ export function registerScheduleTools(kit: Kit): void {
             type: 'string',
             description: 'What to do each time, self-contained: the run starts without this conversation. Include who it is for.',
           },
+          name: nameProp,
           ...whenProps,
           report: reportProp,
           session: {
@@ -88,6 +95,7 @@ export function registerScheduleTools(kit: Kit): void {
     async (a, ctx) => {
       const instruction = str(a.instruction)
       if (!instruction) return fail('instruction is required: what to do each time')
+      if (a.name !== undefined && !str(a.name)) return fail('name must be a few words, or left out')
       const s = svc()
       const timezone = await timezoneOf(a)
       const when = s.resolveWhen(whenOf(a), timezone)
@@ -96,8 +104,10 @@ export function registerScheduleTools(kit: Kit): void {
         const t = await s.create(
           {
             employeeId: ctx.employeeId,
+            ...(str(a.name) ? { name: a.name as string } : {}),
             instruction,
             when,
+            from: { sessionId: ctx.sessionId, ...(ctx.runId ? { runId: ctx.runId } : {}) },
             timezone,
             ...(ctx.requesterId ? { requesterId: ctx.requesterId } : {}),
             ...(report ? { report } : {}),
@@ -142,11 +152,12 @@ export function registerScheduleTools(kit: Kit): void {
     {
       name: 'schedule.update',
       description:
-        'Change one of your scheduled tasks or follow-ups: its instruction (or note), when (one of at, in, every, cron; a new time re-arms a one-off that already ran), timezone, report, or pause and resume it with enabled.',
+        'Change one of your scheduled tasks or follow-ups: its name, its instruction (or note), when (one of at, in, every, cron; a new time re-arms a one-off that already ran), timezone, report, or pause and resume it with enabled.',
       effect: 'idempotent',
       params: {
         properties: {
           ...idProp,
+          name: nameProp,
           instruction: { type: 'string' },
           ...whenProps,
           report: reportProp,
@@ -160,6 +171,10 @@ export function registerScheduleTools(kit: Kit): void {
       const t = await own(a.id, ctx)
       const s = svc()
       const patch: ScheduledTaskPatch = {}
+      if (a.name !== undefined) {
+        if (!str(a.name)) return fail('name must not be empty')
+        patch.name = a.name as string
+      }
       if (a.instruction !== undefined) {
         if (!str(a.instruction)) return fail('instruction must not be empty')
         patch.instruction = a.instruction
@@ -173,7 +188,8 @@ export function registerScheduleTools(kit: Kit): void {
         patch.enabled = a.enabled
       }
       if (a.session !== undefined) patch.sessionMode = a.session
-      if (!Object.keys(patch).length) return fail('nothing to change: give instruction, a time, timezone, report or enabled')
+      if (!Object.keys(patch).length)
+        return fail('nothing to change: give name, instruction, a time, timezone, report or enabled')
       return ok(view(await s.update(t.id, patch, kit.actor(ctx))))
     },
   )
@@ -188,7 +204,7 @@ export function registerScheduleTools(kit: Kit): void {
     async (a, ctx) => {
       const t = await own(a.id, ctx)
       await svc().cancel(t.id, kit.actor(ctx))
-      return ok({ cancelled: t.id, kind: t.data.kind, instruction: t.data.instruction.slice(0, 200) })
+      return ok({ cancelled: t.id, kind: t.data.kind, name: taskName(t.data), instruction: t.data.instruction.slice(0, 200) })
     },
   )
 
@@ -221,6 +237,7 @@ export function registerScheduleTools(kit: Kit): void {
       params: {
         properties: {
           note: { type: 'string', description: 'What to do or check then, with what you need to know.' },
+          name: { ...nameProp, description: 'A short name for lists, a few words. Default: made from the note.' },
           in: whenProps.in,
           at: whenProps.at,
           timezone: whenProps.timezone,
@@ -231,6 +248,7 @@ export function registerScheduleTools(kit: Kit): void {
     async (a, ctx) => {
       const note = str(a.note)
       if (!note) return fail('note is required: what to do or check then')
+      if (a.name !== undefined && !str(a.name)) return fail('name must be a few words, or left out')
       if (a.every !== undefined || a.cron !== undefined) return fail('a follow-up happens once: give in or at')
       const s = svc()
       const timezone = await timezoneOf(a)
@@ -241,6 +259,8 @@ export function registerScheduleTools(kit: Kit): void {
             employeeId: ctx.employeeId,
             sessionId: ctx.sessionId,
             note,
+            ...(str(a.name) ? { name: a.name as string } : {}),
+            ...(ctx.runId ? { runId: ctx.runId } : {}),
             when,
             timezone,
             ...(ctx.requesterId ? { requesterId: ctx.requesterId } : {}),
@@ -248,7 +268,13 @@ export function registerScheduleTools(kit: Kit): void {
           kit.actor(ctx),
         )
         const v = view(t)
-        return { followUpId: t.id, at: v.nextRun ?? null, local: v.nextRunLocal ?? null, note: t.data.instruction }
+        return {
+          followUpId: t.id,
+          name: taskName(t.data),
+          at: v.nextRun ?? null,
+          local: v.nextRunLocal ?? null,
+          note: t.data.instruction,
+        }
       })
       return ok(output)
     },

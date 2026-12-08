@@ -87,7 +87,7 @@ export function RefChip({ r, onRemove, className }: { r: KnowledgeRef; onRemove?
     ) : r.contactKind === 'ai' ? (
       <EmployeeAvatar name={r.name} className="size-3.5" />
     ) : (
-      <PersonAvatar name={r.name} className="size-3.5" />
+      <PersonAvatar name={r.name} contactId={r.kind === 'contact' ? r.id : undefined} className="size-3.5" />
     )
   return (
     <span

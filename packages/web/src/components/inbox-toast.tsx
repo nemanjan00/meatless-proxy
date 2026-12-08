@@ -13,7 +13,7 @@ function Avatar({ item }: { item: InboxItem }) {
   if (isWarning(item) && !item.author)
     return <CircleAlert className="mt-0.5 size-5 shrink-0" style={{ color: 'var(--status-paused)' }} />
   const a = item.author
-  if (a?.type === 'person') return <PersonAvatar name={a.name} className="mt-0.5 size-6" />
+  if (a?.type === 'person') return <PersonAvatar name={a.name} contactId={a.id} className="mt-0.5 size-6" />
   const name = a?.name ?? item.employee?.name
   if (name) return <EmployeeAvatar name={name} className="mt-0.5 size-6" />
   return <BellRing className="mt-0.5 size-5 shrink-0 text-fg-tertiary" />

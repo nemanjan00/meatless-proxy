@@ -39,6 +39,8 @@ an employee.
 | Variable | Default | What it does |
 |----------|---------|--------------|
 | `ROUTER_MODEL` | `MODEL` | the model of router contexts (same provider), e.g. a cheaper one: they only decide where work goes; the work they start uses `MODEL` |
+| `TASK_NAMES` | `model` | scheduled tasks and follow-ups made without a name: `model` names them with one short call, `off` takes the instruction's first line (also the fallback when the call fails) |
+| `TASK_NAME_MODEL` | `ROUTER_MODEL`, else `MODEL` | the model that names scheduled tasks, on the same provider |
 | `MODEL_CACHE_MARKERS` | `auto` | prompt cache breakpoints at the end of each run's starting history: `auto` is on for Claude models; `on` or `off` to say so |
 | `MODEL_VISION` | `auto` | whether the model can see images: `auto` asks the provider's model list, then goes by the model's name; `true` or `false` to say so |
 | `MODEL_IMAGE_MAX_SIDE` | 1568 | images for the model are downscaled to this many pixels on the longest side (PNG; other types pass through) |
@@ -80,7 +82,7 @@ GitHub's setup steps add the repositories the employee's account can reach
 at the start of every piece of work, and the harness registers GitLab and
 GitHub webhooks on their repositories.
 
-## Connecting Slack, GitLab, GitHub and Linear
+## Connecting Slack, Telegram, GitLab, GitHub and Linear
 
 Each employee's page (`/employees/<id>`) has a guided setup per integration.
 Every step says what to do, gives the exact values to copy, and is ticked
@@ -90,6 +92,13 @@ only when the harness has checked it for real:
   (name, scopes, events, request URL). Paste its bot token and signing
   secret, and the page shows the bot, the channels it's in, whether events
   arrive, and offers the recommended trigger.
+- **Telegram:** create a bot with @BotFather (`/newbot`) and paste its
+  token (checked with `getMe`). "Register webhook" points the bot's webhook
+  at the harness with a secret token it generates (Telegram needs
+  `PUBLIC_URL` to be a public https address). In groups the bot sees only
+  mentions, replies and commands until privacy mode is turned off with
+  BotFather's `/setprivacy`; the page says which it is, and offers the
+  recommended trigger.
 - **GitLab:** paste the service account's token (checked for the `api` scope
   and its expiry). "Add it for me" puts the employee's SSH key on the
   account. The page warns about Maintainer access and unprotected default
@@ -111,6 +120,7 @@ Tokens are stored as secrets scoped to the employee and never shown again.
 Webhook URLs use `PUBLIC_URL`, so set it to the address the systems can
 reach. The manual steps are in each integration's README
 ([Slack](../packages/integration-slack/README.md#setup),
+[Telegram](../packages/integration-telegram/README.md#setup),
 [GitLab](../packages/integration-gitlab/README.md#setup-on-gitlab),
 [GitHub](../packages/integration-github/README.md#setup-on-github),
 [Linear](../packages/integration-linear/README.md#setup-on-the-linear-side)).
@@ -183,6 +193,8 @@ its working directory, so a chart it saves is a file it can share.
 | `SANDBOX_IDLE_MINUTES` | 15 | idle kernels, then containers, are stopped |
 | `FILES_DIR` | `<DATA_DIR>/files` | where employee files live, one directory per employee |
 | `FILES_VOLUME` | none | the named volume mounted at `FILES_DIR` (`mp-files`); with it, sandboxes mount the employee's files instead of copying them |
+| `FILES_TMP_TTL_DAYS` | 7 | days a file under an employee's `/tmp` lives after its last change (unless `fs.write` gave it its own `expiresIn`) |
+| `FILES_TMP_SWEEP_MINUTES` | 10 | how often expired `/tmp` files are deleted |
 
 Network access follows each employee's **network** setting, on its page:
 

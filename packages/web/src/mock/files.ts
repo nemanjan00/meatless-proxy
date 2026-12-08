@@ -36,3 +36,9 @@ export function mockFileUrl(f: FileContent | undefined): string {
   const b64 = f.encoding === 'base64' ? f.content : btoa(bin)
   return `data:${type};base64,${b64}`
 }
+
+/** Files under `/tmp` expire like the server's: a week after their last change, unless one was stored. */
+export function mockExpiry(f: Pick<FileContent, 'path' | 'updatedAt' | 'expiresAt'>): Pick<FileContent, 'expiresAt'> {
+  if (!f.path.startsWith('/tmp/')) return {}
+  return { expiresAt: f.expiresAt ?? new Date(Date.parse(f.updatedAt) + 7 * 24 * 3_600_000).toISOString() }
+}

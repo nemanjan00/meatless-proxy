@@ -11,6 +11,7 @@ import {
   type LucideIcon,
   MessagesSquare,
   RefreshCw,
+  Send,
   SquareKanban,
 } from 'lucide-react'
 import { type FormEvent, type ReactNode, useState } from 'react'
@@ -30,6 +31,7 @@ import { cn } from '@/lib/utils.ts'
 
 const ICON: Record<string, LucideIcon> = {
   slack: MessagesSquare,
+  telegram: Send,
   gitlab: GitMerge,
   github: GitPullRequest,
   linear: SquareKanban,
@@ -343,6 +345,29 @@ function StepExtras({ integration, step, all }: { integration: string; step: Set
           {str(d.url) && <Labeled label="Webhook URL">{<CopyField value={d.url} label="Copy webhook URL" />}</Labeled>}
         </div>
       )
+    case 'telegram.bot':
+      return d.botId ? (
+        <Facts
+          rows={[
+            ['Bot', d.username ? `@${d.username}` : String(d.botId)],
+            ...(d.username
+              ? ([['Link', <Link key="l" href={`https://t.me/${d.username}`}>{`t.me/${d.username}`}</Link>]] as [
+                  string,
+                  ReactNode,
+                ][])
+              : []),
+          ]}
+        />
+      ) : null
+    case 'telegram.webhook':
+      return str(d.url) ? (
+        <div className="flex flex-col gap-2">
+          <Labeled label="Webhook URL">
+            <CopyField value={d.url} label="Copy webhook URL" />
+          </Labeled>
+          {Array.isArray(d.allowedUpdates) && <Facts rows={[['Updates', d.allowedUpdates.join(', ')]]} />}
+        </div>
+      ) : null
     case 'linear.api-key':
       return d.viewerId ? (
         <Facts
