@@ -4301,14 +4301,31 @@ Records `app` and `app_release` (`@mp/apps`); serving in `@mp/server`
   app's disk to `<dir>/<name>/` through a helper container: SQLite databases
   through SQLite's online backup (consistent while the app writes), other files
   as they are, and a `manifest.json` (see [setup](setup.md#backing-up-apps)).
-- **The Apps page** lists the apps you may open (status, address, maintainers,
-  release, last request) with filters by status, owner, maintainer and project.
-  An app's page: Overview, Releases (commits, roll back, deploy again), Logs,
-  Data (read-only SQL), Settings (variables, secret names, idle minutes,
-  memory, always-on) and Access (maintainers, everyone signed in, public),
-  the last four for its owner and admins. Apps are also listed on their
-  owner's person page, their maintainers' employee pages and their project's
-  page.
+- **The Apps page** is a launcher of the apps you may open, like the
+  Artifacts gallery: a tile per app (its screenshot when the server has one,
+  else its initial on its colour; its status in words, e.g. "Asleep"; its
+  name, one line of what it does, its owner). A tile opens the app in a new
+  tab (a sleeping app wakes at its address); without an address it opens the
+  app's page instead, which says why. Its ⋯ goes to the app's page. Filters:
+  All / Mine, a project, a search. Owners and admins also get **Manage**: the
+  apps as a table (status, owner, maintainers, project, last use) with an
+  Open ↗ per row. The command menu has "Open app: <name>" for each app with an
+  address, and the apps on a person's, an employee's and a project's page each
+  have Open ↗ too.
+- **An app's page**: a header (its icon, name, description, and its status as
+  a sentence: "Asleep: wakes up when someone opens it"), Open ↗, and a ⋯ menu
+  (restart or start, put to sleep, deploy again, copy the address, delete).
+  Tabs: Overview (the address to copy, the release serving, how it runs, and
+  a side panel with its owner, maintainers, project, who can open it and its
+  last use), Releases (each with its commit, author, who deployed it, when,
+  a log to expand, and Roll back, which asks first), Logs (live output,
+  refreshed while it follows the bottom, with a line filter and a wrap
+  switch, or a release's start log), Data (read-only SQL), Settings (its
+  description, its variables as name/value rows, secret names, sleeping,
+  always-on for admins, memory, the start command and health check, and a
+  danger zone to delete it, which asks in a dialog) and Sharing (everyone
+  signed in, people, public, and its maintainers). All but Overview and
+  Releases are for its owner and admins.
 - **API.** `GET /api/apps?owner&maintainer&projectId&status&q`,
   `GET /api/apps/:id` (id or name), `GET …/logs?version&lines`, and for its
   owner and admins `POST …/deploy { ref? }`, `…/rollback { version }`,
