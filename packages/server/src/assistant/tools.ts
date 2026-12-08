@@ -5,7 +5,7 @@ import { type Access, atLeast } from '../auth/access.ts'
 import { GUARD_RULES, compileRules, matchRule } from '../auth/guard.ts'
 import { apiRouteList } from '../admin-mcp.ts'
 import type { Services } from '../services.ts'
-import { type AssistantApiCaller, blockedRoute, filterBody } from './api-calls.ts'
+import { type AssistantApiCaller, blockedRoute, filterBody, routedPath } from './api-calls.ts'
 import { ASK_WAIT_DEFAULT_S, ASK_WAIT_MAX_S } from './ask.ts'
 import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_RETIRED_ROLE, ASSISTANT_ROLE } from './constants.ts'
 import type { DocsIndex } from './docs.ts'
@@ -245,7 +245,7 @@ export function registerAssistantTools(s: Services, d: AssistantToolDeps): void 
         return { output: out, ...(res.status >= 400 ? { isError: true } : {}) }
       }
       // A change: check the access the route needs now, so the person never gets a card that can only fail.
-      const hit = matchRule(rules, method, url.pathname)
+      const hit = matchRule(rules, method, routedPath(url.pathname) ?? url.pathname)
       const need = hit ? (typeof hit.rule.need === 'function' ? hit.rule.need(hit.params) : hit.rule.need) : 'admin'
       if (need !== 'public' && !atLeast(access, need))
         return fail(`${method} ${url.pathname} needs ${need} access; this person is a ${access}. Say so, and who can do it.`)

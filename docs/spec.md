@@ -5120,11 +5120,16 @@ them, HR included for new employees and changes to them
     assistant hears how it went. `POST /api/assistant/changes/:id/confirm`
     and `…/cancel` are the person's own; anyone else gets a 404.
   - Some routes are closed to it even when the person may use them:
-    credentials (API tokens, sign-in links, preview tokens), routes that take
-    or return secret values (setting a secret, an integration's secrets, a
-    new or rotated webhook), import and export, and its own routes (it never
-    confirms its own changes). String fields that look like secrets
-    (`token`, `password`, `apiKey`, …) are redacted from what it reads.
+    credentials (API tokens, sign-in links, preview and desktop tokens,
+    artifact tokens, a port's shares with their keys and personal links),
+    routes that take or return secret values (setting a secret, an
+    integration's secrets, a new or rotated webhook), import and export, and
+    its own routes (it never confirms its own changes). They are checked on
+    the path as the API routes it, after decoding (`/api/aut%68` is
+    `/api/auth`), both when the change is prepared and by the guard itself
+    on every request the assistant makes; a path whose escapes change it is
+    refused. String fields that look like secrets (`token`, `password`,
+    `apiKey`, …) are redacted from what it reads.
   - `assistant.ask_employee { employee, question, new_topic?, thread_id?,
     wait_seconds? }` asks an AI employee (by `@handle`, name or id) for the
     person, the way they would in [harness chat](#harness-chat): through

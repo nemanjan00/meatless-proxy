@@ -51,12 +51,35 @@ export const ASSISTANT_BLOCKED: Blocked[] = [
   { method: '*', path: /^\/api\/auth(\/|$)/, why: 'sign-in, API tokens and sign-in links are credentials' },
   { method: '*', path: /^\/api\/mcp\/tokens(\/|$)/, why: 'API tokens are credentials' },
   { method: '*', path: /^\/api\/previews(\/|$)/, why: 'preview tokens are credentials' },
+  {
+    method: '*',
+    path: /^\/api\/sessions\/[^/]+\/preview\/shares(\/|$)/,
+    why: "a share's keys and personal links are credentials",
+  },
+  { method: 'POST', path: /^\/api\/environments\/[^/]+\/desktop\/?$/, why: 'desktop tokens are credentials' },
+  { method: 'POST', path: /^\/api\/artifacts\/[^/]+\/open\/?$/, why: 'artifact tokens are credentials' },
   { method: '*', path: /^\/api\/(import|export)(\/|$)/, why: 'bulk import and export are done on their pages' },
   { method: 'PUT', path: /^\/api\/secrets\/?$/, why: SECRETS_WHY },
   { method: 'POST', path: /^\/api\/employees\/[^/]+\/integrations\/[^/]+\/secrets\/?$/, why: SECRETS_WHY },
   { method: 'POST', path: /^\/api\/webhooks\/?$/, why: 'a new webhook returns its secret: create it on the employee page' },
   { method: 'POST', path: /^\/api\/webhooks\/[^/]+\/rotate\/?$/, why: 'rotating returns the new secret: do it on the page' },
 ]
+
+/**
+ * The path the API routes a request to: Hono decodes percent-escapes (`/api/aut%68` is `/api/auth`) before its guard
+ * and router see it, so the checks here must look at that path, not the one as written. Null when it isn't a plain
+ * path once decoded (an escape that doesn't decode, or one that decodes to another escape).
+ */
+export function routedPath(pathname: string): string | null {
+  if (!pathname.includes('%')) return pathname
+  let decoded: string
+  try {
+    decoded = decodeURI(pathname.replace(/%25/g, '%2525'))
+  } catch {
+    return null
+  }
+  return decoded.includes('%') ? null : decoded
+}
 
 /** Why the assistant may not call this route, or null when it may. */
 export function blockedRoute(method: string, pathname: string): string | null {
@@ -127,7 +150,10 @@ export class AssistantApiCaller {
     }
     // The URL resolves `..` and the like: what counts is where it lands.
     if (url.origin !== new URL(this.base).origin || !url.pathname.startsWith('/api/')) return `only /api/ paths: ${path}`
-    const why = blockedRoute(method, url.pathname)
+    const routed = routedPath(url.pathname)
+    if (routed === null || !routed.startsWith('/api/') || routed.includes('//') || /(^|\/)\.\.?(\/|$)/.test(routed))
+      return `only plain /api/ paths (no escapes that change the path): ${path}`
+    const why = blockedRoute(method, routed)
     if (why) return `not available to the assistant: ${why}`
     for (const [k, v] of Object.entries(query ?? {})) url.searchParams.set(k, String(v))
     return url
@@ -144,6 +170,7 @@ export class AssistantApiCaller {
     const req = asContact(
       new Request(url, { method, headers, ...(withBody ? { body: JSON.stringify(input.body) } : {}) }),
       contactId,
+      blockedRoute,
     )
     const res = await this.fetch(req)
     const type = res.headers.get('content-type') ?? ''
