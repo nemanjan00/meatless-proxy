@@ -202,9 +202,22 @@ export function directoryStorage(opts: DirectoryStorageOptions): FileStorage {
       // A link isn't a file of the owner's, but deleting it is harmless and cleans up.
       if (s.isSymbolicLink()) return unlink(abs)
       if (s.isDirectory()) {
-        if (!o.recursive) throw new ValidationError(`${path} is a directory; pass recursive to delete it`)
-        await rm(abs, { recursive: true, force: true })
-      } else await unlink(abs)
+        if (!o.recursive) {
+          // An empty directory (one code made) goes without `recursive`: rmdir refuses one with anything in it.
+          try {
+            await rmdir(abs)
+          } catch (e) {
+            if (code(e) === 'ENOTEMPTY' || code(e) === 'EEXIST')
+              throw new ValidationError(`${path} is a directory; pass recursive to delete it`)
+            if (code(e) === 'ENOENT') throw new NotFoundError('file', path)
+            throw e
+          }
+        } else await rm(abs, { recursive: true, force: true })
+      } else
+        await unlink(abs).catch((e) => {
+          // Deleted by someone else since the lstat (two sweeps, say).
+          throw code(e) === 'ENOENT' ? new NotFoundError('file', path) : e
+        })
       await prune(dir, join(abs, '..'))
     },
 

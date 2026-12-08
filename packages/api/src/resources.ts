@@ -997,6 +997,8 @@ export interface FileEntry {
   version?: number
   /** For entries under `/shared`. */
   shared?: { ownerEmployeeId: string; permission: 'read' | 'write' }
+  /** Files under `/tmp`: when the file expires and is deleted (ISO time). */
+  expiresAt?: string
 }
 
 /** How a file's `content` is carried: text as is, anything else (binary) as base64. */
@@ -1023,6 +1025,8 @@ export interface FileContent {
   height?: number
   version: number
   updatedAt: string
+  /** Files under `/tmp`: when the file expires and is deleted (ISO time). */
+  expiresAt?: string
 }
 
 export interface WriteFileOptions {

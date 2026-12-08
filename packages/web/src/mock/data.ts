@@ -2655,6 +2655,8 @@ A customer was charged twice for INV-1002 on Sep 27. Find out why, refund the du
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="7" fill="#5e6ad2"/></svg>\n',
     60 * 25,
   )
+  // An export people needed briefly: under /tmp, so it expires.
+  file(EMP.billing, '/tmp/open-invoices.csv', 'invoice,amount\nINV-1002,412.00\nINV-1007,95.50\n', 60 * 24 * 4)
   file(EMP.infra, '/notes/inc-42.md', '# INC-42\n\n- /var/lib/postgresql 212G\n- check replication slots\n', 20)
   file(
     EMP.infra,

@@ -1,5 +1,5 @@
 import type { FileContent, FileEntry } from '@mp/api'
-import { ChevronRight, Download, File, FileImage, FileText, Folder, Share2, Upload } from 'lucide-react'
+import { ChevronRight, Download, File, FileImage, FileText, Folder, Share2, Timer, Upload } from 'lucide-react'
 import { type DragEvent, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -14,7 +14,7 @@ import { useApi, useLoad } from '@/lib/api.tsx'
 import { useAuth } from '@/lib/auth.tsx'
 import { formatBytes } from '@/lib/environments.ts'
 import { useEmployees } from '@/lib/employees.tsx'
-import { formatDateTime } from '@/lib/format.ts'
+import { expiresPhrase, formatDateTime } from '@/lib/format.ts'
 import { cn } from '@/lib/utils.ts'
 
 type Permission = 'read' | 'write'
@@ -128,8 +128,16 @@ function Dir({
               </>
             )}
             <span className="min-w-0 truncate text-fg-secondary">{f.name}</span>
-            {f.shared && (
-              <Share2 className="ml-auto size-3 shrink-0 text-fg-quaternary" aria-label={`shared, ${f.shared.permission}`} />
+            {(f.shared || f.expiresAt) && (
+              <span className="ml-auto flex shrink-0 items-center gap-1.5 text-tiny text-fg-quaternary">
+                {f.expiresAt && (
+                  <span className="flex items-center gap-0.5" title={formatDateTime(f.expiresAt)} data-testid="file-expiry">
+                    <Timer className="size-3" aria-hidden />
+                    {expiresPhrase(f.expiresAt).replace(/^expires /, '')}
+                  </span>
+                )}
+                {f.shared && <Share2 className="size-3" aria-label={`shared, ${f.shared.permission}`} />}
+              </span>
             )}
           </button>
           {f.type === 'dir' && open.has(f.path) && (
@@ -173,6 +181,11 @@ function Editor({ employeeId, path, permission }: { employeeId: string; path: st
         <span>
           · v{f.version} · {formatDateTime(f.updatedAt)}
         </span>
+        {f.expiresAt && (
+          <span title={formatDateTime(f.expiresAt)} data-testid="file-expiry">
+            · {expiresPhrase(f.expiresAt)}
+          </span>
+        )}
         {readOnly && <span className="rounded-sm border px-1 text-tiny">shared · read-only</span>}
         {permission === 'write' && <span className="rounded-sm border px-1 text-tiny">shared with you</span>}
       </div>
