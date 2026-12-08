@@ -1347,6 +1347,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
       get,
       createEmployee: (b) => api.createEmployee(b),
       whoami: () => api.me(),
+      installSkill: (b) => api.installCatalogSkill(b),
     }),
 
     // Who is working on chat threads, and a small simulation when you post (./chat-activity.ts).

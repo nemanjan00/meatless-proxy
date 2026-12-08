@@ -1,4 +1,5 @@
 import { ValidationError, globMatch, type Json, type KindSchema } from '@mp/core'
+import { parseSourceRef, safeRepoPath } from '@mp/skills'
 
 /**
  * Proposals (docs/spec.md#proposals): an employee drafts a change for a person, e.g. a new employee
@@ -14,6 +15,8 @@ export const PROPOSAL_KIND = 'proposal'
 /** Proposal types this package drafts. */
 export const EMPLOYEE_NEW = 'employee.new'
 export const EMPLOYEE_CHANGE = 'employee.change'
+/** Install a public skill (docs/spec.md "Public skill sources"): an employee suggests it, an admin approves. */
+export const SKILL_INSTALL = 'skill.install'
 
 /**
  * The employee-setup tools (an HR employee's, or any assistant's that is given them): off for everyone
@@ -205,7 +208,12 @@ export const proposalSchema: KindSchema = {
     'A change an employee drafted for a person, e.g. a new employee or a change to one. Nothing happens until an admin approves it.',
   titleField: 'title',
   core: [
-    { name: 'type', type: 'string', required: true, description: 'What it proposes, e.g. employee.new or employee.change.' },
+    {
+      name: 'type',
+      type: 'string',
+      required: true,
+      description: 'What it proposes: employee.new, employee.change or skill.install.',
+    },
     { name: 'state', type: 'enum', values: ['pending', 'approving', 'approved', 'rejected'], required: true },
     { name: 'title', type: 'string', required: true },
     { name: 'summary', type: 'text' },
@@ -473,4 +481,52 @@ export function describeEmployeeSetup(setup: EmployeeSetup): string[] {
     )
   add('Integrations to connect', setup.integrations?.join(', '))
   return lines
+}
+
+/** The payload of `skill.install`: which public skill, where it applies, and why. */
+export interface SkillInstallPayload extends Record<string, unknown> {
+  /** `owner/repo`. */
+  repo: string
+  /** The branch, tag or commit (default: the default branch). */
+  ref?: string
+  /** Its folder in the repository ('' for the root). */
+  path: string
+  scope: { type: 'company' | 'project'; projectId?: string }
+  /** The name it is installed under (the source's, unless an admin changes it). */
+  name: string
+  /** What it helps with, as the source says (shown to the admin). */
+  description: string
+  /** Why the employee suggests it. */
+  reason?: string
+}
+
+/** Checks a `skill.install` payload, as proposed or as an admin edited it. */
+export function parseSkillInstall(raw: unknown): SkillInstallPayload {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ValidationError('the payload must be an object')
+  const r = raw as Record<string, unknown>
+  const repo = textOf(r.repo, 'repo', 200)
+  if (!repo) throw new ValidationError('repo is required (owner/repo)')
+  const ref = textOf(r.ref, 'ref', 200)
+  const parsed = parseSourceRef(`${repo}${ref ? `@${ref}` : ''}`)
+  if (parsed.path) throw new ValidationError('repo is owner/repo; the folder goes in path')
+  const path = safeRepoPath(typeof r.path === 'string' ? r.path : '')
+  const name = textOf(r.name, 'name', 80)
+  if (!name) throw new ValidationError('name is required')
+  const description = textOf(r.description, 'description', 400) ?? ''
+  const reason = textOf(r.reason, 'reason', 2000)
+  const sc = (r.scope ?? { type: 'company' }) as Record<string, unknown>
+  let scope: SkillInstallPayload['scope']
+  if (sc.type === 'company') scope = { type: 'company' }
+  else if (sc.type === 'project' && typeof sc.projectId === 'string' && /^[A-Za-z0-9_-]+$/.test(sc.projectId))
+    scope = { type: 'project', projectId: sc.projectId }
+  else throw new ValidationError('scope is { type: company } or { type: project, projectId }')
+  return {
+    repo: parsed.repo,
+    ...(parsed.ref ? { ref: parsed.ref } : {}),
+    path,
+    scope,
+    name,
+    description,
+    ...(reason ? { reason } : {}),
+  }
 }

@@ -105,6 +105,8 @@ export const DEFAULT_TOOLSET: readonly string[] = [
   'sessions.wait',
   'skills.list',
   'skills.load',
+  'skills.propose_install',
+  'skills.search_public',
   'subscriptions.list',
   'subscriptions.subscribe',
   'subscriptions.unsubscribe',
@@ -172,6 +174,8 @@ export const ROUTER_EXCLUDED_TOOLS: readonly string[] = [
   // Proposing an employee follows an interview: work for the session the router starts (HR employees only).
   'employees.propose',
   'employees.propose_change',
+  // Suggesting a public skill follows a conversation about it: work for the session the router starts.
+  'skills.propose_install',
   // Recording what it learns about people is work too: the session the router starts has it, with the conversation to cite.
   'directory.update_contact',
   // MCP servers' and integrations' tools, but the few in ROUTER_MCP_TOOLS: live, a router carried every tool of

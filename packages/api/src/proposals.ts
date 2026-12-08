@@ -52,7 +52,7 @@ export interface ProposalHeldItem {
 /** A proposal in the list. */
 export interface ProposalSummary {
   id: string
-  /** `employee.new` or `employee.change`. */
+  /** `employee.new`, `employee.change` or `skill.install`. */
   type: string
   state: ProposalState
   title: string
@@ -86,6 +86,26 @@ export interface ProposalDetail extends ProposalSummary {
   names: Record<string, string>
   /** For a change: the target employee's current values of the fields it sets. */
   current?: EmployeeSetup
+  /** For `skill.install`: the public skill to install, and where. */
+  skill?: SkillInstallProposal
+}
+
+/** A `skill.install` proposal: an employee suggests installing a public skill; approving installs it. */
+export interface SkillInstallProposal {
+  /** `owner/repo@ref/path`. */
+  id: string
+  repo: string
+  path: string
+  ref?: string
+  url: string
+  name: string
+  description: string
+  /** Where it would apply: company-wide, or a project. */
+  project: { id: string; name: string } | null
+  /** Why the employee suggests it. */
+  reason?: string
+  /** Once approved: the installed skill. */
+  installedSkillId?: string
 }
 
 /** `POST /api/proposals/:id/approve` body: the payload as the admin edited it (default: as proposed). */

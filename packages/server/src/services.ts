@@ -36,7 +36,14 @@ import { createSandbox, type Sandbox } from '@mp/sandbox'
 import { directNetworkName, networkFor, type ProcedureContexts, type ScheduleService } from '@mp/stdlib'
 import { createSessions, type Session, type Sessions } from '@mp/sessions'
 import type * as Api from '@mp/api'
-import { createSkills, type SkillsService } from '@mp/skills'
+import {
+  type SkillSourceFetcher,
+  type SkillSources,
+  type SkillsService,
+  createSkillSources,
+  createSkills,
+  githubFetcher,
+} from '@mp/skills'
 import { type Actor, memoryStore, type Store } from '@mp/store'
 import { postgresStore, runMigrations } from '@mp/store-postgres'
 import { createToolRegistry, registerMcpTools, type ToolLists, type ToolRegistry } from '@mp/tools'
@@ -119,6 +126,8 @@ export interface AppOverrides {
   integrations?: IntegrationsOptions
   /** Sign-in options (an OIDC `fetch` for tests, rate limits). */
   auth?: AuthOptions
+  /** How public skill sources are read. Default: GitHub (tests pass `fakeSkillSource`). */
+  skillFetcher?: SkillSourceFetcher
   /** Runs after the services are wired and before bootstrap: register extra tools or hooks. */
   setup?: (services: Services) => void | Promise<void>
 }
@@ -147,6 +156,8 @@ export interface Services {
   directory: Directory
   memory: MemoryService
   skills: SkillsService
+  /** Public skill sources: the catalog, installing and updating (docs/spec.md "Public skill sources"). */
+  skillSources: SkillSources
   files: FilesService
   /** Ingesting enqueues the event for routing. */
   events: Events
@@ -387,6 +398,18 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         })
       : null
   const settings = createSettings(records)
+  // Public skill sources: the admins' list (a setting), or the deployment default; read with an optional token.
+  const skillSources = createSkillSources({
+    skills,
+    fetcher:
+      o.skillFetcher ??
+      githubFetcher({
+        token: async () => (await secrets.resolve(['GITHUB_TOKEN'], {})).GITHUB_TOKEN ?? config.GITHUB_TOKEN,
+      }),
+    sources: async () => (await settings.get<string[]>(SettingNames.skillSources)) ?? config.SKILL_SOURCES,
+    clock,
+    logger: logger.child({ component: 'skill-sources' }),
+  })
   // Pricing and deployment limit defaults that work without configuration (src/limits.ts).
   const pricing = new PricingStore({ settings, env: config.PRICING, logger, now: () => clock.now() })
   await pricing.load()
@@ -738,6 +761,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     directory,
     memory,
     skills,
+    skillSources,
     files,
     events,
     rawEvents,
@@ -792,6 +816,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       directory,
       memory,
       skills,
+      skillSources,
       files,
       checklists,
       usage,
