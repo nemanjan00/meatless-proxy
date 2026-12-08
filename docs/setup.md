@@ -414,6 +414,7 @@ are private to the person the work was for and admins until shared.
 |----------|---------|--------------|
 | `ARTIFACTS_PUBLIC_LINKS` | `false` | allow public links (anyone with the link views it, no sign-in); whoever may share an artifact makes its link |
 | `ARTIFACTS_PUBLIC_APPROVAL` | `false` | stricter: an admin approves each public link (admins' own are made at once) |
+| `TLDRAW_LICENSE_KEY` | | tldraw's license key for whiteboard artifacts, covering the artifact origin's domain (without it tldraw hides the board on https after a few seconds) |
 | `ARTIFACT_CDNS` | | https origins artifact pages may load scripts, styles and fonts from, comma-separated (pages never reach the network otherwise) |
 | `ARTIFACT_MAX_BYTES` | 25 MB | per artifact version (10 MB per file, 200 files) |
 

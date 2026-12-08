@@ -119,3 +119,53 @@ describe('bridgeError', () => {
     expect(bridgeError('boom')).toEqual({ code: 'error', message: 'boom' })
   })
 })
+
+describe('whiteboard calls over the bridge', () => {
+  it('passes board calls of the right shape and size, refuses the rest', () => {
+    for (const [op, args] of [
+      ['board.open', { session: 's_1' }],
+      [
+        'board.push',
+        {
+          session: 's_1',
+          put: [{ id: 'shape:a', typeName: 'shape' }],
+          patch: [{ id: 'shape:a', set: { x: 1 } }],
+          remove: ['shape:b'],
+        },
+      ],
+      ['board.pull', { since: 3, epoch: 'e1', wait: 20000 }],
+      ['board.presence', { session: 's_1', cursor: { x: 1, y: 2 }, selection: ['shape:a'] }],
+      ['board.ask', { text: 'Group these?', selection: ['a', 'b'] }],
+      ['board.undo', { change: 'chg_1' }],
+    ] as const)
+      expect(parseBridgeRequest(msg(op, args)).ok, op).toBe(true)
+    for (const [op, args, why] of [
+      ['board.push', { put: [] }, /session/],
+      ['board.push', { session: 's_1', put: 'x' }, /put is a list/],
+      ['board.push', { session: 's_1', put: [{ big: 'x'.repeat(5 * 1024 * 1024) }] }, /at most/],
+      ['board.pull', { wait: 60_000 }, /wait/],
+      ['board.ask', { text: 'x'.repeat(ARTIFACT_RUNTIME_LIMITS.questionChars + 1) }, /text/],
+      ['board.presence', { session: 'bad id!' }, /characters/],
+    ] as const) {
+      const r = parseBridgeRequest(msg(op, args))
+      expect(r.ok, op).toBe(false)
+      if (!r.ok) expect(r.error).toMatch(why)
+    }
+  })
+
+  it('has a budget of its own: a busy board doesn’t starve the page’s other calls', () => {
+    let t = 0
+    const limiter = createRateLimiter({ requests: 2, writes: 1, windowMs: 1000 }, () => t, {
+      requests: 5,
+      writes: 3,
+      windowMs: 1000,
+    })
+    for (let i = 0; i < 5; i++) expect(limiter.take('board.presence')).toBe(true)
+    expect(limiter.take('board.presence')).toBe(false)
+    expect(limiter.take('db.get')).toBe(true)
+    t = 2000
+    for (let i = 0; i < 3; i++) expect(limiter.take('board.push')).toBe(true)
+    expect(limiter.take('board.push')).toBe(false)
+    expect(limiter.take('board.pull')).toBe(true)
+  })
+})

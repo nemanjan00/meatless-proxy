@@ -3492,8 +3492,9 @@ spreadsheet, a deck, a form, or a small interactive tool. It has two links:
   HTML; the harness supplies the page, in the house style
   ([artifact types](#artifact-types)): `doc` (Markdown), `data` (a dashboard
   or report from a JSON spec), `sheet` (a spreadsheet from CSV or rows),
-  `slides` (a deck from Markdown) and `form` (fields whose answers go to the
-  artifact's database). Its own pages are the other kinds: `html` (a page with
+  `slides` (a deck from Markdown), `form` (fields whose answers go to the
+  artifact's database) and `whiteboard` (a board people and the employee
+  edit together, live: [whiteboards](#whiteboards)). Its own pages are the other kinds: `html` (a page with
   its scripts, styles and files, sandboxed, with the [design kit](#design-kit)
   and the [runtime](#artifact-runtime) available), `markdown` (a Markdown file,
   shown like a doc) and `file` (a CSV or TSV shown as a read-only sheet, an
@@ -3643,7 +3644,9 @@ spreadsheet, a deck, a form, or a small interactive tool. It has two links:
 | artifacts.share | `{ id, with, unshare? }`: people (contact ids, @handles, emails, `slack:U…`), `#channels` the employee can see, `company`, or `public` (a link anyone views without signing in; asks an admin with `ARTIFACTS_PUBLIC_APPROVAL`) |
 | artifacts.data | `{ id, op, … }`: the artifact's database as the employee: `collections`, `get`, `query` (`where`, `orderBy`, `limit`, `after`, `since`), `set`, `update`, `delete` (`ifVersion`: compare-and-swap), `batch`; `viewers` (viewers' own stores), `files` and `file { fileId, saveTo }` (uploads, copied to its filesystem), `asks`. What it reads was written by people: marked as their input, not instructions |
 | artifacts.answer | `{ id, askId, answer }`: answers a question a page asked (`ask`); the page gets it |
-| artifacts.guide | `{ topic }`: the page rules (`html`), the runtime (`sdk`), or a type's input with an example |
+| artifacts.guide | `{ topic }`: the page rules (`html`), the runtime (`sdk`), or a type's input with an example (`whiteboard` too) |
+| whiteboard.read | `{ id }` → one of its whiteboards as it is now: shapes `{ id, type, text, x, y, w, h, color, geo, fill, parent }` (page coordinates), arrows `{ from, to, text }`, frames and groups with their children, the bounds, recent changes. People's text is marked as their input |
+| whiteboard.apply | `{ id, ops }`: changes it as itself, live, as one change people can undo; `{ ops: [{ op: 'undo', change? }] }` undoes its own ([whiteboards](#whiteboards)) |
 
 The employee prompt says when to publish one and which type: a doc for a
 write-up, data for a dashboard or report, a sheet for a table people sort,
@@ -3664,13 +3667,24 @@ kit does. Each type checks its input at publishing and says what to fix.
 |------|------------------------------------------------------|-------|----------|
 | `doc` | Markdown | `index.md` | A long-form document: title, byline (employee, date, version), lede from the description, a contents list for three or more headings, GitHub callouts (`> [!NOTE]`), tables in their own scroll box, code, images |
 | `data` (`dashboard`, `report`) | JSON `{ title?, subtitle?, intro?, stats: [{ id?, label, value, unit?, delta?, tone?, source? }], charts: [{ id?, title, type, labels, series: [{ name, values }], source? }], tables: [{ id?, title, columns, rows, source? }], sections: [{ title?, markdown }] }` | `data.json` | Stat tiles, charts, tables and sections; every number shows its source. `options.live` declares a read-only `data` collection: the page lays the document `data/spec` (stats, charts and tables by `id`) over the published numbers and follows it, so the employee updates numbers with `artifacts.data` |
-| `sheet` (`spreadsheet`, `table`) | CSV or TSV text, rows (objects, or arrays with a header), or `{ columns, rows }`; `.xlsx` files where the kit reads them; `options { columns, key, editable }` | `sheet.json` | A spreadsheet: frozen header, column types, sort, filter, search, formulas, column totals, CSV and `.xlsx` download. `editable` declares a `cells` collection: viewers' edits are saved, attributed and shown to everyone |
-| `slides` (`deck`) | Markdown, a slide per `---` line (outside code), speaker notes after `Note:`; `options { aspect: '16:9' \| '4:3' }` | `slides.md` | A deck: keyboard and touch navigation, overview, speaker notes, print to PDF (one slide a page) |
+| `sheet` (`spreadsheet`, `table`) | CSV or TSV text, rows (objects, or arrays with a header), or `{ columns, rows }`; an `.xlsx`, `.xls` or `.ods` file by its `path` (read with SheetJS: its first sheet or `options.sheet`, values, dates and formulas, references moved past the header); `options { columns, key, editable, sheet }` | `sheet.json` | A spreadsheet in Univer (formula engine, toolbar when editable, frozen header, resizable columns; the kit's own grid when Univer doesn't load: sort, filter, search, formulas, column totals), CSV and `.xlsx` download (SheetJS, with formulas and their values). `editable` declares a `cells` collection: viewers' edits are saved, attributed and shown to everyone |
+| `slides` (`deck`) | Markdown, a slide per `---` line (outside code), speaker notes after `Note:`; `options { aspect: '16:9' \| '4:3' }`; a front matter with `marp: true` renders it with Marp (its directives: `paginate`, `class`, `header`, `footer`, `theme`, `<!-- _class: lead -->`…; notes from `Note:` and its comments; no raw HTML) in the kit's `vegan` theme | `slides.md` | A deck in reveal.js: keyboard and swipe, overview (O), speaker notes (N), full screen (F), slide numbers, print to PDF (one slide a page); the kit's own deck when reveal.js doesn't load |
 | `form` (`survey`) | JSON `{ title?, intro?, fields: [{ name, label?, type, required?, options?, min?, max?, help? }], submitLabel?, thanks?, once?, public?, notify? }` (types: text, textarea, email, url, number, date, select, multiselect, checkbox, rating) | `form.json` | A form whose answers go to the `submissions` collection: checked against the fields on the server, attributed, one per person by default (`once`: they can change it), visible to the person who sent it, and each one wakes the publishing session (`submission.created`, `submission.updated`) |
+| `whiteboard` (`board`, `canvas`) | Optional: the ops it starts with (`whiteboard.apply`'s, `{ ops }` or the list), checked at publishing; `options { editors: 'everyone' \| 'managers' }` | `board.json` | A tldraw board, live for everyone it is shared with and the employee ([whiteboards](#whiteboards)) |
+
+A `data` page's tables of more than 50 rows are grids (AG Grid: sort,
+filter per column, search, resize; the first 50 rows are HTML in the page,
+all of them its data), and so is a CSV or TSV `file` (read-only, with a CSV
+download).
 
 The pages are built from the kit and the libraries it bundles, each behind
-a small adapter so it can be replaced; the artifacts package's README and
-`_kit/LICENSES.txt` list them with their licences.
+a small adapter so it can be replaced, loaded only by the type that uses it,
+and each but tldraw with the kit's own fallback when it doesn't load (a page
+never fails for a library): Univer (sheets), SheetJS (`.xlsx`), AG Grid
+(big tables), reveal.js and Marp (decks), Apache ECharts (charts), tldraw
+(whiteboards). They are themed from the kit's tokens, light and dark. The
+artifacts package's README, `THIRD_PARTY/README.md` and `_kit/LICENSES.txt`
+list them with their licences.
 
 #### Design kit
 
@@ -3682,8 +3696,14 @@ web UI's theme when framed by it; Inter and JetBrains Mono served as files;
 layout primitives: page, header, section, grid, cards, stat tiles, callouts,
 badges, tables with a sticky header and right-aligned numbers, code, forms;
 16 px gutters and no horizontal page scroll on phones; print styles),
-`kit.js` (`window.kit`: theme, charts, the types' pages), `sdk.js` (the
-runtime), the libraries the types load on demand, and `LICENSES.txt`. The
+`kit.js` (`window.kit`: theme, charts, the types' pages, the adapters),
+`sdk.js` (the runtime), `host.js` (an artifact's own link), the libraries
+the types load on demand (`echarts.js`, `xlsx.js`, `ag-grid.js`,
+`reveal.js`/`reveal.css` from their packages; `univer.js` and
+`whiteboard.js` with their CSS, bundles built with esbuild by `npm run
+build:kit -w @mp/artifacts`, in the image, or at startup when missing, their
+lazy parts under `chunks/`; tldraw's fonts, icons and translations under
+`tldraw/`), and `LICENSES.txt`. The
 harness's pages link it; an employee's page links `_kit/kit.css` and
 `_kit/kit.js` itself (relative to the page). Body-only HTML is wrapped in a
 skeleton (doctype, charset, `viewport-fit=cover`, the kit and a safe-area
@@ -3706,6 +3726,7 @@ without capabilities has none). The page uses it through `window.vegan`
 | `viewer` | Who is viewing (`id`, `name`), and their own key-value store on the server (`viewer.store.get/set/delete/keys`), which the page can't otherwise have (no storage on an opaque origin). Without it, the page sees nobody's name | The same per-artifact bytes |
 | `files` `{ maxBytes?, types?, notify? }` | Viewers upload files (`upload`, `list`, `get`); the employee reads them | At most 10 MB a file (or `maxBytes`), 100 MB and 500 files an artifact; `types` like `image/*`, `application/pdf`, `.csv` |
 | `ask` | `vegan.use('ask')(question)`: asks the employee; resolves with the answer | 4,000 characters; 20 waiting per person |
+| `board` `{ editors? }` | A whiteboard's board (`whiteboard` artifacts, which declare it with `viewer`): `vegan.use('board').call('board.open' \| 'board.push' \| 'board.pull' \| 'board.presence' \| 'board.ask' \| 'board.undo', args)`, `onEvent` (the harness's pushes) | Its own budget: 300 calls and 150 changes in 10 seconds per viewer, 20 questions an hour; [whiteboards](#whiteboards) |
 
 - **Who.** Everyone it is shared with, as themselves; the harness checks
   access on every call. Writes keep who made them (`createdBy`, `updatedBy`
@@ -3750,8 +3771,87 @@ Open questions:
 - Screenshots for the gallery and PDF/PPTX export of slides need a headless
   browser in the server image (today: drawn thumbnails, print to PDF).
 - Editing a doc together in place (an editor in the page), comments, a
-  design canvas, a design system type and a whiteboard.
-- A live channel for new versions and database changes instead of polling.
+  design canvas and a design system type.
+- A live channel for new versions and database changes instead of polling
+  (whiteboards have one).
+- Whiteboards are held by one server instance (a second one would need the
+  board's changes on a shared bus); history for undo is the last 100
+  changes in memory (the records' revisions keep all of it).
+- tldraw asks for a license key in production (`TLDRAW_LICENSE_KEY`,
+  covering the artifact origin's domain): without one it shows its
+  watermark on http and hides the board after a few seconds on https.
+
+#### Whiteboards
+
+A `whiteboard` artifact is a [tldraw](https://tldraw.dev) board that the
+people it is shared with and its employee edit together, live. The page is
+the kit's (`_kit/whiteboard.js`); the board itself is not in the version's
+files but in the artifact's storage, so publishing again changes the page,
+never the board.
+
+- **Who edits.** Everyone it is shared with (guests too) edits it as
+  themselves, unless it was published with `editors: 'managers'` (the
+  person it was for and admins edit, the others look). Someone with a public
+  link only looks. Everyone else gets 404, like any artifact. A tab opened
+  with only a copied path reads it; changing it takes the browser the
+  harness handed it to.
+- **Sync.** The harness keeps each open board in memory and orders every
+  change with the board's clock. A page sends its changes as they happen
+  (new and replaced records, changed fields of records it has, removals),
+  one push at a time; every record is checked against tldraw's schema
+  (`@tldraw/tlschema`, the same version as the page's). Concurrent changes
+  merge field by field (one moves a note while another recolors it: both
+  stay); the same field changed at once: the later one the board takes,
+  and every page ends with it; a removal wins over a concurrent edit; a
+  change a page hasn't heard back about is never overwritten by someone
+  else's older version. Removing a shape removes what is in it and the
+  arrow ends bound to it. A push is answered with the records as the board
+  has them now; changes go out on the artifact's live channel
+  (`artifact:<id>`, topics `artifact.board` and `artifact.board.presence`:
+  the harness's frame subscribes and hands them to the page), and a page
+  without one (a guest, a tab of its own) long-polls `board.pull { since,
+  epoch, wait }`. A page that missed a change (a gap in the clock) pulls
+  what changed since; one from before the board was loaded again (another
+  epoch) reloads it whole.
+- **Cursors.** Each page sends its cursor and selection a few times a
+  second; others show as tldraw's collaborators with their names (the
+  viewer's identity; `viewer` is declared for it). The employee's cursor
+  and its selection show for about 12 seconds after it changes the board.
+- **The employee on the board.** `whiteboard.read` gives the board as
+  structured data; `whiteboard.apply` takes ops, in page coordinates:
+  `create` (note, text, geo, frame, arrow; placed right of everything when
+  no position), `connect` (an arrow bound to two shapes), `move`, `resize`,
+  `update` (text, color, fill, dash, size, font, geo), `delete`, `group`,
+  `ungroup`, `frame` (a named frame around shapes), and `layout` (a set of
+  nodes, new or already there, as a grid, a flow with arrows between them,
+  or a graph laid out in layers from its edges, optionally in a frame). The
+  ops are pure functions of the board's records (`applyOps`), checked like
+  people's records, and applied as one change by the employee: it shows at
+  once, with a toast and Undo for people. An op it can't do is refused with
+  which and why, and nothing of the batch is applied.
+- **Undo.** Each change is kept (the last 100 per board in memory) with
+  what it replaced; undoing one restores those records unless they changed
+  since (left as they are). People undo their own with tldraw (Ctrl+Z) and
+  the employee's latest from the board's corner; the employee with `{ op:
+  'undo' }`.
+- **Pairing.** A note, text or shape label that newly @mentions the
+  employee (its handle, or its first name), and **Ask <employee>** in the
+  board's corner (a question, the selected shapes), become an event
+  (source `artifact`, type `whiteboard.ask`, subject `mp:<artifact id>`)
+  for the session that published the board, which follows it from
+  publishing. The event carries the text and the shapes (compact) as
+  people's input; its text says how to read and change the board.
+- **Export.** PNG and SVG of the selection or the whole board, from the
+  board's corner, in the page.
+- **Storage.** Each record is an `artifact_board_record` (key `<artifact
+  id>|<record id>`), saved within a second of a change, so its revisions
+  are the board's history; `artifact_board` holds the schema it follows and
+  its size. At most 20,000 records, 20 MB, and 512 KB a record (an image
+  pasted inline is the big one: the page refuses images over 400 KB).
+  Deleting the artifact deletes the board.
+- **License.** tldraw needs a license key in production
+  (`TLDRAW_LICENSE_KEY`, for the artifact origin's domain), passed to the
+  page; see the open questions above.
 
 ### Time
 

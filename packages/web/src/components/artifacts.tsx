@@ -7,6 +7,7 @@ import {
   type ArtifactOpen,
   type ArtifactSummary,
   artifactLinksIn,
+  channels,
 } from '@mp/api'
 import {
   AppWindow,
@@ -24,6 +25,7 @@ import {
   MessageCircleQuestion,
   NotebookText,
   Paperclip,
+  PenLine,
   Presentation,
   SquarePen,
   UserRound,
@@ -39,7 +41,7 @@ import { RecordPicker } from '@/components/record-picker.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
-import { useApi, useLoad, useOptionalApi } from '@/lib/api.tsx'
+import { useApi, useLive, useLiveStatus, useLoad, useOptionalApi } from '@/lib/api.tsx'
 import { bridgeError, createRateLimiter, parseBridgeRequest } from '@/lib/artifact-bridge.ts'
 import { formatDateTime, timeAgo } from '@/lib/format.ts'
 import { useTheme } from '@/lib/theme.tsx'
@@ -58,6 +60,7 @@ const KINDS: Record<ArtifactKind, { label: string; icon: LucideIcon }> = {
   sheet: { label: 'Sheet', icon: FileSpreadsheet },
   slides: { label: 'Slides', icon: Presentation },
   form: { label: 'Form', icon: SquarePen },
+  whiteboard: { label: 'Whiteboard', icon: PenLine },
   html: { label: 'Page', icon: AppWindow },
   markdown: { label: 'Document', icon: FileText },
   file: { label: 'File', icon: FileIcon },
@@ -146,6 +149,17 @@ export function ArtifactThumb({ kind, id, className }: { kind: ArtifactKind; id:
           {[0, 1, 2, 3].map((i) => (
             <circle key={i} cx={64 + i * 8} cy={84} r={2} fill={i === 0 ? accent : faint} />
           ))}
+        </>
+      )
+      break
+    case 'whiteboard':
+      body = (
+        <>
+          <rect x={22} y={18} width={30} height={30} rx={2} fill={soft} />
+          <rect x={98} y={52} width={30} height={30} rx={2} fill={accent} />
+          <ellipse cx={92} cy={30} rx={18} ry={11} fill="none" stroke={line} />
+          <path d="M52 33 C 72 34, 80 60, 98 66" fill="none" stroke={line} strokeWidth={1.5} />
+          <path d="M28 76 q 12 -10 24 0 t 24 0" fill="none" stroke={faint} strokeWidth={2} />
         </>
       )
       break
@@ -291,6 +305,9 @@ export function ArtifactFrame({
   const hotData = useRef<{ data: unknown } | null>(null)
   const themeRef = useRef(theme)
   themeRef.current = theme
+  // A whiteboard in the frame: its changes and cursors come over the live connection, and are handed to the page.
+  const [board, setBoard] = useState(false)
+  const liveStatus = useLiveStatus()
 
   const load = useCallback(async () => {
     if (!artifact.viewable) return
@@ -314,6 +331,15 @@ export function ArtifactFrame({
   const post = useCallback((msg: Record<string, unknown>) => {
     frame.current?.contentWindow?.postMessage({ vegan: ARTIFACT_BRIDGE_VERSION, ...msg }, '*')
   }, [])
+
+  useLive(
+    board ? [channels.artifact(artifact.id)] : [],
+    (e) => post({ event: 'board', topic: e.topic, payload: e.payload as unknown as Record<string, unknown> }),
+    ['artifact.board', 'artifact.board.presence'],
+  )
+  useEffect(() => {
+    if (board) post({ event: 'board.live', on: liveStatus === 'open' })
+  }, [board, liveStatus, post])
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -343,6 +369,7 @@ export function ArtifactFrame({
         (result) => {
           if (frame.current?.contentWindow !== win) return
           post({ id, ok: true, result })
+          if (rpc.op === 'board.open') setBoard(true)
           if (rpc.op === 'hello') {
             greeted.current = true
             post({ event: 'theme', theme: themeRef.current })
