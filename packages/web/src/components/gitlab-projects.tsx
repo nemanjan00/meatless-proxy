@@ -1,12 +1,21 @@
 import type { GitlabBranchProtection, GitlabProjectRow, IntegrationSetupStatus, SetupStep } from '@mp/api'
-import { CircleAlert, CircleCheck, Plus, Search } from 'lucide-react'
+import { CircleAlert, CircleCheck, Plus } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link as RouterLink } from 'react-router'
 import { toast } from 'sonner'
+import {
+  Highlighted,
+  RepoTreeControls,
+  type RepoTreeItemContext,
+  RepoTreeList,
+  RepoTreeSearch,
+  useRepoTree,
+} from '@/components/repo-tree.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Checkbox } from '@/components/ui/checkbox.tsx'
-import { Input } from '@/components/ui/input.tsx'
 import { useApi } from '@/lib/api.tsx'
+import type { FuzzyField } from '@/lib/fuzzy.ts'
+import { fullRepoPath, locateRepo, type RepoLocation } from '@/lib/repo-tree.ts'
 import { cn } from '@/lib/utils.ts'
 
 export type { GitlabProjectRow } from '@mp/api'
@@ -28,6 +37,28 @@ const FILTERS: { id: Filter; label: string }[] = [
 ]
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
+/** Where each viewer's open and closed GitLab groups are kept. */
+export const GITLAB_EXPANDED_KEY = 'mp.gitlab-projects.expanded'
+
+/** A GitLab project's place: its web URL's host and path, else just its path. */
+const locate = (p: GitlabProjectRow): RepoLocation => locateRepo(p.webUrl) ?? { path: p.path }
+/** The full path searched (`git.example.com/acme/api`), Go import-path style. */
+const fullPath = (p: GitlabProjectRow) => fullRepoPath(locate(p)) || p.path
+const fields = (p: GitlabProjectRow): FuzzyField[] => [
+  { name: 'path', text: fullPath(p) },
+  { name: 'name', text: p.name, weight: 0.9 },
+]
+const keyOf = (p: GitlabProjectRow) => String(p.id)
+/** GitLab lists come a page at a time: every loaded group starts open. */
+const allOpen = () => true
+
+/** Positions in the full path, moved onto the shown `group/project` path (matches in the host aren't shown). */
+function pathPositions(p: GitlabProjectRow, positions: readonly number[] | undefined): number[] | undefined {
+  if (!positions) return undefined
+  const shift = fullPath(p).length - p.path.length
+  return positions.map((i) => i - shift).filter((i) => i >= 0)
+}
 
 /**
  * The GitLab projects the employee's account reaches: access, branch protection, and whether each
@@ -53,11 +84,36 @@ export function GitlabProjects({
   if (admin && canAdd) return <GitlabProjectBrowser employeeId={employeeId} onChange={onChange} />
   const rows = (Array.isArray(step.data?.projects) ? step.data.projects : []) as unknown as GitlabProjectRow[]
   if (!rows.length) return null
+  return <GitlabProjectTree rows={rows} />
+}
+
+/** The status check's projects, read-only, as the same tree with search. */
+function GitlabProjectTree({ rows }: { rows: GitlabProjectRow[] }) {
+  const tree = useRepoTree({
+    items: rows,
+    keyOf,
+    locate,
+    fields,
+    onOpen: (p) => p.webUrl && window.open(p.webUrl, '_blank', 'noopener,noreferrer'),
+    storageKey: GITLAB_EXPANDED_KEY,
+    defaultOpen: allOpen,
+  })
   return (
-    <div className="overflow-hidden rounded-md border" data-testid="gitlab-projects">
-      {rows.map((p) => (
-        <ProjectRow key={p.id} p={p} />
-      ))}
+    <div className="flex flex-col gap-2">
+      <RepoTreeSearch state={tree} label="Search GitLab projects" placeholder="Search projects" className="w-full" />
+      <div data-testid="gitlab-projects">
+        <RepoTreeList
+          state={tree}
+          label="GitLab projects"
+          className="overflow-hidden rounded-md border"
+          renderItem={(p, ctx) => <ProjectRow key={p.id} p={p} ctx={ctx} />}
+          empty={
+            <p className="text-micro text-fg-tertiary" data-testid="gitlab-projects-empty">
+              No project matches “{tree.query.trim()}”.
+            </p>
+          }
+        />
+      </div>
     </div>
   )
 }
@@ -86,6 +142,11 @@ function GitlabProjectBrowser({ employeeId, onChange }: { employeeId: string; on
   const [checks, setChecks] = useState<Record<number, GitlabBranchProtection | 'failed'>>({})
   const seq = useRef(0)
   const requested = useRef(new Set<number>())
+  /** The rows loaded without a search: fuzzy search ranks them too, so a query GitLab can't match still finds them. */
+  const [base, setBase] = useState<GitlabProjectRow[]>([])
+  useEffect(() => {
+    if (list && !list.search) setBase(list.rows)
+  }, [list])
 
   useEffect(() => {
     const t = setTimeout(() => setQuery(text.trim()), GITLAB_SEARCH_DEBOUNCE_MS)
@@ -195,24 +256,34 @@ function GitlabProjectBrowser({ employeeId, onChange }: { employeeId: string; on
     })
 
   const rows = list?.rows ?? []
-  const shown = rows.filter((p) => (filter === 'all' ? true : filter === 'added' ? !!p.added?.linked : !p.added?.linked))
-  const open = shown.filter((p) => !p.added?.linked)
+  const [loaded, setLoaded] = useState<GitlabProjectRow[]>([])
+  useEffect(() => {
+    const have = new Set(list?.rows.map((p) => p.id))
+    setLoaded([...(list?.rows ?? []), ...(list?.search ? base.filter((p) => !have.has(p.id)) : [])])
+  }, [list, base])
+  const shown = loaded.filter((p) => (filter === 'all' ? true : filter === 'added' ? !!p.added?.linked : !p.added?.linked))
+  const tree = useRepoTree({
+    items: shown,
+    keyOf,
+    locate,
+    fields,
+    onOpen: (p) => {
+      if (!p.added?.linked) toggle(p, !picked.has(p.id))
+    },
+    storageKey: GITLAB_EXPANDED_KEY,
+    defaultOpen: allOpen,
+    query: text,
+    onQueryChange: setText,
+  })
+  // While searching, the selection helpers act on the matches.
+  const open = (tree.searching ? tree.rows.flatMap((r) => ('item' in r ? [r.item] : [])) : shown).filter((p) => !p.added?.linked)
   const allShownPicked = open.length > 0 && open.every((p) => picked.has(p.id))
 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-48 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-quaternary" />
-          <Input
-            type="search"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Search projects"
-            aria-label="Search GitLab projects"
-            className="h-7 pl-8 text-mini"
-          />
-        </div>
+        <RepoTreeSearch state={tree} label="Search GitLab projects" placeholder="Search projects" className="min-w-48 flex-1" />
+        <RepoTreeControls state={tree} />
         <fieldset className="m-0 flex items-center rounded-md border p-0.5">
           <legend className="sr-only">Filter projects</legend>
           {FILTERS.map((f) => (
@@ -242,7 +313,7 @@ function GitlabProjectBrowser({ employeeId, onChange }: { employeeId: string; on
         </div>
       ) : !list && loading ? (
         <p className="text-micro text-fg-tertiary">Loading projects…</p>
-      ) : !rows.length ? (
+      ) : !loaded.length ? (
         <p className="text-micro text-fg-tertiary" data-testid="gitlab-projects-empty">
           {list?.search ? `No project matches “${list.search}”.` : 'The account isn’t a member of any project yet.'}
         </p>
@@ -251,22 +322,29 @@ function GitlabProjectBrowser({ employeeId, onChange }: { employeeId: string; on
           {filter === 'added' ? 'None of the projects loaded so far is added.' : 'Every project loaded so far is added.'}
         </p>
       ) : (
-        <div
-          className={cn('overflow-hidden rounded-md border', loading === 'first' && 'opacity-60')}
-          data-testid="gitlab-projects"
-          aria-busy={loading === 'first'}
-        >
-          {shown.map((p) => (
-            <ProjectRow
-              key={p.id}
-              p={p}
-              check={checks[p.id]}
-              picked={picked.has(p.id)}
-              busy={busy}
-              onPick={(on) => toggle(p, on)}
-              onAdd={() => add([p.id])}
-            />
-          ))}
+        <div aria-busy={loading === 'first'} className={cn(loading === 'first' && 'opacity-60')} data-testid="gitlab-projects">
+          <RepoTreeList
+            state={tree}
+            label="GitLab projects"
+            className="overflow-hidden rounded-md border"
+            empty={
+              <p className="text-micro text-fg-tertiary" data-testid="gitlab-projects-empty">
+                No project matches “{text.trim()}”.
+              </p>
+            }
+            renderItem={(p, ctx) => (
+              <ProjectRow
+                key={p.id}
+                p={p}
+                ctx={ctx}
+                check={checks[p.id]}
+                picked={picked.has(p.id)}
+                busy={busy}
+                onPick={(on) => toggle(p, on)}
+                onAdd={() => add([p.id])}
+              />
+            )}
+          />
         </div>
       )}
 
@@ -331,6 +409,7 @@ function GitlabProjectBrowser({ employeeId, onChange }: { employeeId: string; on
 /** One GitLab project: its path, role, default branch, whether it's added, and its warnings. */
 function ProjectRow({
   p,
+  ctx,
   check,
   picked,
   busy,
@@ -338,6 +417,7 @@ function ProjectRow({
   onAdd,
 }: {
   p: GitlabProjectRow
+  ctx: RepoTreeItemContext
   check?: GitlabBranchProtection | 'failed' | undefined
   picked?: boolean
   busy?: boolean
@@ -351,7 +431,12 @@ function ProjectRow({
   const isProtected = result ? result.protected : p.protected
   const warnings = [...p.warnings, ...(result?.warning && !p.warnings.includes(result.warning) ? [result.warning] : [])]
   return (
-    <div className="border-b px-2.5 py-1.5 last:border-b-0" data-testid="gitlab-project" data-added={done}>
+    <div
+      {...ctx.rowProps}
+      className="border-b py-1.5 pr-2.5 outline-none last:border-b-0 hover:bg-secondary focus-visible:bg-secondary data-[active=true]:bg-secondary"
+      data-testid="gitlab-project"
+      data-added={done}
+    >
       <div className="flex min-h-6 items-center gap-2">
         {editable && !done ? (
           <Checkbox aria-label={`Select ${p.path}`} checked={!!picked} onCheckedChange={(on) => onPick!(on === true)} />
@@ -363,10 +448,10 @@ function ProjectRow({
         <span className="min-w-0 flex-1 truncate font-mono text-micro text-fg-secondary">
           {p.webUrl ? (
             <a href={p.webUrl} target="_blank" rel="noreferrer noopener" className="text-[#828fff] hover:underline">
-              {p.path}
+              <Highlighted text={p.path} positions={pathPositions(p, ctx.match?.positions.path)} />
             </a>
           ) : (
-            p.path
+            <Highlighted text={p.path} positions={pathPositions(p, ctx.match?.positions.path)} />
           )}
         </span>
         {p.role && <span className="shrink-0 text-micro text-fg-tertiary">{p.role}</span>}

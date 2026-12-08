@@ -34,10 +34,11 @@ describe('GitLab setup: the projects list', () => {
     await within(await panel()).findByTestId('gitlab-projects')
     await waitFor(() => expect(count()).toBe('50 of 153 projects'))
     expect(rows()).toHaveLength(50)
-    const first = rows()[0]!.textContent
+    // Rows sit in a tree by group (sorted by path), so a later page can add rows above; the earlier ones stay.
+    const first = rows().map((r) => r.querySelector('a')!.textContent)
     await user.click(screen.getByRole('button', { name: 'Load more' }))
     await waitFor(() => expect(rows()).toHaveLength(100))
-    expect(rows()[0]!.textContent).toBe(first)
+    expect(rows().map((r) => r.querySelector('a')!.textContent)).toEqual(expect.arrayContaining(first))
     expect(count()).toBe('100 of 153 projects')
     await user.click(screen.getByRole('button', { name: 'Load more' }))
     await user.click(await screen.findByRole('button', { name: 'Load more' }))
@@ -118,5 +119,29 @@ describe('GitLab setup: the projects list', () => {
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(count()).toBe('50 of 153 projects'))
     expect(data).toBeTruthy()
+  })
+
+  it('shows the projects as a tree by host and group, and fuzzy-matches what GitLab can’t', async () => {
+    const user = userEvent.setup()
+    renderSetup()
+    const list = await within(await panel()).findByTestId('gitlab-projects')
+    const tree = within(list).getByRole('tree', { name: 'GitLab projects' })
+    const groups = within(tree)
+      .getAllByTestId('repo-group')
+      .map((g) => g.dataset.group)
+    expect(groups[0]).toBe('git.example.com')
+    expect(groups).toContain('git.example.com/acme/platform')
+    expect(groups).toContain('git.example.com/tools')
+
+    // GitLab finds nothing for "platchk", but the loaded rows match it fuzzily.
+    await user.type(screen.getByRole('searchbox', { name: 'Search GitLab projects' }), 'platchk')
+    const results = await within(list).findByRole('listbox')
+    const first = within(results).getAllByTestId('gitlab-project')[0]!
+    expect(first.querySelector('a')!.textContent).toBe('acme/platform/checkout')
+    expect([...first.querySelectorAll('mark')].map((m) => m.textContent).join('')).toBe('platchk')
+    // Enter selects the best match.
+    await user.keyboard('{Enter}')
+    expect(within(first).getByRole('checkbox')).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Add selected (1)' })).toBeEnabled()
   })
 })

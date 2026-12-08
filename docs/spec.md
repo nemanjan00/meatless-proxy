@@ -3565,25 +3565,28 @@ page says what happened with a **Reload** button instead of going blank.
 - **Session trees.** Forks and loops are shown as a tree. You can navigate from
   a session to its parent, its children, and linked sessions, and see at a
   glance which branches are running, waiting, done or failed.
-- **Projects list** (`/projects`). Projects are a tree by the namespace of
-  their first repository: the repository host's group and subgroups
-  (`acme/billing` for `git@git.example.com:acme/billing/api.git` or the https
-  URL). A group with no projects of its own and a single subgroup is one row
-  (`acme / billing`); the host is the top level only when projects span
-  several hosts; local repositories and projects with no repository come
-  last, under **Local repositories** and **Other**. Each group row shows how
-  many projects are beneath it. Groups open and close by click or keyboard
-  (arrows, Enter, Home/End), with **Expand all** and **Collapse all**; what
-  each viewer opened or closed is kept in their browser. Up to 40 projects
-  every group starts open, past that only the top level. **Search** is fuzzy,
-  like fzf: the typed characters must appear in order (`bilapi` finds Billing
-  API), over the name, aliases, repository path and description, each term
-  separately; while searching the list is flat and ranked (name matches
-  first, then aliases, repository and description; word starts and runs rank
-  higher), with the matched characters highlighted, each row's group, and what
-  matched when it wasn't the name. `/` focuses the search, Esc clears it, ↑/↓
-  and Enter open a result. Each row shows the project's lead or "no lead" and
-  its status.
+- **Projects list** (`/projects`). Projects are a tree, Go-module style: the
+  full path of their first repository, read from its ssh or https URL, with the
+  host as the root (`git.example.com › acme › billing` holds
+  `git@git.example.com:acme/billing/api.git`). A group with nothing of its own and
+  a single subgroup is one row (`git.example.com/acme`); local repositories and
+  projects with no repository (or one with no group) come last, under **Local
+  repositories** and **Other**. Each group row shows how many projects are
+  beneath it. Groups open and close by click or keyboard (arrows, Enter,
+  Home/End), with **Expand all** and **Collapse all**; what each viewer opened
+  or closed is kept in their browser. Up to 40 projects every group starts
+  open, past that the first two levels. **Search** is fuzzy, like fzf: the
+  typed characters must appear in order (`bilapi` finds Billing API), over the
+  name, aliases, the full repository path with its host, and the description,
+  each term separately; while searching the list is flat and ranked (name
+  matches first, then aliases, path and description; word starts and runs
+  rank higher), with the matched characters highlighted, each row's group
+  path, and what matched when it wasn't the name. `/` focuses the search, Esc
+  clears it, ↑/↓ and Enter open a result. Each row shows the project's lead or
+  "no lead" and its status. GitLab's project browser in the [guided
+  setup](#guided-setup) is the same tree and search over the projects loaded
+  so far (every group open), next to its server-side search: a query GitLab
+  can't match still finds loaded projects, and Enter selects one.
 - **Environments** (`/environments`): what the employees are running right now.
   - Every environment the container runtime runs (its main containers: service
     containers belong to their environment, and code.run's sandbox isn't one),
