@@ -6,6 +6,7 @@ import { InboxBurstToast, InboxToast } from '@/components/inbox-toast.tsx'
 import { useApi, useLive, useLiveReload, useLoad } from '@/lib/api.tsx'
 import { useAuth } from '@/lib/auth.tsx'
 import { Burst, inboxHref, isMuted, isViewing, isWarning, playChime, showDesktop, titleWithCount } from '@/lib/notify.ts'
+import { resyncPush } from '@/lib/pwa.ts'
 
 /** The id of the grouped toast. */
 export const BURST_TOAST_ID = 'inbox-burst'
@@ -49,6 +50,10 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   // Paused runs that resumed leave the inbox: the list is rebuilt when run states change.
   useLiveReload(['now'], inbox.reload, ['run.state'], 600)
   const prefs = prefsLoad.data ?? DEFAULT_NOTIFICATION_PREFS
+  // Push on this device (src/lib/pwa.ts): its subscription is saved again on start, in case the server dropped it.
+  useEffect(() => {
+    if (contactId) resyncPush(api).catch(() => {})
+  }, [api, contactId])
 
   const burst = useRef(new Burst())
   /** Items already told about (an item arrives once, but a reconnect or a second tab must not repeat it). */

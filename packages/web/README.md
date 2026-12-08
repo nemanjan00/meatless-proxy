@@ -203,6 +203,18 @@ desktop (asks for permission, explains a refusal), hide DM text, sound, and mute
 The mock (`src/mock/notifications.ts`) keeps the preferences in memory and has a notifier that sends a
 mention, reply, DM, paused run or alert: every 45 s in `dev:mock` (`window.mpMock.notifier` has `push()`,
 `start(ms)` and `stop()`), and only on `data.notifier.push()` in tests.
+
+### Install and push
+
+The app is a PWA (docs/spec.md "Install and push"). `public/manifest.webmanifest` and the icons in
+`public/icons` (rendered from the leaf by `scripts/pwa-icons.sh`; the maskable one from
+`scripts/icon-maskable.svg`) make it installable. The service worker is `src/sw/sw.ts`, built after the app by the
+`vegan:sw` plugin in `vite.config.ts` to `dist/sw.js` (a classic script, with the version and the shell's files
+from the built `index.html` filled in); its decisions are pure functions in `src/sw/routing.ts`. `src/lib/pwa.ts`
+registers it (production builds only), offers its waiting update through the "new version" toast
+(`src/components/app-updates.tsx`), opens pages a notification click asks for, holds the install prompt (**Install
+app** in the account menu, `src/components/install-app.tsx`) and turns push on and off for this device (Settings →
+Notifications). The mock keeps push subscriptions in memory and never pushes.
 Placeholders, hints and examples come from real records (employee handles, people's
 chat handles) or are generic; nothing outside `src/mock` knows a mock name.
 

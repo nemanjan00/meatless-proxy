@@ -1,8 +1,11 @@
 import { execSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Plugin } from 'vite'
+import { build, defineConfig, type Plugin } from 'vite'
+import { shellAssets } from './src/sw/routing.ts'
 
 const api = 'http://localhost:3000'
 
@@ -34,9 +37,61 @@ function appVersion(version: string): Plugin {
   }
 }
 
+/** Files besides the shell's scripts and styles that the service worker precaches. */
+const PRECACHE_EXTRA = ['/favicon.svg', '/icons/icon-192.png']
+
+/**
+ * Builds the service worker (src/sw/sw.ts) to `dist/sw.js` after the app: a classic script of its own (a
+ * module worker isn't supported everywhere), at the root so its scope is the whole app. Its manifest (the
+ * version, and the shell's hashed files from the built index.html) replaces `__VEGAN_SW_MANIFEST__`, so every
+ * deployment's worker differs and installs.
+ */
+function serviceWorker(version: string): Plugin {
+  let outDir = ''
+  return {
+    name: 'vegan:sw',
+    apply: 'build',
+    configResolved(c) {
+      outDir = c.build.outDir.startsWith('/') ? c.build.outDir : join(c.root, c.build.outDir)
+    },
+    async writeBundle() {
+      await build({
+        configFile: false,
+        logLevel: 'warn',
+        build: {
+          outDir,
+          emptyOutDir: false,
+          copyPublicDir: false,
+          minify: true,
+          lib: {
+            entry: fileURLToPath(new URL('./src/sw/sw.ts', import.meta.url)),
+            formats: ['iife'],
+            name: 'veganServiceWorker',
+            fileName: () => 'sw.js',
+          },
+        },
+      })
+      const file = join(outDir, 'sw.js')
+      const manifest = {
+        version,
+        precache: [...shellAssets(readFileSync(join(outDir, 'index.html'), 'utf8')), ...PRECACHE_EXTRA],
+      }
+      const code = readFileSync(file, 'utf8')
+      const placeholder = /(["'`])__VEGAN_SW_MANIFEST__\1/
+      if (!placeholder.test(code)) throw new Error('vegan:sw: the manifest placeholder is missing from sw.js')
+      writeFileSync(
+        file,
+        code.replace(placeholder, () => JSON.stringify(JSON.stringify(manifest))),
+      )
+    },
+  }
+}
+
+const version = buildVersion()
+
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
-  plugins: [react(), tailwindcss(), appVersion(buildVersion())],
+  plugins: [react(), tailwindcss(), appVersion(version), serviceWorker(version)],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },

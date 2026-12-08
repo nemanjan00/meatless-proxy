@@ -4902,7 +4902,50 @@ Inbox:
     never what;
   - a short, quiet sound (off by default), made in the browser;
   - muted channels, picked from a list: their items still count in the inbox,
-    but never toast, sound or notify.
+    but never toast, sound or notify;
+  - push notifications on this device (see below).
+
+#### Install and push
+
+The web UI is an installable app (a PWA), and tells people about new inbox
+items with every tab closed:
+
+- **Install.** `manifest.webmanifest` names the app `vegan`, starts it at
+  `/now`, runs it standalone and has the leaf as its icon (regular and
+  maskable, 192 and 512 px) and shortcuts to the Inbox, Chat and Sessions. The
+  account menu has **Install app** where the browser offers its install dialog
+  (`beforeinstallprompt`), and on iPhone and iPad the steps instead (Share →
+  Add to Home Screen). It's hidden once the app runs installed.
+- **Service worker** (`/sw.js`, scope `/`, served `Cache-Control: no-cache`;
+  the CSP allows `worker-src 'self'` and `manifest-src 'self'`). It precaches
+  its deployment's app shell (the built `index.html` and the files it loads),
+  loads pages from the network first with the cached shell when offline (and
+  a small "You're offline" page before anything is cached), and serves hashed
+  build files from its cache. It never touches the API, `/ws`, `/mcp`,
+  `/auth/`, `/oauth/`, `/.well-known/`, `/webhooks/`, `/a/`, `/p/`,
+  `/previews/`, health and metrics, `version.json`, anything but a `GET`, or
+  another origin. A new deployment's worker installs and waits: the app shows
+  "A new version of vegan is available" with **Refresh**, which lets the new
+  worker take over and reloads.
+- **Web Push.** Settings › Notifications › **Push notifications on this
+  device** turns push on or off for this browser (the browser asks for
+  permission), with **Test**. Subscriptions are per person and device
+  (`POST/DELETE /api/me/push-subscriptions`, your own only; `GET /api/me/push`
+  gives the server's VAPID public key); the same browser subscribing again
+  replaces its subscription, whoever had it. Signing out from the account menu
+  turns push off for that browser. The server pushes the same items the live
+  stream sends, by the same rule (mentions, DMs, replies in your threads,
+  alerts, runs you asked for that pause or wait on you, proposals for admins),
+  once per item, and only to people who can still sign in. Muted channels never
+  push; with hide DM text a DM's push says who wrote, not what. A push carries
+  the title and body of the desktop notification and the item's page;
+  clicking it focuses an open window and goes there, or opens one. While a
+  window of the app is in front, the in-app toast tells you instead (except on
+  Safari, which needs every push shown). Push endpoints must be a browser push
+  service (Google's, Mozilla's, Apple's or Microsoft's, over https), and a
+  subscription the push service reports gone (404, 410) is deleted. On iPhone
+  and iPad push works only once the app is on the home screen, and the setting
+  says so.
 
 #### Visualisation
 

@@ -1,15 +1,17 @@
 import type { ChannelSummary, NotificationPrefs } from '@mp/api'
-import { BellOff, Hash, MessageCircle, Plus, Volume2, X } from 'lucide-react'
-import { type ReactNode, useId, useState } from 'react'
+import { BellOff, Hash, MessageCircle, Plus, Send, Volume2, X } from 'lucide-react'
+import { type ReactNode, useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
 import { SectionTitle } from '@/components/page.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
-import { useLoad } from '@/lib/api.tsx'
+import { IOS_INSTALL_HINT } from '@/components/install-app.tsx'
+import { useApi, useLoad } from '@/lib/api.tsx'
 import { useNotifications } from '@/lib/notifications.tsx'
 import { type DesktopPermission, desktopPermission, playChime, requestDesktopPermission } from '@/lib/notify.ts'
+import { currentPushSubscription, disablePush, enablePush, type PushSupport, pushSupport } from '@/lib/pwa.ts'
 
 function Row({
   label,
@@ -83,6 +85,94 @@ const PERMISSION_HINT: Record<DesktopPermission, string> = {
   unsupported: "This browser doesn't support desktop notifications.",
 }
 
+const PUSH_HINT: Record<PushSupport, string> = {
+  supported: 'Notifications from vegan with every tab closed, on this browser only. Turn it on on each device you want them on.',
+  'ios-install': `On iPhone and iPad, push needs vegan on your home screen. ${IOS_INSTALL_HINT}`,
+  denied:
+    'Your browser blocks notifications for this site. Allow them in the site settings (the icon left of the address), then turn this on again.',
+  unsupported: "This browser doesn't support push notifications.",
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** "Push notifications on this device": this browser's push subscription, on or off, and a test push. */
+function PushRow() {
+  const api = useApi()
+  const [support, setSupport] = useState<PushSupport>(() => pushSupport())
+  /** Undefined while it's being looked up. */
+  const [on, setOn] = useState<boolean | undefined>(support === 'supported' ? undefined : false)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (support !== 'supported') return
+    let live = true
+    currentPushSubscription()
+      .then((sub) => live && setOn(!!sub))
+      .catch(() => live && setOn(false))
+    return () => {
+      live = false
+    }
+  }, [support])
+
+  const toggle = async (next: boolean) => {
+    setBusy(true)
+    try {
+      if (next) {
+        const p = await enablePush(api)
+        if (p === 'granted') setOn(true)
+        else {
+          setSupport(pushSupport())
+          if (p === 'denied') toast('Notifications are blocked', { description: PUSH_HINT.denied })
+        }
+      } else {
+        await disablePush(api)
+        setOn(false)
+      }
+    } catch (e) {
+      toast(`Couldn't turn push ${next ? 'on' : 'off'}`, { description: message(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const test = async () => {
+    try {
+      const sub = await currentPushSubscription()
+      const { sent } = await api.testPush(sub?.endpoint)
+      toast(sent ? 'Test notification sent' : 'Nothing was sent', {
+        description: sent ? 'It arrives in a moment, unless this tab is in front.' : 'Turn push off and on again.',
+      })
+    } catch (e) {
+      toast("Couldn't send a test", { description: message(e) })
+    }
+  }
+
+  return (
+    <Row
+      label="Push notifications on this device"
+      target="notifications-push"
+      hint={<span data-testid="push-hint">{PUSH_HINT[support]}</span>}
+    >
+      {(id) => (
+        <>
+          {on && (
+            <Button size="xs" variant="ghost" className="text-fg-tertiary" onClick={() => void test()}>
+              <Send />
+              Test
+            </Button>
+          )}
+          <Switch
+            id={id}
+            checked={!!on}
+            disabled={support !== 'supported' || on === undefined || busy}
+            onCheckedChange={(v) => void toggle(v)}
+          />
+        </>
+      )}
+    </Row>
+  )
+}
+
 /** Settings › Notifications: toasts, desktop notifications, sound and muted channels, saved per person. */
 export function NotificationSettings() {
   const { prefs, setPrefs } = useNotifications()
@@ -129,7 +219,8 @@ export function NotificationSettings() {
             />
           )}
         </Row>
-        <Row label="Hide DM text" hint="Desktop notifications for DMs say who wrote, not what.">
+        <PushRow />
+        <Row label="Hide DM text" hint="Desktop and push notifications for DMs say who wrote, not what.">
           {(id) => <Switch id={id} checked={prefs.hideDmText} onCheckedChange={(v) => save({ hideDmText: v })} />}
         </Row>
         <Row label="Sound" target="notifications-sound" hint="A short, quiet chime.">

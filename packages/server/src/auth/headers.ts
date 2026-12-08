@@ -41,6 +41,9 @@ export function contentSecurityPolicy(
     `connect-src ${connect.join(' ')}`,
     `frame-src ${frames.join(' ')}`,
     "frame-ancestors 'none'",
+    // The PWA (packages/web): its service worker and manifest, from our own origin only.
+    "worker-src 'self'",
+    "manifest-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

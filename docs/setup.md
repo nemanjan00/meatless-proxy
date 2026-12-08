@@ -160,6 +160,27 @@ and a Stop button.
 The app container manages project environments as sibling containers through
 the host's Docker socket, so run it on a host dedicated to it.
 
+## Installing the app and push notifications
+
+The web UI installs as an app (Chrome and Edge offer it in the address bar or
+under **Install app** in the account menu; on iPhone and iPad, Share → Add to
+Home Screen) and sends push notifications for new inbox items, per device,
+from Settings → Notifications. Both need the UI served over **HTTPS** (or
+`localhost`): browsers don't register service workers or push on plain http.
+
+Push is signed with a **VAPID** key pair. Nothing to do by default: the first
+start generates one and keeps it in the secret store (tool-scoped, so no
+employee's tools or environments can read it). To manage it yourself, set both
+`VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (`npx web-push generate-vapid-keys`
+prints a pair), and optionally `VAPID_SUBJECT` (a `mailto:` or `https:`
+contact for push services; default `mailto:<ADMIN_EMAIL>`). Changing the pair
+ends every device's subscription: people turn push on again. The server must
+reach the browsers' push services over https (`fcm.googleapis.com`,
+`*.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`).
+Behind a reverse proxy, serve `/sw.js` and `/manifest.webmanifest` through
+unchanged: the server sends them with `Cache-Control: no-cache` so a new
+deployment's worker installs at once.
+
 ## Adding an employee
 
 Admins press **New employee** in Settings → Employees, or on any employee's
