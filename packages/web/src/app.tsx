@@ -46,9 +46,32 @@ const UsagePage = page(() => import('@/pages/usage.tsx'), 'UsagePage')
 /** Knowledge pages: one generic list and detail per record kind. Procedures, people, skills and memory have their own pages. */
 export const KNOWLEDGE = [{ path: 'projects', kind: 'project', title: 'Projects' }] as const
 
+/**
+ * `/p/<id>` (a share of a port) and `/previews/open` (a preview's bounce) are the server's (src/previews/share-routes.ts):
+ * they check who opens them and send them to the app. The UI only lands here after signing in (`/login?next=…`), so it
+ * hands the link back to the server with a full load, once (`opened=1` marks the second time, e.g. a dev server that
+ * doesn't send these paths to the harness).
+ */
+function ShareLink() {
+  const url = new URL(window.location.href)
+  if (url.searchParams.get('opened') !== '1') {
+    url.searchParams.set('opened', '1')
+    window.location.replace(url.toString())
+    return null
+  }
+  return (
+    <p className="p-8 text-center text-fg-tertiary">
+      This shared link is opened by the harness server. <a href="/now">Back to the harness</a>
+    </p>
+  )
+}
+
 export function AppRoutes() {
   return (
     <Routes>
+      <Route path="p/:id" element={<ShareLink />} />
+      {/* Where a preview bounces a viewer to sign in (src/previews/share-routes.ts): the server's, like /p/. */}
+      <Route path="previews/open" element={<ShareLink />} />
       <Route
         path="login"
         element={

@@ -61,6 +61,8 @@ HIDDEN_KINDS.add('webhook')
 // Feedback has its own API (src/feedback/routes.ts): who rated what is for the session's readers and admins.
 HIDDEN_KINDS.add('feedback')
 HIDDEN_KINDS.add('chat_post')
+// Shares of a port have their own API (src/previews/share-routes.ts): a public share's key is derived from its salt.
+HIDDEN_KINDS.add('preview_share')
 // The dashboard assistant's prepared changes are the person's own (src/assistant).
 HIDDEN_KINDS.add('assistant_change')
 HIDDEN_KINDS.add('assistant_ask')

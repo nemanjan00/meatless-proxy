@@ -76,6 +76,14 @@ export interface StackOptions {
   toolsOnDemand?: boolean
   /** Secret values for env.up `secrets`. Default: none (environments get no secrets). */
   envSecrets?: StdlibDeps['envSecrets']
+  /** PUBLIC_URL: links the tools give are absolute with it. Default: none (paths). */
+  publicUrl?: string
+  /** Whether the fake shares allow public ones. Default false. */
+  publicShares?: boolean
+  /** Shares of a port (env.share): a fake in memory. Default on. */
+  previewShares?: boolean
+  /** The preview origin's domain: previews get their own address there (deps.previewUrl). Default: none. */
+  previewDomain?: string
 }
 
 /** Where a session's checkout is on disk (git.checkout no longer says: it isn't a path for the model). */
@@ -159,7 +167,65 @@ export async function stack(opts: StackOptions = {}) {
   }
   // Employees' webhooks, in memory: enough for the webhooks.* tools (the server's own are tested there).
   const webhookList: { id: string; employeeId: string; [k: string]: unknown }[] = []
+  // Shares of a port, in memory: enough for env.share / env.unshare / env.status (the server's own are tested there).
+  const shareList: Record<string, unknown>[] = []
+  const previewShares: NonNullable<StdlibDeps['previewShares']> = {
+    async create(input) {
+      const audience = (input.audience as string | undefined) ?? 'session'
+      if (!['session', 'people', 'company', 'public'].includes(audience)) throw new Error('bad audience')
+      if (audience === 'public' && !opts.publicShares) throw new Error('public shares are off')
+      const id = `psh_${shareList.length + 1}`
+      const base = opts.publicUrl ? opts.publicUrl.replace(/\/+$/, '') : ''
+      const env = (await sessions.require(input.sessionId)).data.meta?.env as { id?: string } | undefined
+      const envId = String(env?.id)
+      const origin = opts.previewDomain ? `https://${envId.toLowerCase()}-${input.port}.${opts.previewDomain}` : null
+      if (audience === 'people' && (!Array.isArray(input.people) || !input.people.length)) throw new Error('people is empty')
+      const share = {
+        id,
+        sessionId: input.sessionId,
+        envId,
+        port: input.port,
+        audience,
+        ...(Array.isArray(input.people) ? { people: input.people } : {}),
+        ...(audience === 'people'
+          ? {
+              personal: (input.people as string[]).map((contactId) => ({
+                contactId,
+                ...(origin ? { url: `${origin}/__mp_preview/s/${id}.${contactId}.key` } : {}),
+              })),
+            }
+          : {}),
+        ...(origin && audience !== 'public' ? { previewUrl: `${origin}/` } : {}),
+        status: audience === 'public' ? 'pending' : 'active',
+        url: `${base}/p/${id}`,
+        createdBy: `employee:${input.employeeId}`,
+        expiresAt: new Date(clock.now() + 24 * 3600_000).toISOString(),
+        accessCount: 0,
+      }
+      shareList.push(share)
+      return share as never
+    },
+    async revoke(id, sessionId) {
+      const x = shareList.find((s) => s.id === id && s.sessionId === sessionId)
+      if (!x) throw new Error(`share not found: ${id}`)
+      x.status = 'revoked'
+      return x as never
+    },
+    async revokePerson(id, contactId, sessionId) {
+      const x = shareList.find((s) => s.id === id && s.sessionId === sessionId)
+      const p = (x?.personal as { contactId: string; revokedAt?: string }[] | undefined)?.find((y) => y.contactId === contactId)
+      if (!p) throw new Error(`not on the share: ${contactId}`)
+      p.revokedAt = new Date(clock.now()).toISOString()
+      return x as never
+    },
+    list: async (sessionId) => shareList.filter((s) => s.sessionId === sessionId) as never,
+    publicAllowed: () => opts.publicShares === true,
+  }
   const deps: StdlibDeps = {
+    ...(opts.previewShares === false ? {} : { previewShares }),
+    ...(opts.previewDomain
+      ? { previewUrl: (envId: string, port: number) => `https://${envId.toLowerCase()}-${port}.${opts.previewDomain}/` }
+      : {}),
     webhooks: {
       list: async (employeeId) => webhookList.filter((w) => w.employeeId === employeeId),
       create: async (body) => {
@@ -206,6 +272,7 @@ export async function stack(opts: StackOptions = {}) {
       ...(opts.defaults ? { defaults: opts.defaults } : {}),
       ...(opts.filesDir ? { filesDir: opts.filesDir } : {}),
       ...(opts.toolsOnDemand === false ? { toolsOnDemand: false } : {}),
+      ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}),
     },
     worktreeFs,
   }
@@ -321,6 +388,7 @@ export async function stack(opts: StackOptions = {}) {
     woken,
     worktreeFs,
     localCreated,
+    shareList,
     employee,
     ana,
     project,

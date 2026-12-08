@@ -10,11 +10,21 @@ import { ChatVisibility } from '../auth/visibility.ts'
 import { ENV_USED_TOPIC, mayControlEnv } from '../environments/access.ts'
 import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import type { Services } from '../services.ts'
-import { previewMode, previewOrigin, refusePreviewOrigins, splitHost, type PreviewMode } from './origins.ts'
+import { previewMode, previewOrigin, previewsOff, refusePreviewOrigins, splitHost, type PreviewMode } from './origins.ts'
 import { PREVIEW_AUTH_PATH, createPreviewProxy } from './proxy.ts'
+import { type ShareRoutesOptions, shareChecks, shareRoutes } from './share-routes.ts'
+import { PREVIEW_SHARE_TOPIC } from './shares.ts'
 import { PreviewSigner } from './tokens.ts'
 
-export { PREVIEW_AUTH_PATH, PREVIEW_COOKIE, allowedSetCookie, frameAncestors, previewRequestCookies } from './proxy.ts'
+export {
+  PREVIEW_AUTH_PATH,
+  PREVIEW_COOKIE,
+  PREVIEW_SHARE_PATH,
+  allowedSetCookie,
+  frameAncestors,
+  previewRequestCookies,
+} from './proxy.ts'
+export * from './shares.ts'
 export * from './desktop.ts'
 export * from './origins.ts'
 export * from './tokens.ts'
@@ -40,6 +50,11 @@ const worktreesOf = (s: Session): WorktreeMeta[] =>
 export interface PreviewsOptions {
   /** The port the harness itself listens on (for the harness origin in port mode without `PUBLIC_URL`). */
   harnessPort: () => number | null
+  /**
+   * The ways to sign in offered to someone a preview bounced to the harness without a sign-in (after signing in they
+   * come back to `next`). Default: the harness's own sign-in page. A new provider (e.g. Slack) adds its link here.
+   */
+  signInLinks?: ShareRoutesOptions['signInLinks']
 }
 
 export interface Previews {
@@ -74,15 +89,10 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
   const runtime = s.containers
   let server: Server | null = null
   let proxyClose: (() => void) | null = null
+  let forgetShare: ((id: string) => void) | null = null
   let boundPort: number | null = null
 
-  const reasonOff = !runtime?.previewTarget
-    ? 'the container runtime has no previews'
-    : mode.kind === 'port' && !mode.port
-      ? 'PREVIEW_PORT is 0'
-      : mode.kind === 'domain' && !config.PUBLIC_URL
-        ? 'PREVIEW_DOMAIN needs PUBLIC_URL (the harness origin allowed to frame previews)'
-        : null
+  const reasonOff = previewsOff(config, !!runtime?.previewTarget)
   const enabled = reasonOff === null
 
   /** The harness origin allowed to frame previews. */
@@ -118,13 +128,12 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
     return { info, session, env }
   }
 
-  const mint = (
-    c: { req: { header(n: string): string | undefined; url: string } },
-    scope: Parameters<PreviewSigner['token']>[0],
-  ) => {
+  type Req = { req: { header(n: string): string | undefined; url: string } }
+  const originOf = (c: Req, scope: { envId: string; port: number }) =>
+    previewOrigin(config, scope, c.req.header('host') ?? new URL(c.req.url).host, boundPort ?? config.PREVIEW_PORT)
+  const mint = (c: Req, scope: Parameters<PreviewSigner['token']>[0]) => {
     const { token, expiresAt } = signer.token(scope)
-    const host = c.req.header('host') ?? new URL(c.req.url).host
-    const origin = previewOrigin(config, { envId: scope.envId, port: scope.port }, host, boundPort ?? config.PREVIEW_PORT)
+    const origin = originOf(c, scope)
     return {
       token,
       expiresAt: new Date(expiresAt).toISOString(),
@@ -187,6 +196,13 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
     } satisfies DesktopToken)
   })
 
+  // Shares of a port: `/p/<id>` links, checked against their audience (src/previews/share-routes.ts).
+  routes.route(
+    '/',
+    shareRoutes(s, { enabled, reasonOff, mint, originOf, ...(opts.signInLinks ? { signInLinks: opts.signInLinks } : {}) }),
+  )
+  const checks = shareChecks(s)
+
   // ── The commit an environment runs ───────────────────────────────────────
   /** The newest commit of the session's first checkout. */
   async function commitOf(session: Session): Promise<SessionPreview['commit']> {
@@ -222,6 +238,17 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
     s.bus.subscribe<{ sessionId?: string; to?: string }>('run.state', (m) => {
       if (['completed', 'failed', 'cancelled', 'suspended'].includes(m.payload.to ?? '')) watch(m.payload.sessionId)
     }),
+    // A revoked, approved or ended share: the listener asks again on the next request, instead of trusting its cache.
+    s.bus.subscribe<{ shareId?: string }>(PREVIEW_SHARE_TOPIC, (m) => {
+      if (typeof m.payload.shareId === 'string') forgetShare?.(m.payload.shareId)
+    }),
+    // Shares die with their environment (they are also checked on every use).
+    s.bus.subscribe<{ envId?: string; op?: string }>('env.changed', (m) => {
+      if (m.payload.op !== 'down' || typeof m.payload.envId !== 'string') return
+      s.previewShares
+        .endForEnv(m.payload.envId, 'environment stopped')
+        .catch((e) => log.warn('could not end the shares of an environment', { envId: m.payload.envId, err: errorMessage(e) }))
+    }),
   ]
 
   return {
@@ -249,9 +276,14 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
         desktopViewPort: DESKTOP_PORTS.view,
         // The Environments monitor counts it as use (src/environments): a viewed environment isn't idle.
         onUse: (envId, sockets) => s.bus.publish(ENV_USED_TOPIC, { envId, sockets }),
+        // Grants that came through a share, and public shares' keys (src/previews/share-routes.ts).
+        shareAllows: checks.shareAllows,
+        openPublicShare: checks.openPublicShare,
+        openPersonalLink: checks.openPersonalLink,
       })
       server = p.server
       proxyClose = p.close
+      forgetShare = p.forgetShare
       await new Promise<void>((resolve, reject) => {
         p.server.once('error', reject)
         p.server.listen(port ?? config.PREVIEW_PORT, host, () => resolve())

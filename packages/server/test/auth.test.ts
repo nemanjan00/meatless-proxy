@@ -103,6 +103,8 @@ describe('nobody is trusted on their word', () => {
           // Public skill sources: looking up a repository or previewing a skill reads GitHub, so members do it.
           'inspectSkillSource',
           'previewCatalogSkill',
+          // Every share of a port, with public shares' keys (src/previews/share-routes.ts): admins.
+          'allShares',
         ].includes(name)
       )
         expect(['viewer', 'public'], name).toContain(need)

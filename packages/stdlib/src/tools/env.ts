@@ -143,22 +143,29 @@ const exposedOf = (env: object | null): number[] => {
 }
 
 /**
- * The harness UI link to a session's live preview of `port`: its session page with the Preview tab
- * open. Relative to the harness's own origin, so it works in chat and in the UI. It carries no token:
- * the UI mints one for whoever signed in opens it.
+ * A harness path as a link to post: absolute with the harness's public address (`PUBLIC_URL`), so it opens
+ * wherever it is posted (Slack, email), and the path itself when the deployment has none. Live, a relative
+ * link made the model guess the host.
  */
-export const previewLink = (sessionId: string, port: number) =>
-  `/sessions/${encodeURIComponent(sessionId)}?tab=preview&port=${port}`
+export const harnessUrl = (path: string, publicUrl?: string) => (publicUrl ? `${publicUrl.replace(/\/+$/, '')}${path}` : path)
+
+/**
+ * The harness UI link to a session's live preview of `port`: its session page with the Preview tab
+ * open, absolute with `publicUrl`. It carries no token: the UI mints one for whoever signed in opens it.
+ */
+export const previewLink = (sessionId: string, port: number, publicUrl?: string) =>
+  harnessUrl(`/sessions/${encodeURIComponent(sessionId)}?tab=preview&port=${port}`, publicUrl)
 
 /**
  * The harness UI link to a session's live desktop: its Preview tab with the desktop open. Like
  * `previewLink`, it carries no token: the UI mints a single-use one, scoped to the viewer, on open.
  */
-export const desktopLink = (sessionId: string) => `/sessions/${encodeURIComponent(sessionId)}?tab=preview&desktop=1`
+export const desktopLink = (sessionId: string, publicUrl?: string) =>
+  harnessUrl(`/sessions/${encodeURIComponent(sessionId)}?tab=preview&desktop=1`, publicUrl)
 
 /** What env.up tells about a desktop. */
-const desktopOf = (sessionId: string) => ({
-  url: desktopLink(sessionId),
+const desktopOf = (sessionId: string, publicUrl?: string) => ({
+  url: desktopLink(sessionId, publicUrl),
   display: DESKTOP_DISPLAY,
   note: `A virtual screen: programs you start with env.exec draw on it (DISPLAY=${DESKTOP_DISPLAY} is set), e.g. a headed browser. People watch it live at url (share it as [Desktop](url)). env.screenshot saves what it shows to your files, for image.view.`,
 })
@@ -207,6 +214,16 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
    * values are masked.
    */
   const injected = new Map<string, string[]>()
+  /** Links the model posts are absolute with the harness's public address. */
+  const publicUrl = kit.deps.config.publicUrl
+  /**
+   * A port's links: `url` the app's own address on the preview origin (anyone allowed opens it), else the session's
+   * Preview tab; `dashboardUrl` the Preview tab, absolute.
+   */
+  const previewOf = (sessionId: string, envId: string, port: number) => {
+    const dashboardUrl = previewLink(sessionId, port, publicUrl)
+    return { port, url: kit.deps.previewUrl?.(envId, port) ?? dashboardUrl, dashboardUrl }
+  }
 
   /** Masks an environment's secrets: the values it started with and their current ones. */
   const redactorFor = async (session: Session, env: { id: string; projectId?: string; secrets?: string[] }) => {
@@ -456,8 +473,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
               : {}),
             ...(missing.length ? { missing } : {}),
             ...(current.network ? { network: current.network } : {}),
-            ...(exposed.length ? { previews: exposed.map((port) => ({ port, url: previewLink(session.id, port) })) } : {}),
-            ...(current.desktop ? { desktop: desktopOf(session.id) } : {}),
+            ...(exposed.length ? { previews: exposed.map((port) => previewOf(session.id, current.id, port)) } : {}),
+            ...(current.desktop ? { desktop: desktopOf(session.id, publicUrl) } : {}),
             ...(current.secrets?.length ? { secrets: current.secrets } : {}),
             ...(notes.length ? { note: notes.join('; ') } : {}),
           })
@@ -725,8 +742,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
         ...(profile ? { profile } : {}),
         ...(repoMounts.length ? { repos: repoMounts.map(repoView) } : {}),
         network,
-        ...(expose.length ? { previews: expose.map((port) => ({ port, url: previewLink(session.id, port) })) } : {}),
-        ...(desktop ? { desktop: desktopOf(session.id) } : {}),
+        ...(expose.length ? { previews: expose.map((port) => previewOf(session.id, info.id, port)) } : {}),
+        ...(desktop ? { desktop: desktopOf(session.id, publicUrl) } : {}),
         ...(ownFiles ? { files: FILES_MOUNT } : {}),
         ...(secretNames.length ? { secrets: secretNames } : {}),
         note: [
@@ -839,7 +856,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
     {
       name: 'env.preview',
       description:
-        "A link people open to watch a port of your environment live (from env.up's expose), in this session's Preview tab of the harness UI. Share it in chat, e.g. [Preview](link). It reloads as you commit.",
+        "The link to a port of your environment (from env.up's expose): url is the running app's own address, for people who can read this session (anyone else is asked to sign in, or needs env.share). Post url exactly as it is, never guess a host. dashboardUrl is the session's Preview tab in the harness, which reloads as you commit.",
       effect: 'read',
       params: {
         properties: {
@@ -859,7 +876,188 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       if (!ports.includes(port)) return fail(`port ${port} is not exposed`, { ports })
       const info = await runtime.getEnv(env.id)
       if (!info) return fail('the environment is gone: call env.up again')
-      return ok({ url: previewLink(session.id, port), port, envId: env.id, ports, status: info.status })
+      return ok({ ...previewOf(session.id, env.id, port), envId: env.id, ports, status: info.status })
+    },
+  )
+
+  const shares = kit.deps.previewShares
+  /** The port a call means: the one asked for, else the only exposed one. */
+  const portOf = (env: object, asked: unknown): number | { error: string; ports: number[] } => {
+    const ports = exposedOf(env)
+    if (!ports.length) return { error: 'the environment exposes no ports: env.up { restart: true, expose: [<port>] }', ports }
+    const port = asked ?? (ports.length === 1 ? ports[0] : undefined)
+    if (port === undefined) return { error: 'which port? the environment exposes several', ports }
+    if (typeof port !== 'number' || !ports.includes(port)) return { error: `port ${String(port)} is not exposed`, ports }
+    return port
+  }
+  /** A share as the model sees it: the link(s) to post, and what they mean. */
+  const shareOut = (v: Json) => {
+    const x = v as Record<string, Json>
+    const status = x.status as string
+    const personal = (Array.isArray(x.personal) ? x.personal : []) as {
+      contactId: string
+      name?: string
+      url?: string
+      revokedAt?: string
+    }[]
+    const links = personal
+      .filter((p) => p.url && !p.revokedAt)
+      .map((p) => ({ contactId: p.contactId, ...(p.name ? { name: p.name } : {}), url: p.url! }))
+    const link =
+      (x.publicUrl as string | undefined) ??
+      (links.length === 1 ? links[0]!.url : undefined) ??
+      (x.previewUrl as string | undefined) ??
+      (x.url as string)
+    const who: Record<string, string> = {
+      session: 'people who can read this session (they sign in)',
+      people: 'the people listed',
+      company: 'everyone in the company who signs in',
+      public: 'anyone with the link, without signing in',
+    }
+    const until = x.expiresAt as string
+    return {
+      shareId: x.id as string,
+      ...(x.audience === 'people' && links.length > 1 ? {} : { url: link }),
+      ...(x.audience === 'people' ? { links } : {}),
+      port: x.port as number,
+      audience: x.audience as string,
+      status,
+      expiresAt: until,
+      ...(typeof x.accessCount === 'number' && x.accessCount ? { opened: x.accessCount } : {}),
+      note:
+        status === 'pending'
+          ? 'A public share waits for an admin to approve it (Settings → Shares). Tell the person it needs approval; env.status shows when it is active, with its link.'
+          : status !== 'active'
+            ? `This share is ${status}.`
+            : x.audience === 'people'
+              ? `Each person has their own link (no sign-in needed): send each one only their own url, in a direct message or by @mentioning them, e.g. [Open the app](url). Don't post them where others read: a forwarded link opens the app for whoever has it until ${until}. Post each url exactly as it is, never build or guess a host.`
+              : `Post url exactly as it is, e.g. [Open the app](url): it opens the app full-screen for ${who[x.audience as string] ?? 'its audience'} until ${until}. Never build or guess another host.`,
+    }
+  }
+
+  if (shares) {
+    kit.tool(
+      {
+        name: 'env.share',
+        description:
+          "Share a port of your environment like ngrok, when you run something for people (they open the running app full-screen). Default: the person who asked you, with their own link (no sign-in needed). audience: people (the contact ids in people: each gets a personal link, default 7 days), session (people who can read this session sign in), company (everyone who signs in) or public (no sign-in; only where the deployment allows it, after an admin approves). Post the url (or each person's own link from links, privately) exactly as returned, never guess a host. expiresIn: e.g. '2 hours', '3 days' (default 24 hours, 7 days for people; at most 30 days). The share ends with the environment (env.down) or env.unshare.",
+        effect: 'non_idempotent',
+        params: {
+          properties: {
+            port: { type: 'number', description: 'Which exposed port. Default: the only one.' },
+            audience: { type: 'string', enum: ['people', 'session', 'company', 'public'] },
+            people: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Contact ids, for audience people. Default: the person who asked.',
+            },
+            expiresIn: { type: 'string', description: "How long it works, e.g. '8 hours'. At most 30 days." },
+          },
+        },
+      },
+      async (a, ctx) => {
+        const session = await kit.ownSession(undefined, ctx)
+        const env = envOf(session)
+        if (!env) return fail('this session has no environment: env.up with expose first')
+        const port = portOf(env, a.port)
+        if (typeof port !== 'number') return fail(port.error, { ports: port.ports })
+        if (a.audience === 'public' && !shares.publicAllowed())
+          return fail(
+            'public shares are off in this deployment: share with people (each gets their own link) or with those who sign in (session, company)',
+          )
+        // Nobody named: the person who asked for this work, with their own link; without one, the session's readers.
+        let audience = a.audience as string | undefined
+        let people = a.people as unknown
+        if (audience === undefined && people === undefined) {
+          const requester = (await kit.deps.sessions.getRun(ctx.runId).catch(() => null))?.data.requesterId
+          const contact = requester ? await kit.deps.directory.contacts.get(requester).catch(() => null) : null
+          if (contact?.data.kind === 'person') {
+            audience = 'people'
+            people = [contact.id]
+          } else audience = 'session'
+        } else if (audience === undefined) audience = 'people'
+        const out = await kit.once('env.share', ctx, async () =>
+          shareOut(
+            await shares.create({
+              sessionId: session.id,
+              employeeId: ctx.employeeId,
+              port,
+              audience,
+              ...(people !== undefined ? { people } : {}),
+              ...(a.expiresIn !== undefined ? { expiresIn: a.expiresIn } : {}),
+            }),
+          ),
+        )
+        return ok(out)
+      },
+    )
+
+    kit.tool(
+      {
+        name: 'env.unshare',
+        description:
+          "Revoke a share made with env.share: its links stop working at once. By shareId (with people: take only those people off a people share; the others' links keep working), or every live share of a port.",
+        effect: 'idempotent',
+        params: {
+          properties: {
+            shareId: { type: 'string' },
+            people: { type: 'array', items: { type: 'string' }, description: 'Contact ids to take off the share.' },
+            port: { type: 'number', description: 'Revoke every live share of this port.' },
+          },
+        },
+      },
+      async (a, ctx) => {
+        const session = await kit.ownSession(undefined, ctx)
+        if (str(a.shareId) && Array.isArray(a.people)) {
+          let out: Json = null
+          for (const p of a.people as unknown[]) out = await shares.revokePerson(a.shareId, String(p), session.id, ctx.employeeId)
+          return ok({ share: shareOut(out) as unknown as Json, removed: (a.people as unknown[]).length })
+        }
+        const ids: string[] = []
+        if (str(a.shareId)) ids.push(a.shareId)
+        else if (typeof a.port === 'number') {
+          for (const v of await shares.list(session.id)) {
+            const x = v as Record<string, Json>
+            if (x.port === a.port && (x.status === 'active' || x.status === 'pending')) ids.push(x.id as string)
+          }
+        } else return fail('give shareId, or port to revoke every share of it')
+        const revoked: Json[] = []
+        for (const id of ids) revoked.push(shareOut(await shares.revoke(id, session.id, ctx.employeeId)) as unknown as Json)
+        return ok({ revoked: revoked.length, shares: revoked })
+      },
+    )
+  }
+
+  kit.tool(
+    {
+      name: 'env.status',
+      description:
+        "This session's environment at a glance: whether it runs, its exposed ports with their links (url: the app's own address; dashboardUrl: the session's Preview tab), its desktop, and the live shares of its ports (env.share) with their links, audiences and expiry.",
+      effect: 'read',
+    },
+    async (_a, ctx) => {
+      const session = await kit.ownSession(undefined, ctx)
+      const env = envOf(session)
+      if (!env) return ok({ status: 'none', note: 'this session has no environment: env.up starts one' })
+      const info = await runtime.getEnv(env.id)
+      const ports = exposedOf(env)
+      const live = shares
+        ? (await shares.list(session.id))
+            .filter((v) => {
+              const x = v as Record<string, Json>
+              return x.envId === env.id && (x.status === 'active' || x.status === 'pending')
+            })
+            .map(shareOut)
+        : []
+      return ok({
+        envId: env.id,
+        name: env.name,
+        status: info?.status ?? 'missing',
+        ...(ports.length ? { previews: ports.map((port) => previewOf(session.id, env.id, port)) } : {}),
+        ...(env.desktop ? { desktop: desktopOf(session.id, publicUrl) } : {}),
+        ...(shares ? { shares: live } : {}),
+        ...(!info ? { note: 'the environment is gone: env.up starts a new one' } : {}),
+      } as unknown as Json)
     },
   )
 
