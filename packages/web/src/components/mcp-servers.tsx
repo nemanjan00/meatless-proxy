@@ -2,6 +2,7 @@ import {
   ApiRequestError,
   MCP_OAUTH_QUERY,
   type McpEffect,
+  type McpEffectSource,
   type McpServerAuthInput,
   type McpServerInfo,
   type McpServerState,
@@ -138,6 +139,7 @@ function McpServersSection({ employeeId, heading = true, openUrl }: McpServersPr
               server={s}
               expanded={!!open[s.id]}
               onToggle={() => setOpen((o) => ({ ...o, [s.id]: !o[s.id] }))}
+              onChanged={() => list.reload()}
               onConnect={() => connect(s)}
               onReconnect={() =>
                 run(`Reconnecting ${s.name}`, async () => {
@@ -218,8 +220,11 @@ function ServerRow({
   onDisconnect,
   onEdit,
   onDelete,
+  onChanged,
 }: {
   server: McpServerInfo
+  /** After a tool's effect was set here: the list reloads (the server's version moved). */
+  onChanged(): void
   expanded: boolean
   onToggle(): void
   onConnect(): void
@@ -288,41 +293,115 @@ function ServerRow({
       {s.status.error && (s.status.state === 'error' || s.status.state === 'needs_auth') && (
         <p className="px-3 pb-2 pl-[3.25rem] text-micro text-fg-tertiary">{s.status.error}</p>
       )}
-      {expanded && <ToolList id={s.id} />}
+      {expanded && <ToolList server={s} onChanged={onChanged} />}
     </div>
   )
 }
 
-function ToolList({ id }: { id: string }) {
-  const tools = useLoad((a) => a.mcpServerTools(id), [id])
+/** Effects an admin sets on a tool nobody set one for. */
+const MARK_AS: { effect: McpEffect; label: string }[] = [
+  { effect: 'read', label: 'Read' },
+  { effect: 'idempotent', label: 'Idempotent' },
+]
+
+/**
+ * A server's tools. A tool whose effect nobody set (no admin effect, no MCP annotations) counts as a write: code.run
+ * refuses it without allowWrites, read-only or not. It is flagged, with buttons that set its effect on the server.
+ */
+function ToolList({ server, onChanged }: { server: McpServerInfo; onChanged(): void }) {
+  const api = useApi()
+  const tools = useLoad((a) => a.mcpServerTools(server.id), [server.id, server.version])
+  const [saving, setSaving] = useState<string | null>(null)
   if (!tools.data) return <div className="px-3 pb-2 pl-[3.25rem] text-micro text-fg-quaternary">Loading tools…</div>
   if (!tools.data.length)
     return <div className="px-3 pb-2 pl-[3.25rem] text-micro text-fg-quaternary">No tools while it isn't connected.</div>
+  const editable = server.source !== 'config'
+  const unset = tools.data.filter((t) => t.effectSource === 'default')
+  const mark = async (t: McpServerTool, effect: McpEffect) => {
+    setSaving(t.name)
+    try {
+      await api.updateMcpServer(server.id, {
+        effects: { ...(server.effects ?? {}), [t.name]: effect },
+        ...(server.version !== undefined ? { version: server.version } : {}),
+      })
+      toast(`${t.toolName} marked ${effect.replace('_', '-')}`)
+      // The server's version moves: the list reloads it, and these tools with it.
+      onChanged()
+    } catch (e) {
+      toast.error(`Couldn't set the effect of ${t.toolName}`, { description: errorText(e).message })
+    } finally {
+      setSaving(null)
+    }
+  }
   return (
-    <ul className="px-3 pb-2 sm:pl-[3.25rem]" aria-label="Tools">
-      {tools.data.map((t: McpServerTool) => {
-        // Descriptions can be long and span lines: one line here, all of it on hover.
-        const summary = (t.description ?? '').split('\n').find((l) => l.trim()) ?? ''
-        return (
-          <li
-            key={t.toolName}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 py-0.5 text-micro sm:grid-cols-[minmax(0,20rem)_minmax(0,1fr)_auto]"
-          >
-            <span className="col-start-1 row-start-1 truncate font-mono text-fg-secondary" title={t.toolName}>
-              {t.toolName}
-            </span>
-            <span
-              className="col-span-2 col-start-1 row-start-2 truncate text-fg-quaternary sm:col-span-1 sm:col-start-2 sm:row-start-1"
-              title={t.description}
+    <div className="px-3 pb-2 sm:pl-[3.25rem]">
+      {unset.length > 0 && (
+        <p className="pb-1 text-micro text-[var(--orange)]" data-testid="mcp-unset-effects">
+          {unset.length === 1 ? '1 tool has' : `${unset.length} tools have`} no effect set, so they count as writes: code.run
+          refuses them without allowWrites.{editable ? ' Mark the ones that only read.' : ''}
+        </p>
+      )}
+      <ul aria-label="Tools">
+        {tools.data.map((t: McpServerTool) => {
+          // Descriptions can be long and span lines: one line here, all of it on hover.
+          const summary = (t.description ?? '').split('\n').find((l) => l.trim()) ?? ''
+          return (
+            <li
+              key={t.toolName}
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 py-0.5 text-micro sm:grid-cols-[minmax(0,20rem)_minmax(0,1fr)_auto]"
             >
-              {summary}
-            </span>
-            <span className="col-start-2 row-start-1 text-fg-quaternary sm:col-start-3">{t.effect.replace('_', '-')}</span>
-          </li>
-        )
-      })}
-    </ul>
+              <span className="col-start-1 row-start-1 truncate font-mono text-fg-secondary" title={t.toolName}>
+                {t.toolName}
+              </span>
+              <span
+                className="col-span-2 col-start-1 row-start-2 truncate text-fg-quaternary sm:col-span-1 sm:col-start-2 sm:row-start-1"
+                title={t.description}
+              >
+                {summary}
+              </span>
+              {t.effectSource === 'default' ? (
+                <span
+                  className="col-start-2 row-start-1 flex items-center gap-1 text-[var(--orange)] sm:col-start-3"
+                  data-testid={`mcp-tool-unset-${t.name}`}
+                  title="No effect set by an admin or the server: treated as a write"
+                >
+                  not set · write
+                  {editable &&
+                    MARK_AS.map((m) => (
+                      <Button
+                        key={m.effect}
+                        size="xs"
+                        variant="outline"
+                        disabled={saving === t.name}
+                        aria-label={`Mark ${t.toolName} ${m.label.toLowerCase()}`}
+                        onClick={() => mark(t, m.effect)}
+                      >
+                        {m.label}
+                      </Button>
+                    ))}
+                </span>
+              ) : (
+                <span
+                  className="col-start-2 row-start-1 text-fg-quaternary sm:col-start-3"
+                  title={t.effectSource ? EFFECT_SOURCE[t.effectSource] : undefined}
+                >
+                  {t.effect.replace('_', '-')}
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
+}
+
+/** Where a tool's effect comes from, on hover. */
+const EFFECT_SOURCE: Record<McpEffectSource, string> = {
+  tool: 'Set for this tool by an admin',
+  server: "The server's effect, set by an admin",
+  annotations: "From the server's tool annotations",
+  default: 'Not set: treated as a write',
 }
 
 function Row({ id, label, hint, children }: { id: string; label: string; hint?: string; children: React.ReactNode }) {

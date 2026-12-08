@@ -4135,6 +4135,12 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   annotations say (`readOnlyHint` → `read`, `idempotentHint` without
   `destructiveHint` → `idempotent`), else `non_idempotent`: mark a server's
   reading tools `read` when its annotations don't, for code to use them freely.
+  The server's tools list (Settings → MCP servers, `GET
+  /api/mcp-servers/:id/tools`) says where each effect comes from
+  (`effectSource`: `tool`, `server`, `annotations` or `default`) and flags the
+  `default` ones as "not set · write", with Read and Idempotent buttons that
+  set the tool's effect on the server. Code's refusal of an MCP tool says an
+  admin can mark it read-only there.
   First-party [integrations](#integrations) declare an effect for every tool
   (their spec's table, checked against the tools they list by a test): lookups
   such as Slack's `search`, `read_*`, `get_*`, `list_*`, status and logs are

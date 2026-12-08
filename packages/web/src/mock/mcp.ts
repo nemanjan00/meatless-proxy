@@ -29,7 +29,9 @@ const TOOLS: Record<string, McpServerTool[]> = {
   docs: [
     { name: 'search', description: 'Search the wiki', effect: 'read' },
     { name: 'get_page', description: 'Read a page', effect: 'read' },
-    { name: 'create_page', description: 'Create a page', effect: 'non_idempotent' },
+    { name: 'create_page', description: 'Create a page', effect: 'non_idempotent', effectSource: 'annotations' },
+    // A read-only tool whose server declares no effect: counted as a write until an admin marks it.
+    { name: 'export_space', description: 'Export a space as Markdown', effect: 'non_idempotent', effectSource: 'default' },
     {
       name: 'search_pages_by_space_and_label_with_attachments',
       description:
@@ -43,6 +45,16 @@ const TOOLS: Record<string, McpServerTool[]> = {
   ].map((t) => ({ ...t, toolName: `mcp.tasks.${t.name}`, inputSchema: { type: 'object', properties: {} } }) as McpServerTool),
 }
 
+/** A server's tools with the admin's effects applied, as the server reports them. */
+const toolsOf = (s: McpServerInfo): McpServerTool[] =>
+  tools(s.name).map((t) => {
+    if (s.source === 'config') return t
+    const own = s.effects?.[t.name]
+    if (own) return { ...t, effect: own, effectSource: 'tool' }
+    if (s.effect) return { ...t, effect: s.effect, effectSource: 'server' }
+    return { ...t, effectSource: t.effectSource ?? 'annotations' }
+  })
+
 const tools = (name: string): McpServerTool[] =>
   TOOLS[name] ?? [
     {
@@ -51,6 +63,7 @@ const tools = (name: string): McpServerTool[] =>
       description: 'Echo text',
       inputSchema: { type: 'object', properties: {} },
       effect: 'non_idempotent',
+      effectSource: 'default',
     },
   ]
 
@@ -217,6 +230,8 @@ export function createMockMcpApi(h: { db: MockDb; iso(): string; delay<T>(v: T):
       if (patch.enabled !== undefined) s.enabled = patch.enabled
       if (patch.effect === null) delete s.effect
       else if (patch.effect) s.effect = patch.effect
+      if (patch.effects === null) delete s.effects
+      else if (patch.effects) s.effects = patch.effects
       if (patch.auth) s.auth = authInfo(s.name, patch.auth, s.auth)
       s.version = (s.version ?? 0) + 1
       s.updatedAt = h.iso()
@@ -247,7 +262,7 @@ export function createMockMcpApi(h: { db: MockDb; iso(): string; delay<T>(v: T):
     mcpServerTools: (id, q) => {
       try {
         const s = find(id)
-        return h.delay(s.status.state === 'connected' ? filterMcpTools(tools(s.name), q) : [])
+        return h.delay(s.status.state === 'connected' ? filterMcpTools(toolsOf(s), q) : [])
       } catch (e) {
         return Promise.reject(e)
       }
