@@ -1,5 +1,6 @@
 import type { Json } from '@mp/core'
-import type { Condition, RecordQuery, StoredRecord, Where } from './types.ts'
+import { ValidationError } from '@mp/core'
+import type { AggregateQuery, AggregateRow, Condition, GroupField, RecordQuery, StoredRecord, Where } from './types.ts'
 
 /** Shared query semantics, used by the in-memory store and as the reference for adapters. */
 export function normalizeWhere(where: Where | undefined): Condition[] {
@@ -82,6 +83,66 @@ export function applyQuery<T>(records: StoredRecord<T>[], q: RecordQuery = {}): 
   const offset = q.offset ?? 0
   items = items.slice(offset, q.limit === undefined ? undefined : offset + q.limit)
   return { items, total }
+}
+
+/** Checks a `groupBy` entry: a field name, or `{ field, prefix }` with a positive integer prefix. */
+export function groupFieldOf(g: GroupField): { field: string; prefix?: number } {
+  if (typeof g === 'string') return { field: g }
+  if (!g || typeof g.field !== 'string' || !Number.isInteger(g.prefix) || g.prefix < 1) {
+    throw new ValidationError('groupBy entries are a field or { field, prefix } with a positive integer prefix')
+  }
+  return g
+}
+
+const isNull = (v: unknown) => v === undefined || v === null
+
+/** `aggregate` over records already filtered by kind: the reference semantics (adapters compute the same in their query). */
+export function aggregateRecords(records: StoredRecord<any>[], q: AggregateQuery = {}): AggregateRow[] {
+  const conds = normalizeWhere(q.where)
+  const groupBy = (q.groupBy ?? []).map(groupFieldOf)
+  const groups = new Map<string, { row: AggregateRow; seen: Map<string, Set<string>>; nums: Map<string, number> }>()
+  for (const r of records) {
+    if (!matches(r, conds)) continue
+    const group = groupBy.map(({ field, prefix }) => {
+      const v = fieldValue(r, field)
+      if (isNull(v)) return null
+      return (prefix && typeof v === 'string' ? v.slice(0, prefix) : v) as Json
+    })
+    const k = JSON.stringify(group)
+    let g = groups.get(k)
+    if (!g) {
+      const row: AggregateRow = { group: JSON.parse(k), count: 0, sum: {}, max: {}, distinct: {} }
+      for (const f of q.sum ?? []) row.sum[f] = 0
+      for (const f of q.max ?? []) row.max[f] = null
+      for (const f of q.distinct ?? []) row.distinct[f] = 0
+      g = { row, seen: new Map((q.distinct ?? []).map((f) => [f, new Set<string>()])), nums: new Map() }
+      groups.set(k, g)
+    }
+    g.row.count++
+    for (const f of q.sum ?? []) {
+      const v = fieldValue(r, f)
+      if (typeof v === 'number') g.row.sum[f]! += v
+    }
+    for (const f of q.max ?? []) {
+      const v = fieldValue(r, f)
+      if (typeof v === 'number') {
+        const cur = g.nums.get(f)
+        if (cur === undefined || v > cur) g.nums.set(f, v)
+      } else if (typeof v === 'string' && !g.nums.has(f)) {
+        const cur = g.row.max[f]
+        if (typeof cur !== 'string' || v > cur) g.row.max[f] = v
+      }
+    }
+    for (const f of q.distinct ?? []) {
+      const v = fieldValue(r, f)
+      if (!isNull(v)) g.seen.get(f)!.add(JSON.stringify(v))
+    }
+  }
+  return [...groups.values()].map(({ row, seen, nums }) => {
+    for (const [f, n] of nums) row.max[f] = n
+    for (const [f, s] of seen) row.distinct[f] = s.size
+    return row
+  })
 }
 
 /**

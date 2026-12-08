@@ -58,6 +58,7 @@ import type { McpOAuthStart, McpServerCreate, McpServerInfo, McpServerPatch, Mcp
 import type { WebhookCreate, WebhookInfo, WebhookPatch, WebhookWithSecret } from './webhooks.ts'
 import { ATTACHMENT_ROUTES, type AttachmentsApi, attachmentsMethods } from './attachments.ts'
 import { NOTIFICATION_ROUTES, type NotificationsApi, notificationsMethods } from './notifications.ts'
+import { ACTIVITY_ROUTES, type ActivityApi, activityMethods } from './activity.ts'
 import { LIMIT_ROUTES, type LimitsApi, limitsMethods } from './limits.ts'
 import { KNOWLEDGE_ROUTES, type KnowledgeApi, knowledgeMethods } from './knowledge.ts'
 import { ENVIRONMENT_ROUTES, type EnvironmentsApi, environmentsMethods } from './environments.ts'
@@ -179,6 +180,7 @@ export const ROUTES = {
   ...PROCEDURE_ROUTES,
   ...NOTIFICATION_ROUTES,
   ...LIMIT_ROUTES,
+  ...ACTIVITY_ROUTES,
   ...KNOWLEDGE_ROUTES,
   ...ENVIRONMENT_ROUTES,
   ...IDENTITY_ROUTES,
@@ -289,6 +291,7 @@ export interface ApiClient
     NotificationsApi,
     ChatActivityApi,
     LimitsApi,
+    ActivityApi,
     KnowledgeApi,
     EnvironmentsApi,
     IdentityApi,
@@ -758,6 +761,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...proceduresMethods(call),
     ...notificationsMethods(call),
     ...limitsMethods(call),
+    ...activityMethods(call),
     ...knowledgeMethods(call),
     ...environmentsMethods(call),
     ...identityMethods(call),

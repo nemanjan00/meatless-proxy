@@ -252,7 +252,7 @@ A **run** is the unit of scheduling: one piece of work in one session.
 | `base`    | the session's `head` when the run started                          |
 | `tip`     | the run's latest entry                                             |
 | `state`   | see below                                                          |
-| `cause`   | the event or delivery that started it                              |
+| `cause`   | the event or delivery that started it, with the event's `source` (`slack`, `chat`, …) when an event did |
 | `requesterId` | the person whose request started it                            |
 | `requests` | later requests taken from the inbox while it ran (event, sender, when); the latest sender is who it works for from then on |
 | `result`  | how it ended: status, output, error, and the structured `result` of `finish { output, result }` |

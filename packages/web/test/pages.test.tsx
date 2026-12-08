@@ -119,6 +119,30 @@ describe('pages against the mock API', () => {
     expect(await screen.findByRole('columnheader', { name: /Total/ })).toBeInTheDocument()
   })
 
+  it('Usage → Activity shows people, employees, projects and sources over a period', async () => {
+    renderAt('/usage?view=activity')
+    const totals = await screen.findByTestId('activity-totals')
+    expect(within(totals).getByText('Runs')).toBeInTheDocument()
+    const people = screen.getByTestId('activity-people')
+    expect(within(people).getByText('Ana Novak')).toBeInTheDocument()
+    expect(within(screen.getByTestId('activity-employees')).getByText('Billing Bot')).toBeInTheDocument()
+    expect(within(screen.getByTestId('activity-projects')).getByText('Payments API')).toBeInTheDocument()
+    expect(within(screen.getByTestId('activity-sources')).getByText('slack')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'activity' })).toHaveAttribute('aria-selected', 'true')
+    // Ninety days have more runs than seven.
+    const runs = () =>
+      Number(
+        within(screen.getByTestId('activity-totals'))
+          .getAllByText(/^[\d,]+$/)[0]!
+          .textContent!.replace(/,/g, ''),
+      )
+    const week = runs()
+    fireEvent.click(screen.getByRole('button', { name: '90 days' }))
+    await waitFor(() => expect(runs()).toBeGreaterThan(week))
+    fireEvent.click(screen.getByRole('tab', { name: 'tokens' }))
+    expect(await screen.findByTestId('usage-totals')).toBeInTheDocument()
+  })
+
   it('Project detail renders the generated properties form with extension fields', async () => {
     renderAt('/projects/pro_01JB0000000000000000000001')
     const form = await screen.findByTestId('record-form')

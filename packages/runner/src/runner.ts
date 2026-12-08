@@ -358,7 +358,7 @@ export function createRunner(opts: RunnerOptions): Runner {
     const next = await sessions.createRun({
       sessionId: session.id,
       mode: 'continuing',
-      cause: { type: 'event', eventId: left[0]!.data.eventId, note: 'inbox' },
+      cause: { type: 'event', eventId: left[0]!.data.eventId, source: left[0]!.data.source, note: 'inbox' },
       // Whoever sent the delivery it picks up, else whoever the last run worked for.
       ...((left[0]!.data.requesterId ?? currentRequester(run))
         ? { requesterId: left[0]!.data.requesterId ?? currentRequester(run) }

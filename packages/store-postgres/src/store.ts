@@ -32,7 +32,7 @@ import {
 } from '@mp/store'
 import pg from 'pg'
 import { pendingMigrations, runMigrations } from './migrate.ts'
-import { Params, ident, likePattern, numericSql, orderSql, pageSql, whereSql } from './sql.ts'
+import { aggregateSql, Params, ident, likePattern, numericSql, orderSql, pageSql, toAggregateRow, whereSql } from './sql.ts'
 
 export interface PostgresStoreOptions {
   /** Use this pool. The store never ends a pool it didn't create. */
@@ -478,6 +478,13 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
               p.values,
             )
             return Number(res.rows[0]!.s)
+          }),
+
+        aggregate: (kind, q = {}) =>
+          x.read(async (db) => {
+            const p = new Params()
+            const res = await db.query<Record<string, unknown>>(aggregateSql(T.records, kind, q, p), p.values)
+            return res.rows.map((r) => toAggregateRow(q, r))
           }),
 
         revisions: (kind, id) =>

@@ -64,6 +64,35 @@ export interface RecordQuery {
   offset?: number
 }
 
+/**
+ * A field to group by. `prefix` keeps the first characters of a string value: 10 groups ISO timestamps by day,
+ * 13 by hour (UTC). Other values group as they are.
+ */
+export type GroupField = string | { field: string; prefix: number }
+
+/** Counts, sums and the like per group of matching records, computed where the records are (one query). */
+export interface AggregateQuery {
+  where?: Where
+  /** Without it, one group of every matching record (none when nothing matches). */
+  groupBy?: GroupField[]
+  /** Numeric fields to add up per group. Values that aren't numbers count as 0. */
+  sum?: string[]
+  /** Fields whose largest value each group reports: the largest number if the group has one, else the last string in byte order. */
+  max?: string[]
+  /** Fields whose distinct values each group counts. Missing and null values don't count. Meant for scalars. */
+  distinct?: string[]
+}
+
+export interface AggregateRow {
+  /** The group's values, in `groupBy` order. Missing and null values are null. */
+  group: Json[]
+  count: number
+  sum: Record<string, number>
+  /** null when no record of the group has a number or string there. */
+  max: Record<string, number | string | null>
+  distinct: Record<string, number>
+}
+
 export interface Page<T> {
   items: StoredRecord<T>[]
   total: number
@@ -117,6 +146,8 @@ export interface RecordStore {
   count(kind: string, where?: Where): Promise<number>
   /** Sum of a numeric field over the matching records. Missing values count as 0. */
   sum(kind: string, field: string, where?: Where): Promise<number>
+  /** Counts, sums, maxima and distinct counts per group of the matching records, in no particular order. */
+  aggregate(kind: string, q?: AggregateQuery): Promise<AggregateRow[]>
   /** Every version of a record, oldest first, including its deletion. */
   revisions<T = Record<string, unknown>>(kind: string, id: string): Promise<Revision<T>[]>
   /** Distinct kinds that have at least one record. */

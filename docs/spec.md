@@ -3780,6 +3780,25 @@ All of these update live over the WebSocket.
   Pricing for admins.
 - Usage can be broken down to find what's expensive: which sessions, tools or
   steps used the most tokens.
+- **Activity** (Usage → Activity, admins): how the harness is used over the
+  last 24 hours, 7, 30 or 90 days, for the whole deployment:
+  - **People**: who asks the employees for work the most: runs they
+    requested, sessions, employees that worked for them, events from them
+    (messages, comments, issue changes), model calls, tokens, cost and when
+    they were last active.
+  - **Employees**: runs, sessions, people, model calls, active time (a run's
+    working time; waits, pauses and the queue don't count), tokens and cost,
+    and where their work came from.
+  - **Projects**: the runs, sessions and tokens of the sessions linked to each
+    project (a session on two projects counts for both; a mention doesn't
+    count).
+  - **Sources**: runs per source (`slack`, `chat`, `gitlab`, `linear`,
+    `schedule`, …, from the event that started the run; subtasks, manual and
+    other runs by their cause) with the events received from each, and runs
+    over time by source.
+  A run counts in the period it started. Deliveries only noted into a
+  session's history (no model call) don't count as runs. Tables are sortable
+  and show the top 10, with what the rest add up to and "Show all".
 
 #### Employees
 

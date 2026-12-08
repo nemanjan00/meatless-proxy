@@ -165,6 +165,54 @@ export function storeContract(name: string, make: (ctx: ContractContext) => Prom
         expect(await store.records.kinds()).toEqual(['other', 'person'])
       })
 
+      it('aggregates per group: counts, sums, maxima, distinct counts and prefixes', async () => {
+        const mk = (data: Record<string, unknown>) => store.records.create('visit', data)
+        await mk({ who: 'Ana', where: 'slack', at: '2026-05-01T09:15:00.000Z', steps: 3, sid: 's1' })
+        await mk({ who: 'Ana', where: 'slack', at: '2026-05-01T17:40:00.000Z', steps: 2, sid: 's1' })
+        await mk({ who: 'Ana', where: 'chat', at: '2026-05-02T08:00:00.000Z', steps: 'x', sid: 's2' })
+        await mk({ who: 'Bo', where: 'slack', at: '2026-05-02T10:00:00.000Z', steps: 4, sid: null })
+        await mk({ where: 'gitlab', at: '2026-05-03T10:00:00.000Z', sid: 's3', score: 7 })
+        await mk({ who: null, where: 'gitlab', at: 9, sid: 's3', score: 'high' })
+        await store.records.create('other', { who: 'Ana', steps: 100 })
+
+        const sorted = (rows: Awaited<ReturnType<Store['records']['aggregate']>>) =>
+          [...rows].sort((a, b) => (JSON.stringify(a.group) < JSON.stringify(b.group) ? -1 : 1))
+
+        expect(
+          sorted(await store.records.aggregate('visit', { groupBy: ['who'], sum: ['steps'], max: ['at'], distinct: ['sid'] })),
+        ).toEqual([
+          { group: ['Ana'], count: 3, sum: { steps: 5 }, max: { at: '2026-05-02T08:00:00.000Z' }, distinct: { sid: 2 } },
+          { group: ['Bo'], count: 1, sum: { steps: 4 }, max: { at: '2026-05-02T10:00:00.000Z' }, distinct: { sid: 0 } },
+          // Missing and null group together; a number beats any string for max.
+          { group: [null], count: 2, sum: { steps: 0 }, max: { at: 9 }, distinct: { sid: 1 } },
+        ])
+
+        const byDay = sorted(
+          await store.records.aggregate('visit', {
+            where: [{ field: 'where', op: 'ne', value: 'gitlab' }],
+            groupBy: [{ field: 'at', prefix: 10 }, 'where'],
+          }),
+        ).map((r) => [...r.group, r.count])
+        expect(byDay).toEqual([
+          ['2026-05-01', 'slack', 2],
+          ['2026-05-02', 'chat', 1],
+          ['2026-05-02', 'slack', 1],
+        ])
+
+        // A prefix leaves non-strings as they are.
+        const hours = sorted(
+          await store.records.aggregate('visit', { where: { where: 'gitlab' }, groupBy: [{ field: 'at', prefix: 13 }] }),
+        ).map((r) => r.group[0])
+        expect(hours).toEqual(['2026-05-03T10', 9])
+
+        expect(await store.records.aggregate('visit', { sum: ['score'], max: ['score', 'missing'] })).toEqual([
+          { group: [], count: 6, sum: { score: 7 }, max: { score: 7, missing: null }, distinct: {} },
+        ])
+        expect(await store.records.aggregate('visit', { where: { who: 'Cyd' } })).toEqual([])
+        expect(await store.records.aggregate('visit', { where: { who: 'Cyd' }, groupBy: ['who'] })).toEqual([])
+        await expect(store.records.aggregate('visit', { groupBy: [{ field: 'at', prefix: 0 }] })).rejects.toThrow()
+      })
+
       it('ne and nin match records where the field is missing', async () => {
         await store.records.create('flag', { n: 1 })
         await store.records.create('flag', { n: 2, deleted: false })

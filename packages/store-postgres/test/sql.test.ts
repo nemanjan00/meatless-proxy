@@ -1,13 +1,42 @@
 import { ValidationError } from '@mp/core'
 import { describe, expect, it } from 'vitest'
 import { mapPgError } from '../src/index.ts'
-import { Params, conditionSql, ident, likePattern, orderSql, pageSql, whereSql } from '../src/sql.ts'
+import {
+  Params,
+  aggregateSql,
+  conditionSql,
+  ident,
+  likePattern,
+  orderSql,
+  pageSql,
+  toAggregateRow,
+  whereSql,
+} from '../src/sql.ts'
 
 describe('sql builder', () => {
   it('quotes identifiers', () => {
     expect(ident('public')).toBe('"public"')
     expect(ident('a"b')).toBe('"a""b"')
     expect(() => ident('')).toThrow(ValidationError)
+  })
+
+  it('builds aggregates with every name and value bound as a parameter', () => {
+    const p = new Params()
+    const q = { groupBy: ['who"; drop', { field: 'at', prefix: 10 }], sum: ['steps'], max: ['at'], distinct: ['sid'] }
+    const sql = aggregateSql('"t"', 'visit', q, p)
+    expect(sql).not.toContain('drop')
+    expect(sql).toContain('group by 1, 2')
+    expect(p.values).toContain(10)
+    expect(aggregateSql('"t"', 'visit', {}, new Params())).toContain('having count(*) > 0')
+    expect(() => aggregateSql('"t"', 'visit', { groupBy: [{ field: 'at', prefix: 1.5 }] }, new Params())).toThrow(ValidationError)
+    expect(toAggregateRow(q, { g0: 'Ana', g1: null, n: '3', s0: 5, mn0: null, ms0: '2026-05-01', d0: '2' })).toEqual({
+      group: ['Ana', null],
+      count: 3,
+      sum: { steps: 5 },
+      max: { at: '2026-05-01' },
+      distinct: { sid: 2 },
+    })
+    expect(toAggregateRow({ max: ['n'] }, { n: '1', mn0: 4, ms0: 'z' }).max).toEqual({ n: 4 })
   })
 
   it('escapes like patterns', () => {

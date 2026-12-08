@@ -12,6 +12,7 @@ import { useEmployees } from '@/lib/employees.tsx'
 import { formatCostOf, formatNumber, formatTokens, NO_PRICING, unpriced } from '@/lib/format.ts'
 import { fillSeries } from '@/lib/usage-series.ts'
 import { cn } from '@/lib/utils.ts'
+import { ACTIVITY_RANGES, ActivityView } from '@/pages/usage-activity.tsx'
 
 const RANGES = [
   { key: '24h', label: '24 hours', hours: 24, interval: 'hour' as const },
@@ -36,8 +37,75 @@ function Pill({ active, onClick, children }: { active: boolean; onClick(): void;
   )
 }
 
-/** Token usage and cost: over time, by employee, model, session and more, with a breakdown table. */
+type View = 'tokens' | 'activity'
+
+/** Tokens or Activity, in the header. Activity (who uses the employees) is for admins. */
+function ViewSwitch({ view, onChange }: { view: View; onChange(v: View): void }) {
+  return (
+    <div className="flex items-center gap-1" role="tablist" aria-label="Usage view">
+      {(['tokens', 'activity'] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          role="tab"
+          aria-selected={v === view}
+          onClick={() => onChange(v)}
+          className={cn(
+            'h-6 rounded-md border border-transparent px-2 text-fg-tertiary capitalize hover:text-foreground',
+            v === view && 'border-border bg-secondary text-foreground',
+          )}
+        >
+          {v}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Usage: Tokens (token use and cost over time, by employee, model, session and more) and, for admins,
+ * Activity (who asks for work, how much each employee and project gets, and from where).
+ */
 export function UsagePage() {
+  const [params, setParams] = useSearchParams()
+  const admin = useAuth().can('admin')
+  const view: View = admin && params.get('view') === 'activity' ? 'activity' : 'tokens'
+  const setView = (v: View) => {
+    const n = new URLSearchParams(params)
+    if (v === 'tokens') n.delete('view')
+    else n.set('view', v)
+    setParams(n, { replace: true })
+  }
+  const switcher = admin ? <ViewSwitch view={view} onChange={setView} /> : null
+  return view === 'activity' ? <ActivityPage switcher={switcher} /> : <TokensView switcher={switcher} />
+}
+
+function ActivityPage({ switcher }: { switcher: React.ReactNode }) {
+  const [params, setParams] = useSearchParams()
+  const range = ACTIVITY_RANGES.find((r) => r.key === params.get('range')) ?? ACTIVITY_RANGES[1]!
+  const setRange = (key: string) => {
+    const n = new URLSearchParams(params)
+    n.set('range', key)
+    setParams(n, { replace: true })
+  }
+  return (
+    <Page
+      title="Usage"
+      icon={<ChartBar />}
+      actions={switcher}
+      filters={ACTIVITY_RANGES.map((r) => (
+        <Pill key={r.key} active={r.key === range.key} onClick={() => setRange(r.key)}>
+          {r.label}
+        </Pill>
+      ))}
+    >
+      <ActivityView range={range} />
+    </Page>
+  )
+}
+
+/** Token usage and cost: over time, by employee, model, session and more, with a breakdown table. */
+function TokensView({ switcher }: { switcher: React.ReactNode }) {
   const [params, setParams] = useSearchParams()
   const range = RANGES.find((r) => r.key === params.get('range')) ?? RANGES[1]!
   const split = (params.get('split') as UsageGroupBy) ?? 'employee'
@@ -136,6 +204,7 @@ export function UsagePage() {
     <Page
       title="Usage"
       icon={<ChartBar />}
+      actions={switcher}
       filters={
         <>
           {RANGES.map((r) => (
