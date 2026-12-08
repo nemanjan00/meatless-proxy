@@ -14,6 +14,8 @@ import { ThemeProvider } from '@/lib/theme.tsx'
 const page = <M extends Record<K, ComponentType<any>>, K extends keyof M>(load: () => Promise<M>, name: K) =>
   lazy(() => load().then((m) => ({ default: m[name] })))
 
+const ArtifactPage = page(() => import('@/pages/artifacts.tsx'), 'ArtifactPage')
+const ArtifactsPage = page(() => import('@/pages/artifacts.tsx'), 'ArtifactsPage')
 const ChatPage = page(() => import('@/pages/chat.tsx'), 'ChatPage')
 const DocsPage = page(() => import('@/pages/docs.tsx'), 'DocsPage')
 const EmployeePage = page(() => import('@/pages/employee.tsx'), 'EmployeePage')
@@ -115,6 +117,9 @@ export function AppRoutes() {
         <Route path="proposals" element={<ProposalsPage />} />
         <Route path="proposals/:id" element={<ProposalPage />} />
         <Route path="files" element={<FilesPage />} />
+        <Route path="artifacts" element={<ArtifactsPage />} />
+        {/* The link employees post: `<PUBLIC_URL>/a/<id>`. */}
+        <Route path="a/:id" element={<ArtifactPage />} />
         <Route path="usage" element={<UsagePage />} />
         <Route path="docs" element={<DocsPage />} />
         <Route path="docs/:name" element={<DocsPage />} />

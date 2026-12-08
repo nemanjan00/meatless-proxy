@@ -38,6 +38,7 @@ import {
   integrationStatusRoutes,
 } from './integrations/index.ts'
 import { createPreviews, type Previews } from './previews/index.ts'
+import { createArtifactServing, type ArtifactServing } from './artifacts/index.ts'
 import { EnvironmentMonitor, EnvironmentViews, IdleEnvironmentStopper, environmentRoutes } from './environments/index.ts'
 import { procedureRoutes } from './procedures/index.ts'
 import { Proposals, proposalRoutes } from './proposals/index.ts'
@@ -66,8 +67,11 @@ export interface StartOptions {
   port?: number
   /** Start queue workers (default true). */
   workers?: boolean
-  /** Override the preview listener's port (0 picks a free one). It listens only when previews are enabled. */
-  previewPort?: number
+  /**
+   * Override the preview listener's port (0 picks a free one), or `false` for no listener. It listens when previews are
+   * enabled, or for artifacts when the port allows.
+   */
+  previewPort?: number | false
 }
 
 export interface App {
@@ -84,6 +88,8 @@ export interface App {
   assistant: Assistant
   /** Live previews: tokens, the preview listener, and the harness's refusal of preview origins. */
   previews: Previews
+  /** Artifacts (src/artifacts): the API, and their pages on the preview listener's origin. */
+  artifacts: ArtifactServing
   /** What runs in each environment, and its metrics while someone watches (src/environments). */
   environments: EnvironmentMonitor
   /** Stops environments nobody used for ENV_IDLE_STOP_MINUTES (src/environments). It starts with the workers. */
@@ -148,6 +154,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   const mcp = new HarnessMcpServer(services)
   let boundPort: number | null = null
   const previews = createPreviews(services, { harnessPort: () => boundPort })
+  // Artifacts are served by the preview listener, on its origin, never the harness's (src/artifacts).
+  const artifacts = createArtifactServing(services, previews)
   // The Environments page: what runs where, metrics while someone watches (src/environments).
   const environments = new EnvironmentMonitor(services, live)
 
@@ -203,6 +211,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', auth.routes)
   app.route('/', metricsRoutes(services, metrics))
   app.route('/', previews.routes)
+  app.route('/', artifacts.routes)
   const environmentViews = new EnvironmentViews(services, auth.visibility, environments)
   app.route('/', environmentRoutes(services, environmentViews))
   // Environments nobody used for ENV_IDLE_STOP_MINUTES are stopped, where the workers run.
@@ -261,6 +270,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
     adminMcp,
     assistant,
     previews,
+    artifacts,
     environments,
     idleStopper,
     hookProvisioning,
@@ -292,7 +302,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
       const bound = addr?.port ?? port
       boundPort = bound
       log.info('listening', { host: config.HOST, port: bound })
-      const previewPort = await previews.listen(config.HOST, opts.previewPort)
+      const previewPort = opts.previewPort === false ? null : await previews.listen(config.HOST, opts.previewPort)
       return { port: bound, previewPort }
     },
     stop(opts = {}) {

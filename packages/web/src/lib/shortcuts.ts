@@ -23,6 +23,7 @@ export const NAV_SHORTCUTS: Shortcut[] = [
   { keys: ['G', 'M'], label: 'Memory', to: '/memory' },
   { keys: ['G', 'K'], label: 'Skills', to: '/skills' },
   { keys: ['G', 'F'], label: 'Files', to: '/files' },
+  { keys: ['G', 'A'], label: 'Artifacts', to: '/artifacts' },
   { keys: ['G', 'U'], label: 'Usage', to: '/usage' },
   { keys: ['G', ','], label: 'Settings', to: '/settings' },
 ]

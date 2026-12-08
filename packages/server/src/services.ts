@@ -17,6 +17,7 @@ import {
 } from '@mp/core'
 import { createDirectory, watchesChannel, type Directory, type Employee } from '@mp/directory'
 import { createEvents, createScheduledTasks, type Events, type MpEvent, type ScheduledTasks } from '@mp/events'
+import { createArtifacts, type Artifacts } from '@mp/artifacts'
 import { createFiles, directoryStorage, migrateFileRecords, type FileStorage, type FilesService } from '@mp/files'
 import type { GitCache, LocalRepos } from '@mp/git'
 import { gitCliLocalRepos } from '@mp/git-cli'
@@ -215,6 +216,8 @@ export interface Services {
   integrations: Integrations | null
   /** Explicit feedback on employees' replies: 👍, 👎, saved notes (src/feedback, docs/spec.md#feedback-on-replies). */
   feedback: FeedbackService
+  /** Shareable artifacts (docs/spec.md#artifacts): their versions' bytes on the files volume, under `artifacts/`. */
+  artifacts: Artifacts
   /** Postgres pool, when the store is Postgres. */
   pool: pg.Pool | null
   /** The employee's router session, or the default router. */
@@ -367,6 +370,18 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     clock,
     logger: logger.child({ component: 'attachments' }),
     limits: { maxBytes: config.CHAT_ATTACHMENT_MAX_BYTES, maxPerMessage: config.CHAT_ATTACHMENTS_PER_MESSAGE },
+  })
+  // Artifacts' versions are copied onto the files volume too, under `artifacts/`, where no employee tool reaches.
+  const artifacts = createArtifacts({
+    records,
+    storage: fileStorage,
+    files,
+    clock,
+    bus,
+    logger: logger.child({ component: 'artifacts' }),
+    publicLinks: config.ARTIFACTS_PUBLIC_LINKS,
+    limits: { maxBytes: config.ARTIFACT_MAX_BYTES },
+    ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
   })
   // Set once vision is known (below); `upload` mode queues a describe job per posted image.
   let describer: ImageDescriber | null = null
@@ -839,6 +854,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     webhooks,
     integrations: null,
     feedback,
+    artifacts,
     pool,
     routerSessionFor,
     toolListsFor,
@@ -874,6 +890,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       checklists,
       usage,
       attachments,
+      artifacts,
+      artifactCdns: config.ARTIFACT_CDNS,
       vision: { enabled: vision.enabled, maxSide: vision.maxSide, maxBytes: vision.maxBytes },
       describer,
       // web.fetch summarize: one model call, billed to the session's run.

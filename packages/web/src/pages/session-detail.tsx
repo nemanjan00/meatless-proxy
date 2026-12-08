@@ -31,6 +31,7 @@ import {
 import { PreviewPanel } from '@/components/preview-panel.tsx'
 import { RecentRuns } from '@/components/recent-runs.tsx'
 import { Timeline } from '@/components/history.tsx'
+import { SessionArtifacts } from '@/components/artifacts.tsx'
 import { SessionFeedback } from '@/components/feedback.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { SplitView } from '@/components/split-view.tsx'
@@ -719,6 +720,10 @@ export function SessionDetailPage() {
             {d.outcome && <OutcomeView outcome={d.outcome} />}
 
             <SessionFeedback sessionId={id} />
+
+            <div className="mt-5">
+              <SessionArtifacts sessionId={id} />
+            </div>
 
             {env && (
               <>

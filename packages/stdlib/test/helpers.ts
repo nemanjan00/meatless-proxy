@@ -4,6 +4,7 @@ import { createChecklists } from '@mp/checklists'
 import { fakeRuntime } from '@mp/containers'
 import { createDirectory } from '@mp/directory'
 import { createEvents } from '@mp/events'
+import { createArtifacts } from '@mp/artifacts'
 import { createFiles } from '@mp/files'
 import { fakeGitCache } from '@mp/git'
 import { createMemory } from '@mp/memory'
@@ -99,6 +100,7 @@ export async function stack(opts: StackOptions = {}) {
   const events = createEvents({ records, clock, bus })
   const files = createFiles({ records })
   const attachments = createChatAttachments({ records, storage: files.storage, clock })
+  const artifacts = createArtifacts({ records, storage: files.storage, files, clock, bus })
   const chat = createChat({
     records,
     events,
@@ -181,6 +183,7 @@ export async function stack(opts: StackOptions = {}) {
     checklists,
     usage,
     attachments,
+    artifacts,
     vision: { enabled: opts.vision ?? true },
     ...(describer ? { describer } : {}),
     ...(opts.git === false ? {} : { git }),
@@ -305,6 +308,7 @@ export async function stack(opts: StackOptions = {}) {
     skills,
     files,
     attachments,
+    artifacts,
     describer,
     checklists,
     usage,

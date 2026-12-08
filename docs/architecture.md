@@ -45,7 +45,7 @@ touching the rest.
                     │
  L4  engine       router · runner
                     │
- L3  domain       records · directory · memory · skills · files · events · sessions · checklists · chat · tools · usage · sandbox
+ L3  domain       records · directory · memory · skills · files · events · sessions · checklists · chat · tools · usage · sandbox · artifacts
                     │
  L2  adapters     store-postgres · queue-bullmq · model-openai · mcp-sdk · containers-docker · git-cli · secrets-store
                     │   (only the server may depend on adapters, and the evals, for the real model)
@@ -85,6 +85,7 @@ touching the rest.
 | L3 | `@mp/skills` | company-level and project-level skills; public skill sources (GitHub catalog, install, updates) |
 | L3 | `@mp/files` | each employee's filesystem: a `FileStorage` port (a directory on the files volume, or memory) and sharing grants as records |
 | L3 | `@mp/sandbox` | code execution: Python and Node kernels per session in a sandbox container per employee, with the employee's files mounted or copied |
+| L3 | `@mp/artifacts` | shareable artifacts: records and immutable versions (bytes on the files volume under `artifacts/`), sharing and its history, access checks, public links, and the pages it renders for Markdown, CSV and other files |
 | L4 | `@mp/router` | events → deliveries → runs or inbox items, deterministically |
 | L4 | `@mp/runner` | executes a run: context assembly, model calls, tool calls, journal, outbox, secrets, redaction, suspend and wake, commit |
 | L5 | `@mp/stdlib` | the model's standard library of tools, the employee prompt, and the policy hooks (checklist gate, docs maintenance, commit on stop, budgets, AI-to-AI streak) |

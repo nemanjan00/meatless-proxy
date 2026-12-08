@@ -7,6 +7,10 @@ export const REVIEWER_ONLY_TOOLS = ['checklist.record_review'] as const
  * runtime or sandbox) the runner simply doesn't offer them.
  */
 export const DEFAULT_TOOLSET: readonly string[] = [
+  'artifacts.get',
+  'artifacts.list',
+  'artifacts.publish',
+  'artifacts.share',
   'chat.add_member',
   'chat.archive',
   'chat.attachment_text',
@@ -141,6 +145,8 @@ export const REVIEWER_TOOLSET: readonly string[] = [
  */
 export const ROUTER_EXCLUDED_TOOLS: readonly string[] = [
   'web.**',
+  // Publishing and sharing artifacts is work for the session the router starts.
+  'artifacts.**',
   'git.**',
   'env.**',
   'fs.**',

@@ -14,6 +14,7 @@ import { matches as matchesAll, normalizeWhere, type Condition, type StoredRecor
 import type { UsageData } from '@mp/usage'
 import { Hono, type Context } from 'hono'
 import { AUTH_KINDS } from '../auth/access.ts'
+import { ARTIFACT_RECORD_KINDS } from '@mp/artifacts'
 import { PersonInbox } from '../inbox.ts'
 import { principalOf, viewerOf } from '../auth/guard.ts'
 import { type ChatVisibility, PRIVATE_TITLE, type Viewer, redactSession } from '../auth/visibility.ts'
@@ -61,6 +62,8 @@ HIDDEN_KINDS.add('webhook')
 // Feedback has its own API (src/feedback/routes.ts): who rated what is for the session's readers and admins.
 HIDDEN_KINDS.add('feedback')
 HIDDEN_KINDS.add('chat_post')
+// Artifacts have their own API (src/artifacts): who may see one is decided per viewer.
+for (const k of ARTIFACT_RECORD_KINDS) HIDDEN_KINDS.add(k)
 // The dashboard assistant's prepared changes are the person's own (src/assistant).
 HIDDEN_KINDS.add('assistant_change')
 HIDDEN_KINDS.add('assistant_ask')

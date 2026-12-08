@@ -434,13 +434,28 @@ describe('live previews on their own domain', () => {
 })
 
 describe('previews off', () => {
-  it('without a runtime: no listener, and tokens are unavailable', async () => {
-    const t = await testApp({ http: true })
+  it('without a runtime: tokens are unavailable, and the listener serves only artifacts', async () => {
+    const t = await testApp({ http: true, env: { PREVIEW_PORT: String(await freePort()) } })
     try {
       expect(t.a.previews.enabled).toBe(false)
-      expect(t.a.previews.port()).toBeNull()
+      const pp = t.a.previews.port()!
+      expect(pp).toBeGreaterThan(0)
       const r = await t.req('POST', '/api/previews/token', { envId: 'env_x', port: 5173 })
       expect(r.status).toBe(503)
+      // Nothing is proxied: there is no app behind it.
+      const res = await rawRequest(pp, '/', { host: `127.0.0.1:${pp}` })
+      expect(res.status).toBe(401)
+      expect((await rawRequest(pp, '/__mp_preview/auth?token=mpp_x', { host: `127.0.0.1:${pp}` })).status).toBe(401)
+    } finally {
+      await t.close()
+    }
+  })
+
+  it('PREVIEW_PORT 0: no listener at all', async () => {
+    const t = await testApp({ http: true, env: { PREVIEW_PORT: '0' } })
+    try {
+      expect(t.a.previews.port()).toBeNull()
+      expect(t.a.artifacts.viewable).toBe(false)
     } finally {
       await t.close()
     }
