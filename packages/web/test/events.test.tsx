@@ -1,5 +1,6 @@
 import type { ApiEvent, EventDetail } from '@mp/api'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { App } from '../src/app.tsx'
@@ -214,7 +215,7 @@ describe('one event', () => {
     expect(why.summary).toMatch(/trigger’s rule matched/)
     expect(why.lines).toEqual([
       {
-        text: 'Trigger “Lunch requests” (mcp:slack · message.posted) matched and forked its context',
+        text: 'Trigger “Lunch requests” (Slack · Message posted) matched and started a separate session for it from its session',
         sessionId: 'ses_a',
         sessionTitle: 'Lunch thread',
         runId: 'run_1',
@@ -233,7 +234,7 @@ describe('one event', () => {
     })
     expect(followed.summary).toMatch(/follows this thread/)
     expect(followed.lines[0]).toMatchObject({
-      text: 'The session is subscribed to slack:C0TEST0001/1.2',
+      text: 'The session follows slack:C0TEST0001/1.2',
       did: 'went to the inbox of its run',
     })
     const nobody = (data: Record<string, unknown>) =>
@@ -354,9 +355,10 @@ describe('Events page', () => {
   it('narrows to a source from the filter bar and to an hour from the chart', async () => {
     renderAt('/events')
     await waitFor(() => expect(screen.getAllByTestId('event-row').length).toBe(PAGE_SIZE), slow)
-    fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'mcp:gitlab' } })
+    await userEvent.click(screen.getByRole('combobox', { name: 'Source' }))
+    await userEvent.click(await screen.findByRole('option', { name: /^GitLab/ }))
     await waitFor(() => expect(params().get('source')).toBe('mcp:gitlab'))
-    await waitFor(() => expect(screen.getAllByTestId('event-row').every((r) => within(r).queryByLabelText('gitlab'))).toBe(true))
+    await waitFor(() => expect(screen.getAllByTestId('event-row').every((r) => within(r).queryByLabelText('GitLab'))).toBe(true))
     const bar = screen.getByTestId('event-volume').querySelectorAll('rect[role="button"]').item(150) as SVGRectElement
     fireEvent.click(bar)
     await waitFor(() => expect(params().get('at')).toBeTruthy())

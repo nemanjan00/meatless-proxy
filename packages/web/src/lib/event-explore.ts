@@ -1,3 +1,4 @@
+import { eventLabel, sourceLabel } from './glossary.ts'
 import type {
   ApiEvent,
   EventDetail,
@@ -26,7 +27,7 @@ export const OUTCOME_LABEL: Record<OutcomeFilter, string> = {
   all: 'All events',
   session: 'Handled by a session',
   trigger: 'Fired a trigger',
-  unmatched: 'Went to a router',
+  unmatched: 'Went to intake',
   nowhere: 'Delivered to nobody',
   pending: 'Waiting',
 }
@@ -290,8 +291,8 @@ export function subjectNoun(system: string | undefined): string {
   }
 }
 
-/** An event type in words: `message.posted` → `message posted`. */
-export const typeLabel = (type: string) => type.replace(/[._]/g, ' ')
+/** An event type in words (`message.posted` → Message posted), from the shared glossary. */
+export const typeLabel = eventLabel
 
 /** A group's event types, short: `48 messages · 30 reactions` (by what each is about, most first). */
 export function typeCounts(types: { type: string; count: number }[], shown = 2): string {
@@ -348,11 +349,11 @@ export function explainRouting(detail: EventDetail): { summary: string; lines: R
     switch (reason) {
       case 'trigger':
         text = trig
-          ? `Trigger “${trig.name}” (${trig.source} · ${trig.type}) matched and ${raw?.fork ? 'forked' : 'sent it to'} its context`
-          : 'A trigger matched and sent it to its context'
+          ? `Trigger “${trig.name}” (${sourceLabel(trig.source)} · ${eventLabel(trig.type)}) matched and ${raw?.fork ? 'started a separate session for it from' : 'sent it to'} its session`
+          : 'A trigger matched and sent it to its session'
         break
       case 'subscription':
-        text = sub ? `The session is subscribed to ${sub.subject}` : `The session follows this ${noun}`
+        text = sub ? `The session follows ${sub.subject}` : `The session follows this ${noun}`
         break
       case 'member':
         text = `The session is a member of this ${noun}`
@@ -370,7 +371,7 @@ export function explainRouting(detail: EventDetail): { summary: string; lines: R
         text = 'The session watches this'
         break
       case 'fallback':
-        text = 'No rule matched, so a router read it and decided what to do'
+        text = 'No rule matched, so the employee’s intake read it and decided what to do'
         break
       default:
         text = `Delivered (${reason})`
@@ -398,9 +399,9 @@ function outcomeSummary(
 ): string {
   switch (outcome) {
     case 'pending':
-      return 'Not routed yet. The router takes events in the order they came in.'
+      return 'Not routed yet. Events are routed in the order they came in.'
     case 'unmatched':
-      return 'No trigger, subscription or tag matched it, so a router session read it and decided what to do.'
+      return 'No trigger, follow or tag matched it, so the employee’s intake read it and decided what to do.'
     case 'trigger':
       return deliveries > 1 ? `A trigger’s rule matched it; ${deliveries} sessions got it.` : 'A trigger’s rule matched it.'
     case 'session':
@@ -414,11 +415,11 @@ function outcomeSummary(
       if (NOISE_TYPES.includes(e.data.type)) return `A reaction in a ${noun} no session follows, so nobody got it.`
       const who = e.data.who?.type
       if (who === 'employee' || who === 'session')
-        return 'An employee’s own message: the router never sends a session what it said itself.'
+        return 'An employee’s own message: a session is never sent what it said itself.'
       if (who === 'bot') return `A bot’s message in a ${noun} no session follows, so nobody got it.`
       if (p.plainConversation === true)
         return `People talking among themselves: nobody was mentioned, and no session follows this ${noun}.`
-      return 'No trigger, subscription or tag matched it, and it wasn’t one for a router, so nobody got it.'
+      return 'No trigger, follow or tag matched it, and it wasn’t one for an intake, so nobody got it.'
     }
   }
 }

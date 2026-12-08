@@ -21,7 +21,12 @@ import { ConnectorLayer, useConnectors } from '@/components/connectors.tsx'
 import { type DataColumn, DataTable } from '@/components/data-table.tsx'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { SubjectLink } from '@/components/links.tsx'
+import { CardRow } from '@/components/card-row.tsx'
+import { FilterBar as SharedFilterBar } from '@/components/filter-bar.tsx'
+import { ANY, BarSelect } from '@/components/knowledge-ui.tsx'
 import { NewTriggerDialog, type TriggerDraft } from '@/components/new-trigger-dialog.tsx'
+import { RangePicker } from '@/components/range-picker.tsx'
+import { EventName, SourceName, TermHint, TermLabel } from '@/components/term.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
 import { Sparkline } from '@/components/sparkline.tsx'
@@ -34,13 +39,13 @@ import { useApi, useLiveReload, useLoad } from '@/lib/api.tsx'
 import { useAuth } from '@/lib/auth.tsx'
 import { useEmployees } from '@/lib/employees.tsx'
 import { formatDateTime, formatNumber, pluralize, timeAgo } from '@/lib/format.ts'
+import { CONCEPTS, eventLabel, sourceLabel, subscriptionRole, systemLabel } from '@/lib/glossary.ts'
 import { eventSubject } from '@/lib/links.ts'
 import { eventTitle, routingOutcome } from '@/lib/routing.ts'
 import {
   filterTriggers,
   filtersSummary,
   flowGraph,
-  isFiltered,
   type Outcome,
   patchView,
   RANGES,
@@ -69,11 +74,11 @@ const SUBS_SHOWN = 4
 
 const OUTCOME_INFO: Record<Outcome, { label: string; empty: string }> = {
   unmatched: {
-    label: 'Unmatched',
+    label: CONCEPTS.unmatched.label,
     empty: 'Every event in this range matched a rule, or wasn’t meant for anyone.',
   },
   nowhere: {
-    label: 'Delivered to nobody',
+    label: CONCEPTS.nowhere.label,
     empty:
       'Nothing was dropped in this range. Events delivered to nobody are sessions’ own replies and people talking among themselves.',
   },
@@ -81,15 +86,6 @@ const OUTCOME_INFO: Record<Outcome, { label: string; empty: string }> = {
   matched: { label: 'Matched a rule', empty: 'No event matched a trigger, a subscription or a tag in this range.' },
   all: { label: 'All', empty: 'No events in this range.' },
 }
-
-const SYSTEM_LABEL: Record<string, string> = {
-  mp: 'Harness threads',
-  slack: 'Slack',
-  linear: 'Linear',
-  gitlab: 'GitLab',
-  github: 'GitHub',
-}
-const systemLabel = (s: string) => SYSTEM_LABEL[s] ?? s
 
 function useView(): [TriggerView, (patch: Partial<TriggerView>) => void] {
   const [params, setParams] = useSearchParams()
@@ -167,14 +163,14 @@ function SummaryStrip({
     <div className="grid grid-cols-2 gap-2 @lg:grid-cols-4 @5xl:grid-cols-8" data-testid="trigger-summary">
       <Stat
         testId="stat-24h"
-        label="Events · 24 hours"
+        label="Events · 24h"
         value={formatNumber(t.last24h)}
         active={view.range === '24h'}
         onClick={() => set({ range: '24h' })}
       />
       <Stat
         testId="stat-7d"
-        label="Events · 7 days"
+        label="Events · 7d"
         value={formatNumber(t.last7d)}
         active={view.range === '7d'}
         onClick={() => set({ range: '7d' })}
@@ -191,7 +187,7 @@ function SummaryStrip({
         testId="stat-unmatched"
         label="Unmatched"
         value={formatNumber(t.unmatched)}
-        sub="went to a router"
+        sub="went to intake"
         tone={t.unmatched ? 'warn' : undefined}
         active={view.outcome === 'unmatched'}
         onClick={() => outcome('unmatched')}
@@ -225,9 +221,9 @@ function SummaryStrip({
       />
       <Stat
         testId="stat-subscriptions"
-        label="Active subscriptions"
+        label="Follows"
         value={formatNumber(flow.subscriptionCount.active)}
-        sub={`of ${formatNumber(flow.subscriptionCount.total)}`}
+        sub={`active, of ${formatNumber(flow.subscriptionCount.total)}`}
         onClick={() => {
           set({ sub: 'active' })
           scrollTo('subscriptions-section')
@@ -254,71 +250,66 @@ function FilterBar({
   if (view.source && !sources.includes(view.source)) sources.unshift(view.source)
   const types = [...new Set((flow?.sources ?? []).filter((s) => s.source === view.source).map((s) => s.type))].sort()
   if (view.type && !types.includes(view.type)) types.unshift(view.type)
-  const select = 'h-7 min-w-0 rounded-md border border-input bg-transparent px-1.5 text-mini text-fg-secondary dark:bg-input/30'
+  const active = [view.source, view.type, view.context, view.enabled].filter(Boolean).length
   return (
-    <>
-      <div className="relative w-full sm:w-56">
-        <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
-        <Input
-          aria-label="Search triggers and events"
-          placeholder="Search triggers and events"
-          value={q}
-          onChange={(e) => {
-            const v = e.target.value
-            setQ(v)
-            if (timer.current) clearTimeout(timer.current)
-            timer.current = setTimeout(() => set({ q: v }), 250)
-          }}
-          className="h-7 pl-7 text-mini"
+    <SharedFilterBar
+      search={
+        <div className="relative w-full sm:w-56">
+          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
+          <Input
+            aria-label="Search triggers and events"
+            placeholder="Search triggers and events"
+            value={q}
+            onChange={(e) => {
+              const v = e.target.value
+              setQ(v)
+              if (timer.current) clearTimeout(timer.current)
+              timer.current = setTimeout(() => set({ q: v }), 250)
+            }}
+            className="h-7 pl-7 text-mini"
+          />
+        </div>
+      }
+      active={active + (view.q ? 1 : 0)}
+      onClear={() => {
+        setQ('')
+        set({ source: '', type: '', q: '', context: '', enabled: false })
+      }}
+    >
+      <BarSelect
+        label="Source"
+        value={view.source || ANY}
+        onChange={(v) => set({ source: v === ANY ? '' : v })}
+        options={[{ value: ANY, label: 'Any source' }, ...sources.map((x) => ({ value: x, label: sourceLabel(x) }))]}
+      />
+      {view.source && (
+        <BarSelect
+          label="Event type"
+          value={view.type || ANY}
+          onChange={(v) => set({ type: v === ANY ? '' : v })}
+          options={[{ value: ANY, label: 'Any event' }, ...types.map((x) => ({ value: x, label: eventLabel(x) }))]}
         />
-      </div>
-      <select aria-label="Source" value={view.source} onChange={(e) => set({ source: e.target.value })} className={select}>
-        <option value="">Any source</option>
-        {sources.map((s) => (
-          <option key={s} value={s}>
-            {s}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label="Event type"
-        value={view.type}
-        disabled={!view.source}
-        onChange={(e) => set({ type: e.target.value })}
-        className={select}
-      >
-        <option value="">Any type</option>
-        {types.map((s) => (
-          <option key={s} value={s}>
-            {s}
-          </option>
-        ))}
-      </select>
+      )}
       {view.context && (
         <span className="inline-flex h-7 items-center gap-1 rounded-md border bg-secondary pr-1 pl-2 text-mini text-fg-secondary">
-          context: {flow?.contexts.find((c) => c.sessionId === view.context)?.title ?? view.context}
+          sent to: {flow?.contexts.find((c) => c.sessionId === view.context)?.title ?? view.context}
           <button type="button" aria-label="Any context" onClick={() => set({ context: '' })} className="p-0.5">
             <X className="size-3.5" />
           </button>
         </span>
       )}
-      {isFiltered(view) && (
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => {
-            setQ('')
-            set({ source: '', type: '', q: '', context: '', enabled: false })
-          }}
-        >
-          Clear filters
-        </Button>
-      )}
-    </>
+    </SharedFilterBar>
   )
 }
 
 // ─── triggers table ─────────────────────────────────────────────────────────
+
+/** Where a trigger sends events, in the glossary's words: intake, an ongoing session, or a separate session per event. */
+function targetText(stat: TriggerStats, intakeIds: Set<string>): string {
+  if (stat.context && intakeIds.has(stat.context.id)) return CONCEPTS.intake.label
+  if (stat.trigger.data.fork) return `${CONCEPTS.fork.label}${stat.context ? ` (from ${stat.context.title})` : ''}`
+  return stat.context?.title ?? 'nowhere'
+}
 
 interface TriggerRow {
   stat: TriggerStats
@@ -333,7 +324,9 @@ function TriggersTable({
   onSelect,
   onToggle,
   rangeLabel,
+  intakeIds,
 }: {
+  intakeIds: Set<string>
   rows: TriggerRow[]
   selected: string
   onSelect(id: string): void
@@ -362,11 +355,14 @@ function TriggersTable({
       },
       {
         id: 'match',
-        header: 'Source · type',
-        value: (r) => `${r.stat.trigger.data.source} ${r.stat.trigger.data.type}`,
+        header: 'When',
+        value: (r) => `${sourceLabel(r.stat.trigger.data.source)} ${eventLabel(r.stat.trigger.data.type)}`,
         cell: (r) => (
-          <span className="block truncate font-mono text-micro text-fg-tertiary">
-            {r.stat.trigger.data.source} · {r.stat.trigger.data.type}
+          <span
+            className="block truncate text-micro text-fg-tertiary"
+            title={`${r.stat.trigger.data.source} · ${r.stat.trigger.data.type}`}
+          >
+            {sourceLabel(r.stat.trigger.data.source)} · {eventLabel(r.stat.trigger.data.type)}
           </span>
         ),
         className: 'max-w-0 w-[18%] @max-2xl:hidden',
@@ -387,13 +383,12 @@ function TriggersTable({
       },
       {
         id: 'context',
-        header: 'Context',
-        value: (r) => r.stat.context?.title ?? '',
+        header: 'Sends to',
+        value: (r) => targetText(r.stat, intakeIds),
         cell: (r) => (
-          <span className="flex min-w-0 items-center gap-1 text-fg-tertiary">
+          <span className="flex min-w-0 items-center gap-1 text-fg-tertiary" title={r.stat.context?.title}>
             <Workflow className="size-3.5 shrink-0" />
-            <span className="truncate">{r.stat.context?.title ?? 'none'}</span>
-            {r.stat.trigger.data.fork && <span className="shrink-0 text-micro text-fg-quaternary">fork</span>}
+            <span className="truncate">{targetText(r.stat, intakeIds)}</span>
           </span>
         ),
         className: 'max-w-0 w-[18%] @max-3xl:hidden',
@@ -462,10 +457,41 @@ function TriggersTable({
         className: 'w-14',
       },
     ],
-    [admin, onToggle, rangeLabel],
+    [admin, onToggle, rangeLabel, intakeIds],
   )
   return (
     <DataTable
+      card={(r) => {
+        const d = r.stat.trigger.data
+        return (
+          <CardRow
+            icon={<Zap className={d.enabled ? 'text-[var(--yellow)]' : 'text-fg-quaternary'} />}
+            title={<span className={d.enabled ? 'text-foreground' : 'text-fg-tertiary'}>{d.name}</span>}
+            selected={r.stat.trigger.id === selected}
+            trailing={
+              admin ? (
+                // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: keeps the card's tap from selecting
+                <span onClick={(e) => e.stopPropagation()}>
+                  <Switch checked={d.enabled} aria-label={`Enable ${d.name}`} onCheckedChange={(on) => onToggle(r, on)} />
+                </span>
+              ) : (
+                <span className="text-micro text-fg-tertiary">{d.enabled ? 'on' : 'off'}</span>
+              )
+            }
+            meta={[
+              <span key="w" title={`${d.source} · ${d.type}`}>
+                {sourceLabel(d.source)} · {eventLabel(d.type)}
+              </span>,
+              <span key="t">
+                → {targetText(r.stat, intakeIds)} · {r.stat.employee.name}
+              </span>,
+              <span key="f">
+                {pluralize(r.fires, 'fire')} in {rangeLabel} · last {r.stat.lastFiredAt ? timeAgo(r.stat.lastFiredAt) : 'never'}
+              </span>,
+            ]}
+          />
+        )
+      }}
       rows={rows}
       columns={columns}
       rowKey={(r) => r.stat.trigger.id}
@@ -570,7 +596,7 @@ function FlowView({
         <ConnectorLayer {...lines} />
         <div className="relative grid grid-cols-3 gap-x-20 px-1 py-2">
           <div className="flex flex-col gap-1.5" data-testid="flow-sources">
-            <span className="mb-1 text-micro font-medium text-fg-tertiary">Source · event type</span>
+            <span className="mb-1 text-micro font-medium text-fg-tertiary">Where from · what happened</span>
             {graph.sources.map((s) => (
               <FlowNodeButton
                 key={s.id}
@@ -581,8 +607,8 @@ function FlowView({
               >
                 <span className="flex items-center gap-1.5">
                   <Radio className="size-3 shrink-0 text-fg-tertiary" />
-                  <span className="truncate font-mono text-micro text-fg-secondary">{s.source}</span>
-                  <span className="truncate text-micro text-fg-tertiary">{s.type}</span>
+                  <SourceName source={s.source} className="truncate text-micro text-fg-secondary" />
+                  <EventName type={s.type} className="truncate text-micro text-fg-tertiary" />
                   <span className="ml-auto shrink-0 text-tiny tabular-nums text-fg-secondary">{formatNumber(s.count)}</span>
                 </span>
                 <span style={{ width: `${Math.max(8, (s.count / maxSource) * 100)}%` }} className="block">
@@ -621,7 +647,9 @@ function FlowView({
             ))}
           </div>
           <div className="flex flex-col justify-center gap-1.5" data-testid="flow-contexts">
-            <span className="mb-1 text-micro font-medium text-fg-tertiary">Context · employee</span>
+            <span className="mb-1 flex items-center gap-1 text-micro font-medium text-fg-tertiary">
+              Sent to · employee <TermHint concept="delivery" />
+            </span>
             {graph.contexts.map((c) => (
               <FlowNodeButton
                 key={c.id}
@@ -645,12 +673,12 @@ function FlowView({
           <span className="size-2 rounded-full bg-[var(--chart-1)]" /> matched
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="size-2 rounded-full bg-[var(--orange)]" /> unmatched
+          <span className="size-2 rounded-full bg-[var(--orange)]" /> unmatched (went to intake)
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="size-2 rounded-full bg-[var(--fg-quaternary)]" /> to nobody
         </span>
-        <span>dashed: forks the context · click a node to filter</span>
+        <span>dashed: a separate session per event · click a node to filter</span>
       </p>
     </div>
   )
@@ -715,8 +743,8 @@ function EventRow({ e, onCreate }: { e: ApiEvent; onCreate?: (d: TriggerDraft) =
       ) : (
         <Radio className="size-3.5 shrink-0 text-fg-tertiary" />
       )}
-      <span className="w-28 shrink-0 truncate font-mono text-micro text-fg-tertiary max-sm:hidden">{e.data.source}</span>
-      <span className="w-32 shrink-0 truncate text-micro text-fg-tertiary max-md:hidden">{e.data.type}</span>
+      <SourceName source={e.data.source} className="w-24 shrink-0 truncate text-micro text-fg-tertiary max-sm:hidden" />
+      <EventName type={e.data.type} className="w-36 shrink-0 truncate text-micro text-fg-tertiary max-md:hidden" />
       <Link to={`/lineage/${e.id}`} className="min-w-0 flex-1 truncate text-fg-secondary hover:text-foreground hover:underline">
         {title ?? e.data.subject?.ref ?? e.data.type}
       </Link>
@@ -813,8 +841,8 @@ function EventsSection({
           data-testid="unmatched-kinds"
         >
           <p className="text-micro text-fg-secondary">
-            No trigger, subscription or tag took these, so a router read each one. A trigger for the ones that keep coming sends
-            them straight to the right context.
+            No trigger, follow or tag took these, so the employee’s intake read each one. A trigger for the ones that keep coming
+            sends them straight to the right session.
           </p>
           <div className="flex flex-wrap gap-1.5">
             {unmatchedKinds.slice(0, 6).map((s) => (
@@ -824,10 +852,11 @@ function EventsSection({
               >
                 <button
                   type="button"
-                  className="font-mono text-fg-secondary hover:underline"
+                  className="text-fg-secondary hover:underline"
+                  title={`${s.source} · ${s.type}`}
                   onClick={() => set({ source: s.source, type: s.type })}
                 >
-                  {s.source} · {s.type}
+                  {sourceLabel(s.source)} · {eventLabel(s.type)}
                 </button>
                 <span className="tabular-nums text-[var(--orange)]">{formatNumber(s.unmatched)}</span>
                 {onCreate && (
@@ -918,7 +947,8 @@ function SubscriptionsSection({
   return (
     <section id="subscriptions-section" data-testid="subscriptions-section" className="scroll-mt-4">
       <SectionTitle className="mb-2">
-        Subscriptions · events about a thread, issue or merge request go straight to its session
+        <TermLabel concept="subscription">Follows</TermLabel> · events about a thread, issue or merge request go straight to the
+        session following it
       </SectionTitle>
       <div className="mb-2 flex flex-wrap items-center gap-1">
         <button
@@ -950,16 +980,16 @@ function SubscriptionsSection({
           </button>
         ))}
         <span className="mx-1 h-4 w-px bg-border max-sm:hidden" />
-        <select
-          aria-label="Active or ended"
+        <BarSelect
+          label="Active or ended"
           value={view.sub}
-          onChange={(e) => set({ sub: e.target.value as TriggerView['sub'] })}
-          className="h-7 rounded-md border border-input bg-transparent px-1.5 text-mini text-fg-secondary dark:bg-input/30"
-        >
-          <option value="active">Active</option>
-          <option value="ended">Ended</option>
-          <option value="all">Active and ended</option>
-        </select>
+          onChange={(v) => set({ sub: v as TriggerView['sub'] })}
+          options={[
+            { value: 'active', label: 'Active' },
+            { value: 'ended', label: 'Ended' },
+            { value: 'all', label: 'Active and ended' },
+          ]}
+        />
         <div className="relative ml-auto w-full sm:w-56">
           <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
           <Input
@@ -987,13 +1017,13 @@ function SubscriptionsSection({
             text={
               view.sq || view.sys || view.sub !== 'active'
                 ? 'No subscriptions match these filters.'
-                : 'No session is subscribed to anything. A session subscribes to the threads, issues and merge requests it works on; their events then reach it without a trigger.'
+                : 'No session follows anything. A session follows the threads, issues and merge requests it works on; their events then reach it without a trigger.'
             }
           />
         ) : (
           <>
             <div className="flex h-8 items-center px-3 text-micro text-fg-quaternary">
-              {pluralize(s.total, 'subscription')} in {pluralize(s.sessions.total, 'session')}
+              {pluralize(s.total, 'follow')} in {pluralize(s.sessions.total, 'session')}
             </div>
             {s.sessions.items.map((g) => {
               const list = bySession.get(g.sessionId) ?? []
@@ -1018,14 +1048,14 @@ function SubscriptionsSection({
                   {visible.map((x) => (
                     <div key={x.id} className="flex h-7 items-center gap-2 pr-3 pl-8 text-micro">
                       <Link2 className="size-3 shrink-0 text-fg-quaternary" />
-                      <span className="w-14 shrink-0 truncate font-mono text-fg-quaternary">
-                        {x.data.subject.system === 'mp' ? 'thread' : x.data.subject.system}
+                      <span className="w-20 shrink-0 truncate text-fg-quaternary" title={x.data.subject.system}>
+                        {systemLabel(x.data.subject.system)}
                       </span>
                       <span className="min-w-0 truncate">
                         <SubjectLink subject={x.data.subject} sessionId={x.data.sessionId} />
                       </span>
-                      <span className="ml-auto shrink-0 text-fg-quaternary">
-                        {x.data.primary ? 'primary' : 'context'}
+                      <span className="ml-auto shrink-0 text-fg-quaternary" title={subscriptionRole(x.data.primary).explain}>
+                        {subscriptionRole(x.data.primary).label}
                         {!x.data.active && ' · ended'}
                       </span>
                     </div>
@@ -1131,6 +1161,11 @@ export function TriggersPage() {
     })
   }, [shown, flow.data])
   const selected = mine.find((s) => s.trigger.id === view.trigger) ?? null
+  const { employees } = useEmployees()
+  const intakeIds = useMemo(
+    () => new Set(employees.map((e) => e.data.routerSessionId).filter((x): x is string => !!x)),
+    [employees],
+  )
   const rangeLabel = RANGES.find((r) => r.key === view.range)!.label
   const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView?.({ block: 'start' })
   const onToggle = useCallback(
@@ -1167,24 +1202,9 @@ export function TriggersPage() {
       icon={<Zap />}
       actions={
         <>
-          <fieldset className="m-0 flex rounded-md border p-0.5" aria-label="Range">
-            {RANGES.map((r) => (
-              <button
-                key={r.key}
-                type="button"
-                aria-pressed={view.range === r.key}
-                onClick={() => set({ range: r.key })}
-                className={cn(
-                  'h-6 rounded-sm px-2 text-micro text-fg-tertiary hover:text-foreground',
-                  view.range === r.key && 'bg-secondary text-foreground',
-                )}
-              >
-                {r.key}
-              </button>
-            ))}
-          </fieldset>
+          <RangePicker ranges={RANGES} value={view.range} onChange={(range) => set({ range })} />
           {onCreate && (
-            <Button size="sm" variant="secondary" onClick={() => onCreate({})}>
+            <Button size="sm" variant="outline" onClick={() => onCreate({})}>
               <Plus /> <span className="max-sm:hidden">New trigger</span>
             </Button>
           )}
@@ -1229,6 +1249,7 @@ export function TriggersPage() {
                   <EmptyState className="py-8" text="No trigger matches these filters." />
                 ) : (
                   <TriggersTable
+                    intakeIds={intakeIds}
                     rows={rows}
                     selected={view.trigger}
                     onSelect={(id) => set({ trigger: view.trigger === id ? '' : id })}
@@ -1240,7 +1261,7 @@ export function TriggersPage() {
             </section>
             <Collapsible
               id="trigger-flow-section"
-              title={`Event flow · source → trigger → context · ${rangeLabel}`}
+              title={`Event flow · where from → trigger → sent to · ${rangeLabel}`}
               open={view.flow}
               onToggle={() => set({ flow: !view.flow })}
             >

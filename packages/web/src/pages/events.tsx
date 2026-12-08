@@ -6,7 +6,10 @@ import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { EventDetail } from '@/components/event-detail.tsx'
 import { OutcomeBar, OutcomeCell, OutcomeIcon, SourceIcon, sourceLabel, VolumeChart, WhoCell } from '@/components/event-parts.tsx'
 import { SubjectLink } from '@/components/links.tsx'
+import { FilterBar as SharedFilterBar } from '@/components/filter-bar.tsx'
+import { ANY, BarSelect } from '@/components/knowledge-ui.tsx'
 import { Page } from '@/components/page.tsx'
+import { RangePicker } from '@/components/range-picker.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet.tsx'
@@ -61,7 +64,7 @@ const TILES: { key: OutcomeFilter; short: string; sub: string }[] = [
   { key: 'all', short: 'Events', sub: 'everything that came in' },
   { key: 'session', short: 'To a session', sub: 'followed threads, tags' },
   { key: 'trigger', short: 'Fired a trigger', sub: 'started work' },
-  { key: 'unmatched', short: 'To a router', sub: 'nothing matched' },
+  { key: 'unmatched', short: 'To intake', sub: 'nothing matched' },
   { key: 'nowhere', short: 'To nobody', sub: 'own replies, chatter' },
   { key: 'pending', short: 'Waiting', sub: 'not routed yet' },
 ]
@@ -115,7 +118,7 @@ function SummaryStrip({ s, view, set }: { s: EventSummary; view: EventView; set(
 
 // ─── filters ────────────────────────────────────────────────────────────────
 
-const select =
+const _select =
   'h-7 min-w-0 max-w-40 rounded-md border border-input bg-transparent px-1.5 text-mini text-fg-secondary dark:bg-input/30'
 
 function Chip({ children, onClear, label }: { children: ReactNode; onClear(): void; label: string }) {
@@ -139,59 +142,62 @@ function FilterBar({ view, set, s }: { view: EventView; set(p: Partial<EventView
   if (view.source && !sources.includes(view.source)) sources.unshift(view.source)
   const types = (s?.types ?? []).filter((t) => t.source === view.source)
   if (view.type && !types.some((t) => t.type === view.type)) types.unshift({ source: view.source, type: view.type, count: 0 })
+  const count = (n: number | undefined) => (n ? ` (${formatNumber(n)})` : '')
+  const active = [view.source, view.type, view.employee, view.subject, view.at, view.outcome !== 'all'].filter(Boolean).length
   return (
-    <>
-      <div className="relative w-full sm:w-56">
-        <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
-        <Input
-          aria-label="Search events"
-          placeholder="Search text, people, ids…"
-          value={q}
-          onChange={(e) => {
-            const v = e.target.value
-            setQ(v)
-            if (timer.current) clearTimeout(timer.current)
-            timer.current = setTimeout(() => set({ q: v.trim() }), 300)
-          }}
-          className="h-7 pl-7 text-mini"
+    <SharedFilterBar
+      search={
+        <div className="relative w-full sm:w-56">
+          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
+          <Input
+            aria-label="Search events"
+            placeholder="Search text, people, ids…"
+            value={q}
+            onChange={(e) => {
+              const v = e.target.value
+              setQ(v)
+              if (timer.current) clearTimeout(timer.current)
+              timer.current = setTimeout(() => set({ q: v.trim() }), 300)
+            }}
+            className="h-7 pl-7 text-mini"
+          />
+        </div>
+      }
+      active={active + (view.q ? 1 : 0)}
+      onClear={() => {
+        setQ('')
+        set(CLEARED)
+      }}
+    >
+      <BarSelect
+        label="Source"
+        value={view.source || ANY}
+        onChange={(v) => set({ source: v === ANY ? '' : v })}
+        options={[
+          { value: ANY, label: 'Any source' },
+          ...sources.map((x) => ({
+            value: x,
+            label: `${sourceLabel(x)}${count(s?.sources.find((y) => y.source === x)?.count)}`,
+          })),
+        ]}
+      />
+      {view.source && (
+        <BarSelect
+          label="Event type"
+          value={view.type || ANY}
+          onChange={(v) => set({ type: v === ANY ? '' : v })}
+          options={[
+            { value: ANY, label: 'Any event' },
+            ...types.map((t) => ({ value: t.type, label: `${typeLabel(t.type)}${count(t.count)}` })),
+          ]}
         />
-      </div>
-      <select aria-label="Source" value={view.source} onChange={(e) => set({ source: e.target.value })} className={select}>
-        <option value="">Any source</option>
-        {sources.map((x) => (
-          <option key={x} value={x}>
-            {sourceLabel(x)}{' '}
-            {s?.sources.find((y) => y.source === x) ? `(${formatNumber(s.sources.find((y) => y.source === x)!.count)})` : ''}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label="Event type"
-        value={view.type}
-        disabled={!view.source}
-        onChange={(e) => set({ type: e.target.value })}
-        className={select}
-      >
-        <option value="">Any type</option>
-        {types.map((t) => (
-          <option key={t.type} value={t.type}>
-            {typeLabel(t.type)} {t.count ? `(${formatNumber(t.count)})` : ''}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label="Handled by employee"
-        value={view.employee}
-        onChange={(e) => set({ employee: e.target.value })}
-        className={select}
-      >
-        <option value="">Any employee</option>
-        {employees.map((e) => (
-          <option key={e.id} value={e.id}>
-            {e.data.name}
-          </option>
-        ))}
-      </select>
+      )}
+      <BarSelect
+        label="Handled by employee"
+        value={view.employee || ANY}
+        onChange={(v) => set({ employee: v === ANY ? '' : v })}
+        options={[{ value: ANY, label: 'Any employee' }, ...employees.map((e) => ({ value: e.id, label: e.data.name }))]}
+      />
       {view.subject && (
         <Chip label="Every subject" onClear={() => set({ subject: '' })}>
           {view.subject === 'none' ? 'no subject' : `only ${view.subject.replace(/^[^:]+:/, '')}`}
@@ -202,19 +208,7 @@ function FilterBar({ view, set, s }: { view: EventView; set(p: Partial<EventView
           {bucketLabel(view.at, s.interval)}
         </Chip>
       )}
-      {isFiltered(view) && (
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => {
-            setQ('')
-            set(CLEARED)
-          }}
-        >
-          Clear filters
-        </Button>
-      )}
-    </>
+    </SharedFilterBar>
   )
 }
 
@@ -521,25 +515,7 @@ export function EventsPage() {
     <Page
       title="Events"
       icon={<Radio />}
-      actions={
-        <fieldset className="m-0 flex rounded-md border p-0.5" aria-label="Range">
-          {RANGES.map((r) => (
-            <button
-              key={r.key}
-              type="button"
-              aria-pressed={view.range === r.key}
-              title={r.label}
-              onClick={() => set({ range: r.key })}
-              className={cn(
-                'h-6 rounded-sm px-2 text-micro text-fg-tertiary hover:text-foreground',
-                view.range === r.key && 'bg-secondary text-foreground',
-              )}
-            >
-              {r.key}
-            </button>
-          ))}
-        </fieldset>
-      }
+      actions={<RangePicker ranges={RANGES} value={view.range} onChange={(range) => set({ range })} />}
       filters={<FilterBar view={view} set={set} s={s} />}
       className="flex"
     >
