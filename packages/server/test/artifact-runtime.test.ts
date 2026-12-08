@@ -284,6 +284,8 @@ describe('artifact types and the runtime', () => {
       value: { stats: [{ id: 'closed', value: 420 }] },
     })
     expect(set.output.result.version).toBe(1)
+    // Written as the employee, by its name (not the artifact's id).
+    expect(set.output.result.createdBy).toEqual({ kind: 'employee', id: w.employee.id, name: w.employee.data.name })
     const stale = await w.tool('artifacts.data', { id, op: 'update', collection: 'data', docId: 'spec', value: {}, ifVersion: 7 })
     expect(stale.isError).toBe(true)
     const b = await w.tool('artifacts.data', {
