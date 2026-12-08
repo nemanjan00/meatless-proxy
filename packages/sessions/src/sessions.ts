@@ -515,6 +515,7 @@ export function createSessions(opts: SessionsOptions): Sessions {
         where.push({ field: 'id', op: 'in', value: q.ids })
       }
       if (q.excludeRoles?.length) where.push({ field: 'meta.role', op: 'nin', value: q.excludeRoles })
+      if (q.excludeContexts) where.push({ field: 'meta.context', op: 'nin', value: [true] })
       const orderBy = q.orderBy ?? { field: 'createdAt', dir: 'desc' }
       if (!['createdAt', 'updatedAt', 'title'].includes(orderBy.field))
         throw new ValidationError(`cannot order sessions by ${orderBy.field}`)

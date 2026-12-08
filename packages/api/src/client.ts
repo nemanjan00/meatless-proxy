@@ -264,6 +264,8 @@ export interface SessionListQuery {
   sort?: SessionSort
   /** `meta.role`s to leave out, comma-separated. Default `router-retired`; `none` leaves nothing out. */
   excludeRoles?: string
+  /** `hide`: leave out background sessions: intakes (`meta.role` `router`) and context sessions (`meta.context`). */
+  background?: 'hide'
   limit?: number
   offset?: number
 }

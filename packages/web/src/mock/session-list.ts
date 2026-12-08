@@ -7,6 +7,7 @@ import type {
   SessionListItem,
   SessionListQuery,
   SessionOutcome,
+  SessionPlace,
   SessionStartedFrom,
 } from '@mp/api'
 import { CHN, CON, EMP, type MockDb, PRO, mockId } from './data.ts'
@@ -59,7 +60,7 @@ export function mockStartedFrom(db: MockDb, s: ApiRecord<SessionData>): SessionS
  */
 export function mockOutcome(db: MockDb, s: ApiRecord<SessionData>): SessionOutcome | undefined {
   const last = runsOf(db, s.id)
-    .filter((r) => r.data.result?.output)
+    .filter((r) => r.data.result?.output || r.data.result?.error)
     .at(-1)
   const doc = (s.data.document ?? '')
     .split('\n')
@@ -76,34 +77,80 @@ export function mockOutcome(db: MockDb, s: ApiRecord<SessionData>): SessionOutco
       return `review of ${ref.slice(slash + 1)} in local project ${ref.slice(0, slash)}`
     })
   const out: SessionOutcome = {
-    ...(last?.data.result?.output ? { lastOutcome: last.data.result.output.replace(/\s+/g, ' ').slice(0, 200) } : {}),
+    ...(last
+      ? {
+          lastOutcome: (last.data.result?.output ?? `failed: ${last.data.result?.error ?? ''}`)
+            .replace(/\s+/g, ' ')
+            .slice(0, 200),
+        }
+      : {}),
+    ...(last?.data.endedAt ? { lastOutcomeAt: last.data.endedAt } : {}),
     ...(doc ? { document: doc.slice(0, 160) } : {}),
     ...(waitingFor.length ? { waitingFor } : {}),
   }
   return Object.keys(out).length ? out : undefined
 }
 
-/** The list row fields the server adds: last activity, origin, requester, project and outcome. */
+/** The person a session is for: its `requested_by` link, else its first run's requester that has one. */
+export function mockRequester(db: MockDb, s: ApiRecord<SessionData>): { id: string; name: string } | undefined {
+  const requesterId =
+    db.links.find((l) => l.from.kind === 'session' && l.from.id === s.id && l.role === 'requested_by' && l.to.kind === 'contact')
+      ?.to.id ?? runsOf(db, s.id).find((r) => r.data.requesterId)?.data.requesterId
+  const requester = requesterId ? record<{ name: string }>(db, 'contact', requesterId) : undefined
+  return requester ? { id: requester.id, name: requester.data.name } : undefined
+}
+
+/**
+ * Where the work came in, like the server's `Views.place`: the event of the session's first run, or of the run
+ * that started it (an intake's, another session's).
+ */
+export function mockPlace(db: MockDb, s: ApiRecord<SessionData>): SessionPlace | undefined {
+  let cause = runsOf(db, s.id)[0]?.data.cause
+  if (cause && cause.type !== 'event' && cause.parentRunId) cause = record<RunData>(db, 'run', cause.parentRunId)?.data.cause
+  if (cause?.type !== 'event' || !cause.eventId) return undefined
+  const ev = record<EventData>(db, 'event', cause.eventId)
+  if (!ev) return undefined
+  const system = ev.data.source
+    .replace(/^(mcp|integration|integrations)[:.]/, '')
+    .split(':')[0]!
+    .toLowerCase()
+  const p = (ev.data.payload ?? {}) as Record<string, unknown>
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
+  if (system === 'slack') {
+    const dm = p.channel_type === 'im' || p.channel_type === 'mpim'
+    const channel = dm ? undefined : str(p.channel_name)
+    return { system, ...(channel ? { channel } : {}), ...(dm ? { dm } : {}) }
+  }
+  if (system === 'chat') {
+    const id = str(p.channelId)
+    const ch = id ? record<{ name: string; dm?: boolean }>(db, 'channel', id) : undefined
+    if (!ch) return { system }
+    return { system, ...(ch.data.dm ? { dm: true } : { channel: ch.data.name }) }
+  }
+  return { system }
+}
+
+/** The list row fields the server adds: last activity, origin, requester, project, outcome and place. */
 export function mockListExtras(
   db: MockDb,
   s: ApiRecord<SessionData>,
-): Pick<SessionListItem, 'lastActivityAt' | 'startedFrom' | 'requester' | 'project' | 'outcome'> {
+): Pick<SessionListItem, 'lastActivityAt' | 'startedFrom' | 'requester' | 'project' | 'outcome' | 'place'> {
   const runs = runsOf(db, s.id)
   const last = [...runs].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).at(-1)
   const out = db.links.filter((l) => l.from.kind === 'session' && l.from.id === s.id)
-  const requesterId =
-    out.find((l) => l.role === 'requested_by' && l.to.kind === 'contact')?.to.id ??
-    runs.find((r) => r.data.requesterId)?.data.requesterId
   const projects = out.filter((l) => l.to.kind === 'project' && l.role !== 'mentions')
   const projectId = (projects.find((l) => l.role === 'works_on') ?? projects[0])?.to.id
-  const requester = requesterId ? record<{ name: string }>(db, 'contact', requesterId) : undefined
+  const requester = mockRequester(db, s)
   const project = projectId ? record<{ name: string }>(db, 'project', projectId) : undefined
+  const place = mockPlace(db, s)
+  const outcome = mockOutcome(db, s)
   return {
     lastActivityAt: last && last.updatedAt > s.updatedAt ? last.updatedAt : s.updatedAt,
     startedFrom: mockStartedFrom(db, s),
-    ...(requester ? { requester: { id: requester.id, name: requester.data.name } } : {}),
+    ...(requester ? { requester } : {}),
     ...(project ? { project: { id: project.id, name: project.data.name } } : {}),
-    ...(mockOutcome(db, s) ? { outcome: mockOutcome(db, s)! } : {}),
+    ...(outcome ? { outcome } : {}),
+    ...(place ? { place } : {}),
   }
 }
 
@@ -112,8 +159,11 @@ export function mockQuerySessions(db: MockDb, q: SessionListQuery): Session[] {
   const sort = q.sort ?? 'activity'
   if (!SORTS.includes(sort)) throw new Error(`sort must be one of ${SORTS.join(', ')}`)
   if (q.origin && !ORIGINS.includes(q.origin)) throw new Error(`origin must be one of ${ORIGINS.join(', ')}`)
-  const exclude =
+  const asked =
     q.excludeRoles === undefined ? ['router-retired'] : q.excludeRoles === 'none' ? [] : q.excludeRoles.split(',').filter(Boolean)
+  if (q.background !== undefined && q.background !== 'hide') throw new Error('background must be hide')
+  const hideBackground = q.background === 'hide'
+  const exclude = hideBackground ? [...new Set([...asked, ...ROUTER_ROLES])] : asked
   const statuses = q.status ? String(q.status).split(',') : null
   const text = q.text?.toLowerCase()
   const linked = (to: { kind: string; id: string }, role?: string) =>
@@ -146,6 +196,7 @@ export function mockQuerySessions(db: MockDb, q: SessionListQuery): Session[] {
     (s) =>
       (!live || live.has(s.id)) &&
       (!q.contexts || s.data.meta?.context === true) &&
+      (!hideBackground || (s.data.meta?.context !== true && !isRouter(s))) &&
       (!q.employeeId || s.data.employeeId === q.employeeId) &&
       (!statuses || statuses.includes(s.data.status)) &&
       (!q.rootId || s.data.rootId === q.rootId) &&
@@ -237,10 +288,14 @@ export function seedListSessions(db: MockDb, at: (minutesAgo: number) => string)
     project?: string
     requester?: string
     state?: RunData['state']
+    /** The first run's result: what it did, or why it failed. */
+    output?: string
+    error?: string
   }
   const specs: Spec[] = [
     {
       n: 100,
+      output: 'Told Dana the March invoice doubled because a plan change was billed twice, and sent a credit note.',
       title: 'Why did the March invoice double?',
       emp: EMP.billing,
       status: 'done',
@@ -275,6 +330,7 @@ export function seedListSessions(db: MockDb, at: (minutesAgo: number) => string)
     },
     {
       n: 103,
+      output: 'Drafted the payout summary and sent it to Ana.',
       title: 'Draft the payout summary',
       emp: EMP.billing,
       status: 'done',
@@ -306,6 +362,7 @@ export function seedListSessions(db: MockDb, at: (minutesAgo: number) => string)
     },
     {
       n: 106,
+      output: 'Reviewed MR !482: two comments on rounding, approved the rest.',
       title: 'MR !482: currency formatting',
       emp: EMP.billing,
       status: 'done',
@@ -317,6 +374,7 @@ export function seedListSessions(db: MockDb, at: (minutesAgo: number) => string)
     },
     {
       n: 110,
+      output: 'Rotated the staging certificates; the new ones expire in 90 days.',
       title: 'Rotate the staging TLS certificates',
       emp: EMP.infra,
       status: 'done',
@@ -328,6 +386,7 @@ export function seedListSessions(db: MockDb, at: (minutesAgo: number) => string)
     },
     {
       n: 111,
+      error: "couldn't reach the backup host (connection timed out)",
       title: 'Nightly backup job failed',
       emp: EMP.infra,
       status: 'active',
@@ -351,6 +410,7 @@ export function seedListSessions(db: MockDb, at: (minutesAgo: number) => string)
     },
     {
       n: 113,
+      output: 'Gave Eli read access to the production logs until Friday.',
       title: 'Grant Eli read access to the logs',
       emp: EMP.infra,
       status: 'done',
@@ -382,6 +442,7 @@ export function seedListSessions(db: MockDb, at: (minutesAgo: number) => string)
     },
     {
       n: 120,
+      output: 'Sent Chen the export link; it expires in 7 days.',
       title: 'Customer asks for a data export',
       emp: EMP.support,
       status: 'done',
@@ -416,6 +477,7 @@ export function seedListSessions(db: MockDb, at: (minutesAgo: number) => string)
     },
     {
       n: 123,
+      output: 'Pointed Dana to the refunds page in the portal help centre.',
       title: 'How do refunds show up on the portal?',
       emp: EMP.support,
       status: 'done',
@@ -480,7 +542,7 @@ export function seedListSessions(db: MockDb, at: (minutesAgo: number) => string)
           dedupeKey: `mock-list:${eventId}`,
           ...(s.from === 'chat' ? { subject: { system: 'chat', ref: CHN.billing, title: s.title } } : {}),
           ...(s.requester ? { actorId: s.requester } : {}),
-          payload: { text: s.title },
+          payload: s.from === 'chat' ? { text: s.title, channelId: CHN.billing } : { text: s.title },
           routed: true,
           receivedAt: at(s.created),
         },
@@ -509,6 +571,15 @@ export function seedListSessions(db: MockDb, at: (minutesAgo: number) => string)
         steps: 3,
         startedAt: at(s.created),
         endedAt: at(s.updated),
+        ...(s.output || s.error
+          ? {
+              result: {
+                status: s.error ? 'failed' : 'completed',
+                ...(s.output ? { output: s.output } : {}),
+                ...(s.error ? { error: s.error } : {}),
+              },
+            }
+          : {}),
       },
       s.created,
       s.updated,

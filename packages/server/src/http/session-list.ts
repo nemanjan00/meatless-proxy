@@ -148,8 +148,11 @@ export async function querySessionList(
   const origin = q.origin as Api.SessionStartedFrom | undefined
   if (origin !== undefined && !SESSION_ORIGINS.includes(origin))
     throw new BadRequestError(`origin must be one of ${SESSION_ORIGINS.join(', ')}`)
-  const excludeRoles =
-    q.excludeRoles === undefined ? DEFAULT_EXCLUDED_ROLES : q.excludeRoles === 'none' ? [] : list(q.excludeRoles)
+  const asked = q.excludeRoles === undefined ? DEFAULT_EXCLUDED_ROLES : q.excludeRoles === 'none' ? [] : list(q.excludeRoles)
+  // `background=hide`: no intakes and no context sessions, the work people asked for only.
+  if (q.background !== undefined && q.background !== 'hide') throw new BadRequestError('background must be hide')
+  const hideBackground = q.background === 'hide'
+  const excludeRoles = hideBackground ? [...new Set([...asked, ...ROUTER_ROLES])] : asked
   const limit = intParam(q.limit, 'limit', 50, 500, 1)
   const offset = intParam(q.offset, 'offset', 0)
 
@@ -200,6 +203,7 @@ export async function querySessionList(
     ...(q.text ? { text: q.text } : {}),
     ...(ids ? { ids: [...ids] } : {}),
     ...(excludeRoles.length ? { excludeRoles } : {}),
+    ...(hideBackground ? { excludeContexts: true } : {}),
     orderBy: SESSION_SORTS[sort],
   }
   if (!origin) {

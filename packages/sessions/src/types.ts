@@ -419,6 +419,8 @@ export interface SessionQuery {
   ids?: string[]
   /** Leave out sessions whose `meta.role` is one of these (e.g. `router-retired`). Sessions without a role stay. */
   excludeRoles?: string[]
+  /** Leave out context sessions (`meta.context`: an intake's or a scheduled task's standing session). */
+  excludeContexts?: boolean
   /** Default: newest first (`createdAt` desc). Ties break on id, so paging is stable. */
   orderBy?: { field: 'createdAt' | 'updatedAt' | 'title'; dir?: 'asc' | 'desc' }
   limit?: number

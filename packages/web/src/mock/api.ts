@@ -78,7 +78,7 @@ import { createMockNotificationsApi } from './notifications.ts'
 import { createMockModelsApi, MOCK_MODELS } from './models.ts'
 import { createMockFeaturesApi } from './features.ts'
 import { createMockChatActivity } from './chat-activity.ts'
-import { mockListExtras, mockOutcome, mockQuerySessions } from './session-list.ts'
+import { mockListExtras, mockOutcome, mockPlace, mockQuerySessions, mockRequester } from './session-list.ts'
 
 /** Emits a live event (the mock live source implements this). */
 export type Emit = <T extends LiveTopic>(topic: T, payload: LiveTopics[T]) => void
@@ -682,6 +682,8 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
         tokens: totalsFor((u) => u.sessionId === id),
         threads,
         ...(mockOutcome(db, s) ? { outcome: mockOutcome(db, s)! } : {}),
+        ...(mockPlace(db, s) ? { place: mockPlace(db, s)! } : {}),
+        ...(mockRequester(db, s) ? { requester: mockRequester(db, s)! } : {}),
         model,
       }
       return delay(detail)

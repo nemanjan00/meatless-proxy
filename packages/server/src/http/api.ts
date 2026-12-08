@@ -37,6 +37,7 @@ import {
   mapChecklist,
   mapEvent,
   mapSubscription,
+  shownPlace,
   toJson,
   usageFilter,
 } from './views.ts'
@@ -398,7 +399,8 @@ export function apiRoutes(deps: ApiDeps): Hono {
       const access = await vis.sessionAccess(who, x)
       if (access !== 'none') shown.push(access === 'redacted' ? redactSession(x) : x)
     }
-    const items = await Promise.all(shown.map((x) => v.sessionListItem(x, page.origins.get(x.id))))
+    const hiddenChannels = await vis.hiddenChannels(me_(c))
+    const items = await Promise.all(shown.map((x) => v.sessionListItem(x, page.origins.get(x.id), hiddenChannels)))
     return c.json({ items, total: page.total - (page.items.length - shown.length) } satisfies Api.Page<Api.SessionListItem>)
   })
 
@@ -456,7 +458,12 @@ export function apiRoutes(deps: ApiDeps): Hono {
       )
         shownLinks.push(l)
     const shownRun = activeRun && (await vis.canReadRun(viewer(c), activeRun)) ? activeRun : null
-    const outcome = await v.outcome(session)
+    const [outcome, where, requester] = await Promise.all([
+      v.outcome(session),
+      v.place(session, runs),
+      v.requester(session, runs),
+    ])
+    const place = where && shownPlace(where, hidden)
     // A guest (docs/spec.md "Guests") reads their own DM's work, not the records and channels it touched.
     const guest = principalOf(c).access === 'guest'
     return c.json({
@@ -468,6 +475,8 @@ export function apiRoutes(deps: ApiDeps): Hono {
       tokens,
       threads: guest ? [] : threads.filter((t) => !hidden.has(t.channelId)),
       ...(outcome ? { outcome } : {}),
+      ...(place ? { place } : {}),
+      ...(requester && !guest ? { requester } : {}),
       model: await s.sessionModel(session),
     } satisfies Api.SessionDetail)
   })

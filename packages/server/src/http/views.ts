@@ -152,6 +152,13 @@ export function usageFilter(q: Record<string, string | undefined>): DomainUsageF
   return f
 }
 
+/** A session's place for a viewer: a harness chat channel they may not see keeps its system, not its name. */
+export function shownPlace(where: { place: Api.SessionPlace; channelId?: string }, hidden?: Set<string>): Api.SessionPlace {
+  if (!where.channelId || !hidden?.has(where.channelId)) return where.place
+  const { channel: _hidden, ...rest } = where.place
+  return rest
+}
+
 /** Per-request memoised lookups and the mappings that need them. */
 export class Views {
   private emp = new Map<string, Promise<Employee | null>>()
@@ -207,8 +214,15 @@ export class Views {
     return runs.at(-1)?.data.state ?? null
   }
 
-  /** A row of the sessions list; `origin` comes from `sessionOrigins` (session-list.ts). */
-  async sessionListItem(session: Session, origin: Api.SessionStartedFrom = 'manual'): Promise<Api.SessionListItem> {
+  /**
+   * A row of the sessions list; `origin` comes from `sessionOrigins` (session-list.ts). `hidden`: harness chat
+   * channels the viewer may not see, whose names stay out of the row's place.
+   */
+  async sessionListItem(
+    session: Session,
+    origin: Api.SessionStartedFrom = 'manual',
+    hidden?: Set<string>,
+  ): Promise<Api.SessionListItem> {
     const [employee, runs, tokens, children, checklist, links] = await Promise.all([
       this.employeeSummary(session.data.employeeId),
       this.runsOf(session.id),
@@ -224,11 +238,13 @@ export class Views {
       runs.find((r) => r.data.requesterId)?.data.requesterId
     const projectLinks = links.filter((l) => l.to.kind === 'project' && l.role !== 'mentions')
     const projectId = (projectLinks.find((l) => l.role === 'works_on') ?? projectLinks[0])?.to.id
-    const [requester, project, outcome] = await Promise.all([
+    const [requester, project, outcome, where] = await Promise.all([
       requesterId ? this.contact(requesterId) : null,
       projectId ? this.s.records.get<{ name?: string }>('project', projectId) : null,
       this.outcome(session),
+      this.place(session, runs),
     ])
+    const place = where && shownPlace(where, hidden)
     return {
       session: session as Api.Session,
       employee,
@@ -241,6 +257,66 @@ export class Views {
       ...(requester ? { requester: { id: requester.id, name: requester.data.name } } : {}),
       ...(project ? { project: { id: project.id, name: project.data.name ?? project.id } } : {}),
       ...(outcome ? { outcome } : {}),
+      ...(place ? { place } : {}),
+    }
+  }
+
+  /** The person a session is for: its `requested_by` link, else the first run's requester that has one. */
+  async requester(session: Session, runs?: Run[]): Promise<{ id: string; name: string } | undefined> {
+    const [links, all] = await Promise.all([
+      this.s.records.links({ from: { kind: 'session', id: session.id }, to: { kind: 'contact' }, role: 'requested_by' }),
+      runs ?? this.runsOf(session.id),
+    ])
+    const id = links[0]?.to.id ?? all.find((r) => r.data.requesterId)?.data.requesterId
+    const c = id ? await this.contact(id) : null
+    return c ? { id: c.id, name: c.data.name } : undefined
+  }
+
+  /**
+   * Where a session's work came in: the event that started its first run, or, when another run (an intake's,
+   * another session's) started it, that run's event. A harness chat channel comes with its id (`channelId`), so a
+   * caller can leave out the name of a channel the viewer may not see. Null for a session with nothing to say.
+   */
+  async place(session: Session, runs?: Run[]): Promise<{ place: Api.SessionPlace; channelId?: string } | null> {
+    if (session.data.meta?.redacted === true) return null
+    try {
+      const first = (runs ?? (await this.runsOf(session.id)))[0]
+      let cause = first?.data.cause
+      if (cause && cause.type !== 'event' && cause.parentRunId) {
+        const parent = await this.s.records.get<Run['data']>('run', cause.parentRunId)
+        cause = parent?.data.cause
+      }
+      if (cause?.type !== 'event' || !cause.eventId) return null
+      const ev = await this.s.records.get<MpEvent['data']>('event', cause.eventId)
+      if (!ev) return null
+      const system = ev.data.source
+        .replace(/^(mcp|integration|integrations)[:.]/, '')
+        .split(':')[0]!
+        .toLowerCase()
+      const p = (ev.data.payload ?? {}) as Record<string, Json>
+      const str = (v: Json | undefined) => (typeof v === 'string' && v ? v : undefined)
+      if (system === 'slack') {
+        const dm = p.channel_type === 'im' || p.channel_type === 'mpim'
+        const channel = dm ? undefined : str(p.channel_name)
+        return { place: { system, ...(channel ? { channel } : {}), ...(dm ? { dm } : {}) } }
+      }
+      if (system === 'telegram') {
+        const dm = p.dm === true || p.chat_type === 'private'
+        const channel = dm ? undefined : str(p.chat_title)
+        return { place: { system, ...(channel ? { channel } : {}), ...(dm ? { dm } : {}) } }
+      }
+      if (system === 'chat') {
+        const channelId = str(p.channelId)
+        const ch = channelId ? await this.s.records.get<DomainChannelData>('channel', channelId) : null
+        if (!ch) return { place: { system } }
+        return {
+          place: { system, ...(ch.data.dm ? { dm: true } : { channel: ch.data.name }) },
+          channelId: ch.id,
+        }
+      }
+      return { place: { system } }
+    } catch {
+      return null
     }
   }
 

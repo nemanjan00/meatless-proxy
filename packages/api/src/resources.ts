@@ -431,6 +431,22 @@ export interface SessionListItem {
   project?: { id: string; name: string }
   /** What it did and waits for. */
   outcome?: SessionOutcome
+  /** Where the work came in (the conversation or system of the event that started it). */
+  place?: SessionPlace
+}
+
+/**
+ * Where a session's work came in: the event that started its first run (or, for a session an intake or
+ * another session handed the work to, the event that started that run). Lists and the session page say it
+ * in words ("in #billing", "in a DM on Slack", "on a schedule").
+ */
+export interface SessionPlace {
+  /** The bare system: `slack`, `telegram`, `chat` (harness chat), `linear`, `gitlab`, `timer`, `webhook`, … */
+  system: string
+  /** The channel or group's name, without `#`. */
+  channel?: string
+  /** A direct message (or a group DM). */
+  dm?: boolean
 }
 
 /**
@@ -474,6 +490,10 @@ export interface SessionDetail {
   threads: { channelId: string; threadId: string; title: string }[]
   /** What it did and waits for. */
   outcome?: SessionOutcome
+  /** Where the work came in. */
+  place?: SessionPlace
+  /** The person the work is for: the session's `requested_by` link, else its first run's requester. */
+  requester?: { id: string; name: string }
   /** The model its runs call now, and where that comes from. */
   model?: SessionModel
 }

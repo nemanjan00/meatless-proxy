@@ -33,6 +33,7 @@ import type {
 import { seedProcedures } from './procedures-data.ts'
 import { seedKnowledge } from './knowledge-data.ts'
 import { seedListSessions } from './session-list.ts'
+import { PAYOUT_CHART } from './payout-chart.ts'
 import { catalogProjects } from './project-catalog.ts'
 
 /**
@@ -130,6 +131,8 @@ export const SES = {
   slackRefunds: mockId('ses', 13),
   /** Harness chat: a #billing thread, a DM and a message forwarded by the router, shown as chat. */
   chatRun: mockId('ses', 14),
+  /** Many tool calls, an error, code, a chart and a follow-up an hour later: the history folds the work into steps. */
+  payoutReport: mockId('ses', 15),
   refundCtx: mockId('ses', 10),
   refund123: mockId('ses', 11),
   billingRouter: mockId('ses', 12),
@@ -1299,6 +1302,181 @@ Webhooks are retried with exponential backoff for 24 hours. See [[session:${SES.
     2,
   )
 
+  // A tool-heavy session: Ana asks for the weekly payout report in Slack #billing. The employee searches, reads,
+  // hits an error, runs code, posts a chart and an answer; an hour later she asks a follow-up.
+  const payoutTs = '1765200000.000100'
+  const [po1, po2] = chain(null, 60 * 24 * 3, [
+    sys(
+      'You are Billing Bot, an AI employee at Example Corp. You handle payments and invoicing work. Follow the interaction rules.',
+    ),
+    sys('Loaded: Payments API overview, Payout runbook (summaries). Memories: 3.'),
+  ]) as [string, string]
+  void po1
+  const payout1 = chain(
+    po2,
+    190,
+    [
+      ev(
+        EVT(30),
+        'integration:slack',
+        'message.mentioned',
+        `${slackHead(190, 'message.mentioned', `${SLACK_BILLING}/${payoutTs}`)}Slack #billing Ana Novak (slack U0ANA): @Billing Bot (slack U0BILL) can you put together this week's payout report? Totals per currency, and anything unusual.`,
+      ),
+      say(
+        null,
+        [tool('w1', 'mcp.slack.react', { channel: SLACK_BILLING, ts: payoutTs, name: 'eyes' })],
+        undefined,
+        u(14_000, 40, 13_000),
+      ),
+      result('w1', 'mcp.slack.react', '{"ok":true}'),
+      say(
+        null,
+        [
+          tool('w2', 'mcp.slack.search', { query: 'payout report' }),
+          tool('w3', 'mcp.slack.search', { query: 'payout returned' }),
+        ],
+        "Find last week's report and any complaints first.",
+        u(14_600, 90, 14_000),
+      ),
+      result('w2', 'mcp.slack.search', {
+        matches: [{ channel: '#billing', text: 'Payout report week 48: USD 43.0k, EUR 11.8k' }],
+      }),
+      result('w3', 'mcp.slack.search', { matches: [] }),
+      say(null, [tool('w4', 'docs.search', { query: 'payout report runbook' })], undefined, u(15_100, 60, 14_600)),
+      result('w4', 'docs.search', {
+        results: [{ title: 'Payout runbook', snippet: 'Report totals per currency; flag returned payouts.' }],
+      }),
+      say(
+        null,
+        [
+          tool('w5', 'git.read', { repo: 'payments-api', path: 'docs/payouts.md' }),
+          tool('w6', 'git.read', { repo: 'payments-api', path: 'src/payouts/report.ts' }),
+        ],
+        undefined,
+        u(16_900, 120, 15_100),
+      ),
+      result('w5', 'git.read', '# Payouts\n\nPayouts go out daily at 06:00 UTC. A returned payout is retried once.\n'),
+      result('w6', 'git.read', 'export function weeklyTotals(payouts: Payout[]) { /* … */ }\n'),
+      say(null, [tool('w7', 'mcp.stripe.list_payouts', { since: '2026-12-01' })], undefined, u(18_200, 70, 16_900)),
+      result(
+        'w7',
+        'mcp.stripe.list_payouts',
+        { error: 'ETIMEDOUT', message: 'connect ETIMEDOUT api.stripe.example:443 after 30000 ms' },
+        true,
+      ),
+      say(
+        "Stripe isn't answering, so I'm reading this week's payouts from the billing database instead.",
+        [tool('w8', 'billing.list_payouts', { since: '2026-12-01' })],
+        undefined,
+        u(18_700, 110, 18_200),
+      ),
+      result('w8', 'billing.list_payouts', {
+        count: 44,
+        returned: [{ id: 'po_example_7781', amount: 129000, currency: 'usd', reason: 'account_closed' }],
+      }),
+      say(
+        null,
+        [
+          tool('w9', 'code.run', {
+            code: "totals = payouts.groupby('currency').amount.sum() / 100\nchart(totals, path='/exports/payouts-week-49.png')\nprint(totals)",
+          }),
+        ],
+        'Sum per currency and chart it.',
+        u(21_300, 240, 18_700),
+      ),
+      result('w9', 'code.run', {
+        stdout: 'currency\nusd    48210.00\neur    12940.50\ngbp     3118.20\n',
+        files: ['/exports/payouts-week-49.png'],
+      }),
+      say(
+        null,
+        [
+          tool('w10', 'mcp.slack.upload_file', {
+            path: '/exports/payouts-week-49.png',
+            channel: SLACK_BILLING,
+            thread_ts: payoutTs,
+            title: 'payouts-week-49.png',
+            comment: 'Payouts for week 49, per currency.',
+          }),
+        ],
+        undefined,
+        u(21_900, 90, 21_300),
+      ),
+      result('w10', 'mcp.slack.upload_file', {
+        fileId: 'F0TEST0049',
+        channel: SLACK_BILLING,
+        thread_ts: payoutTs,
+        permalink: 'https://example.slack.com/files/U0BILL/F0TEST0049/payouts-week-49.png',
+      }),
+      say(
+        null,
+        [
+          tool('w11', 'mcp.slack.reply', {
+            channel: SLACK_BILLING,
+            thread_ts: payoutTs,
+            text: '*Payout report, week 49*\n• USD 48,210.00 (31 payouts)\n• EUR 12,940.50 (9)\n• GBP 3,118.20 (4)\nOne thing to look at: `po_example_7781` ($1,290.00) came back, the bank account is closed. I left it for you to decide.',
+          }),
+        ],
+        undefined,
+        u(22_600, 180, 21_900),
+      ),
+      result('w11', 'mcp.slack.reply', `{"channel":"${SLACK_BILLING}","ts":"1765200300.000200","thread_ts":"${payoutTs}"}`),
+      say(
+        'Posted the week 49 payout report in #billing with a chart: USD 48.2k, EUR 12.9k, GBP 3.1k. One payout of $1,290.00 was returned (closed bank account); Ana decides what to do with it.',
+        undefined,
+        undefined,
+        u(23_000, 70, 22_600),
+      ),
+    ],
+    1,
+  )
+  const payout2 = chain(
+    payout1.at(-1)!,
+    40,
+    [
+      ev(
+        EVT(31),
+        'integration:slack',
+        'message.replied',
+        `${slackHead(40, 'message.replied', `${SLACK_BILLING}/${payoutTs}`)}Slack #billing (message ts 1765203000.000300, reply in thread ${payoutTs}, started by @Ana Novak (slack U0ANA): "can you put together this week's payout report?") Ana Novak (slack U0ANA): thanks! can you add last week next to it, for comparison?`,
+      ),
+      say(
+        null,
+        [tool('w12', 'billing.list_payouts', { since: '2026-11-24', until: '2026-12-01' })],
+        undefined,
+        u(24_100, 80, 23_000),
+      ),
+      result('w12', 'billing.list_payouts', { count: 41, returned: [] }),
+      say(
+        null,
+        [tool('w13', 'code.run', { code: 'compare(this_week, last_week).to_markdown()' })],
+        undefined,
+        u(25_000, 160, 24_100),
+      ),
+      result('w13', 'code.run', { stdout: '| | week 48 | week 49 |\n|---|---|---|\n| USD | 43,020 | 48,210 |\n' }),
+      say(
+        null,
+        [
+          tool('w14', 'mcp.slack.reply', {
+            channel: SLACK_BILLING,
+            thread_ts: payoutTs,
+            text: 'Week 48 next to week 49: USD payouts are up 12% (43,020.00 → 48,210.00), EUR up 10%, GBP flat.',
+          }),
+        ],
+        undefined,
+        u(25_700, 120, 25_000),
+      ),
+      result('w14', 'mcp.slack.reply', `{"channel":"${SLACK_BILLING}","ts":"1765203100.000400","thread_ts":"${payoutTs}"}`),
+      say(
+        'Added week 48 for comparison in the thread: USD payouts are up 12%, EUR up 10%, GBP flat.',
+        undefined,
+        undefined,
+        u(26_000, 50, 25_700),
+      ),
+    ],
+    1,
+  )
+
   type SessionSpec = {
     id: string
     title: string
@@ -1658,6 +1836,24 @@ A customer was charged twice for INV-1002 on Sep 27. Find out why, refund the du
       document: '# October billing run\n\nEli asked in #billing whether the run is on track; Ana asked for refunds over $250.\n',
       links: [['contact', CON.eli, 'requested_by']],
     },
+    {
+      id: SES.payoutReport,
+      title: 'Weekly payout report',
+      slug: 'payout-report-week-49',
+      emp: EMP.billing,
+      status: 'done',
+      head: payout2.at(-1)!,
+      rootId: SES.payoutReport,
+      depth: 0,
+      created: 190,
+      updated: 33,
+      document:
+        '# Weekly payout report\n\nAna asked in #billing for week 49: totals per currency and anything unusual. Posted with a chart; added week 48 for comparison.\n',
+      links: [
+        ['contact', CON.ana, 'requested_by'],
+        ['project', PRO.payments, 'works_on'],
+      ],
+    },
   ]
   const toolsets: Record<string, string[]> = {
     [EMP.billing]: [
@@ -1982,6 +2178,75 @@ A customer was charged twice for INV-1002 on Sep 27. Find out why, refund the du
       ended: 60 * 19,
       steps: 1,
       extra: { commit: true },
+    },
+    // The chat sessions: where their work came in (the Slack DM, #billing in harness chat).
+    {
+      id: mockId('run', 50),
+      session: SES.slackRefunds,
+      mode: 'continuing',
+      state: 'completed',
+      base: slackRefunds[0]!,
+      tip: slackRefunds.at(-1)!,
+      cause: { type: 'event', eventId: EVT(18) },
+      started: 42,
+      ended: 18,
+      steps: 7,
+      extra: {
+        commit: true,
+        requesterId: CON.ana,
+        result: { status: 'completed', output: 'Refunded the duplicate $412.00 charge on INV-1002 and told Ana in Slack.' },
+      },
+    },
+    {
+      id: mockId('run', 51),
+      session: SES.chatRun,
+      mode: 'continuing',
+      state: 'completed',
+      base: chatRun[0]!,
+      tip: chatRun.at(-1)!,
+      cause: { type: 'event', eventId: EVT(23) },
+      started: 30,
+      ended: 12,
+      steps: 6,
+      extra: {
+        commit: true,
+        requesterId: CON.eli,
+        result: { status: 'completed', output: 'Told Eli the October run is on track: 1,204 of 1,205 invoices went out.' },
+      },
+    },
+    {
+      id: mockId('run', 52),
+      session: SES.payoutReport,
+      mode: 'continuing',
+      state: 'completed',
+      base: payout1[0]!,
+      tip: payout1.at(-1)!,
+      cause: { type: 'event', eventId: EVT(30) },
+      started: 190,
+      ended: 178,
+      steps: 12,
+      extra: {
+        commit: true,
+        requesterId: CON.ana,
+        result: { status: 'completed', output: 'Posted the week 49 payout report in #billing with a chart.' },
+      },
+    },
+    {
+      id: mockId('run', 53),
+      session: SES.payoutReport,
+      mode: 'continuing',
+      state: 'completed',
+      base: payout2[0]!,
+      tip: payout2.at(-1)!,
+      cause: { type: 'event', eventId: EVT(31) },
+      started: 40,
+      ended: 33,
+      steps: 4,
+      extra: {
+        commit: true,
+        requesterId: CON.ana,
+        result: { status: 'completed', output: 'Sent week 48 next to week 49: USD payouts are up 12%.' },
+      },
     },
   ]
   for (const r of runs) {
@@ -2397,6 +2662,55 @@ A customer was charged twice for INV-1002 on Sep 27. Find out why, refund the du
       ago: 42,
       matched: ['subscription'],
       deliveries: [{ session: SES.slackRefunds, rule: 'subscription' }],
+    },
+    {
+      n: 23,
+      source: 'chat',
+      type: 'message.posted',
+      subject: { system: 'mp', ref: mockId('msg', 50) },
+      actor: CON.eli,
+      payload: {
+        messageId: mockId('msg', 50),
+        channelId: CHN.billing,
+        threadId: null,
+        text: 'is the October billing run on track?',
+      },
+      ago: 30,
+    },
+    {
+      n: 30,
+      source: 'integration:slack',
+      type: 'message.mentioned',
+      subject: { system: 'slack', ref: 'C0TEST0002/1765200000.000100' },
+      actor: CON.ana,
+      payload: {
+        team_id: 'T0TEST0001',
+        channel: 'C0TEST0002',
+        channel_type: 'channel',
+        channel_name: 'billing',
+        user: 'U0ANA',
+        text: "can you put together this week's payout report?",
+        ts: '1765200000.000100',
+      },
+      ago: 190,
+    },
+    {
+      n: 31,
+      source: 'integration:slack',
+      type: 'message.replied',
+      subject: { system: 'slack', ref: 'C0TEST0002/1765200000.000100' },
+      actor: CON.ana,
+      payload: {
+        team_id: 'T0TEST0001',
+        channel: 'C0TEST0002',
+        channel_type: 'channel',
+        channel_name: 'billing',
+        user: 'U0ANA',
+        text: 'thanks! can you add last week next to it, for comparison?',
+        ts: '1765203000.000300',
+        thread_ts: '1765200000.000100',
+      },
+      ago: 40,
     },
   ]
   let delN = 0
@@ -3003,6 +3317,14 @@ A customer was charged twice for INV-1002 on Sep 27. Find out why, refund the du
     size: 92,
     version: 1,
     updatedAt: at(60 * 25),
+  })
+  db.files.get(EMP.billing)!.set('/exports/payouts-week-49.png', {
+    path: '/exports/payouts-week-49.png',
+    content: PAYOUT_CHART,
+    encoding: 'base64',
+    size: Math.floor((PAYOUT_CHART.length * 3) / 4),
+    version: 1,
+    updatedAt: at(180),
   })
   file(
     EMP.billing,

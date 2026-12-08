@@ -208,6 +208,60 @@ function describeList(backend: Backend | null, skipReason: string) {
       expect(seen.body.items).toHaveLength(1)
       expect((await t.req('GET', '/api/sessions', undefined, { authorization: '' })).status).toBe(401)
     })
+
+    // Last: it adds sessions the tests above don't count.
+    it('says where the work came in, and hides background sessions with background=hide', async () => {
+      const s = t.a.services
+      const empC = 'emp_place_00000000000000000000'
+      const ingest = async (source: string, payload: Record<string, unknown>) =>
+        (
+          await s.rawEvents.ingest({
+            source,
+            type: 'message.posted',
+            text: 'lunch anyone?',
+            dedupeKey: `${source}:${Math.random()}`,
+            payload: payload as any,
+          })
+        ).event.id
+      const started = async (title: string, eventId: string | null, meta?: Record<string, any>) => {
+        const x = await s.sessions.create({ employeeId: empC, title, ...(meta ? { meta } : {}) })
+        if (eventId) await s.sessions.createRun({ sessionId: x.id, cause: { type: 'event', eventId } })
+        return x
+      }
+      const ch = await s.chat.createChannel({ name: 'billing', createdBy: { kind: 'contact', id: ana } })
+      const slack = await started(
+        'In Slack',
+        await ingest('integration:slack', { channel_type: 'channel', channel_name: 'billing' }),
+      )
+      const dm = await started('In a Slack DM', await ingest('mcp:slack', { channel_type: 'im', channel_name: 'ignored' }))
+      const chat = await started('In chat', await ingest('chat', { channelId: ch.id }))
+      const linear = await started('From Linear', await ingest('mcp:linear', {}))
+      // Handed off: its first run is a fork of a run an event started; the place is that event's.
+      const intakeRun = (await s.sessions.runs({ sessionId: slack.id }))[0]!
+      const handed = await started('Handed off', null)
+      await s.sessions.createRun({ sessionId: handed.id, cause: { type: 'fork', parentRunId: intakeRun.id } })
+      const ctx = await started('Standing context', null, { context: true })
+      const router = await started('Its intake', null, { role: 'router', context: true })
+
+      const rows = (await get(`employeeId=${empC}&limit=100`)).items
+      const place = Object.fromEntries(rows.map((x) => [x.session.id, x.place]))
+      expect(place[slack.id]).toEqual({ system: 'slack', channel: 'billing' })
+      expect(place[dm.id]).toEqual({ system: 'slack', dm: true })
+      expect(place[chat.id]).toEqual({ system: 'chat', channel: 'billing' })
+      expect(place[linear.id]).toEqual({ system: 'linear' })
+      expect(place[handed.id]).toEqual({ system: 'slack', channel: 'billing' })
+      expect(place[ctx.id]).toBeUndefined()
+      // The session page says it too, with who asked.
+      const detail = (await t.req('GET', `/api/sessions/${chat.id}`)).body
+      expect(detail.place).toEqual({ system: 'chat', channel: 'billing' })
+
+      const shown = (await get(`employeeId=${empC}&background=hide&limit=100`)).items.map((x) => x.session.id)
+      expect(shown).toEqual(expect.arrayContaining([slack.id, dm.id, chat.id, linear.id, handed.id]))
+      expect(shown).not.toContain(ctx.id)
+      expect(shown).not.toContain(router.id)
+      expect(rows.map((x) => x.session.id)).toEqual(expect.arrayContaining([ctx.id, router.id]))
+      expect((await t.req('GET', '/api/sessions?background=show')).status).toBe(400)
+    })
   })
 }
 
