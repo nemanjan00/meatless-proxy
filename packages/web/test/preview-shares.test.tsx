@@ -26,7 +26,8 @@ describe('shares of a port', () => {
   it("shares the port from the Preview tab with the app's own address to copy, and revokes it", async () => {
     const data = renderAt(`/sessions/${SES.pay123}?tab=preview`)
     const section = await screen.findByTestId('preview-shares')
-    expect(within(section).getByText('Nothing shared.')).toBeInTheDocument()
+    // The shares are their own query: wait for the empty list.
+    expect(await within(section).findByText('Nothing shared.')).toBeInTheDocument()
     fireEvent.change(within(section).getByLabelText('Who it opens for'), { target: { value: 'company' } })
     fireEvent.click(within(section).getByRole('button', { name: /Share :5173/ }))
     const row = await within(section).findByTestId('preview-share')

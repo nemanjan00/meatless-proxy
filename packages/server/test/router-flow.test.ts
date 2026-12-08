@@ -169,6 +169,41 @@ describe('the router model', () => {
     expect(seen.filter(([r]) => !r).length).toBeGreaterThan(0)
     expect(seen.filter(([r]) => !r).every(([, m]) => m !== 'cheap-router-model')).toBe(true)
   })
+
+  it("runs the work on the employee's model, and the router too when ROUTER_MODEL is unset", async () => {
+    for (const env of [{ ROUTER_MODEL: 'cheap-router-model' }, {}] as Record<string, string>[]) {
+      const seen: [boolean, string | undefined][] = []
+      const script = Object.assign(
+        (req: ModelRequest): ScriptResult => {
+          const router = req.messages.some((m) => m.role === 'system' && (m.content ?? '').includes('router context'))
+          seen.push([router, req.model])
+          if (router) return callTools([{ name: 'sessions.create', args: { title: 'Work', instruction: 'Do it.' } }])
+          return reply('NO_REPLY')
+        },
+        { raw: true },
+      )
+      t = await testApp({ script, env })
+      const s = t.a.services
+      const emp = (await s.directory.employees.byHandle('meatless'))!
+      await s.directory.employees.update(emp.id, { model: 'employee-model' })
+      const general = (await s.chat.channelByName('general'))!.id
+      await t.req('POST', `/api/chat/channels/${general}/messages`, { text: '@meatless please do the thing' })
+      await settle(t)
+      const routed = env.ROUTER_MODEL ? 'cheap-router-model' : 'employee-model'
+      expect(seen.filter(([r]) => r).map(([, m]) => m)).toEqual([routed])
+      expect(seen.filter(([r]) => !r).length).toBeGreaterThan(0)
+      expect(seen.filter(([r]) => !r).every(([, m]) => m === 'employee-model')).toBe(true)
+      // The session view says which model and where it comes from.
+      const work = (await s.sessions.query({ employeeId: emp.id })).items.find((x) => x.data.title === 'Work')!
+      expect((await t.req('GET', `/api/sessions/${work.id}`)).body.model).toEqual({ name: 'employee-model', source: 'employee' })
+      const router = (await s.routerSessionFor(emp.id))!
+      expect((await t.req('GET', `/api/sessions/${router}`)).body.model).toEqual(
+        env.ROUTER_MODEL ? { name: 'cheap-router-model', source: 'router' } : { name: 'employee-model', source: 'employee' },
+      )
+      await t.close()
+      t = undefined
+    }
+  })
 })
 
 describe('the router prompt cache', () => {

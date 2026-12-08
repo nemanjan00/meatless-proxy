@@ -7,6 +7,7 @@ only on `@mp/api`.
 ```sh
 npm run dev -w @mp/web          # against the server on :3000 (Vite proxies /api, /auth, /healthz, /readyz and /ws)
 npm run dev:mock -w @mp/web     # with the in-browser mock API and live stream (VITE_MOCK=1)
+                                # open any page with ?as=member or ?as=viewer to see it with less access
 npm run build -w @mp/web        # typecheck + build into packages/web/dist
 npm run build:mock -w @mp/web && npm run preview -w @mp/web
 npm test -w @mp/web             # vitest (jsdom), project "web"

@@ -3,7 +3,7 @@
 // Served by packages/server/src/previews/share-routes.ts (docs/spec.md "Sharing a port").
 
 /** Who a share opens for. */
-export type PreviewShareAudience = 'session' | 'people' | 'company' | 'public'
+export type PreviewShareAudience = 'session' | 'people' | 'company' | 'public' | 'slack_channel'
 
 /**
  * `pending`: a public share waiting for an admin's approval (or public shares are off). `ended`: its environment
@@ -27,6 +27,8 @@ export interface PreviewShare {
   audience: PreviewShareAudience
   /** `people`: the contacts it is for. */
   people?: string[]
+  /** `slack_channel`: the Slack channel whose members it opens for (checked when opened). */
+  slackChannel?: string
   status: PreviewShareStatus
   /** The link, `<PUBLIC_URL>/p/<id>`: whoever opens it signs in and is checked against the audience. */
   url: string
@@ -67,6 +69,8 @@ export interface PreviewShareCreate {
   /** Default `session`. `public` needs PREVIEW_PUBLIC_SHARES, and an admin's approval unless an admin shares it. */
   audience?: PreviewShareAudience
   people?: string[]
+  /** For `slack_channel`: the Slack channel id. */
+  slackChannel?: string
   /** A duration, e.g. `24 hours` (the default; 7 days for `people`) or `3 days` (at most 30 days). */
   expiresIn?: string
 }

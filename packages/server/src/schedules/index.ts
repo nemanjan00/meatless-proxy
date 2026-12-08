@@ -179,7 +179,7 @@ export async function taskView(
     session: session ? { id: session.id, title: session.data.title, slug: session.data.slug } : null,
     sessionMode: d.sessionMode,
     model: d.model ?? null,
-    defaultModel: (d.kind === 'task' ? taskDefaultModel(s.config) : undefined) ?? null,
+    defaultModel: (d.kind === 'task' ? employee?.data.model?.trim() || taskDefaultModel(s.config) : undefined) ?? null,
     report: r
       ? r.type === 'chat'
         ? {

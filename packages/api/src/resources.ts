@@ -209,6 +209,12 @@ export interface EmployeeData extends Record<string, unknown> {
   ackReaction?: boolean
   /** People outside the company (Slack guests, other organisations) may message it directly. Unset: no. */
   outsiderDms?: boolean
+  /** Welcome people the first time they write to it in Slack (a short how-to). Unset: on. */
+  slackWelcome?: boolean
+  /** The welcome's opening, in its own words; the how-to follows. */
+  slackWelcomeText?: string
+  /** Things people may ask it: its Slack Home tab, welcome and `/<handle> help` show them. */
+  askExamples?: string[]
   /** Secrets (names) it may put into its environments with env.up. */
   envSecrets?: string[]
   /** The employee's router session, for input nothing else claims. */
@@ -467,6 +473,20 @@ export interface SessionDetail {
   threads: { channelId: string; threadId: string; title: string }[]
   /** What it did and waits for. */
   outcome?: SessionOutcome
+  /** The model its runs call now, and where that comes from. */
+  model?: SessionModel
+}
+
+/**
+ * Where a session's model comes from (docs/spec.md#model-calls): its own pin, `ROUTER_MODEL` (a router context),
+ * `ASSISTANT_MODEL` (the dashboard assistant), its employee's model, or the deployment default (`MODEL`).
+ */
+export type SessionModelSource = 'session' | 'router' | 'assistant' | 'employee' | 'default'
+
+/** The model a session's runs call. */
+export interface SessionModel {
+  name: string
+  source: SessionModelSource
 }
 
 /** How a session came to be, relative to its parent. */
@@ -801,11 +821,17 @@ export interface ChatSearchResult {
  */
 export type Access = 'viewer' | 'member' | 'admin'
 
+/**
+ * A person without an access who signed in with Slack: they open only what was shared with them (or with the
+ * whole company) and their own DMs with employees (docs/spec.md "Guests"). Never stored on a contact.
+ */
+export type Guest = 'guest'
+
 /** `GET /api/me`: who is signed in. */
 export interface Me {
   contactId: string
   name: string
-  access: Access
+  access: Access | Guest
   email?: string
   /** How this request was authenticated: the web session cookie, or a bearer token. */
   via: 'session' | 'token'
@@ -832,6 +858,26 @@ export interface AuthConfig {
   oidc: boolean
   /** Only accounts of this Google Workspace domain may sign in with it. */
   hostedDomain?: string
+  /** "Sign in with Slack" is set up (`/auth/slack/start`). */
+  slack?: boolean
+}
+
+/** A session shared with the signed-in person: for now, private work from their own DMs with an employee. */
+export interface SharedSession {
+  id: string
+  title: string
+  employeeId: string
+  employeeName: string
+  status: string
+  updatedAt: string
+}
+
+/**
+ * `GET /api/shared`: what was shared with the signed-in person, the home page of a guest. Live previews and
+ * artifacts shared with them add their own lists here.
+ */
+export interface SharedWithMe {
+  sessions: SharedSession[]
 }
 
 /** `POST /api/auth/links`: a one-time sign-in link to hand to someone (works once, for 15 minutes). */

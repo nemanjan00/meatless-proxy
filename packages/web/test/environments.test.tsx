@@ -318,9 +318,11 @@ describe('Environments page', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Take control' }))
     await waitFor(() => expect(mint).toHaveBeenLastCalledWith('mp-billing-bot-pay-140-repro', { control: true }))
     await waitFor(() => expect(within(dialog).getByTestId('desktop-mode')).toHaveTextContent('Controlling'))
-    const again = within(dialog).getByTestId('desktop-frame') as HTMLIFrameElement
-    expect(again).not.toBe(frame)
-    expect(decodeURIComponent(again.src)).toContain('Controlling')
+    // The label changes first; the new frame follows once the new token is in.
+    await waitFor(() =>
+      expect(decodeURIComponent((within(dialog).getByTestId('desktop-frame') as HTMLIFrameElement).src)).toContain('Controlling'),
+    )
+    expect(within(dialog).getByTestId('desktop-frame')).not.toBe(frame)
     // A fresh token for a new tab, never the one the frame used.
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Open desktop in a new tab' }))

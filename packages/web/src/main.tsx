@@ -12,7 +12,10 @@ import { createServerDataLayer } from '@/lib/data-layer.ts'
 async function dataLayer(): Promise<DataLayer> {
   if (import.meta.env.VITE_MOCK === '1') {
     const { createMockDataLayer } = await import('@/mock/index.ts')
-    return createMockDataLayer({ simulate: true, latencyMs: 60, traffic: true })
+    // `?as=member` or `?as=viewer` reviews the UI with less access than an admin's.
+    const as = new URLSearchParams(window.location.search).get('as')
+    const access = as === 'member' || as === 'viewer' ? as : undefined
+    return createMockDataLayer({ simulate: true, latencyMs: 60, traffic: true, ...(access ? { access } : {}) })
   }
   return createServerDataLayer()
 }

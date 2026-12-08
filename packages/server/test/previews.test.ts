@@ -247,6 +247,16 @@ describe('live previews through the preview listener (port mode)', () => {
     expect(JSON.parse(api.body).url).toBe('/api/me')
   })
 
+  it('serves no service worker on the shared port-mode origin (it would see every preview, desktop and artifact there)', async () => {
+    const cookie = await signInToPreview()
+    const before = up.seen.length
+    const sw = await rawRequest(pp, '/sw.js', { host: previewHost(), cookie, 'service-worker': 'script' })
+    expect(sw.status).toBe(403)
+    expect(up.seen.length).toBe(before)
+    // The same file as a plain script still loads.
+    expect((await rawRequest(pp, '/sw.js', { host: previewHost(), cookie })).status).toBe(200)
+  })
+
   it('answers 502 when the app is not listening', async () => {
     const dead = await freePort()
     rt.servePreview(envId, 8000, { host: '127.0.0.1', port: dead })

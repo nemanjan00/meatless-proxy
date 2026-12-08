@@ -17,6 +17,7 @@ export const AUDIENCE_LABEL: Record<PreviewShareAudience, string> = {
   people: 'Listed people',
   company: 'Everyone signed in',
   public: 'Anyone with the link',
+  slack_channel: 'Members of a Slack channel',
 }
 
 const EXPIRY = [

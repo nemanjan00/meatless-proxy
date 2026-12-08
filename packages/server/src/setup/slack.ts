@@ -13,7 +13,9 @@ import {
   step,
   webhookUrl,
 } from './common.ts'
-import { interactiveActivity } from './activity.ts'
+import { slackCommandFor } from '@mp/integration-slack'
+import { sendSlackWelcome } from '../integrations/slack-home.ts'
+import { commandActivity, homeActivity, interactiveActivity, unfurlActivity } from './activity.ts'
 
 export const SLACK_API_URL = 'https://slack.com/api'
 /** Bot scopes the Slack tools and events need (packages/integration-slack/README.md). */
@@ -35,29 +37,55 @@ export const SLACK_BOT_SCOPES = [
   'users:read',
   'users:read.email',
 ]
-/** Events API subscriptions the integration maps. */
+/**
+ * Scopes of Slack as a home (docs/spec.md, "Slack as a home"): the slash command (`commands`) and link unfurls
+ * (`links:read`, `links:write`). Optional: an app without them works, and their own steps say what's missing.
+ */
+export const SLACK_HOME_SCOPES = ['commands', 'links:read', 'links:write']
+/** Every bot scope the manifest asks for. */
+export const SLACK_MANIFEST_SCOPES = [...SLACK_BOT_SCOPES, ...SLACK_HOME_SCOPES]
+/** Events API subscriptions the integration maps; `app_home_opened` and `link_shared` are the Home tab and unfurls. */
 export const SLACK_BOT_EVENTS = [
+  'app_home_opened',
   'app_mention',
+  'link_shared',
   'message.channels',
   'message.groups',
   'message.im',
   'message.mpim',
   'reaction_added',
 ]
+
+/**
+ * The domain Slack unfurls harness links for: `PUBLIC_URL`'s host, when it's a real domain (Slack refuses
+ * `localhost` and IP addresses as unfurl domains). Null otherwise.
+ */
+export function unfurlDomainOf(publicUrl: string): string | null {
+  let host: string
+  try {
+    host = new URL(publicUrl).hostname
+  } catch {
+    return null
+  }
+  if (!host.includes('.') || /^[\d.]+$/.test(host) || host.includes(':') || host.endsWith('.localhost')) return null
+  return host
+}
 /** Errors from `auth.test` that mean the token itself is bad. */
 const BAD_TOKEN = new Set(['invalid_auth', 'not_authed', 'account_inactive', 'token_revoked', 'token_expired', 'no_permission'])
 
 /**
- * The Slack app manifest for one employee: its name, bot user, scopes, events, and the request URLs
- * of the Events API and of interactivity (buttons and inputs of `mcp.slack.ask`). Manifest fields:
- * https://docs.slack.dev/reference/app-manifest/
+ * The Slack app manifest for one employee: its name, bot user, scopes, events, the request URLs of the Events
+ * API, of interactivity (buttons and inputs of `mcp.slack.ask`) and of its slash command (`/<handle>`), the Home
+ * tab, and the harness's domain for link unfurls. Manifest fields: https://docs.slack.dev/reference/app-manifest/
  */
 export function slackManifest(
   name: string,
   handle: string,
   requestUrl: string,
   interactivityUrl = `${requestUrl}/interactive`,
+  opts: { unfurlDomain?: string | null } = {},
 ): Record<string, Json> {
+  const command = slackCommandFor(handle)
   return {
     display_information: {
       name: name.slice(0, 35),
@@ -65,7 +93,7 @@ export function slackManifest(
       background_color: '#1f2937',
     },
     features: {
-      app_home: { home_tab_enabled: false, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
+      app_home: { home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
       bot_user: {
         display_name: handle
           .toLowerCase()
@@ -73,8 +101,18 @@ export function slackManifest(
           .slice(0, 80),
         always_online: true,
       },
+      slash_commands: [
+        {
+          command,
+          url: `${requestUrl}/command`,
+          description: `Ask ${name.slice(0, 60)}, or see your requests`,
+          usage_hint: 'help | status | <what you need>',
+          should_escape: false,
+        },
+      ],
+      ...(opts.unfurlDomain ? { unfurl_domains: [opts.unfurlDomain] } : {}),
     },
-    oauth_config: { scopes: { bot: SLACK_BOT_SCOPES } },
+    oauth_config: { scopes: { bot: SLACK_MANIFEST_SCOPES } },
     settings: {
       event_subscriptions: { request_url: requestUrl, bot_events: SLACK_BOT_EVENTS },
       interactivity: { is_enabled: true, request_url: interactivityUrl },
@@ -92,8 +130,17 @@ export const slackCreateUrl = (manifest: Json) =>
 export function manifestFor(ctx: SetupContext) {
   const requestUrl = webhookUrl(ctx, 'slack')
   const interactivityUrl = `${requestUrl}/interactive`
-  const manifest = slackManifest(ctx.employee.data.name, ctx.handle, requestUrl, interactivityUrl)
-  return { manifest, createUrl: slackCreateUrl(manifest), requestUrl, interactivityUrl }
+  const unfurlDomain = unfurlDomainOf(ctx.publicUrl)
+  const manifest = slackManifest(ctx.employee.data.name, ctx.handle, requestUrl, interactivityUrl, { unfurlDomain })
+  return {
+    manifest,
+    createUrl: slackCreateUrl(manifest),
+    requestUrl,
+    interactivityUrl,
+    commandUrl: `${requestUrl}/command`,
+    command: slackCommandFor(ctx.handle),
+    unfurlDomain,
+  }
 }
 
 interface AuthTest {
@@ -149,7 +196,7 @@ export const slackSetup: IntegrationSetupModule = {
     const token = ctx.values.SLACK_BOT_TOKEN
     const tokenState = secretState(ctx.metas, 'SLACK_BOT_TOKEN', id)
     const signing = secretState(ctx.metas, 'SLACK_SIGNING_SECRET', id)
-    const { requestUrl, createUrl, interactivityUrl } = manifestFor(ctx)
+    const { requestUrl, createUrl, interactivityUrl, commandUrl, command, unfurlDomain } = manifestFor(ctx)
     const activity = await ctx.deps.activity.get(id, 'slack')
     const interactive = await ctx.deps.activity.get(id, interactiveActivity('slack'))
     const steps: SetupStep[] = []
@@ -280,6 +327,9 @@ export const slackSetup: IntegrationSetupModule = {
         ),
       )
 
+    // (c3) Slack as a home: the Home tab, link unfurls and the slash command. Optional, ticked by what arrived.
+    steps.push(...(await homeSteps(ctx, auth, { requestUrl, commandUrl, command, unfurlDomain })))
+
     // (d) Channels the bot is in.
     const botName = auth?.user ?? ctx.handle
     if (!auth || !token) {
@@ -351,6 +401,27 @@ export const slackSetup: IntegrationSetupModule = {
   },
 
   actions: {
+    // An admin has the employee introduce itself to a person (`{ contactId }` or `{ slackUserId }`): its welcome, again.
+    introduce: async (ctx, input) => {
+      let slackUserId = typeof input.slackUserId === 'string' ? input.slackUserId.trim() : ''
+      const contactId = typeof input.contactId === 'string' ? input.contactId : undefined
+      if (contactId) {
+        const c = await ctx.s.directory.contacts.require(contactId)
+        slackUserId = c.data.handles?.find((h) => h.system === 'slack')?.id ?? ''
+        if (!slackUserId) throw new ValidationError(`${c.data.name} has no Slack account linked yet.`)
+      }
+      if (!/^[UW][A-Z0-9]+$/.test(slackUserId)) throw new ValidationError('Give contactId, or slackUserId (U…).')
+      const out = await sendSlackWelcome(ctx.s, {
+        employeeId: ctx.employee.id,
+        slackUserId,
+        ...(contactId ? { contactId } : {}),
+        via: 'admin',
+        force: true,
+      })
+      if (out === 'no_slack') throw new ValidationError('Slack isn’t set up for this employee yet: paste its bot token first.')
+      if (out === 'not_a_person') throw new ValidationError('That contact isn’t a person.')
+      return `${ctx.employee.data.name} introduced itself in a DM.`
+    },
     'add-trigger': (ctx) =>
       addTrigger(ctx, 'slack', {
         name: 'Slack: mentions and DMs',
@@ -364,4 +435,96 @@ export const slackSetup: IntegrationSetupModule = {
   available(steps) {
     return steps.find((s) => s.id === 'routing')?.status === 'done' ? [] : ['add-trigger']
   },
+}
+
+/**
+ * The optional steps of Slack as a home, each ticked by what reached the harness: the Home tab (an
+ * `app_home_opened` event), link unfurls (the `links:*` scopes and a `link_shared` event) and the slash command
+ * (a signed command request).
+ */
+async function homeSteps(
+  ctx: SetupContext,
+  auth: { scopes: string[] | null } | null,
+  m: { requestUrl: string; commandUrl: string; command: string; unfurlDomain: string | null },
+): Promise<SetupStep[]> {
+  const id = ctx.employee.id
+  const now = ctx.s.clock.now()
+  const [home, unfurl, cmd] = await Promise.all([
+    ctx.deps.activity.get(id, homeActivity('slack')),
+    ctx.deps.activity.get(id, unfurlActivity('slack')),
+    ctx.deps.activity.get(id, commandActivity('slack')),
+  ])
+  const missing = (scopes: string[]) => (auth?.scopes ? scopes.filter((sc) => !auth.scopes!.includes(sc)) : [])
+  const steps: SetupStep[] = []
+
+  steps.push(
+    home
+      ? step('home', 'Home tab', 'done', `Someone opened its Home tab ${ago(home.lastAt, now)}.`, {
+          lastAt: home.lastAt,
+          optional: true,
+        })
+      : step(
+          'home',
+          'Home tab',
+          'todo',
+          'Optional: people see their requests, what it shared with them and how to ask on its Home tab. Apps created from this manifest have it; for an existing app, turn on App Home → Home Tab and subscribe to the app_home_opened bot event. This shows as done once someone opens the tab.',
+          { optional: true, event: 'app_home_opened' },
+        ),
+  )
+
+  const linkScopes = missing(['links:read', 'links:write'])
+  if (!m.unfurlDomain)
+    steps.push(
+      step(
+        'unfurls',
+        'Link previews',
+        'todo',
+        `Optional: Slack previews harness links only on a public domain, and PUBLIC_URL (${ctx.publicUrl}) isn’t one.`,
+        { optional: true },
+      ),
+    )
+  else if (linkScopes.length)
+    steps.push(
+      step(
+        'unfurls',
+        'Link previews',
+        'todo',
+        `Optional: add the scopes ${linkScopes.join(', ')} and reinstall the app, add ${m.unfurlDomain} under App Unfurl Domains, and subscribe to the link_shared bot event.`,
+        { optional: true, unfurlDomain: m.unfurlDomain, missingScopes: linkScopes },
+      ),
+    )
+  else
+    steps.push(
+      unfurl
+        ? step('unfurls', 'Link previews', 'done', `It last previewed a ${m.unfurlDomain} link ${ago(unfurl.lastAt, now)}.`, {
+            lastAt: unfurl.lastAt,
+            unfurlDomain: m.unfurlDomain,
+            optional: true,
+          })
+        : step(
+            'unfurls',
+            'Link previews',
+            'todo',
+            `Optional: ${m.unfurlDomain} must be under App Unfurl Domains with the link_shared bot event (apps created from this manifest have both). This shows as done once someone posts a harness link where it is.`,
+            { optional: true, unfurlDomain: m.unfurlDomain },
+          ),
+    )
+
+  const commandScope = missing(['commands'])
+  steps.push(
+    cmd
+      ? step('command', 'Slash command', 'done', `${m.command} was last used ${ago(cmd.lastAt, now)}.`, {
+          lastAt: cmd.lastAt,
+          command: m.command,
+          optional: true,
+        })
+      : step(
+          'command',
+          'Slash command',
+          'todo',
+          `Optional: ${m.command} help, ${m.command} status and ${m.command} <what you need>. Apps created from this manifest have it; for an existing app, create it under Slash Commands with the Request URL ${m.commandUrl}${commandScope.length ? ', add the commands scope and reinstall' : ''}. This shows as done after its first use.`,
+          { optional: true, command: m.command, commandUrl: m.commandUrl },
+        ),
+  )
+  return steps
 }

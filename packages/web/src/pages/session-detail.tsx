@@ -1,4 +1,4 @@
-import type { ApiEntry, Checklist, LiveEvent, Run, RunState, SessionDetail, SessionOutcome } from '@mp/api'
+import type { ApiEntry, Checklist, LiveEvent, Run, RunState, SessionDetail, SessionModelSource, SessionOutcome } from '@mp/api'
 import { TERMINAL_RUN_STATES } from '@mp/api'
 import {
   ChevronRight,
@@ -68,6 +68,15 @@ import { cn } from '@/lib/utils.ts'
 
 const TABS = ['history', 'preview', 'branches', 'tree', 'runs', 'checklist', 'threads', 'usage'] as const
 type Tab = (typeof TABS)[number]
+
+/** Where a session's model comes from (`SessionDetail.model.source`). */
+const MODEL_SOURCE_LABEL: Record<SessionModelSource, string> = {
+  session: 'pinned on this session',
+  router: 'router model',
+  assistant: 'assistant model',
+  employee: "employee's model",
+  default: 'deployment default',
+}
 
 function Prop({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -409,26 +418,31 @@ export function SessionDetailPage() {
           <Can>
             {live && activeRun.data.state !== 'paused' && (
               <Button variant="ghost" size="sm" onClick={() => act('pause')}>
-                <CirclePause /> Pause
+                <CirclePause />
+                <span className="max-sm:sr-only">Pause</span>
               </Button>
             )}
             {live && activeRun.data.state === 'paused' && (
               <Button variant="ghost" size="sm" onClick={() => act('resume')}>
-                <CirclePlay /> Resume
+                <CirclePlay />
+                <span className="max-sm:sr-only">Resume</span>
               </Button>
             )}
             {live && (
               <Button variant="ghost" size="sm" onClick={() => act('cancel')}>
-                <X /> Cancel
+                <X />
+                <span className="max-sm:sr-only">Cancel</span>
               </Button>
             )}
             <Button variant="ghost" size="sm" onClick={fork}>
-              <GitFork /> Fork
+              <GitFork />
+              <span className="max-sm:sr-only">Fork</span>
             </Button>
           </Can>
           <Button variant="outline" size="sm" asChild>
             <Link to={`/lineage/${id}`}>
-              <Link2 /> Lineage
+              <Link2 />
+              <span className="max-sm:sr-only">Lineage</span>
             </Link>
           </Button>
         </>
@@ -440,16 +454,16 @@ export function SessionDetailPage() {
         sideMax={420}
         main={
           <div className={cn('mx-auto px-6 pt-8 pb-16', tab === 'tree' ? 'max-w-[1120px]' : 'max-w-[720px]')}>
-            <div className="mb-1 flex items-center gap-2 text-micro text-fg-tertiary">
+            <div className="mb-1 flex min-w-0 items-center gap-2 text-micro text-fg-tertiary">
               <StatusIcon status={status} />
-              <span className="font-mono">
+              <span className="min-w-0 truncate font-mono">
                 @{handle(d.employee)}#{s.slug}
               </span>
               {s.parent && (
                 <>
-                  · forked from
-                  <Link to={`/sessions/${s.parent.sessionId}`} className="hover:text-foreground">
-                    {shortId(s.parent.sessionId)}
+                  <span className="shrink-0">· forked from</span>
+                  <Link to={`/sessions/${s.parent.sessionId}`} className="truncate hover:text-foreground">
+                    {names.get(s.parent.sessionId) ?? shortId(s.parent.sessionId)}
                   </Link>
                 </>
               )}
@@ -704,7 +718,24 @@ export function SessionDetailPage() {
                   </button>
                 </Prop>
               )}
-              <Prop label="Model">{s.model ?? 'employee default'}</Prop>
+              <Prop label="Model">
+                {d.model ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span data-testid="session-model">
+                        <span className="font-mono text-micro">{d.model.name}</span>
+                        <span className="text-fg-tertiary"> · {MODEL_SOURCE_LABEL[d.model.source]}</span>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-72 text-micro">
+                      The model this session's runs call now. Precedence: the session's own pin (a scheduled task's), the router
+                      or assistant model, the employee's model, the deployment default.
+                    </TooltipContent>
+                  </Tooltip>
+                ) : (
+                  (s.model ?? 'employee default')
+                )}
+              </Prop>
               <Prop label="Tools">
                 <Tooltip>
                   <TooltipTrigger asChild>

@@ -107,7 +107,7 @@ describe('nobody is trusted on their word', () => {
           'allShares',
         ].includes(name)
       )
-        expect(['viewer', 'public'], name).toContain(need)
+        expect(['guest', 'viewer', 'public'], name).toContain(need)
       if (['health', 'ready', 'authConfig'].includes(name)) expect(need, name).toBe('public')
     }
     const unknown = matchRule(compiled, 'POST', '/api/something-new')
@@ -137,7 +137,7 @@ describe('sign-in links and sessions', () => {
     expect(session).toMatch(/HttpOnly/)
     expect(session).toMatch(/SameSite=Lax/)
     expect(session).toMatch(/Path=\//)
-    expect(session).toMatch(/Max-Age=1209600/)
+    expect(session).toMatch(/Max-Age=2592000/) // 30 days, sliding
     expect(session).not.toMatch(/Secure/)
     expect(setCookie.find((c) => c.startsWith('mp_csrf='))).not.toMatch(/HttpOnly/)
     expect(JSON.stringify((await t.a.services.records.query('auth_session', {})).items)).not.toContain(cookies.mp_session)
@@ -184,6 +184,10 @@ describe('sign-in links and sessions', () => {
     expect(await go('https://evil.example.com/')).toBe('/')
     expect(await go('//evil.example.com')).toBe('/')
     expect(await go('/auth/login')).toBe('/')
+    // Browsers drop tabs and newlines from a URL, and read a backslash as a slash: `/<tab>/host` is `//host`.
+    expect(await go('/\t/evil.example.com')).toBe('/')
+    expect(await go('/\n/evil.example.com')).toBe('/')
+    expect(await go('/.\\evil.example.com')).toBe('/')
   })
 
   it('sets Secure over https, or when configured', async () => {

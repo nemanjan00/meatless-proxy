@@ -17,10 +17,20 @@ export type Access = 'viewer' | 'member' | 'admin'
 
 export const ACCESS_LEVELS: readonly Access[] = ['viewer', 'member', 'admin']
 
-const RANK: Record<Access, number> = { viewer: 0, member: 1, admin: 2 }
+/**
+ * A person with access `none` who signed in with Slack (docs/spec.md "Guests"): below a viewer, they
+ * open only what was shared with them, or with the whole company, and their own DMs with employees.
+ * Never stored on a contact: it's what `none` means for a guest sign-in (an `auth_session` with `guest`).
+ */
+export const GUEST = 'guest'
 
-/** Whether `have` is at least `need`. */
-export const atLeast = (have: Access, need: Access) => RANK[have] >= RANK[need]
+/** What a signed-in principal has: a stored access, or `guest`. */
+export type Level = typeof GUEST | Access
+
+const RANK: Record<Level, number> = { guest: -1, viewer: 0, member: 1, admin: 2 }
+
+/** Whether `have` is at least `need` (guest < viewer < member < admin). */
+export const atLeast = (have: Level, need: Level) => RANK[have] >= RANK[need]
 
 /**
  * The `access` of a person who may not sign in (yet): contacts created from an integration's
@@ -64,7 +74,12 @@ export const authSessionSchema: KindSchema = {
   description: 'A signed-in web session of a contact. The record key is the sha256 of the cookie value.',
   core: [
     { name: 'contactId', type: 'ref', ref: 'contact', required: true },
-    { name: 'via', type: 'enum', values: ['link', 'oidc', 'rotation'], required: true },
+    { name: 'via', type: 'enum', values: ['link', 'oidc', 'slack', 'rotation'], required: true },
+    {
+      name: 'guest',
+      type: 'boolean',
+      description: 'A guest sign-in (Sign in with Slack, access none): it reads only what was shared with them.',
+    },
     { name: 'createdAt', type: 'timestamp', required: true },
     { name: 'lastSeenAt', type: 'timestamp', required: true },
     { name: 'expiresAt', type: 'timestamp', required: true },
@@ -83,7 +98,9 @@ export interface LoginLinkData extends Record<string, unknown> {
 
 export interface AuthSessionData extends Record<string, unknown> {
   contactId: string
-  via: 'link' | 'oidc' | 'rotation'
+  via: 'link' | 'oidc' | 'slack' | 'rotation'
+  /** A guest sign-in: the contact's access is `none` (see `GUEST`). Rotation keeps it. */
+  guest?: boolean
   createdAt: string
   lastSeenAt: string
   expiresAt: string
@@ -114,4 +131,16 @@ export function accessOf(contact: StoredRecord<ContactData> | null | undefined):
   const a = contact.data.access
   if (a === NO_ACCESS) return null
   return typeof a === 'string' && (ACCESS_LEVELS as readonly string[]).includes(a) ? (a as Access) : 'viewer'
+}
+
+/**
+ * Whether the contact may sign in as a guest: a person still here, not deactivated, whose access is
+ * `none`, and who isn't from outside the company (`outside`: a Slack guest or someone from another
+ * organisation; an admin gives them an access to let them in).
+ */
+export function guestable(contact: StoredRecord<ContactData> | null | undefined): boolean {
+  if (!contact) return false
+  const d = contact.data as ContactData & { outside?: unknown }
+  if (d.kind !== 'person' || d.status === 'left' || d.deactivatedAt) return false
+  return d.access === NO_ACCESS && !d.outside
 }

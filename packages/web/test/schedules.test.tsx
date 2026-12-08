@@ -234,7 +234,9 @@ describe('Schedules page', () => {
     await userEvent.type(screen.getByLabelText('Search by name'), 'INVOICE')
     await waitFor(() => expect(rows().length).toBe(2))
     await userEvent.type(screen.getByLabelText('Search by name'), ' nothing like it')
-    expect(await screen.findByText('Nothing matches these filters.')).toBeInTheDocument()
+    expect(await screen.findByText('No scheduled task matches these filters.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(rows().length).toBe(7))
   })
 })
 

@@ -205,6 +205,23 @@ export const employeeSchema: KindSchema = {
         "Whether people outside the company (Slack guests, people from other organisations) may message it directly (default off: their DMs don't reach it).",
     },
     {
+      name: 'slackWelcome',
+      type: 'boolean',
+      description:
+        'Send a short how-to (what it does, how to ask, that it is an AI) the first time a person writes to it in Slack (default on).',
+    },
+    {
+      name: 'slackWelcomeText',
+      type: 'text',
+      description: "The welcome's opening, in its own words (the how-to follows). Empty: a default from its name and title.",
+    },
+    {
+      name: 'askExamples',
+      type: 'list',
+      of: { type: 'string' },
+      description: 'Things people may ask it, shown on its Slack Home tab, in its welcome and in /<handle> help.',
+    },
+    {
       name: 'envSecrets',
       type: 'list',
       of: { type: 'string' },
@@ -275,6 +292,12 @@ export interface EmployeeData extends Record<string, unknown> {
   ackReaction?: boolean
   /** Outsiders (Slack guests, other organisations) may DM it. Unset: no. */
   outsiderDms?: boolean
+  /** Welcome people the first time they write in Slack. Unset: on. */
+  slackWelcome?: boolean
+  /** The welcome's opening, in its own words. */
+  slackWelcomeText?: string
+  /** Things people may ask it (Slack Home tab, welcome, help). */
+  askExamples?: string[]
   envSecrets?: string[]
   routerSessionId?: string
   limits?: unknown

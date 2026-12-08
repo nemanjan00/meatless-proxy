@@ -3,8 +3,9 @@ import { ConflictError, DeniedError, NotFoundError, ValidationError, errorMessag
 import type { Contact, ContactData, ContactSuggestion, LearnedFact } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
 import { type Context, Hono } from 'hono'
-import { ACCESS_LEVELS, type Access, type AuthSessionData, defineAuthKinds } from '../auth/access.ts'
+import { ACCESS_LEVELS, type Access, type AuthSessionData, type Level, defineAuthKinds } from '../auth/access.ts'
 import { listApiTokens, revokeApiToken } from '../auth/api-tokens.ts'
+import { revokeGrantsOf } from '../oauth/index.ts'
 import { principalOf } from '../auth/guard.ts'
 import { LOGIN_LINK_TTL_MS, contactByEmail, createLoginLink } from '../auth/sessions.ts'
 import type { ChatVisibility } from '../auth/visibility.ts'
@@ -76,12 +77,12 @@ export class PeopleViews {
   private constructor(
     private readonly s: Services,
     readonly names: DirectorySnapshot,
-    private readonly me: { contactId: string; access: Access },
+    private readonly me: { contactId: string; access: Level },
     private readonly signIns: Map<string, { lastSignInAt: string | null; lastSeenAt: string | null }>,
     private readonly projects: Map<string, { id: string; name: string; roles: string[] }[]>,
   ) {}
 
-  static async load(s: Services, me: { contactId: string; access: Access }): Promise<PeopleViews> {
+  static async load(s: Services, me: { contactId: string; access: Level }): Promise<PeopleViews> {
     defineAuthKinds(s.records)
     const [names, sessions, links] = await Promise.all([
       DirectorySnapshot.load(s),
@@ -416,8 +417,14 @@ export function peopleRoutes(s: Services, vis: ChatVisibility): Hono {
       const val = optField(body[f], f)
       if (val !== undefined) patch[f] = val ?? undefined
     }
+    // How someone signs in (their email) and who they are in integrations (their handles) are theirs: a member who
+    // changed another person's would sign in or be heard as them. Admins change anyone's; the form sends them as they are.
+    const mayChangeIdentity = me(c).access === 'admin' || me(c).contactId === contact.id
+    const identityDenied = () =>
+      new DeniedError("only admins and the person themself change someone's email and handles (how they sign in)")
     const email = optField(body.email, 'email')
-    if (email !== undefined) {
+    if (email !== undefined && (email?.toLowerCase() ?? undefined) !== (contact.data.email?.toLowerCase() ?? undefined)) {
+      if (!mayChangeIdentity) throw identityDenied()
       await checkEmail(email, contact.id)
       patch.email = email?.toLowerCase() ?? undefined
     }
@@ -430,7 +437,15 @@ export function peopleRoutes(s: Services, vis: ChatVisibility): Hono {
     if (handles) {
       // The harness's own handle (@name in chat) stays as it is.
       const own = (contact.data.handles ?? []).filter((h) => h.system === 'mp')
-      patch.handles = [...own, ...handles]
+      const key = (hs: { system: string; id: string }[]) =>
+        hs
+          .map((h) => `${h.system}\0${h.id}`)
+          .sort()
+          .join('\n')
+      if (key(handles) !== key((contact.data.handles ?? []).filter((h) => h.system !== 'mp'))) {
+        if (!mayChangeIdentity) throw identityDenied()
+        patch.handles = [...own, ...handles]
+      }
     }
     const access = parseAccess(body.access)
     if (access !== undefined) {
@@ -526,6 +541,7 @@ export function peopleRoutes(s: Services, vis: ChatVisibility): Hono {
       if (a.data.contactId === contact.id && !a.data.endedAt)
         await s.records.update('auth_session', a.id, { endedAt: now, expiresAt: now }).catch(() => {})
     for (const t of await listApiTokens(s, contact.id)) if (!t.revoked) await revokeApiToken(s, t.id)
+    await revokeGrantsOf(s, contact.id, by)
     s.logger.info('person deactivated', { contactId: contact.id, by })
     return c.json(await detail(c, contact.id))
   })

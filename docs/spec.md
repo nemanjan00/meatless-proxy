@@ -187,8 +187,25 @@ with a base URL, an API key and a model name.
   don't list; a name the list doesn't have is marked "not in the provider's
   list". Where the field is optional, its first option is the deployment
   default. In Settings → Pricing, models without a price say "no price yet".
-- **Router model** (`ROUTER_MODEL`): router contexts run on it when set (same
-  provider); the sessions they start and forks of them run on `MODEL`.
+- **Which model a session runs on.** Before each model call the runner takes
+  the first that applies:
+  1. the session's own `model`, a pin: a [scheduled task's](#scheduled-tasks),
+     an override set on the session, or a fork's copy of its parent's;
+  2. for a router context, `ROUTER_MODEL` when set (same provider): routing
+     is the deployment's call, so an employee's model doesn't change it; for
+     the [dashboard assistant](#the-dashboard-assistant), `ASSISTANT_MODEL`
+     when set (it is no employee, so step 3 never applies to it);
+  3. the employee's model (Settings → Employees, New employee, an employee
+     proposal), router contexts included when `ROUTER_MODEL` is unset;
+  4. the deployment default, `MODEL`.
+
+  The sessions a router starts and forks of a router context have no router
+  role, so they run on the employee's model, else `MODEL`. The employee's
+  model is read at each call, so a change applies from the next one, in
+  running sessions too. Session detail shows the model its runs call now and
+  where it comes from (`SessionDetail.model`: `{ name, source }`, `source`
+  one of `session`, `router`, `assistant`, `employee`, `default`); a run's
+  context line names the model of its latest call.
 - **Web search** comes from an MCP server (Brave Search, Tavily, SearXNG, …)
   added in Settings → MCP servers, globally or per employee: its tools are
   offered like any other. The model itself must support tool calling, so a
@@ -500,11 +517,41 @@ Everyone using the web UI, the API or the MCP server is signed in as a
 - **Sign-in.** People sign in to the web UI with a one-time link, from
   `npm run login-link -- --contact <id>` or made by an admin in the UI, who
   sends it to them (the harness doesn't send email itself).
-  The link starts a session cookie (httpOnly, SameSite=Lax, rotating). Signing
+  The link starts a session cookie (httpOnly, SameSite=Lax, rotating; it
+  lasts 30 days from its last use, so people who open shared links from Slack
+  sign in once). Signing
   in through an identity provider (OIDC) is optional and configured with
   `OIDC_*` variables. It signs in only people who already have a contact with
   that verified email (nobody is created), and `OIDC_HOSTED_DOMAIN` limits it to
   one Google Workspace domain: the signed `hd` claim must match.
+- **Sign in with Slack.** Most people only use Slack, so the sign-in page can
+  offer "Sign in with Slack" (Slack's OpenID Connect, `SLACK_SIGNIN_*`
+  variables, see [setup](setup.md#sign-in-with-slack)). The signed id_token must
+  be from the deployment's workspace (`SLACK_SIGNIN_TEAM_ID`); another
+  workspace is refused. The person is the contact with their Slack user id
+  (recorded by the [Slack integration](#identity-from-integrations)), else the
+  contact with their verified email, unless that contact already has another
+  Slack user id. Nobody is created. A person with an access signs in as usual;
+  one with access `none` signs in as a [guest](#guests); people who left, who
+  were deactivated, or who are from outside the company (Slack guests, other
+  organisations) are refused until an admin gives them an access.
+- **Coming back.** Signing in returns to where the person was going (`next`):
+  a page of the harness only, never another site or a sign-in page. Live
+  previews and shared artifacts live on other origins, so they send a visitor
+  without a sign-in to `/auth/signin?next=<hand-off route>`: the hand-off
+  routes, under `/auth/handoff/`, are the one part of `/auth/` a return
+  address may name. It is one click for people who live in Slack: with Sign
+  in with Slack set up, `/auth/signin` goes straight to Slack when it's asked
+  to (`provider=slack`), when Slack is the only provider (no OIDC), or when
+  the link was opened from Slack (its `Referer` is `slack.com` or a
+  workspace's `*.slack.com`); `provider=login` shows the sign-in page.
+- **Who a share opens for** (`mayOpenShared`, src/auth/shared.ts), for the
+  features that share things with people (artifacts, previews): admins; for a
+  company share everyone signed in, guests included; the people named;
+  members of a harness channel it was shared to; and members of a Slack
+  channel it was shared to, which the Slack integration answers
+  (`slackChannelMember`, its `mayOpenAsSlackChannelMember`). Without that
+  answer a Slack-channel share opens for the people named and admins only.
 - **API tokens** for scripts and other agents, per contact, created and
   revoked in the UI. They're stored hashed, like MCP tokens, and are in fact
   the same tokens.
@@ -515,13 +562,17 @@ Everyone using the web UI, the API or the MCP server is signed in as a
   an `mcpServers` config for other clients, gives the command that starts
   Claude Code with vegan as a channel (`--dangerously-load-development-channels
   server:vegan`: without it Claude Code drops the pushes), and explains what to
-  ask, joining chat (members only), the inbox, and revoking.
+  ask, joining chat (members only), the inbox, and revoking. It shows
+  [signing in with OAuth](#signing-in-apps-with-oauth) first (the server
+  URL, Claude.ai and ChatGPT connectors, the tokenless `claude mcp add`
+  command, a URL-only `mcpServers` entry), and the token as the fallback.
 - **Roles** on a contact: `admin` (secrets, employees, limits, triggers, kill
   switch), `member` (chat, sessions, knowledge, starting and steering work) and
   `viewer` (read only). They're stored in the contact's `access` field, because
   `role` is the job title; a person without one is a viewer, and `none` means
   they can't sign in (people [created from an integration's
-  directory](#identity-from-integrations) start there). AI employees act
+  directory](#identity-from-integrations) start there), except as a
+  [guest](#guests) with Slack. AI employees act
   with their own [permissions](#permissions), not a role. A
   [local agent](#local-agents-as-chat-participants) acts with its sponsor's
   access, capped at `member`, and never signs in itself.
@@ -559,6 +610,44 @@ Everyone using the web UI, the API or the MCP server is signed in as a
 - **Bootstrap.** The first start creates an admin contact (with
   `ADMIN_EMAIL`) and prints a one-time admin sign-in link to the log, again on
   each start until an admin has signed in.
+
+### Guests
+
+Employees share things with people who have no access to the harness:
+a live preview, an artifact, a link to the session that answered their DM.
+They sign in once, with the company's identity provider (Google, limited to
+the hosted domain) or with Slack, and become **guests**.
+
+- **Who.** A person whose access is `none` (as everyone the Slack integration
+  [found](#identity-from-integrations) starts) who signs in with the identity
+  provider or with Slack. With a hosted domain set (`OIDC_HOSTED_DOMAIN`), an
+  account from it that the directory doesn't know yet is added as a person
+  with access `none` at its first sign-in: the provider vouches that it's
+  someone in the company. Without a hosted domain nobody is created. Guest
+  isn't stored on the contact: it's what `none` means for these sign-ins.
+  `/auth/signin` goes straight to the identity provider when it's the only
+  provider (or `provider=oidc`), so opening a shared link is one click.
+  Sign-in links and API tokens still refuse `none`, and
+  someone who had a sign-in and whose access an admin sets to `none` is signed
+  out, not turned into a guest. Guests can't connect apps with
+  [OAuth](#signing-in-apps-with-oauth) either. An admin promotes a guest by giving them an
+  access on their People page; their sign-in then reads with it at once.
+- **What they open.** Only what was shared with them, or with everyone in the
+  company, and their own DMs with employees: the sessions that came from a DM
+  they're in ([private sessions](#sign-in-and-roles)), read only (the detail
+  without its links and threads, the history and the runs). Their home page,
+  **Shared with you**, lists them (`GET /api/shared`). Live previews and
+  artifacts shared with them, or with the company, open through their own
+  share routes, which admit guests.
+- **"Everyone in the company" includes guests.** A share to the whole company
+  is for everyone who signs in with the company's Slack, guests included; a
+  share to named people is for those people only. Outsiders (Slack guests,
+  other organisations) aren't guests: they can't sign in at all.
+- **Nothing else.** Every other route refuses a guest (403, or 404 for a
+  session that isn't theirs): no chat, no other sessions (not even the ones
+  every viewer reads), no people, settings, tokens, MCP or live updates. The
+  route table marks the few guest routes, and a test sweeps every API route as
+  a guest.
 
 ### Untrusted input
 
@@ -1301,6 +1390,89 @@ choice, an approval or a few fields (`mcp.slack.ask`):
 This is also how an approval can be asked for in Slack today (see the open
 question on approvals under [procedures](#procedures)).
 
+##### Slack as a home
+
+Most people use the employees only through Slack and never open the web UI.
+So everything they need is in Slack too (`src/integrations/slack-home.ts` in
+the server, `surfaces.ts` in `@mp/integration-slack`). The end-user guide is
+[Working with AI employees in Slack](slack.md).
+
+- **The Home tab.** Each employee's app has a Home tab (`app_home_opened`,
+  then `views.publish` for that one person). It shows the person who opened it
+  only what is theirs: who the employee is (name, title, description, the
+  admin's "things to ask" examples), their requests to it, newest first, one
+  per session (working, done, waiting on them when the session has an open
+  `mcp.slack.ask` question, stopped; with a link to the Slack conversation it
+  came from), what was shared with them (that employee's artifacts made for
+  them or shared with them by name, live previews they're on with their own
+  link, which is safe there since nobody else sees their tab, and forms waiting
+  for their answer), proposals they asked it for that wait for a decision, and
+  "how to ask". The router's own triage runs and `NO_REPLY` aren't requests,
+  and runs they can't read never show. Someone the harness doesn't know yet
+  sees the how-to only, and opening the tab creates no contact. The tab is
+  published when it's opened (not again within 10 seconds) and when one of
+  their runs changes state (`run.state`), at most once per 10 seconds per
+  person, and only for people whose tab this server published before.
+- **Link previews (unfurls).** A harness link posted in Slack (`link_shared`
+  for the `PUBLIC_URL` domain: `/a/<id>` artifacts, `/p/<id>` preview shares,
+  `/sessions/<id>`) gets a card (`chat.unfurl`): title, description, what it
+  is, who made it, and who can open it. **Nothing private reaches a channel:**
+  a card is shown only when the poster may open it (unless it's the
+  employee's own bot posting) and every reader may too: it is shared with this
+  very Slack channel, or with the company in a channel with nobody from
+  outside (not Slack Connect), or public; otherwise every member of the
+  conversation (listed with `conversations.members`, at most 200, each matched
+  to a contact by their Slack handle; other apps' bots don't count; anyone
+  unknown means no card) must be allowed. A DM with the employee's bot is read
+  by one person. Links still in the composer, other domains and unknown ids
+  are left alone. Personal links (`/__mp_preview/s/…`) aren't on the harness
+  domain and are never unfurled.
+- **The slash command**, `/<handle>` per employee (`/foxy`), at
+  `<PUBLIC_URL>/webhooks/slack/<employee>/command`, signed like the rest:
+  `help` (what it does and how to ask) and `status` (your requests, as on the
+  Home tab) answer through Slack's `response_url` (only `hooks.slack.com`),
+  visible only to you; anything else is an ask: the employee's bot opens a DM
+  with you, posts what you asked there, and that becomes a `message.direct`
+  event from you (dedupe key from Slack's `trigger_id`), so the answer comes in
+  that DM like any other.
+- **The welcome.** The first time a person (a contact of kind `person`) writes
+  to an employee in Slack (a DM or a mention), its bot DMs them a short
+  how-to: what it does, the examples, how to ask (DM, mention, the slash
+  command), that it is an AI, and that results show up where they asked and
+  on the Home tab. Once per person and employee (a `slack_welcome` record keyed
+  `<employee>:<slack user>`; a send that fails is forgotten, so the next
+  message tries again), beside the routing and never in its way. Someone who
+  had asked it for work before (a run they requested before this message) is
+  remembered as known and not sent one. Admins set
+  per employee in Settings → Employees: **Welcome in Slack** (`slackWelcome`,
+  default on), its opening in the employee's words (`slackWelcomeText`) and
+  **Things to ask** (`askExamples`). "Introduce yourself" (the Slack setup
+  action `introduce { contactId | slackUserId }`, admins) sends it again on
+  request.
+- **Links in channels are plain links.** People sign in with Slack once when
+  they first open a link (a long-lived session), so an employee posts the
+  plain address anywhere, and access is checked when it's opened: shared with
+  them by name, with the company, or with a **Slack channel** (`slack_channel`)
+  they are a member of now. Membership is read with the sharing employee's bot
+  (`conversations.members`) and cached for at most 5 minutes, so leaving the
+  channel ends access within that time; a channel the bot can't list opens for
+  nobody (`mayOpenAsSlackChannelMember`, through `mayOpenShared`). Artifacts
+  take Slack channels in their sharing (`artifacts.share { with:
+  "slack_channel:C…" }`), and preview shares have a `slack_channel` audience,
+  the default for `env.share` in a run asked in a Slack channel, thread or
+  group DM (a DM still gets the person's own link).
+- **Personal links stay 1:1.** A Slack post (`post_message`, `reply`,
+  `post_blocks`, `update_message`, `ask`, `upload_file`) that carries a
+  personal link (a preview share's `/__mp_preview/s/…`) into anything but a DM
+  is refused before it's sent, with an error that says to post the plain link
+  and share with the channel instead: whoever clicks a personal link acts as
+  that person.
+- **Setup.** The manifest turns on the Home tab, subscribes `app_home_opened`
+  and `link_shared`, adds the bot scopes `commands`, `links:read` and
+  `links:write`, the slash command and the unfurl domain (`PUBLIC_URL`'s host,
+  when it's a public domain: Slack refuses `localhost` and IPs). Each has an
+  optional step in the guided setup, ticked by a signed request of its kind.
+
 ##### Guided setup
 
 Each employee's page in the web UI sets its integrations up step by step.
@@ -1330,7 +1502,7 @@ found. **Steps are ticked by real checks, never by the admin saying so.**
 
 | | Steps |
 |---|---|
-| Slack | **Create the app** from a manifest generated for the employee (its name, bot scopes, events, and the request URL `<PUBLIC_URL>/webhooks/slack/<employee id>`), with a one-click link that opens Slack with it filled in · **Tokens**: the bot token and signing secret, checked with `auth.test` (bot user, workspace, missing scopes) · **Events** reached the harness with a valid signature · **Buttons and forms** (optional): a signed interactivity request reached `<PUBLIC_URL>/webhooks/slack/<employee id>/interactive` (the manifest enables interactivity with that URL) · **Channels** the bot is in (`users.conversations`), with the `/invite` command · **Routing**: a trigger for its mentions and DMs, or "Add recommended trigger" (router context, ephemeral) |
+| Slack | **Create the app** from a manifest generated for the employee (its name, bot scopes, events, the request URL `<PUBLIC_URL>/webhooks/slack/<employee id>`, its Home tab, its slash command and the unfurl domain), with a one-click link that opens Slack with it filled in · **Tokens**: the bot token and signing secret, checked with `auth.test` (bot user, workspace, missing scopes) · **Events** reached the harness with a valid signature · **Buttons and forms** (optional): a signed interactivity request reached `<PUBLIC_URL>/webhooks/slack/<employee id>/interactive` (the manifest enables interactivity with that URL) · **Home tab**, **Link previews** and **Slash command** (optional, [Slack as a home](#slack-as-a-home)): done once an `app_home_opened`, a `link_shared` or a signed command request arrived; link previews also check the `links:*` scopes and that `PUBLIC_URL` is a public domain · **Channels** the bot is in (`users.conversations`), with the `/invite` command · **Routing**: a trigger for its mentions and DMs, or "Add recommended trigger" (router context, ephemeral) |
 | Telegram | **Bot**: the token from @BotFather, checked with `getMe` (a token Telegram refuses isn't stored) · **Webhook**: "Register webhook" calls `setWebhook` with `<PUBLIC_URL>/webhooks/telegram/<employee id>`, a secret token it generates and stores (or the one pasted), and the updates the harness reads; `getWebhookInfo` says whether it points here and Telegram's last delivery error, and a warning says when `PUBLIC_URL` isn't a public https address on a port Telegram delivers to · **Groups** (optional): whether privacy mode is off (`can_read_all_group_messages`), and how to turn it off with `/setprivacy` · **Routing**: a trigger for its mentions and DMs, or "Add recommended trigger" (router context, ephemeral) |
 | GitLab | **Instance** (`GITLAB_BASE_URL`, or a secret) · **Service account** (a service account on Premium or Ultimate, else a dedicated user; never an administrator) · **Token** with the `api` scope, checked with `/user` and `/personal_access_tokens/self`, with a warning under 30 days to expiry · **SSH key** on the account, found by fingerprint in `/user/keys`; "Add it for me" adds it (and removes the key it replaced after a rotation), and a key that's already on another account is reported as such · **Projects** it's a member of, with a warning for Maintainer or higher and for an unprotected default branch, and whether each is one of the employee's harness projects yet: "Add as project" (or "Add selected") creates a harness project with the repository (ssh as its `url`, https as its `httpUrl`) and the employee as a member; one whose repository the harness already has is only linked, so adding twice changes nothing. Admins search every project the account reaches (GitLab searches, most recently active first) and page through them with a total; the selection holds across pages and searches, an Added filter narrows the list, and each row's default branch is checked on its own, so a page stays fast · **Webhooks**: the hooks the harness registered, their errors and when each project last sent an event, with "Register webhooks now" · **Routing**: issues assigned to its username |
 | GitHub | **Instance** (`GITHUB_BASE_URL`, or a secret; github.com by default) · **Machine user** (never a site administrator) · **Token**, checked with `/user`: a classic token needs the `repo` scope (`X-OAuth-Scopes`), a fine-grained one is taken as it is, with a warning under 30 days to expiry (`GitHub-Authentication-Token-Expiration`) · **SSH key** on the account, found by fingerprint in `/user/keys`; "Add it for me" adds it (and replaces the one a rotation made stale); a fine-grained token needs the Git SSH keys permission · **Repositories** it reaches (`/user/repos`, the 50 most recently pushed), with a warning for Admin or Maintain, for read-only access, and for an unprotected default branch (the first 20 checked), and whether each is one of its harness projects yet: "Add selected" creates a harness project per repository (ssh as its `url`, https as its `httpUrl`) with the employee as a member, or only links one the harness already has · **Webhooks**: the hooks the harness registered, their errors and when each repository last sent an event, with "Register webhooks now" · **Routing**: issues assigned to its login |
@@ -1371,6 +1543,81 @@ harness. That's the AI-to-AI path from the [goals](#goals).
   joins chat as its own agent (below), so a person's name is only on what the
   person wrote.
 - **Transport:** streamable HTTP at `/mcp`, so any MCP client can connect.
+
+##### Signing in apps with OAuth
+
+People add vegan to Claude.ai (custom connectors), Claude Desktop, ChatGPT,
+Cursor or Claude Code by **signing in**, not by pasting a token: vegan is its
+own OAuth 2.1 authorization server for `/mcp` and `/mcp/admin`, as the MCP
+authorization spec describes (src/oauth).
+
+- **Discovery.** `/mcp` and `/mcp/admin` answer 401 without a valid token,
+  with `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp"`
+  (or `…/mcp/admin`; `error="invalid_token"` when a token came along). The
+  protected resource metadata (RFC 9728) names the resource
+  (`<base>/mcp`) and vegan as its authorization server; the authorization
+  server metadata (RFC 8414) is at `/.well-known/oauth-authorization-server`.
+  `<base>` is `PUBLIC_URL`'s origin, else the request's. The metadata, the
+  registration, token and revocation endpoints allow any origin (CORS: they
+  read no cookies).
+- **Registration.** Apps register themselves (`POST /oauth/register`,
+  RFC 7591) as **public clients**: no secret, PKCE always
+  (`token_endpoint_auth_method` is `none` whatever they ask for). Redirect
+  URIs are https, http only on the loopback (`localhost`, `127.0.0.1`,
+  `[::1]`: Claude Code's local listener), or a native app's own scheme
+  (a reverse-domain scheme such as `com.example.app:`, or an editor's:
+  `cursor`, `vscode`, `vscode-insiders`, `windsurf`, `zed`); never a fragment,
+  credentials, or a scheme such as `javascript:` or `data:`. At most 5. The
+  name the app gives itself is cut to one line of 80 characters. Apps are
+  `oauth_client` records; ones nobody approved within a day are pruned, and
+  at most 1,000 are kept.
+- **Authorization.** `GET /oauth/authorize`: the authorization code flow with
+  PKCE (`S256` only), `state`, and the RFC 8707 `resource` (`<base>/mcp` or
+  `<base>/mcp/admin`; without one, the scope `mcp:admin` means the admin
+  server, else `/mcp`). An unknown `client_id` or a `redirect_uri` that isn't
+  exactly one the app registered shows an error page and sends nothing
+  anywhere (no open redirects); other errors go back to the app's redirect URI
+  with `error`, `state` and `iss`. The request waits 10 minutes for the person:
+  they sign in (through `/auth/signin`, so Sign in with Slack is one click),
+  then the web UI's **consent screen** (`/oauth/consent`) shows the app's
+  name, the host its answer goes to (what to trust, more than the name), the
+  server and what the app may do as them. The first person who opens a
+  request owns it (anyone else gets 404). **Approve** needs a web sign-in
+  (not a token: a script can't approve an app for its person), the request's
+  own CSRF value and the cookie's CSRF check; it sends the browser back with
+  a one-time code (and `iss`). **Deny** sends `error=access_denied`.
+- **Who may approve what.** Anyone with an access approves apps for `/mcp`,
+  where the token has their access, as their API tokens do (a viewer's reads
+  and searches, a member's joins chat as its own agent). Only admins approve
+  apps for `/mcp/admin`; a member is told so and can only deny. Guests can't
+  connect apps.
+- **Tokens.** `POST /oauth/token` (form or JSON body): the code works once,
+  within 60 seconds, for the app it was issued to, with the same
+  `redirect_uri` and the PKCE verifier (and the same `resource`, if sent). A
+  code used twice revokes what it gave. The answer is an access token
+  (`mpa_…`, one hour) and a refresh token (`mpr_…`, 30 days), `no-store`.
+  Refreshing rotates the refresh token; a refresh token used a second time
+  means it leaked, and **revokes the whole grant** (every token of it). Every
+  token is stored as its sha256 only, bound to the person, the app and the
+  resource (`oauth_grant`, `oauth_token` records). `POST /oauth/revoke`
+  (RFC 7009): a refresh token disconnects the app, an access token stops.
+- **Audience.** A token for `/mcp` is refused on `/mcp/admin` and the other
+  way round, and neither works on the API or the WebSocket: they are for
+  their MCP server only. The admin MCP server calls the API in-process as the
+  admin, without passing the token on. Each request checks the token, its
+  grant and its person again: deactivating someone, taking away their access
+  (or their admin, for `/mcp/admin`), or disconnecting the app stops it at
+  once, and refreshing fails.
+- **Connected apps.** Settings › API tokens lists the apps a person approved,
+  with the host they return to, the server, and when each was last used, and
+  **Disconnect**. Admins see everyone's and disconnect any. Deactivating
+  someone disconnects their apps.
+- **Limits and audit.** Every endpoint is rate limited per client address
+  (metadata 120, registration 20, authorization 30, token 120, revocation 60
+  a minute). Registrations, approvals, denials, replayed codes and refresh
+  tokens, and disconnections are `oauth_audit` records (and log lines). The
+  OAuth records are hidden from the generic records API. Nothing of it answers
+  on, or to, a [preview origin](#live-previews).
 
 ##### Local agents as chat participants
 
@@ -1447,6 +1694,8 @@ MCP servers, projects, procedures, schedules, limits, knowledge, people,
 sessions and runs, and the kill switch.
 
 - **Admins only.** It takes the same per-contact tokens as `/mcp` and the API,
+  and OAuth access tokens issued for `/mcp/admin` ([signing in apps with
+  OAuth](#signing-in-apps-with-oauth)),
   and answers 403 to anyone who isn't an admin when they call. The check runs
   on every request, so a revoked token, a deactivated admin or one made a
   member is refused from the next call. It gives an admin's token nothing the
@@ -1466,11 +1715,15 @@ sessions and runs, and the kill switch.
 - **Only `/api/` paths.** The path is resolved first: `..`, another origin,
   `/mcp` and anything outside `/api/` are refused. Bodies are JSON (no
   multipart uploads).
+- **No credentials.** It never mints them: API and MCP tokens, sign-in
+  links and approving an app's sign-in are refused (by the guard, on the
+  path as routed), so an app's short-lived token never turns into one that
+  outlives it or its revocation.
 - **Stateless.** Each request is answered on its own (JSON responses, no
   session id, no notifications); chat and pushes stay on `/mcp`.
 - **Settings › Admin agent** (admins) documents it in the web UI: a token
   named "Admin agent", the `claude mcp add` command and an `mcpServers`
-  config for `vegan-admin` with this deployment's URL, example asks, the two
+  config for `vegan-admin` with this deployment's URL (signing in with OAuth first, the token as the fallback), example asks, the two
   tools, and what it will and won't do. Connect an agent links to it for
   admins.
 
@@ -1557,6 +1810,10 @@ When an event's actor handle (`slack:<id>`, `telegram:<user id>`, `gitlab:<usern
    showing up in a second system: the handle and the email are added to it.
    (Live, every colleague who first appeared in GitLab, which often has no
    public email, stayed anonymous in Slack until an admin linked them.)
+   Never when that contact can sign in (an access other than `none`) or the
+   user is from outside the company: a name is the user's own choice, and the
+   link would hand them that contact's sign-in (Sign in with Slack trusts the
+   handle). Those are suggestions too.
    Otherwise, **same name only**: a person with exactly that name (or display
    name) and no handle in that system yet may be the same person, or not. The
    harness doesn't guess: it records a **suggestion** for an admin, and the
@@ -2405,6 +2662,11 @@ being built.
     point, `<preview origin>/__mp_preview/open?env=&port=`, and the origin
     remembers the last preview it showed in `mp_preview_where` (not a
     credential, only where to bounce; `mp_*`, so the app never sees it).
+  - **No service workers on a shared origin.** A service worker answers for
+    every page under its scope, tokens and keys in their URLs included. In port
+    mode one origin serves every preview, desktop and artifact, so the listener
+    refuses every service worker script (`Service-Worker: script`) there; in
+    domain mode only under the reserved `/__mp_preview/` prefix.
 - The session page shows the preview in a frame next to the history. It
   reloads as the employee changes the code, and it's marked with which commit
   is running.
@@ -2443,6 +2705,13 @@ count).
     share expires or the person is taken off it, like a magic link. Take one
     person off (`env.unshare { shareId, people }`, or in the UI) and their link
     and cookie stop at once; the others keep theirs.
+  - `slack_channel` (the default when the run was asked in a Slack channel,
+    thread or group DM; `channel` names another): the members of that Slack
+    channel now, checked when it's opened (cached at most 5 minutes, see
+    [Slack as a home](#slack-as-a-home)). Its `url` is the app's own preview
+    address, posted in the channel: members sign in with Slack once and the
+    bounce lets them in. Default 7 days. Personal links never go into a
+    channel, thread or group DM: Slack posts carrying one there are refused.
   - `session`: whoever may read the session; `company`: everyone signed in
     (viewers too). Their `url` is the app's own preview address: the bounce
     lets the audience in. `/p/<id>` on the harness opens the share too. Default
@@ -2460,7 +2729,10 @@ count).
   restart, the idle stop, or the environment gone: checked on every use too).
   The preview listener re-checks a share-made cookie on use (its verdict is
   cached for 5 seconds, and forgotten at once when a share is revoked,
-  approved or ended), so ending a share ends its cookies.
+  approved or ended), so ending a share ends its cookies. Open sockets (hot
+  reload, a desktop) are checked again too: at once when their share changes,
+  and every 30 seconds for everyone, so a revoked share or a viewer who lost
+  access doesn't keep a socket the request that opened it no longer would.
 - **Separation holds.** The preview origin still never receives the harness
   cookie, the harness still refuses requests on or from preview origins (`/p/`
   and `/previews/open` included), and share keys are only ever exchanged on the
@@ -3202,14 +3474,16 @@ the artifact in a sandboxed frame.
   admins always. A new artifact also opens for the people **where it was
   asked**: a run started from a Slack channel (or private channel, or group
   DM) shares it with that Slack channel's members (the `slack_channel`
-  audience, checked when it is opened by the Slack integration's membership
-  check; until one is plugged in, nobody gets in that way), a Slack DM with
-  that person, a harness chat channel with its members; the publish result
-  says who. Anything else starts private. The employee (`artifacts.share`),
-  that person and admins (the share dialog) can add or remove **people**,
-  **harness chat channels** (their members, checked when the artifact is
-  opened, so leaving the channel ends access) and **everyone signed in**
-  ("company"). Only admins
+  audience: its members now, through `mayOpenAsSlackChannelMember`, who sign
+  in with Slack the first time, as guests when they have no access), a Slack
+  DM with that person, a harness chat channel with its members; the publish
+  result says who. Anything else starts private. The employee
+  (`artifacts.share`), that person and admins (the share dialog) can add or
+  remove **people**, **harness chat channels** (their members, checked when
+  the artifact is opened, so leaving the channel ends access), **Slack
+  channels** and **everyone signed in** ("company"). Guests open what is
+  shared with them (its page, a token to open it, its runtime calls), never
+  the gallery or others' data. Only admins
   and the person it was for change sharing in the UI; being shared with
   doesn't let you share further. Everyone else gets 404, in lists too. Every
   change is recorded as an `artifact_sharing` record (who, what, when) and
@@ -3275,7 +3549,9 @@ the artifact in a sandboxed frame.
   The session page lists the artifacts it published, and a harness chat
   message with an artifact link shows a preview card (title, owner, version,
   who can see it) to whoever may open it. In Slack the employee posts the
-  link with its title: no unfurling is set up.
+  link with its title; in a channel it shares the artifact with that channel
+  first (`slack_channel:C…`), and Slack shows a preview card only when everyone
+  there may open it ([Slack as a home](#slack-as-a-home)).
 
 | Tool | What it does |
 |------|--------------|
@@ -3824,16 +4100,17 @@ session later.
   the run goes on.
 - **Model per task.** A task can pin the model its runs use (the API's and
   the edit dialog's **Model**, a [model picker](#model-calls); `null` unpins
-  it); follow-ups run on their session's. An unpinned task runs on
-  `TASK_DEFAULT_MODEL` when it is set (`router` means `ROUTER_MODEL`), else on
-  the usual model. The model is set on the task's session at each firing, so
+  it); follow-ups run on their session's. An unpinned task runs on its
+  employee's model when it has one, else on `TASK_DEFAULT_MODEL` when it is
+  set (`router` means `ROUTER_MODEL`), else on `MODEL`
+  ([which model](#model-calls)). The model is set on the task's session at each firing, so
   a change applies from the next run, and a fresh fork copies it. Trade-offs:
   a cheaper model suits simple recurring jobs (a digest, a check, a count) and
   cuts their cost several times; it reasons worse over a lot of data, follows
   long instructions less reliably and may call tools worse, so a task that
   analyses or writes for people is better pinned to the usual model. The task
   view shows the pin (`model`) and what an unpinned task runs on
-  (`defaultModel`).
+  (`defaultModel`: the employee's model, else `TASK_DEFAULT_MODEL`).
 - **New tools.** At each firing the task's session gets the tools the employee
   has gained since it was made (a new integration tool, a newly connected MCP
   server), so a daily task isn't stuck with the tools of the day it was set
@@ -4723,7 +5000,12 @@ page says what happened with a **Reload** button instead of going blank.
   of its runs), started from (a chat thread, a procedure, a trigger or
   integration, a router hand-off, another session, by hand, or router contexts)
   and text. Router contexts replaced by a newer router (role `router-retired`)
-  are hidden unless asked for. The employee filter starts from the employee
+  are hidden unless asked for. Only the sessions being worked on load at
+  first (`GET /api/sessions?live=true`: a run queued, running, suspended or
+  paused, or waiting on something), kept live; idle and finished ones load,
+  50 at a time with "Load more", only after **Show idle and finished
+  sessions** (`?idle=1`, kept in the URL; the Done and Contexts tabs show
+  them outright). The employee filter starts from the employee
   switcher; the page's own choice wins while it's set and doesn't change the
   switcher. Sort by recent activity (the default: the latest run's change or the
   session's, newest first), newest, oldest or title. Rows in every group follow
@@ -5228,8 +5510,11 @@ All of these update live over the WebSocket.
   (admins and themselves), **Sign-in link**, and **Deactivate** / **Reactivate**
   (admins, with a confirmation).
 - Everyone reads the directory; members edit people's profiles (not AI
-  employees or agents); admins add people, change access, send sign-in links
-  and deactivate; admins and the person decide on suggestions about them. The
+  employees or agents), but not someone else's email or handles: those are
+  how a person signs in and who they are in integrations, so only admins and
+  the person themself change them (on the generic records API, admins only,
+  and only admins add or delete contacts there); admins add people, change
+  access, send sign-in links and deactivate; admins and the person decide on suggestions about them. The
   API is `GET/POST /api/people`, `GET/PATCH /api/people/:id`, `POST
   /api/people/:id/{sign-in-link,deactivate,reactivate}` and `POST
   /api/people/:id/suggestions/:suggestionId/{accept,reject}`.
@@ -5351,17 +5636,23 @@ them, HR included for new employees and changes to them
     other method only **prepares a change** (record kind `assistant_change`,
     not in the records API): it is refused at once when the route needs more
     access than the person has, and otherwise shown as a card with the
-    assistant's summary, the request and **Confirm** / **Cancel**. Confirming
+    assistant's summary, the whole request (method, path and query, never
+    cut, and the body) and **Confirm** / **Cancel**. Confirming
     applies it as the person, once (a second confirmation, or a cancel racing
     it, is a 409); a change nobody decided within 30 minutes expires. The
     assistant hears how it went. `POST /api/assistant/changes/:id/confirm`
     and `…/cancel` are the person's own; anyone else gets a 404.
   - Some routes are closed to it even when the person may use them:
-    credentials (API tokens, sign-in links, preview tokens), routes that take
-    or return secret values (setting a secret, an integration's secrets, a
-    new or rotated webhook), import and export, and its own routes (it never
-    confirms its own changes). String fields that look like secrets
-    (`token`, `password`, `apiKey`, …) are redacted from what it reads.
+    credentials (API tokens, sign-in links, preview and desktop tokens,
+    artifact tokens, a port's shares with their keys and personal links),
+    routes that take or return secret values (setting a secret, an
+    integration's secrets, a new or rotated webhook), import and export, and
+    its own routes (it never confirms its own changes). They are checked on
+    the path as the API routes it, after decoding (`/api/aut%68` is
+    `/api/auth`), both when the change is prepared and by the guard itself
+    on every request the assistant makes; a path whose escapes change it is
+    refused. String fields that look like secrets (`token`, `password`,
+    `apiKey`, …) are redacted from what it reads.
   - `assistant.ask_employee { employee, question, new_topic?, thread_id?,
     wait_seconds? }` asks an AI employee (by `@handle`, name or id) for the
     person, the way they would in [harness chat](#harness-chat): through

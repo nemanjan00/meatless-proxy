@@ -108,6 +108,16 @@ function describeList(backend: Backend | null, skipReason: string) {
       expect(noRouters.total).toBe(def.total - 1)
     })
 
+    it('lists only the sessions being worked on with live=true', async () => {
+      // No workers: every run made above is still queued, so those sessions count as being worked on.
+      const live = idsOf(await get('live=true&limit=100'))
+      expect(live).toEqual(expect.arrayContaining([ids.chat, ids.trigger, ids.manual, ids.sub]))
+      expect(live).not.toContain(ids.empty)
+      expect(live).not.toContain(ids.procedure)
+      expect((await get('live=false&limit=100')).total).toBe((await get('limit=100')).total)
+      expect((await t.req('GET', '/api/sessions?live=maybe')).status).toBe(400)
+    })
+
     it('derives where each session came from', async () => {
       const all = await get('excludeRoles=none&limit=100')
       const from = Object.fromEntries(all.items.map((x) => [x.session.id, x.startedFrom]))

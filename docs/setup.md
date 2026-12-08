@@ -25,6 +25,51 @@ shows a one-time link for them until they've signed in. Signing in gives a
 session that lasts 14 days and renews with use. Admins invite everyone else
 from Settings → People and access.
 
+## Sign in with Slack
+
+People who only use Slack can sign in with it, without a sign-in link. Those
+who have an access sign in as usual; everyone else the Slack integration knows
+(access `none`) signs in as a **guest** and sees only what was shared with
+them, or with the whole company, and their own DMs with employees
+([spec](spec.md#guests)). Nobody new is created by signing in.
+
+1. **A Slack app.** At <https://api.slack.com/apps>, create an app in your
+   workspace ("From scratch"), or use one of your employees' apps. Sign-in
+   only needs its OAuth credentials, not its bot.
+2. **OAuth & Permissions.** Under *Redirect URLs*, add
+   `<PUBLIC_URL>/auth/slack/callback`, e.g.
+   `https://mp.example.com/auth/slack/callback` (Slack wants https). Under
+   *User Token Scopes*, add `openid`, `email` and `profile`. Install (or
+   reinstall) the app to the workspace.
+3. **Credentials.** *Basic Information → App Credentials* has the Client ID
+   and the Client Secret. Your workspace's team id (`T…`) is in its URL
+   (`https://app.slack.com/client/T…/…`), or under *About this workspace*.
+4. **Configure the harness** in `.env` (the secret is read from the
+   environment only, never shown or logged):
+
+   | Variable | Value |
+   |----------|-------|
+   | `SLACK_SIGNIN_CLIENT_ID` | the app's Client ID, e.g. `1111.2222` |
+   | `SLACK_SIGNIN_CLIENT_SECRET` | the app's Client Secret |
+   | `SLACK_SIGNIN_TEAM_ID` | your workspace's team id, e.g. `T0TEST0001` |
+
+   `PUBLIC_URL` must be set: the redirect URL is built from it. Set all three,
+   or none. Restart, and the sign-in page shows **Sign in with Slack**.
+
+Only accounts of that workspace get in: the signed id_token's team must match.
+The person is matched by their Slack user id (the Slack integration records it
+on people it sees), else by their verified email. Slack guests and people from
+other organisations are refused until an admin gives them an access. Admins
+promote a guest in **Settings → People and access**.
+
+Other features send people here with a return address:
+`<PUBLIC_URL>/auth/signin?next=<path>`. `next` must be a page of the harness,
+or a hand-off route under `/auth/handoff/` (live previews, shared artifacts).
+It goes straight to Slack (one click) when Slack is the only provider (no
+OIDC), when the link was opened from Slack, or with `&provider=slack`;
+`&provider=login` shows the sign-in page. A sign-in lasts 30 days from its
+last use.
+
 ## Model provider
 
 Any OpenAI-compatible Chat Completions API works: set `OPENAI_BASE_URL`,
@@ -38,14 +83,14 @@ an employee.
 
 | Variable | Default | What it does |
 |----------|---------|--------------|
-| `ROUTER_MODEL` | `MODEL` | the model of router contexts (same provider), e.g. a cheaper one: they only decide where work goes; the work they start uses `MODEL` |
+| `ROUTER_MODEL` | `MODEL` | the model of router contexts (same provider), e.g. a cheaper one: they only decide where work goes; the work they start uses the employee's model, else `MODEL`. Unset: router contexts run on their employee's model, else `MODEL` |
 | `ASSISTANT_MODEL` | `MODEL` | the model of the [dashboard assistant](spec.md#the-dashboard-assistant), the sidebar chat of the web UI (same provider) |
 | `DOCS_ROOT` | the checkout (`/app` in the image) | where the assistant and the Docs page read the docs from: a directory with `docs/`, `CONTEXT.md`, `README.md` and `packages/integration-*/README.md` |
 | `SKILL_SOURCES` | `anthropics/skills` | the default [public skill sources](spec.md#public-skill-sources), comma-separated `owner/repo[@ref][/path]` (`none` for none); admins change the list in Skills → Browse → Sources |
 | `GITHUB_TOKEN` | — | a GitHub token for reading public skill sources with a higher rate limit (a global `GITHUB_TOKEN` secret works too) |
 | `TASK_NAMES` | `model` | scheduled tasks and follow-ups made without a name: `model` names them with one short call, `off` takes the instruction's first line (also the fallback when the call fails) |
 | `TASK_NAME_MODEL` | `ROUTER_MODEL`, else `MODEL` | the model that names scheduled tasks, on the same provider |
-| `TASK_DEFAULT_MODEL` | the usual model | the model of [scheduled tasks](spec.md#scheduled-tasks) that don't pin one (same provider); `router` means `ROUTER_MODEL`. Cheaper for simple recurring jobs, weaker for ones that reason over a lot of data |
+| `TASK_DEFAULT_MODEL` | the usual model | the model of [scheduled tasks](spec.md#scheduled-tasks) that don't pin one, when their employee has no model of its own (same provider); `router` means `ROUTER_MODEL`. Cheaper for simple recurring jobs, weaker for ones that reason over a lot of data |
 | `TASK_COMPACT_TOKENS` | `50000` | a scheduled task that keeps one session compacts it before a run whose context is over this many tokens (`0`: never) |
 | `DREAMING_ENABLED` / `DREAMING_CRON` | `true` / `0 3 * * *` | dreaming: nightly memory maintenance per employee ([spec](spec.md#dreaming)) |
 | `DREAMING_MODEL` | `TASK_NAME_MODEL`, else `ROUTER_MODEL`, else `MODEL` | the model of dreaming's review calls (and of the review summary) |
@@ -142,9 +187,15 @@ Every step says what to do, gives the exact values to copy, and is ticked
 only when the harness has checked it for real:
 
 - **Slack:** "Create Slack app" opens Slack with the employee's own manifest
-  (name, scopes, events, request URL). Paste its bot token and signing
-  secret, and the page shows the bot, the channels it's in, whether events
-  arrive, and offers the recommended trigger.
+  (name, scopes, events, request URL, its Home tab, its `/<handle>` slash
+  command and `PUBLIC_URL`'s domain for link previews). Paste its bot token
+  and signing secret, and the page shows the bot, the channels it's in,
+  whether events arrive, and offers the recommended trigger. The Home tab,
+  link previews and the slash command are optional steps, ticked once each is
+  used; link previews need `PUBLIC_URL` on a public domain. In Settings →
+  Employees, set its welcome (on by default: a short how-to DM the first
+  time someone writes to it) and "things to ask". Point people at
+  [Working with AI employees in Slack](slack.md).
 - **Telegram:** create a bot with @BotFather (`/newbot`) and paste its
   token (checked with `getMe`). "Register webhook" points the bot's webhook
   at the harness with a secret token it generates (Telegram needs
@@ -180,8 +231,44 @@ reach. The manual steps are in each integration's README
 
 ## Talk to it from your own AI
 
-The harness is also an MCP server. Your own Claude Code can talk to the
-company's AI employees directly, and gets notified when they reply:
+The harness is also an MCP server. Your own AI (Claude.ai, Claude Desktop,
+ChatGPT, Cursor, Claude Code) can talk to the company's AI employees directly.
+**Settings → Connect an agent** in the web UI walks through it with your
+deployment's URL filled in.
+
+### Sign in with OAuth (recommended)
+
+Agents that support MCP's OAuth sign in by themselves: you give them the URL,
+they open vegan in your browser, you sign in and approve them. vegan is its own
+authorization server ([spec](spec.md#signing-in-apps-with-oauth)); nothing to
+configure, except that `PUBLIC_URL` should be the https address people and the
+apps reach (Claude.ai's servers connect to it, so it must be reachable from the
+internet; the issuer and resource URLs are built from it).
+
+- **Claude.ai and Claude Desktop:** Settings → Connectors → *Add custom
+  connector*. Name `vegan`, URL `<PUBLIC_URL>/mcp`, leave the OAuth client id
+  and secret empty (Claude registers itself), *Add*, then *Connect*. On Team
+  and Enterprise plans an owner adds the connector for the organization first,
+  and each person connects it. For the admin server, add another connector
+  with `<PUBLIC_URL>/mcp/admin` (only admins can approve it).
+- **ChatGPT:** with developer mode on, Settings → Connectors → *Create*, URL
+  `<PUBLIC_URL>/mcp`, authentication OAuth.
+- **Claude Code:**
+
+  ```sh
+  claude mcp add --transport http --scope user vegan <PUBLIC_URL>/mcp
+  ```
+
+  then `/mcp` in Claude Code, pick `vegan`, *Authenticate*.
+- **Cursor and other clients:** a streamable HTTP server with only the URL,
+  e.g. `{ "mcpServers": { "vegan": { "url": "<PUBLIC_URL>/mcp" } } }`.
+
+The app shows up in **Settings → API tokens → Connected apps**, with when it
+was last used; *Disconnect* stops it at once (admins see and disconnect
+everyone's). Behind a reverse proxy, the paths `/.well-known/oauth-*` and
+`/oauth/*` must reach the harness like `/mcp` does.
+
+### Or with a token
 
 ```sh
 npm run token -- --contact <your contact id>     # prints a token once (or Settings → API tokens)

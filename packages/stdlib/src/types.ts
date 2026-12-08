@@ -38,6 +38,8 @@ export interface StdlibPreviewShares {
     port: number
     audience?: unknown
     people?: unknown
+    /** For audience `slack_channel`: the Slack channel id. */
+    slackChannel?: unknown
     expiresIn?: unknown
   }): Promise<Json>
   /** Revokes a share of this session (NotFoundError for any other). */

@@ -1,18 +1,18 @@
 import { timingSafeEqual } from 'node:crypto'
-import { DeniedError, LimitError, MpError } from '@mp/core'
+import { DeniedError, LimitError, MpError, NotFoundError } from '@mp/core'
 import type { ContactData } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
 import type { Context, MiddlewareHandler } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
 import type { Services } from '../services.ts'
 import { contactForToken } from '../tokens.ts'
-import { type Access, accessOf, atLeast } from './access.ts'
+import { type Level, accessOf, atLeast, guestable } from './access.ts'
 import { KNOWLEDGE_GUARD_RULES } from '../knowledge/guard-rules.ts'
 import { mergeGuard } from '../local-projects/access.ts'
 import { ownSchedule } from '../schedules/index.ts'
 import { RateLimiter } from './rate-limit.ts'
-import { resolveAuthSession } from './sessions.ts'
-import { ChatVisibility, type Viewer } from './visibility.ts'
+import { SESSION_TTL_MS, resolveAuthSession } from './sessions.ts'
+import { ChatVisibility, type PrivateMark, type Viewer, markOf } from './visibility.ts'
 
 /** The session cookie: httpOnly, SameSite=Lax, Path=/, Secure over https. */
 export const SESSION_COOKIE = 'mp_session'
@@ -25,7 +25,8 @@ export interface Principal {
   contactId: string
   name: string
   email?: string
-  access: Access
+  /** `guest`: signed in with Slack without an access (docs/spec.md "Guests"); only `need: 'guest'` routes admit them. */
+  access: Level
   /** A session cookie (web UI) or a bearer token (scripts, agents, MCP). */
   via: 'session' | 'token'
 }
@@ -50,8 +51,11 @@ export const maybePrincipal = (c: Context): Principal | undefined => c.get(PRINC
 
 // ── The guard table ─────────────────────────────────────────────────────────
 
-/** What a route needs: nothing (`public`, it checks credentials itself if any), or at least this access. */
-export type Need = 'public' | Access
+/**
+ * What a route needs: nothing (`public`, it checks credentials itself if any), or at least this access.
+ * `guest` admits guests too: only routes that serve what was shared with them (their `check` decides what).
+ */
+export type Need = 'public' | Level
 
 export interface GuardContext {
   c: Context
@@ -104,6 +108,40 @@ const readableRun = async ({ principal, params, s }: GuardContext) => {
   await new ChatVisibility(s).requireRun(viewerOf(principal), params.id ?? '')
 }
 
+/**
+ * What a guest may read of a session: only private work they're in (their own DMs with an employee,
+ * docs/spec.md "Guests"), never the company's other sessions. Everyone else: the usual private-session rule.
+ * 404 either way, so a guest learns nothing about sessions they may not read.
+ */
+const guestReadableSession = async (g: GuardContext) => {
+  if (g.principal.access !== 'guest') return readableSession()(g)
+  const id = g.params.id ?? ''
+  const session = await g.s.sessions.get(id)
+  if (!session || !(await guestReadsMark(g, markOf(session)))) throw new NotFoundError('session', id)
+}
+
+/** The detail of a session (admins outside its DM get it redacted), with the guest rule above. */
+const guestReadableSessionDetail = async (g: GuardContext) => {
+  if (g.principal.access !== 'guest') return readableSession(true)(g)
+  return guestReadableSession(g)
+}
+
+/** A run's history: for a guest, a run of a session they may read (and the run's own marker). */
+const guestReadableRun = async (g: GuardContext) => {
+  if (g.principal.access !== 'guest') return readableRun(g)
+  const id = g.params.id ?? ''
+  const run = await g.s.sessions.getRun(id)
+  const session = run ? await g.s.sessions.get(run.data.sessionId) : null
+  if (!run || !session || !(await guestReadsMark(g, markOf(session))) || !(await guestReadsMark(g, markOf(run), true)))
+    throw new NotFoundError('run', id)
+}
+
+/** Whether a guest is in a private marker. No marker: only when `unmarkedOk` (a run of a private session). */
+async function guestReadsMark({ principal, s }: GuardContext, mark: PrivateMark | null, unmarkedOk = false) {
+  if (!mark) return unmarkedOk
+  return new ChatVisibility(s).canReadMark({ contactId: principal.contactId }, mark)
+}
+
 const all =
   (...checks: NonNullable<GuardRule['check']>[]) =>
   async (g: GuardContext) => {
@@ -117,6 +155,7 @@ const all =
  */
 export const GUARD_RULES: GuardRule[] = [
   // Public: health, sign-in, webhooks (their signature is the auth), MCP (own bearer auth), metrics (own check).
+  // The OAuth endpoints (/oauth/*, /.well-known/*: src/oauth) are outside /api, so public too: they check their own.
   { method: 'GET', path: '/healthz', need: 'public' },
   { method: 'GET', path: '/readyz', need: 'public' },
   // The deep health check a deploy guard polls (src/http/features.ts): counts only, no details.
@@ -128,13 +167,34 @@ export const GUARD_RULES: GuardRule[] = [
   { method: '*', path: '/mcp/admin', need: 'public' },
   { method: 'GET', path: '/metrics', need: 'public' },
 
+  // Guests (docs/spec.md "Guests") get these and nothing else: who they are, signing out, what was shared with
+  // them, and their own DMs' private work. Each check keeps them to that. A new guest route is a deliberate choice:
+  // test/guests.test.ts lists every one.
+  { method: 'GET', path: '/api/me', need: 'guest' },
+  { method: 'POST', path: '/api/auth/logout', need: 'guest' },
+  { method: 'GET', path: '/api/shared', need: 'guest' },
+  { method: 'GET', path: '/api/sessions/:id', need: 'guest', check: guestReadableSessionDetail },
+  { method: 'GET', path: '/api/sessions/:id/history', need: 'guest', check: guestReadableSession },
+  { method: 'GET', path: '/api/sessions/:id/runs', need: 'guest', check: guestReadableSession },
+  { method: 'GET', path: '/api/runs/:id/history', need: 'guest', check: guestReadableRun },
+  // An artifact shared with them (named, their channels, a Slack channel they're in, the company): its page, a token to
+  // open it, and its page's runtime calls as themselves. The handlers answer 404 for anything not shared with them.
+  { method: 'GET', path: '/api/artifacts/:id', need: 'guest' },
+  { method: 'POST', path: '/api/artifacts/:id/open', need: 'guest' },
+  { method: 'POST', path: '/api/artifacts/:id/rpc', need: 'guest' },
+
   // Your own sign-in and tokens (tokens for others: admins, checked by the handler).
-  { method: 'GET', path: '/api/me', need: 'viewer' },
-  { method: 'POST', path: '/api/auth/logout', need: 'viewer' },
   { method: 'GET', path: '/api/auth/tokens', need: 'viewer' },
   { method: 'POST', path: '/api/auth/tokens', need: 'viewer' },
   { method: 'DELETE', path: '/api/auth/tokens/:id', need: 'viewer' },
   { method: 'POST', path: '/api/mcp/tokens', need: 'viewer' },
+  // Apps signed in with OAuth (src/oauth): the consent screen and your connected apps (others': admins, by the handler).
+  // Approving needs a web sign-in (the handler), so a token can't approve an app for its person.
+  { method: 'GET', path: '/api/oauth/requests/:id', need: 'viewer' },
+  { method: 'POST', path: '/api/oauth/requests/:id/approve', need: 'viewer' },
+  { method: 'POST', path: '/api/oauth/requests/:id/deny', need: 'viewer' },
+  { method: 'GET', path: '/api/oauth/apps', need: 'viewer' },
+  { method: 'DELETE', path: '/api/oauth/apps/:id', need: 'viewer' },
   // The provider's models, for the model pickers (src/http/models.ts).
   { method: 'GET', path: '/api/models', need: 'viewer' },
   // The dashboard assistant (src/assistant): your own conversation; writing to it is for members, as in chat.
@@ -185,6 +245,10 @@ export const GUARD_RULES: GuardRule[] = [
   // Knowledge edits: members for knowledge kinds; employees, triggers, limits, settings: admins.
   // A session's document and title are knowledge too (its other fields, e.g. its tools, are not: see api.ts).
   { method: 'PATCH', path: '/api/records/session/:id', need: 'member' },
+  // Adding and removing people is for admins (as on /api/people): a contact is who signs in and who is heard in
+  // integrations. Members edit people's profiles, not their email or handles (checked by the handler, src/http/api.ts).
+  { method: 'POST', path: '/api/records/contact', need: 'admin' },
+  { method: 'DELETE', path: '/api/records/contact/:id', need: 'admin' },
   { method: 'POST', path: '/api/records/:kind', need: knowledge },
   { method: 'PATCH', path: '/api/records/:kind/:id', need: knowledge },
   { method: 'DELETE', path: '/api/records/:kind/:id', need: knowledge },
@@ -243,9 +307,6 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'GET', path: '/api/previews/shares', need: 'admin' },
   // Artifacts (src/artifacts): opening one is a token for yourself (viewers too: the handler checks it's shared with
   // you); sharing is for members (the handler: admins and the person it was made for); deleting for admins.
-  { method: 'POST', path: '/api/artifacts/:id/open', need: 'viewer' },
-  // A page's runtime call is the viewer's own (whoever it is shared with, checked by the handler, for what it declared).
-  { method: 'POST', path: '/api/artifacts/:id/rpc', need: 'viewer' },
   { method: 'PUT', path: '/api/artifacts/:id/sharing', need: 'member' },
   { method: 'POST', path: '/api/artifacts/:id/public', need: 'member' },
   { method: 'DELETE', path: '/api/artifacts/:id', need: 'admin' },
@@ -415,9 +476,14 @@ export function checkCsrf(c: Context, s: Services): void {
   throw new DeniedError('cross-site request refused (send it from the web UI, or use a bearer token)')
 }
 
-async function principalFor(s: Services, contactId: string, via: Principal['via']): Promise<Principal | null> {
+/**
+ * The principal of a contact, with their current access. A guest sign-in (`guest`) of someone without an
+ * access is a guest; anything else of someone without one (a token, a session from before an admin took their
+ * access away) is nobody.
+ */
+async function principalFor(s: Services, contactId: string, via: Principal['via'], guest = false): Promise<Principal | null> {
   const contact = (await s.directory.contacts.get(contactId)) as StoredRecord<ContactData> | null
-  const access = accessOf(contact)
+  const access: Level | null = accessOf(contact) ?? (guest && guestable(contact) ? 'guest' : null)
   if (!contact || !access) return null
   return {
     contactId,
@@ -433,11 +499,15 @@ async function principalFor(s: Services, contactId: string, via: Principal['via'
  * src/assistant): the `Request` object itself is the credential, so nothing outside the process
  * can claim one. The person's access is read fresh, as for a token.
  */
-const IN_PROCESS = new WeakMap<Request, string>()
+const IN_PROCESS = new WeakMap<Request, { contactId: string; refuse?: (method: string, path: string) => string | null }>()
 
-/** Marks a request this process builds as made by `contactId` (with their current access, never more). */
-export function asContact(req: Request, contactId: string): Request {
-  IN_PROCESS.set(req, contactId)
+/**
+ * Marks a request this process builds as made by `contactId` (with their current access, never more). `refuse` says
+ * why a route is closed to the caller (the assistant's blocked routes); the guard asks it with the path as routed,
+ * after decoding, so no spelling of a path gets past it.
+ */
+export function asContact(req: Request, contactId: string, refuse?: (method: string, path: string) => string | null): Request {
+  IN_PROCESS.set(req, { contactId, ...(refuse ? { refuse } : {}) })
   return req
 }
 
@@ -448,7 +518,7 @@ export function asContact(req: Request, contactId: string): Request {
  */
 export async function authenticate(c: Context, s: Services): Promise<Principal | null> {
   const inProcess = IN_PROCESS.get(c.req.raw)
-  if (inProcess) return principalFor(s, inProcess, 'token')
+  if (inProcess) return principalFor(s, inProcess.contactId, 'token')
   const bearer = bearerOf(c)
   if (bearer) {
     const contactId = await contactForToken(s.records, bearer)
@@ -458,9 +528,21 @@ export async function authenticate(c: Context, s: Services): Promise<Principal |
   if (!cookie) return null
   const session = await resolveAuthSession(s, cookie)
   if (!session) return null
-  const p = await principalFor(s, session.contactId, 'session')
-  if (p && session.rotated) setSessionCookies(c, s, session.rotated, 14 * 24 * 3600)
+  const p = await principalFor(s, session.contactId, 'session', session.guest === true)
+  if (p && session.rotated) setSessionCookies(c, s, session.rotated, Math.floor(SESSION_TTL_MS / 1000))
   return p
+}
+
+/**
+ * The signed-in principal on any route, public ones included (the guard doesn't look at credentials there):
+ * for routes under `/auth/handoff/` and the like, which send someone without a sign-in to sign in first.
+ */
+export async function signedIn(c: Context, s: Services): Promise<Principal | null> {
+  const p = maybePrincipal(c)
+  if (p) return p
+  const found = await authenticate(c, s)
+  if (found) c.set(PRINCIPAL as never, found as never)
+  return found
 }
 
 /**
@@ -473,6 +555,8 @@ export function guard(s: Services, opts: GuardOptions = {}): MiddlewareHandler {
   const rules = compileRules(opts.rules ?? GUARD_RULES)
   const failures = new RateLimiter(opts.maxFailures ?? 30, 60_000, () => s.clock.now())
   return async (c, next) => {
+    const why = IN_PROCESS.get(c.req.raw)?.refuse?.(c.req.method, c.req.path)
+    if (why) throw new DeniedError(`not available here: ${why}`)
     const hit = matchRule(rules, c.req.method, c.req.path)
     const need = hit ? (typeof hit.rule.need === 'function' ? hit.rule.need(hit.params) : hit.rule.need) : 'public'
     const hasCredentials = IN_PROCESS.has(c.req.raw) || !!bearerOf(c) || !!getCookie(c, SESSION_COOKIE)
@@ -497,7 +581,11 @@ export function guard(s: Services, opts: GuardOptions = {}): MiddlewareHandler {
     const p = maybePrincipal(c)
     if (!p) throw new UnauthorizedError()
     if (!atLeast(p.access, need))
-      throw new DeniedError(`${need === 'admin' ? 'admins' : 'members'} only: you are signed in as a ${p.access}`)
+      throw new DeniedError(
+        p.access === 'guest'
+          ? 'guests open only what was shared with them: ask an admin for an access to see more'
+          : `${need === 'admin' ? 'admins' : 'members'} only: you are signed in as a ${p.access}`,
+      )
     if (hit?.rule.check) await hit.rule.check({ c, principal: p, params: hit.params, s })
     return next()
   }

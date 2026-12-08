@@ -1074,6 +1074,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       people: 'the people listed',
       company: 'everyone in the company who signs in',
       public: 'anyone with the link, without signing in',
+      slack_channel: 'the members of that Slack channel (they sign in with Slack the first time)',
     }
     const until = x.expiresAt as string
     return {
@@ -1082,6 +1083,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       ...(x.audience === 'people' ? { links } : {}),
       port: x.port as number,
       audience: x.audience as string,
+      ...(typeof x.slackChannel === 'string' ? { slackChannel: x.slackChannel } : {}),
       status,
       expiresAt: until,
       ...(typeof x.accessCount === 'number' && x.accessCount ? { opened: x.accessCount } : {}),
@@ -1091,7 +1093,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           : status !== 'active'
             ? `This share is ${status}.`
             : x.audience === 'people'
-              ? `Each person has their own link (no sign-in needed): send each one only their own url, in a direct message or by @mentioning them, e.g. [Open the app](url). Don't post them where others read: a forwarded link opens the app for whoever has it until ${until}. Post each url exactly as it is, never build or guess a host.`
+              ? `Each person has their own link (no sign-in needed): send each one only their own url, in a 1:1 direct message, e.g. [Open the app](url). Never post a personal link in a channel, a thread or a group DM (Slack refuses it there): a forwarded link opens the app as that person until ${until}. For a channel, share with it (audience slack_channel) and post the plain url. Post each url exactly as it is, never build or guess a host.`
               : `Post url exactly as it is, e.g. [Open the app](url): it opens the app full-screen for ${who[x.audience as string] ?? 'its audience'} until ${until}. Never build or guess another host.`,
     }
   }
@@ -1101,12 +1103,16 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       {
         name: 'env.share',
         description:
-          "Share a port of your environment like ngrok, when you run something for people (they open the running app full-screen). Default: the person who asked you, with their own link (no sign-in needed). audience: people (the contact ids in people: each gets a personal link, default 7 days), session (people who can read this session sign in), company (everyone who signs in) or public (no sign-in; only where the deployment allows it, after an admin approves). Post the url (or each person's own link from links, privately) exactly as returned, never guess a host. expiresIn: e.g. '2 hours', '3 days' (default 24 hours, 7 days for people; at most 30 days). The share ends with the environment (env.down) or env.unshare.",
+          "Share a port of your environment like ngrok, when you run something for people (they open the running app full-screen). Default: where you were asked. Asked in a Slack channel, thread or group DM: its members (slack_channel), and you post the plain url there; they sign in with Slack the first time. Asked in a DM, or anywhere else: the person who asked, with their own link (no sign-in needed) that you send only to them, 1:1. audience: people (the contact ids in people: each gets a personal link, default 7 days), slack_channel (the members of channel, a Slack channel id, default the one you were asked in; 7 days), session (people who can read this session sign in), company (everyone who signs in) or public (no sign-in; only where the deployment allows it, after an admin approves). Post the url exactly as returned, never guess a host, and never a personal link where others read. expiresIn: e.g. '2 hours', '3 days' (default 24 hours, 7 days for people and Slack channels; at most 30 days). The share ends with the environment (env.down) or env.unshare.",
         effect: 'non_idempotent',
         params: {
           properties: {
             port: { type: 'number', description: 'Which exposed port. Default: the only one.' },
-            audience: { type: 'string', enum: ['people', 'session', 'company', 'public'] },
+            audience: { type: 'string', enum: ['people', 'slack_channel', 'session', 'company', 'public'] },
+            channel: {
+              type: 'string',
+              description: 'For slack_channel: the Slack channel id (C… or G…). Default: the conversation you were asked in.',
+            },
             people: {
               type: 'array',
               items: { type: 'string' },
@@ -1126,17 +1132,30 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           return fail(
             'public shares are off in this deployment: share with people (each gets their own link) or with those who sign in (session, company)',
           )
-        // Nobody named: the person who asked for this work, with their own link; without one, the session's readers.
+        // Nobody named: where it was asked. A Slack channel or group DM: its members, with the plain link posted there
+        // (personal links never go where others read). Else the person who asked, with their own link; else the
+        // session's readers.
         let audience = a.audience as string | undefined
         let people = a.people as unknown
+        const run = await kit.deps.sessions.getRun(ctx.runId).catch(() => null)
+        const askedIn = await slackConversationOf(kit, run?.data.cause.eventId)
+        let slackChannel = typeof a.channel === 'string' && a.channel.trim() ? a.channel.trim() : undefined
         if (audience === undefined && people === undefined) {
-          const requester = (await kit.deps.sessions.getRun(ctx.runId).catch(() => null))?.data.requesterId
+          const requester = run?.data.requesterId
           const contact = requester ? await kit.deps.directory.contacts.get(requester).catch(() => null) : null
-          if (contact?.data.kind === 'person') {
+          if (askedIn && !askedIn.oneToOne) {
+            audience = 'slack_channel'
+            slackChannel ??= askedIn.channel
+          } else if (contact?.data.kind === 'person') {
             audience = 'people'
             people = [contact.id]
           } else audience = 'session'
         } else if (audience === undefined) audience = 'people'
+        if (audience === 'slack_channel') {
+          slackChannel ??= askedIn && !askedIn.oneToOne ? askedIn.channel : undefined
+          if (!slackChannel)
+            return fail('slack_channel needs channel: the Slack channel id (C… or G…); for a DM, share with the person (people)')
+        }
         const out = await kit.once('env.share', ctx, async () =>
           shareOut(
             await shares.create({
@@ -1145,6 +1164,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
               port,
               audience,
               ...(people !== undefined ? { people } : {}),
+              ...(audience === 'slack_channel' && slackChannel ? { slackChannel } : {}),
               ...(a.expiresIn !== undefined ? { expiresIn: a.expiresIn } : {}),
             }),
           ),
@@ -1316,6 +1336,28 @@ export function gitHint(stderr: string): string | undefined {
   if (/(FETCH_HEAD|\.git\/[^:]*): Read-only file system/i.test(stderr))
     return "This repository copy is read-only and pinned to the commit env.up mounted: it can't fetch. For newer code, env.down then env.up to mount it again, or read the branch with the git host's tools (mcp.gitlab.get_file or mcp.github.get_file)."
   return undefined
+}
+
+/**
+ * The Slack conversation a run was asked in (its cause event's subject, `slack:<channel>/<ts>`), and whether it's
+ * one person's (a DM): links shared there go to its members, and personal links only into a DM.
+ */
+async function slackConversationOf(
+  kit: {
+    deps: {
+      events: { get(id: string): Promise<{ data: { subject?: { system: string; id: string }; payload?: unknown } } | null> }
+    }
+  },
+  eventId: string | undefined,
+): Promise<{ channel: string; oneToOne: boolean } | null> {
+  if (!eventId) return null
+  const event = await kit.deps.events.get(eventId).catch(() => null)
+  const subject = event?.data.subject
+  if (subject?.system !== 'slack') return null
+  const channel = subject.id.split('/')[0] ?? ''
+  if (!/^[CDG][A-Z0-9]+$/.test(channel)) return null
+  const type = (event?.data.payload as { channel_type?: unknown } | undefined)?.channel_type
+  return { channel, oneToOne: channel.startsWith('D') || type === 'im' }
 }
 
 /** A file or directory shared with the employee, as an environment mounts it. */

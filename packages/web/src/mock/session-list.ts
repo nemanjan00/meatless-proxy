@@ -132,8 +132,19 @@ export function mockQuerySessions(db: MockDb, q: SessionListQuery): Session[] {
           .map((r) => r.data.sessionId),
       ])
     : null
+  const live = q.live
+    ? new Set([
+        ...records<RunData>(db, 'run')
+          .filter((r) => ['queued', 'running', 'suspended', 'paused'].includes(String(r.data.state)))
+          .map((r) => r.data.sessionId),
+        ...records<SessionData>(db, 'session')
+          .filter((s) => s.data.status === 'waiting')
+          .map((s) => s.id),
+      ])
+    : null
   const items = records<SessionData>(db, 'session').filter(
     (s) =>
+      (!live || live.has(s.id)) &&
       (!q.employeeId || s.data.employeeId === q.employeeId) &&
       (!statuses || statuses.includes(s.data.status)) &&
       (!q.rootId || s.data.rootId === q.rootId) &&

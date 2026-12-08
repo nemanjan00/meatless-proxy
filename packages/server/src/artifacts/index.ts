@@ -6,10 +6,11 @@ import type { ContactData } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
 import { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
-import { accessOf } from '../auth/access.ts'
+import { accessOf, guestable } from '../auth/access.ts'
 import { SESSION_COOKIE, principalOf, type Principal } from '../auth/guard.ts'
 import { ChatVisibility } from '../auth/visibility.ts'
 import { BadRequestError, jsonBody } from '../http/util.ts'
+import { mayOpenAsSlackChannelMember } from '../integrations/slack-members.ts'
 import { previewOrigin } from '../previews/origins.ts'
 import type { Previews } from '../previews/index.ts'
 import type { Services } from '../services.ts'
@@ -23,7 +24,7 @@ export * from './tokens.ts'
 
 /**
  * Whether any of these contacts may open an artifact as members of a Slack channel (the `slack_channel` audience,
- * docs/spec.md#artifacts). The Slack integration provides it; until it does, nobody gets in that way.
+ * docs/spec.md#artifacts), in place of the Slack integration's own check (`mayOpenAsSlackChannelMember`).
  */
 export type SlackChannelAudience = (channelId: string, contactIds: string[]) => Promise<boolean>
 
@@ -38,7 +39,7 @@ export interface ArtifactServing {
   viewable: boolean
   /** The artifact origin for a request that reached the harness at `host`. */
   origin(host: string): string
-  /** Plugs in the check of the `slack_channel` audience (the Slack integration's channel membership). */
+  /** Replaces the check of the `slack_channel` audience (null: the Slack integration's channel membership again). */
   setSlackChannelAudience(check: SlackChannelAudience | null): void
 }
 
@@ -47,6 +48,23 @@ export interface ArtifactServing {
  * tokens for signed-in viewers who may see an artifact; the bytes are served by the preview listener, on its own
  * origin (`artifacts.<PREVIEW_DOMAIN>`, or the preview port), never on the harness's.
  */
+/**
+ * What the artifact access check needs besides the artifact: harness chat channel membership, and Slack channel
+ * membership now (the owner employee's bot lists the members, cached at most 5 minutes).
+ */
+export function artifactViewFacts(s: Pick<Services, 'chat' | 'integrations'>): ViewFacts {
+  return {
+    async inChannel(channelId, ids) {
+      const members = await s.chat.members(channelId).catch(() => [])
+      return members.some((m) => m.kind === 'contact' && ids.includes(m.id))
+    },
+    async inSlackChannel(channelId, ids, employeeId) {
+      for (const id of ids) if (await mayOpenAsSlackChannelMember(s, id, channelId, employeeId)) return true
+      return false
+    },
+  }
+}
+
 export function createArtifactServing(s: Services, previews: Previews): ArtifactServing {
   const config = s.config
   const arts = s.artifacts
@@ -57,14 +75,14 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
   const visibility = new ChatVisibility(s)
   const viewable = previews.listenerAvailable
 
+  // The Slack integration's membership check, unless one is plugged in instead (`setSlackChannelAudience`).
   let slackAudience: SlackChannelAudience | null = null
+  const base = artifactViewFacts(s)
   const facts: ViewFacts = {
-    async inChannel(channelId, ids) {
-      const members = await s.chat.members(channelId).catch(() => [])
-      return members.some((m) => m.kind === 'contact' && ids.includes(m.id))
-    },
-    async inSlackChannel(channelId, ids) {
-      return slackAudience ? slackAudience(channelId, ids).catch(() => false) : false
+    inChannel: base.inChannel,
+    async inSlackChannel(channelId, ids, employeeId) {
+      if (slackAudience) return slackAudience(channelId, ids).catch(() => false)
+      return base.inSlackChannel ? base.inSlackChannel(channelId, ids, employeeId) : false
     },
   }
   const glue = createRuntimeGlue(s)
@@ -80,7 +98,8 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     const hit = cache.get(key)
     if (hit && s.clock.now() - hit.at < ACCESS_CACHE_MS) return hit.ok
     const contact = (await s.directory.contacts.get(contactId)) as StoredRecord<ContactData> | null
-    const access = accessOf(contact)
+    // Guests (signed in with Slack, no access of their own) open what was shared with them too.
+    const access = accessOf(contact) ?? (guestable(contact) ? 'guest' : null)
     const ok = !!access && (await arts.canView(a, { contactId, admin: access === 'admin' }, facts))
     if (cache.size > 10_000) cache.clear()
     cache.set(key, { at: s.clock.now(), ok })
@@ -159,12 +178,14 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     if (sh.company)
       return { level: 'company', people: sh.contacts.length, channels: sh.channels.length, label: 'Everyone signed in' }
     const requester = a.data.requesterId ? await nameOf('contact', a.data.requesterId) : undefined
-    if (!sh.contacts.length && !sh.channels.length)
+    const slack = sh.slackChannels ?? []
+    if (!sh.contacts.length && !sh.channels.length && !slack.length)
       return { level: 'private', people: 0, channels: 0, label: requester ? `${requester} and admins` : 'Admins only' }
     const parts: string[] = []
     if (sh.contacts.length) parts.push(sh.contacts.length === 1 ? '1 person' : `${sh.contacts.length} people`)
     for (const ch of sh.channels.slice(0, 2)) parts.push((await nameOf('channel', ch)) ?? 'a channel')
     if (sh.channels.length > 2) parts.push(`${sh.channels.length - 2} more channels`)
+    if (slack.length) parts.push(slack.length === 1 ? 'a Slack channel' : `${slack.length} Slack channels`)
     return {
       level: 'shared',
       people: sh.contacts.length,
@@ -248,6 +269,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
           a.data.sharing.channels.map(async (id) => ({ id, name: (await nameOf('channel', id)) ?? id })),
         ),
         company: a.data.sharing.company,
+        ...(a.data.sharing.slackChannels?.length ? { slackChannels: a.data.sharing.slackChannels.map((id) => ({ id })) } : {}),
       },
       public: {
         enabled: arts.publicLinks,

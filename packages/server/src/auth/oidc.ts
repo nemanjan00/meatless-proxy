@@ -19,6 +19,8 @@ export interface OidcSettings {
    * (case-insensitive). It is also sent as the `hd` hint, which only filters Google's account chooser.
    */
   hostedDomain?: string
+  /** Extra parameters for the authorization URL, e.g. Slack's `team` (a hint: `finish()` callers check the claims). */
+  authParams?: Record<string, string>
 }
 
 export interface OidcDeps {
@@ -49,6 +51,16 @@ export interface OidcPending {
 export interface OidcIdentity {
   sub: string
   email: string
+  /** The person's name, when the provider shares it. */
+  name?: string
+}
+
+/** Everything `verify()` learned: the id_token's claims, and the email when the provider shared one. */
+export interface OidcResult {
+  claims: Record<string, unknown>
+  email?: string
+  /** False when the provider says the email isn't verified (or sent none): don't match people by it then. */
+  emailVerified: boolean
 }
 
 export class OidcError extends Error {
@@ -119,6 +131,7 @@ export class OidcClient {
       code_challenge_method: 'S256',
       // A hint only (anyone can remove it from the URL): finish() checks the signed `hd` claim.
       ...(this.settings.hostedDomain ? { hd: this.settings.hostedDomain } : {}),
+      ...this.settings.authParams,
     }
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
     return { url: url.toString(), pending }
@@ -126,6 +139,18 @@ export class OidcClient {
 
   /** Handles the callback: checks the state, exchanges the code, verifies the id_token and returns who signed in. */
   async finish(query: { code?: string; state?: string; error?: string }, pending: OidcPending | null): Promise<OidcIdentity> {
+    const { claims, email, emailVerified } = await this.verify(query, pending)
+    if (!email) throw new OidcError('the provider did not share an email address')
+    if (!emailVerified) throw new OidcError('the email address is not verified')
+    const name = typeof claims.name === 'string' && claims.name.trim() ? claims.name.trim().slice(0, 120) : undefined
+    return { sub: String(claims.sub), email, ...(name ? { name } : {}) }
+  }
+
+  /**
+   * The callback without the email requirement: checks the state, exchanges the code (with the PKCE verifier),
+   * verifies the id_token (signature, issuer, audience, expiry, nonce) and the hosted domain, and returns the claims.
+   */
+  async verify(query: { code?: string; state?: string; error?: string }, pending: OidcPending | null): Promise<OidcResult> {
     if (query.error) throw new OidcError(`the provider refused: ${query.error}`)
     if (!pending || pending.exp <= this.now()) throw new OidcError('the sign-in took too long or was not started here')
     if (!query.state || !safeEqual(query.state, pending.state)) throw new OidcError('state does not match')
@@ -158,18 +183,18 @@ export class OidcClient {
     let email = typeof claims.email === 'string' ? claims.email : undefined
     let verified = claims.email_verified
     if (!email && d.userinfo_endpoint && tokens.access_token) {
-      const info = (await this.getJson(d.userinfo_endpoint, { authorization: `Bearer ${tokens.access_token}` })) as Record<
-        string,
-        unknown
-      >
+      // Without it there is just no email: a provider that matches people another way (Slack's user id) still works.
+      const info = ((await this.getJson(d.userinfo_endpoint, { authorization: `Bearer ${tokens.access_token}` }).catch(
+        () => ({}),
+      )) ?? {}) as Record<string, unknown>
       if (info.sub === claims.sub && typeof info.email === 'string') {
         email = info.email
         verified = info.email_verified
       }
     }
-    if (!email) throw new OidcError('the provider did not share an email address')
-    if (verified === false || verified === 'false') throw new OidcError('the email address is not verified')
-    return { sub: String(claims.sub), email }
+    // A provider that doesn't say counts as verified (it only shares addresses it checked), as before.
+    const emailVerified = !!email && verified !== false && verified !== 'false'
+    return { claims, ...(email ? { email } : {}), emailVerified }
   }
 
   /** Verifies an id_token's signature (RS256 or ES256, key from the JWKS) and its claims. Returns the claims. */

@@ -198,6 +198,8 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
   const accessCache = new Map<string, { at: number; ok: boolean }>()
   /** Upgraded connections: the HTTP server doesn't close those itself. */
   const tunnels = new Set<Duplex>()
+  /** The grant each open client socket was let in with: checked again while it stays open. */
+  const opened = new Map<Duplex, PreviewScope>()
   const log = deps.logger
   const shareCache = new Map<string, { at: number; ok: boolean }>()
   const shareTries = new RateLimiter(SHARE_EXCHANGE_LIMIT, 60_000, deps.now)
@@ -605,6 +607,11 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://preview.invalid')
+    // A service worker controls every page under its scope on its origin. In port mode one origin serves every
+    // preview, desktop and artifact, so one app's worker would see (and could answer for) all of them, tokens and
+    // keys in their URLs included. In domain mode each app has an origin of its own, so only the reserved paths refuse.
+    if (req.headers['service-worker'] === 'script' && (deps.mode.kind === 'port' || url.pathname.startsWith(RESERVED_PREFIX)))
+      return page(req, res, 403, 'service workers are not served on this origin')
     if (url.pathname === PREVIEW_AUTH_PATH) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return page(req, res, 405, 'method not allowed')
       return exchange(req, res, url)
@@ -652,6 +659,8 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
     }
     const r = desk ? await resolveDesktop(req, desk.envId, desk.port) : await resolve(req)
     if (!r.ok) return refuseUpgrade(socket, r.status)
+    opened.set(socket, r.grant)
+    socket.once('close', () => opened.delete(socket))
     if (deps.onUse) {
       const { envId } = r.grant
       deps.onUse(envId, 1)
@@ -703,6 +712,25 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
     })
   }
 
+  /**
+   * Open sockets keep going after the request that opened them: a revoked share, a person taken off it, or a viewer
+   * who lost access would keep their hot reload or desktop. Their grants are checked again, and refused ones closed.
+   */
+  const recheck = async (only?: (g: PreviewScope) => boolean) => {
+    for (const [socket, grant] of opened) {
+      if (only && !only(grant)) continue
+      const ok = grant.desktop ? await viewerMayPreview(grant.contactId) : await grantAllowed(grant)
+      if (!ok) {
+        opened.delete(socket)
+        socket.destroy()
+      }
+    }
+  }
+  const sweep = setInterval(() => {
+    recheck().catch((e) => log.warn('preview socket recheck failed', { err: errorMessage(e) }))
+  }, ACCESS_CACHE_MS)
+  sweep.unref?.()
+
   const server = createServer((req, res) => {
     handle(req, res).catch((e) => {
       log.error('preview request failed', { err: errorMessage(e) })
@@ -720,8 +748,13 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
     server,
     forgetShare(shareId: string) {
       for (const k of shareCache.keys()) if (k.startsWith(`${shareId}\0`)) shareCache.delete(k)
+      recheck((g) => g.shareId === shareId).catch((e) =>
+        log.warn('preview socket recheck failed', { shareId, err: errorMessage(e) }),
+      )
     },
     close() {
+      clearInterval(sweep)
+      opened.clear()
       agent.destroy()
       for (const t of tunnels) t.destroy()
       tunnels.clear()

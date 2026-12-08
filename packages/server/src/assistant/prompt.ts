@@ -95,8 +95,10 @@ export function cleanPageContext(raw: unknown): AssistantPageContext | undefined
     .slice(0, 300)
   const out: AssistantPageContext = { path }
   if (typeof r.title === 'string' && r.title.trim())
+    // Someone's data (a session's or a doc's title): no newlines or angle brackets, so it can't close the context.
     out.title = r.title
       .replace(/[\r\n]+/g, ' ')
+      .replace(/[<>]/g, '')
       .trim()
       .slice(0, 200)
   if (r.selection && typeof r.selection === 'object' && !Array.isArray(r.selection)) {

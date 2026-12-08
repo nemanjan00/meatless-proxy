@@ -35,7 +35,11 @@ describe('pages against the mock API', () => {
 
   it('Sessions groups rows by status and filters', async () => {
     renderAt('/sessions')
-    const rows = await screen.findAllByTestId('session-row')
+    // Only what's being worked on loads at first; the rest is one click away.
+    const working = (await screen.findAllByTestId('session-row')).length
+    fireEvent.click(await screen.findByTestId('show-idle-sessions'))
+    await waitFor(() => expect(screen.getAllByTestId('session-row').length).toBeGreaterThan(working))
+    const rows = screen.getAllByTestId('session-row')
     expect(rows.length).toBeGreaterThan(15)
     expect(screen.getByRole('heading', { name: /Running/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Contexts' }))
@@ -49,6 +53,10 @@ describe('pages against the mock API', () => {
     expect(screen.getAllByTestId('tool-call').length).toBeGreaterThan(2)
     expect(screen.getByTestId('pointer-entry')).toBeInTheDocument()
     expect(within(screen.getByTestId('properties')).getByText('Billing Bot')).toBeInTheDocument()
+    // The model its runs call, and where that comes from.
+    expect(screen.getByTestId('session-model')).toHaveTextContent(
+      /·\s*(pinned on this session|employee's model|deployment default)/,
+    )
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'tree' }))
     fireEvent.click(screen.getByRole('tab', { name: 'tree' }))
     const tree = await screen.findByTestId('session-tree')

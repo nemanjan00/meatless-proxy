@@ -2,6 +2,7 @@ import { type Clock, errorMessage, type EventBus, type Hooks, type Logger, sleep
 import type { Directory } from '@mp/directory'
 import type { Events, IngestInput } from '@mp/events'
 import type { FilesService } from '@mp/files'
+import type { SlackSurfaces } from '@mp/integration-slack'
 import type { IntegrationEvent, WebhookRequest } from '@mp/mcp'
 import type { Records } from '@mp/records'
 import type { SecretStore } from '@mp/secrets'
@@ -13,9 +14,11 @@ import { createIdentityResolver, defineIdentityKinds, type IdentityResolver } fr
 import type { IdentityLookup } from './identity-lookups.ts'
 import { createInstance, InstanceCache, type IntegrationInstance } from './instances.ts'
 import { defineInteractionKind, interactionStore, noteAnswerEvent, registerAskPolicy } from './interactions.ts'
+import { registerPersonalLinkPolicy } from './personal-links.ts'
 import { registerIntegrationPolicies } from './policies.ts'
 import type { ProvisioningOptions } from './provisioning.ts'
 import { slackGetFileHandler, slackUploadFileHandler } from './slack-files.ts'
+import { createSlackMembership, type SlackMembership } from './slack-members.ts'
 import { INTEGRATION_SPECS, type IntegrationSpec } from './specs.ts'
 import { telegramGetFileHandler, telegramReadMessagesHandler, telegramUploadFileHandler } from './telegram-tools.ts'
 
@@ -26,6 +29,8 @@ export type { IdentityLookup } from './identity-lookups.ts'
 export type { IdentityResolver, ResolvedUser } from './identity.ts'
 export { ADMIN_AVATAR_SOURCE, type AvatarSync, defineAvatarFields } from './avatars.ts'
 export type { IntegrationInstance } from './instances.ts'
+export { mayOpenAsSlackChannelMember, type SlackMembership, SLACK_MEMBERS_TTL_MS } from './slack-members.ts'
+export { hasPersonalLink, isOneToOne, PERSONAL_LINK_MARKERS } from './personal-links.ts'
 export {
   createGithubHookProvisioning,
   createHookProvisioning,
@@ -86,6 +91,17 @@ export interface IntegrationsDeps {
    * reads a file's metadata and upload_file refuses.
    */
   files?: FilesService
+  /** The Home tab's and unfurls' content of an employee's Slack app (src/integrations/slack-home.ts). */
+  slackSurfaces?: (employeeId: string | undefined) => SlackSurfaces | undefined
+  /** After a Slack event of a person is stored: the welcome on their first message (src/integrations/slack-home.ts). */
+  onSlackEvent?: (input: {
+    employeeId: string
+    type: string
+    slackUserId?: string
+    contactId?: string
+    /** When the event was stored. */
+    at?: string
+  }) => Promise<void>
   clock: Clock
   logger: Logger
 }
@@ -119,6 +135,8 @@ export interface Integrations {
   readonly identity: IdentityResolver
   /** Contacts' profile pictures from the integrations' directories (Slack): backfill and refresh (./avatars.ts). */
   readonly avatars: AvatarSync
+  /** Slack channel membership, for the `slack_channel` audience (./slack-members.ts); null without Slack. */
+  readonly slackMembership: SlackMembership | null
   /** Resolves when every webhook ingest in progress has finished (tests, shutdown). */
   idle(): Promise<void>
   close(): Promise<void>
@@ -158,6 +176,7 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     ...(opts.baseUrls?.[spec.name] ? { baseUrl: opts.baseUrls[spec.name] } : {}),
     slackInteractions: (employeeId: string | undefined) => interactionStore(deps.records, employeeId),
+    ...(deps.slackSurfaces ? { slackSurfaces: deps.slackSurfaces } : {}),
   })
   const cache = new InstanceCache({
     secrets: deps.secrets,
@@ -288,6 +307,17 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
     onPosted: (post) => rememberPost(deps.records, deps.clock, post),
   })
 
+  // Personal links stay in 1:1 conversations (./personal-links.ts).
+  const offPersonalLinks = specs.slack ? registerPersonalLinkPolicy(deps.hooks, specs.slack.name) : () => {}
+  const slackMembership = specs.slack
+    ? createSlackMembership({
+        directory: deps.directory,
+        instanceFor: (employeeId) => instanceFor(specs.slack!, employeeId),
+        clock: deps.clock,
+        logger: logger.child({ component: 'slack-members' }),
+      })
+    : null
+
   const offAsk = specs.slack
     ? registerAskPolicy({
         hooks: deps.hooks,
@@ -325,6 +355,20 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
         logger.debug('webhook event ingested', { integration: instance.spec.name, type: e.type, eventId: event.id, created })
         if (created && e.type === 'interaction.answered')
           await noteAnswerEvent(deps.records, e.payload, event.id, who.contactId, logger)
+        // The welcome goes out beside the routing, never in its way.
+        if (created && employeeId && instance.spec.name === 'slack' && deps.onSlackEvent) {
+          const hook = deps
+            .onSlackEvent({
+              employeeId,
+              type: e.type,
+              ...(e.actor?.system === 'slack' ? { slackUserId: e.actor.id } : {}),
+              ...(who.contactId ? { contactId: who.contactId } : {}),
+              at: event.createdAt,
+            })
+            .catch((err) => logger.warn('slack event follow-up failed', { err: errorMessage(err) }))
+          pending.add(hook)
+          void hook.finally(() => pending.delete(hook))
+        }
         return
       } catch (err) {
         if (attempt >= INGEST_ATTEMPTS) throw err
@@ -406,6 +450,7 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
     handleWebhook,
     identity,
     avatars,
+    slackMembership,
     async idle() {
       while (pending.size) await Promise.all([...pending])
       await identity.idle()
@@ -414,6 +459,7 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
       offSecrets()
       offPolicies()
       offAsk()
+      offPersonalLinks()
       await Promise.all([...pending])
       await identity.idle()
       await cache.close()

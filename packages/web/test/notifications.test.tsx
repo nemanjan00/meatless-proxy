@@ -18,6 +18,7 @@ function Where() {
 async function renderAt(path: string, prepare?: (data: Layer) => Promise<void> | void) {
   const data = createMockDataLayer({ now: Date.now() })
   await prepare?.(data)
+  const prefs = vi.spyOn(data.api, 'notificationPrefs')
   render(
     <MemoryRouter initialEntries={[path]}>
       <App data={data} />
@@ -25,6 +26,11 @@ async function renderAt(path: string, prepare?: (data: Layer) => Promise<void> |
     </MemoryRouter>,
   )
   await screen.findByTestId('badge-inbox')
+  // The preferences are their own query: an item pushed before they load is handled with the defaults.
+  await waitFor(() => expect(prefs).toHaveBeenCalled())
+  await act(async () => {
+    await prefs.mock.results[0]!.value
+  })
   return data
 }
 

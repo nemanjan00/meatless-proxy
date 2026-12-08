@@ -60,6 +60,7 @@ import { buildDescriber, describedEvent, enqueueDescriptions } from './image-des
 import { createControl, type Control } from './control.ts'
 import { wireMcpNotifications } from './mcp-in.ts'
 import { enqueueOnIngest, withJobDefaults, QUEUES } from './queues.ts'
+import { sessionModelResolver } from './session-model.ts'
 import { DEFAULT_SETTINGS, SettingNames, createSettings, type Settings } from './settings.ts'
 import { createFeatures, type Features, gatedSkillSources } from './features.ts'
 import { countingLogger, HealthMonitor } from './health.ts'
@@ -67,6 +68,12 @@ import { limitDefaults, PricingStore, runLimitsFor } from './limits.ts'
 import { loadStdlib, type StdlibModule } from './stdlib.ts'
 import { employeeGit, type EmployeeGit } from './git-store.ts'
 import { createIntegrations, type Integrations, type IntegrationsOptions } from './integrations/index.ts'
+import {
+  createSlackSurfaces,
+  defineSlackWelcomeKind,
+  welcomeOnFirstMessage,
+  wireSlackHomeRefresh,
+} from './integrations/slack-home.ts'
 import { createFeedback, type FeedbackService } from './feedback/index.ts'
 import { defineSshFields, ensureSshKey, sshPrivateKey } from './ssh.ts'
 import { envSecretValues } from './env-secrets.ts'
@@ -78,6 +85,7 @@ import { wireOutsiderDms } from './integrations/outsiders.ts'
 import { DM_FOLLOW_MS, dmFollowSubject } from './integrations/policies.ts'
 import { defineAuthKinds } from './auth/access.ts'
 import type { AuthOptions } from './auth/index.ts'
+import type { OAuthRoutesOptions } from './oauth/index.ts'
 import { selfContainer } from './previews/self.ts'
 import { previewsOff, publicPreviewOrigin, publicPreviewUrl } from './previews/origins.ts'
 import { PreviewShares } from './previews/shares.ts'
@@ -134,6 +142,8 @@ export interface AppOverrides {
   integrations?: IntegrationsOptions
   /** Sign-in options (an OIDC `fetch` for tests, rate limits). */
   auth?: AuthOptions
+  /** OAuth for MCP clients: rate limits, for tests (src/oauth). */
+  oauth?: OAuthRoutesOptions
   /** How public skill sources are read. Default: GitHub (tests pass `fakeSkillSource`). */
   skillFetcher?: SkillSourceFetcher
   /** Runs after the services are wired and before bootstrap: register extra tools or hooks. */
@@ -192,6 +202,8 @@ export interface Services {
   control: Control
   router: Router
   runner: Runner
+  /** The model a session's runs call now, and where it comes from (src/session-model.ts). */
+  sessionModel: (session: Session) => Promise<Api.SessionModel>
   /** The stdlib module, when it is available and enabled. */
   stdlib: StdlibModule | null
   /** Procedure contexts: build, check, rebuild and start (from the stdlib; null without it). */
@@ -655,6 +667,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     reactions: config.FEEDBACK_REACTIONS,
   })
 
+  /** The model set on an employee's record (Settings → Employees), if any. */
+  const employeeModel = async (employeeId: string) => (await directory.employees.get(employeeId))?.data.model?.trim() || undefined
   const router = createRouter({
     events: rawEvents,
     sessions,
@@ -671,6 +685,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         sessions,
         toolsetFor: async (employeeId) => tools.allowed(await toolListsFor(employeeId)).map((t) => t.name),
         ...(taskDefaultModel(config) ? { defaultModel: taskDefaultModel(config) } : {}),
+        employeeModel,
         logger: logger.child({ component: 'schedules' }),
       }),
       dmFollower,
@@ -761,6 +776,12 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     const have = new Set(session.data.toolset)
     return want.filter((n) => have.has(n)).length * 2 >= want.length ? want : undefined
   }
+  const sessionModel = sessionModelResolver({
+    routerModel: config.ROUTER_MODEL,
+    assistantModel: config.ASSISTANT_MODEL,
+    employeeModel,
+    defaultModel: () => model.defaultModel,
+  })
   const runner = createRunner({
     sessions,
     tools,
@@ -776,13 +797,9 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     toolListsFor: offeredToolListsFor,
     currentToolset,
     // Tools on demand: a session that can load tools (tools.load in its toolset) is offered its core set and what it loaded.
-    // Router contexts on ROUTER_MODEL when set (a fork of one does the work: it has no router role).
-    modelFor: (session) =>
-      session.data.meta?.role === 'router'
-        ? config.ROUTER_MODEL
-        : session.data.meta?.role === ASSISTANT_ROLE
-          ? config.ASSISTANT_MODEL
-          : undefined,
+    // The session's pin, else ROUTER_MODEL for a router context (a fork of one does the work: it has no router role),
+    // ASSISTANT_MODEL for the assistant, else the employee's own model, else MODEL (src/session-model.ts).
+    modelFor: async (session) => (await sessionModel(session)).name,
     // A router context's model sees its latest decision lines only (the oldest go in chunks, see routerLogView).
     viewHistory: (session, history) =>
       session.data.meta?.role === 'router' && services.stdlib ? services.stdlib.routerLogView(history) : history,
@@ -884,6 +901,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     control,
     router,
     runner,
+    sessionModel,
     stdlib: null,
     procedureContexts: null,
     sessionOutcome: null,
@@ -976,6 +994,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
           port: number
           audience?: unknown
           people?: unknown
+          slackChannel?: unknown
           expiresIn?: unknown
         }) => shareForModel(await previewShares.create({ ...input, by: { kind: 'employee', id: input.employeeId } })),
         revoke: async (id: string, sessionId: string, employeeId: string) =>
@@ -1079,12 +1098,19 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         files,
         clock,
         logger,
+        // Slack as a home: the Home tab, unfurls and the welcome (src/integrations/slack-home.ts).
+        slackSurfaces: (employeeId) => (employeeId ? createSlackSurfaces(services, employeeId) : undefined),
+        onSlackEvent: welcomeOnFirstMessage(services),
         // Integrations behind a feature flag (src/features.ts): Telegram.
         isEnabled: async (name) => (name === 'telegram' ? features.enabled('integrations.telegram') : true),
       },
       { enabled: config.INTEGRATIONS, ...o.integrations, baseUrls },
     )
     integrationsForTools = services.integrations
+    if (services.integrations.specs.slack) {
+      defineSlackWelcomeKind(records)
+      wireSlackHomeRefresh(services)
+    }
   }
 
   // ── MCP tools and notifications ──────────────────────────────────────────

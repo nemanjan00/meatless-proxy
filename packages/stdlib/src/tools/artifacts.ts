@@ -278,6 +278,9 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
       return { channel: id }
     }
     if (/^chn_/.test(s)) return channel(s)
+    // A Slack channel or group DM: its members now (`slack_channel:C…`, or the bare id).
+    const slack = /^(?:slack_channel:|slack:#?)?([CG][A-Z0-9]{2,})$/.exec(s)
+    if (slack) return { slackChannel: slack[1]! }
     if (s.startsWith('#')) {
       const ch = await deps.chat.channelByName(s.slice(1))
       if (!ch) throw new NotFoundError('channel', s)
@@ -306,7 +309,7 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
     {
       name: 'artifacts.share',
       description:
-        "Show one of your artifacts to more people, or fewer (unshare: true). with: people (contact ids, @handles, emails, slack:U…), harness chat channels (#name or channel id: their members, now and later), 'company' (everyone signed in) or 'public' (asks an admin for a link that opens without signing in, when the deployment allows it). Share only with people who may see what's in it.",
+        "Show one of your artifacts to more people, or fewer (unshare: true). with: people (contact ids, @handles, emails, slack:U…), harness chat channels (#name or channel id: their members, now and later), Slack channels (slack_channel:C…, e.g. the channel or group DM you were asked in: its members, checked when they open it; they sign in with Slack the first time), 'company' (everyone signed in) or 'public' (asks an admin for a link that opens without signing in, when the deployment allows it). Share only with people who may see what's in it; asked in a Slack channel, share with that channel, then post the plain link there.",
       effect: 'idempotent',
       params: {
         properties: {
@@ -327,6 +330,7 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
       const by = { kind: 'employee', id: ctx.employeeId }
       const contacts: string[] = []
       const channels: string[] = []
+      const slackChannels: string[] = []
       let company = false
       let pub = false
       for (const w of list) {
@@ -334,15 +338,16 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
         if ('company' in t) company = true
         else if ('public' in t) pub = true
         else if ('channel' in t) channels.push(t.channel)
+        else if ('slackChannel' in t) slackChannels.push(String(t.slackChannel))
         else contacts.push(t.contact)
       }
       let next = art
-      if (contacts.length || channels.length || company)
+      if (contacts.length || channels.length || slackChannels.length || company)
         next = await arts.share(
           art.id,
           a.unshare
-            ? { remove: { contacts, channels, ...(company ? { company: true } : {}) } }
-            : { add: { contacts, channels, ...(company ? { company: true } : {}) } },
+            ? { remove: { contacts, channels, slackChannels, ...(company ? { company: true } : {}) } }
+            : { add: { contacts, channels, slackChannels, ...(company ? { company: true } : {}) } },
           by,
         )
       let note: string | undefined

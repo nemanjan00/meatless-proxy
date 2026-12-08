@@ -19,10 +19,7 @@ export interface ArtifactSharing {
   contacts: string[]
   channels: string[]
   company: boolean
-  /**
-   * Slack channels (ids) whose members may open it, checked when it is opened (`slack_channel` audience): where an
-   * employee was asked in Slack. A Slack DM shares with the person instead.
-   */
+  /** Slack channels (ids `C…`, `G…`): their members now, checked when the artifact is opened. */
   slackChannels?: string[]
 }
 
@@ -142,7 +139,7 @@ export const artifactSchema: KindSchema = {
     { name: 'entry', type: 'string', required: true },
     { name: 'size', type: 'number', required: true },
     { name: 'files', type: 'number', required: true },
-    { name: 'sharing', type: 'json', required: true, description: '{ contacts, channels, company }' },
+    { name: 'sharing', type: 'json', required: true, description: '{ contacts, channels, company, slackChannels? }' },
     { name: 'public', type: 'json', description: '{ requestedAt, requestedBy, approvedAt, approvedBy, token }' },
     { name: 'capabilities', type: 'json', description: 'What the page may do at run time: { db?, viewer?, files?, ask? }' },
     { name: 'createdAt', type: 'timestamp', required: true },

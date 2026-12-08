@@ -3,7 +3,7 @@ import type { Clock, Logger } from '@mp/core'
 import { createGithubIntegration } from '@mp/integration-github'
 import { createGitlabIntegration } from '@mp/integration-gitlab'
 import { createLinearIntegration } from '@mp/integration-linear'
-import { createSlackIntegration, type SlackInteractionStore } from '@mp/integration-slack'
+import { createSlackIntegration, type SlackInteractionStore, type SlackSurfaces } from '@mp/integration-slack'
 import { createTelegramIntegration } from '@mp/integration-telegram'
 import type { Integration } from '@mp/mcp'
 import type { EffectClass } from '@mp/tools'
@@ -29,6 +29,8 @@ export interface IntegrationFactoryDeps {
   employeeId?: string
   /** Questions asked with Slack's `ask`, for the instance of an employee (or the deployment). */
   slackInteractions?: (employeeId: string | undefined) => SlackInteractionStore
+  /** The Home tab's and unfurls' content for an employee's Slack app (src/integrations/slack-home.ts). */
+  slackSurfaces?: (employeeId: string | undefined) => SlackSurfaces | undefined
 }
 
 /**
@@ -97,6 +99,7 @@ export const slackSpec: IntegrationSpec = {
       ...(d.fetch ? { fetch: d.fetch } : {}),
       ...(d.baseUrl ? { baseUrl: d.baseUrl } : {}),
       ...(d.slackInteractions ? { interactions: d.slackInteractions(d.employeeId) } : {}),
+      ...((s) => (s ? { surfaces: s } : {}))(d.slackSurfaces?.(d.employeeId)),
     }),
 }
 
