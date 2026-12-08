@@ -10,6 +10,7 @@ export const BURST = { max: 3, windowMs: 10_000 }
 export function isViewing(i: InboxItem, pathname: string): boolean {
   const path = pathname.replace(/\/+$/, '')
   if (i.proposalId) return path === `/proposals/${i.proposalId}`
+  if (i.type === 'setup') return path === '/now'
   if (i.type === 'housekeeping' && i.employee?.id === SHARED_MEMORIES) return path === '/memory'
   if (i.type === 'housekeeping') return !!i.employee && path === `/employees/${i.employee.id}`
   if (i.channelId && (path === `/chat/${i.channelId}` || path.startsWith(`/chat/${i.channelId}/`))) return true

@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { usePauseAll } from '@/components/kill-switch.tsx'
 import { Page } from '@/components/page.tsx'
+import { SetupChecklistCard } from '@/components/setup-checklist.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
 import { StatusIcon } from '@/components/status-icon.tsx'
 import { Button } from '@/components/ui/button.tsx'
@@ -326,6 +327,7 @@ export function NowPage() {
           Kill switch on: every employee is paused. Runs stop at their next step boundary.
         </div>
       )}
+      <SetupChecklistCard className="mx-4 mt-4 md:mx-6" />
       {snap.error && !snap.data ? (
         <ErrorState error={snap.error} retry={snap.reload} />
       ) : !snap.data ? (

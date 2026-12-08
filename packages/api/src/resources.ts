@@ -965,9 +965,21 @@ export interface InboxItem {
    * `reply`: someone answered in a thread you're in. `dm`: a message in a DM you're in. `alert`: an
    * alert in `#alerts` that tags you. `waiting`: a run you asked for waits on a reply. `approval`: a
    * proposal waiting for an admin (admins only). `housekeeping`: an employee's latest review found something
-   * (admins only; at `/employees/<employee>#housekeeping`).
+   * (admins only; at `/employees/<employee>#housekeeping`). `setup`: the first-run checklist isn't done (admins
+   * only, until they dismiss it; at `/now`).
    */
-  type: 'mention' | 'reply' | 'dm' | 'alert' | 'approval' | 'paused_run' | 'waiting' | 'review' | 'limit' | 'housekeeping'
+  type:
+    | 'mention'
+    | 'reply'
+    | 'dm'
+    | 'alert'
+    | 'approval'
+    | 'paused_run'
+    | 'waiting'
+    | 'review'
+    | 'limit'
+    | 'housekeeping'
+    | 'setup'
   title: string
   /** One line of context. */
   detail?: string

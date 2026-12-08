@@ -218,6 +218,31 @@ export interface IntegrationsOverview {
   }[]
 }
 
+/** One step of the first-run checklist (`GET /api/setup/checklist`), ticked from real state, never by hand. */
+export interface SetupChecklistStep {
+  id: 'employee' | 'integrations' | 'people' | 'limits' | 'message'
+  title: string
+  /** What the check found, or what to do. */
+  detail: string
+  done: boolean
+  /** The page with the guided setup for it. */
+  href: string
+}
+
+/**
+ * `GET /api/setup/checklist` (admins): the first-run checklist for an empty or half-set-up deployment. Now shows it
+ * until it is complete or the admin dismisses it (`PUT /api/setup/checklist` body `{ dismissed }`, per admin); the
+ * inbox has it as one `setup` item for each admin who hasn't.
+ */
+export interface SetupChecklist {
+  steps: SetupChecklistStep[]
+  done: number
+  total: number
+  complete: boolean
+  /** This admin dismissed it. */
+  dismissed: boolean
+}
+
 /** The routes of this section (merged into `ROUTES`). */
 export const SETUP_ROUTES = {
   createEmployee: ['POST', '/api/employees'],
@@ -230,6 +255,8 @@ export const SETUP_ROUTES = {
   gitlabProjects: ['GET', '/api/employees/:id/integrations/gitlab/projects'],
   gitlabProjectProtection: ['GET', '/api/employees/:id/integrations/gitlab/projects/:projectId/protection'],
   integrationsStatus: ['GET', '/api/integrations/status'],
+  setupChecklist: ['GET', '/api/setup/checklist'],
+  setSetupChecklist: ['PUT', '/api/setup/checklist'],
 } as const
 
 /** The client methods of this section (part of `ApiClient`). */
@@ -266,6 +293,10 @@ export interface SetupApi {
   gitlabProjectProtection(id: string, projectId: number): Promise<GitlabBranchProtection>
   /** `GET /api/integrations/status` (admins). */
   integrationsStatus(): Promise<IntegrationsOverview>
+  /** `GET /api/setup/checklist` → the first-run checklist, checked now (admins). */
+  setupChecklist(): Promise<SetupChecklist>
+  /** `PUT /api/setup/checklist` body `{ dismissed }` → the checklist, dismissed (or back) for this admin. */
+  setSetupChecklist(body: { dismissed: boolean }): Promise<SetupChecklist>
 }
 
 type Call = <T>(
@@ -289,5 +320,7 @@ export function setupMethods(call: Call): SetupApi {
       call('gitlabProjects', { id }, { search: q.search || undefined, page: q.page, perPage: q.perPage }),
     gitlabProjectProtection: (id, projectId) => call('gitlabProjectProtection', { id, projectId: String(projectId) }),
     integrationsStatus: () => call('integrationsStatus'),
+    setupChecklist: () => call('setupChecklist'),
+    setSetupChecklist: (body) => call('setSetupChecklist', undefined, undefined, body),
   }
 }

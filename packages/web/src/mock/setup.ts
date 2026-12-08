@@ -10,6 +10,8 @@ import {
   type Json,
   type ProjectData,
   type SetupApi,
+  type SetupChecklist,
+  type SetupChecklistStep,
   type SetupResult,
   type SetupStep,
   type SshKeyInfo,
@@ -208,6 +210,7 @@ const s = (id: string, title: string, status: SetupStep['status'], detail: strin
 
 /** The setup API over the mock database (see packages/api/src/setup.ts). */
 export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
+  let setupDismissed = false
   const stages = new Map<string, Stage>()
   const keys = new Map<string, SshKeyInfo>()
   let rotations = 0
@@ -1020,6 +1023,67 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         employees,
       } satisfies IntegrationsOverview)
     },
+
+    setupChecklist: async () => h.delay(checklist()),
+    async setSetupChecklist(body) {
+      setupDismissed = body.dismissed
+      return h.delay(checklist())
+    },
+  }
+
+  /** The first-run checklist, from the mock's state like the server's from its own (src/setup-checklist.ts). */
+  function checklist(): SetupChecklist {
+    const employees = h.all<EmployeeData>('employee')
+    const first = employees[0]
+    const connected = employees.flatMap((e) => NAMES.filter((n) => stageOf(e.id)[n]![TOKEN_OF[n]!] !== 'todo'))
+    const people = h.all<{ kind?: string }>('contact').filter((c) => c.data.kind === 'person').length
+    const limits = h.all('limit').length
+    const fromPeople = h.all<{ author?: { type?: string } }>('message').some((m) => m.data.author?.type === 'person')
+    const steps: SetupChecklistStep[] = [
+      {
+        id: 'employee',
+        title: 'Create an employee',
+        detail: employees.length
+          ? `${employees.length} employees ready.`
+          : 'An AI employee with its own name, handle and accounts.',
+        done: employees.length > 0,
+        href: '/settings/employees',
+      },
+      {
+        id: 'integrations',
+        title: 'Connect Slack, GitLab, Linear or GitHub',
+        detail: connected.length
+          ? `Connected: ${[...new Set(connected)].join(', ')}.`
+          : 'The guided setup on the employee’s page checks every step.',
+        done: connected.length > 0,
+        href: first ? `/employees/${first.id}?setup=slack` : '/settings/integrations',
+      },
+      {
+        id: 'people',
+        title: 'Add people',
+        detail: people > 1 ? 'Others can sign in and talk to the employees.' : 'Add the people who work with the employees.',
+        done: people > 1,
+        href: '/contacts',
+      },
+      {
+        id: 'limits',
+        title: 'Set limits and pricing',
+        detail: limits
+          ? 'Budgets are set and the model has a price.'
+          : 'No daily budget or cap yet: one keeps a runaway run cheap.',
+        done: limits > 0,
+        href: limits ? '/settings/pricing' : '/settings/limits',
+      },
+      {
+        id: 'message',
+        title: 'Send a first message',
+        detail: fromPeople ? 'The employees have heard from people.' : 'Say hello in chat, or tag the employee in Slack.',
+        done: fromPeople,
+        href: '/chat',
+      },
+    ]
+    const done = steps.filter((s) => s.done).length
+    return { steps, done, total: steps.length, complete: done === steps.length, dismissed: setupDismissed }
   }
 }
 
