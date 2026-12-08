@@ -57,8 +57,13 @@ export function Page({
         <SidebarTrigger className="-ml-1 text-fg-tertiary md:hidden" />
         {icon && <span className="text-fg-tertiary [&_svg]:size-4">{icon}</span>}
         <h1 className="min-w-0 truncate font-medium text-foreground">{title}</h1>
-        <div className="ml-auto flex items-center gap-1.5">
-          {actions}
+        {/* On a phone the actions scroll sideways instead of pushing the assistant's button off the screen. */}
+        <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5">
+          {actions && (
+            <div className="flex min-w-0 max-w-[60vw] items-center gap-1.5 overflow-x-auto [scrollbar-width:none] md:max-w-none md:overflow-visible">
+              {actions}
+            </div>
+          )}
           <AssistantButton />
         </div>
       </header>
