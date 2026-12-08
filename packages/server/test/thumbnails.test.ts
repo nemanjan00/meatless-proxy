@@ -97,7 +97,8 @@ describe('page thumbnails', () => {
   it('reads through the runtime but never writes, asks or shows presence', async () => {
     play = {
       also: [
-        { url: '_mp/rpc', method: 'POST', body: JSON.stringify({ op: 'hello', args: {} }) },
+        // As Chromium sends it from the sandboxed (opaque-origin) page, with credentials: CORS must name `null`.
+        { url: '_mp/rpc', method: 'POST', body: JSON.stringify({ op: 'hello', args: {} }), headers: { Origin: 'null' } },
         { url: '_mp/rpc', method: 'POST', body: JSON.stringify({ op: 'db.set', args: { collection: 'x', value: {} } }) },
         { url: '_mp/rpc', method: 'POST', body: JSON.stringify({ op: 'ask.create', args: { text: 'hi' } }) },
         { url: '_mp/rpc', method: 'POST', body: JSON.stringify({ op: 'board.presence', args: {} }) },
@@ -109,6 +110,8 @@ describe('page thumbnails', () => {
     await settle()
     const r = played[n]!.requests
     expect(r[1]).toMatchObject({ status: 200 })
+    const cors = Object.fromEntries(r[1]!.headers!.map(([k, v]) => [k.toLowerCase(), v]))
+    expect(cors).toMatchObject({ 'access-control-allow-origin': 'null', 'access-control-allow-credentials': 'true' })
     for (const i of [2, 3, 4]) {
       expect(r[i]!.status, r[i]!.body).toBe(403)
       expect(r[i]!.body).toMatch(/only reads/)
@@ -142,6 +145,29 @@ describe('page thumbnails', () => {
     await settle()
     expect(played.length).toBe(n + 1)
     expect(rt.envs().filter((e) => e.spec.labels?.['mp.screenshot'])).toEqual([])
+  })
+
+  it('takes pictures an older capture made once more, in the sweep', async () => {
+    play = {}
+    const a = await publish({ title: 'Old picture' })
+    await settle()
+    const n = played.length
+    const rec = (await t.a.services.thumbnails.get({ kind: 'artifact', id: a.id }))!
+    const { capture: _c, ...old } = rec.data
+    await t.a.services.records.update('thumbnail', rec.id, old, { replace: true })
+    t.a.thumbnails.start({ backfill: true })
+    await new Promise((r) => setTimeout(r, 50))
+    await settle()
+    expect(played.length).toBe(n + 1)
+    expect((await t.a.services.thumbnails.get({ kind: 'artifact', id: a.id }))!.data).toMatchObject({
+      status: 'ready',
+      capture: 2,
+    })
+    // Once: the next sweep leaves it.
+    t.a.thumbnails.start({ backfill: true })
+    await new Promise((r) => setTimeout(r, 50))
+    await settle()
+    expect(played.length).toBe(n + 1)
   })
 
   it('a failed first capture leaves the drawn placeholder (no thumbnailUrl, 404)', async () => {

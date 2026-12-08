@@ -20,6 +20,12 @@ import type { Shot } from './capture.ts'
  * capture replaces the image only once it worked, so a subject keeps showing its last good picture meanwhile.
  */
 
+/**
+ * How pictures are taken now. Bumped when that changes for the better (2: waiting for the page to be drawn): pictures
+ * taken by an older one are taken again, once, by the hourly sweep. Records without it are 1.
+ */
+export const THUMBNAIL_CAPTURE_VERSION = 2
+
 /** The storage owner of every thumbnail's bytes. */
 export const THUMBNAILS_OWNER = 'thumbnails'
 
@@ -47,6 +53,8 @@ export interface ThumbnailData extends Record<string, unknown> {
   version: number
   /** What happened to it: being captured (`claimedBy` since `claimedAt`), done, or not (`error`). */
   status: 'pending' | 'ready' | 'failed'
+  /** The way it was (or is being) captured (`THUMBNAIL_CAPTURE_VERSION`); missing: 1. */
+  capture?: number
   claimedBy?: string
   claimedAt?: string
   error?: string
@@ -65,6 +73,7 @@ export const thumbnailSchema: KindSchema = {
     { name: 'subjectId', type: 'string', required: true },
     { name: 'version', type: 'number', required: true },
     { name: 'status', type: 'enum', values: ['pending', 'ready', 'failed'], required: true },
+    { name: 'capture', type: 'number' },
     { name: 'claimedBy', type: 'string' },
     { name: 'claimedAt', type: 'timestamp' },
     { name: 'error', type: 'text' },
@@ -86,7 +95,7 @@ export interface Thumbnails {
   many(kind: ThumbnailSubjectKind, ids: string[]): Promise<Map<string, Thumbnail>>
   /**
    * Claims the capture of `version` of a subject: true when the caller should capture it now. False when that version
-   * (or a newer one) was captured already, failed less than `retryFailedMs` ago, when another capture of it is under
+   * (or a newer one) was captured already (by the current `THUMBNAIL_CAPTURE_VERSION`: an older picture is taken again), failed less than `retryFailedMs` ago, when another capture of it is under
    * way and not stale, or with `onlyIfMissing` when the subject has an image. Idempotent per version, across instances
    * (compare-and-swap).
    */
@@ -184,10 +193,11 @@ export function createThumbnails(deps: ThumbnailsDeps): Thumbnails {
       const cur = await get(s)
       const d = cur?.data
       if (d) {
-        if (o.onlyIfMissing && d.image) return false
+        const current = (d.capture ?? 1) >= THUMBNAIL_CAPTURE_VERSION
+        if (o.onlyIfMissing && d.image && current) return false
         if (d.version > version) return false
         if (d.version === version) {
-          if (d.status === 'ready') return false
+          if (d.status === 'ready' && current) return false
           if (d.status === 'failed' && clock.now() - Date.parse(d.updatedAt) < retryMs) return false
           if (d.status === 'pending' && d.claimedAt && clock.now() - Date.parse(d.claimedAt) < staleMs) return false
         }
@@ -196,6 +206,7 @@ export function createThumbnails(deps: ThumbnailsDeps): Thumbnails {
         ...(d ?? base(s, version)),
         version,
         status: 'pending',
+        capture: THUMBNAIL_CAPTURE_VERSION,
         claimedBy: o.by,
         claimedAt: clock.iso(),
         updatedAt: clock.iso(),

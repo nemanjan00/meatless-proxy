@@ -18,7 +18,7 @@ export interface PlayedCapture {
 
 export interface PlayOptions {
   /** Further requests the page makes after its own, relative to the page or absolute (`{ method }` for a POST…). */
-  also?: (string | { url: string; method: string; body?: string })[]
+  also?: (string | { url: string; method: string; body?: string; headers?: Record<string, string> })[]
   /**
    * How it ends: an image (`ok`, default), an error line (`error`), never (`hang`), an image bigger than `bytes`
    * (`big`), bytes that aren't an image (`garbage`), or the process exiting without a word (`exit`).
@@ -87,13 +87,18 @@ export function playScreenshots(rt: FakeRuntime, opts: PlayOptions | (() => Play
             const asks = [String(m.url), ...(o.also ?? [])].map((x) =>
               typeof x === 'string'
                 ? { url: new URL(x, String(m.url)).href, method: 'GET' }
-                : { url: new URL(x.url, String(m.url)).href, method: x.method, ...(x.body ? { body: x.body } : {}) },
+                : {
+                    url: new URL(x.url, String(m.url)).href,
+                    method: x.method,
+                    ...(x.body ? { body: x.body } : {}),
+                    headers: x.headers ?? {},
+                  },
             )
             asks.forEach((a, n) => {
               const r = { url: a.url, method: a.method }
               cap!.requests.push(r)
               waiting.set(n + 1, r)
-              send({ type: 'request', id: n + 1, ...a, headers: {}, resourceType: n ? 'Other' : 'Document' })
+              send({ type: 'request', id: n + 1, headers: {}, ...a, resourceType: n ? 'Other' : 'Document' })
             })
             finish = end
           } else if ((m.type === 'response' || m.type === 'fail') && waiting.has(Number(m.id))) {
