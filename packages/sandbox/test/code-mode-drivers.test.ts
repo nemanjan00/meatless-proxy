@@ -59,6 +59,8 @@ const bind = (name: string, path: string[], params: ToolBinding['params'] = [], 
   writes,
 })
 
+const REFUSED = "sessions.finish can't be called from code: call it directly"
+
 /** Fake tools: rows of a table, a lookup of names, a failing one; every call is recorded. */
 function fakeTools(n = 3000) {
   const calls: { name: string; args: unknown }[] = []
@@ -77,6 +79,10 @@ function fakeTools(n = 3000) {
       },
       bind('directory.names', ['directory', 'names']),
       bind('chat.post', ['chat', 'post'], [{ name: 'text', py: 'text', pytype: 'str', required: true }], true),
+      {
+        ...bind('sessions.finish', ['sessions', 'finish'], [{ name: 'output', py: 'output', pytype: 'str', required: true }]),
+        refused: REFUSED,
+      },
     ],
     async call(name, args): Promise<ToolReply> {
       calls.push({ name, args })
@@ -224,6 +230,45 @@ describe.skipIf(!PYTHON)('code mode in the Python driver', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('a tool code may never call fails with the reason, a missing one says so, and search offers neither', async () => {
+    const k = await start('python')
+    const { tools, calls } = fakeTools(1)
+    const f = done(
+      await k.run(
+        [
+          'out = []',
+          'try:',
+          "    tools.sessions.finish(output='placeholder')",
+          'except tools.ToolError as e:',
+          "    out.append('refused: %s' % e)",
+          'try:',
+          '    tools.sessions.list(limit=100, offset=0)',
+          'except tools.ToolError as e:',
+          "    out.append('missing: %s' % e)",
+          "out.append(hasattr(tools.sessions, 'list'))",
+          "out.append(getattr(tools, 'nowhere', 'default'))",
+          "out.append([t['tool'] for t in tools.search('')])",
+          "out.append(tools.describe('sessions.finish').splitlines()[0])",
+          'out',
+        ].join('\n'),
+        10_000,
+        undefined,
+        tools,
+      ),
+    )
+    expect(f.error).toBeUndefined()
+    expect(f.result).toContain(`refused: ${REFUSED}`)
+    expect(f.result).toContain("missing: tools.sessions.list: no such tool here (not in this session's tools)")
+    expect(f.result).toContain("False, 'default'")
+    expect(f.result).toContain("['mcp.shop_db.rows', 'directory.names', 'chat.post']")
+    expect(f.result).toContain('tools.sessions.finish(*, output: str) -> Any')
+    // Refused in the cell: nothing reached the harness.
+    expect(calls).toHaveLength(0)
+    const g = done(await k.run('tools.sessions.list(limit=100)', 10_000, undefined, tools))
+    expect(g.error).toContain('NoToolError: tools.sessions.list: no such tool here')
+    expect(g.error).not.toContain("'_Namespace' object has no attribute")
+  })
+
   it('without tools the kernel behaves as before', async () => {
     const k = await start('python')
     const f = done(await k.run('1 + 1', 10_000))
@@ -309,6 +354,33 @@ describe('code mode in the Node driver', () => {
     expect(f.result).toContain('"call":"tools.shop_db.rows"')
     expect(f.result).toContain('"also":["tools.mcp.shop_db.rows"]')
     expect(calls).toEqual([{ name: 'mcp.shop_db.rows', args: { sql: 'select 1' } }])
+  })
+
+  it('a tool code may never call rejects with the reason, a missing one says so, and search offers neither', async () => {
+    const k = await start('node')
+    const { tools, calls } = fakeTools(1)
+    const f = done(
+      await k.run(
+        [
+          'const out = []',
+          "try { await tools.sessions.finish({ output: 'placeholder' }) } catch (e) { out.push(e.name + ': ' + e.message) }",
+          'try { await tools.sessions.list({ limit: 100 }) } catch (e) { out.push(e.name + ": " + e.message) }',
+          "out.push('list' in tools.sessions, typeof (await tools.directory), JSON.stringify(Object.keys(tools)))",
+          "out.push(tools.search('').map((t) => t.tool).join(','))",
+          'console.log(JSON.stringify(out))',
+        ].join('\n'),
+        10_000,
+        undefined,
+        tools,
+      ),
+    )
+    expect(f.error).toBeUndefined()
+    const out = JSON.parse(f.stdout)
+    expect(out[0]).toBe(`ToolError: ${REFUSED}`)
+    expect(out[1]).toContain("ToolError: tools.sessions.list: no such tool here (not in this session's tools)")
+    expect(out.slice(2, 5)).toEqual([false, 'object', '["shop_db","mcp","directory","chat","sessions"]'])
+    expect(out[5]).toBe('mcp.shop_db.rows,directory.names,chat.post')
+    expect(calls).toHaveLength(0)
   })
 
   it('refuses calls after the cell ended, and keeps working in later cells', async () => {

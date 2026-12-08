@@ -84,6 +84,9 @@ FLAGS = getattr(ast, 'PyCF_ALLOW_TOP_LEVEL_AWAIT', 0)
 class ToolError(Exception):
     """A tool called from code failed or was refused; the message says why."""
 
+class NoToolError(ToolError, AttributeError):
+    """No tool at that path: still an AttributeError (hasattr, getattr with a default), with a message that helps."""
+
 _cell = {'token': None, 'id': None, 'older': ()}
 _call_lock = threading.Lock()
 _seq = [0]
@@ -117,6 +120,8 @@ def _make_fn(b):
     names = {p['py']: p['name'] for p in b['params'] if p.get('py')}
     required = [p['name'] for p in b['params'] if p.get('required')]
     def fn(*args, **kwargs):
+        if b.get('refused'):
+            raise ToolError(b['refused'])
         payload = {}
         if args:
             if len(args) == 1 and isinstance(args[0], dict):
@@ -151,6 +156,12 @@ class _Namespace:
         return '<tools%s: %s>' % (''.join('.' + p for p in self._path), ', '.join(names))
     def __dir__(self):
         return sorted(k for k in vars(self) if not k.startswith('_'))
+    def __getattr__(self, name):
+        # Only for names that aren't there: say so plainly, rather than "'_Tools' object has no attribute".
+        if name.startswith('_'):
+            raise AttributeError(name)
+        path = '.'.join(['tools'] + self._path + [name])
+        raise NoToolError("%s: no such tool here (not in this session's tools). tools.search('%s') lists what code can call" % (path, name))
 
 class _Tools(_Namespace):
     """The tools of this session, callable from code: tools.<namespace>.<tool>(arg=...). The value is the
@@ -183,6 +194,8 @@ tools.describe('name') gives one's signature and description."""
         words = [w for w in str(query or '').lower().split() if w]
         out = []
         for b in self._bindings:
+            if b.get('refused'):
+                continue
             aliases = ['tools.' + '.'.join(p) for p in (b.get('aliases') or [])]
             hay = (b['name'] + ' ' + '.'.join(b['path']) + ' ' + ' '.join(aliases) + ' ' + b['doc']).lower()
             if all(w in hay for w in words):
@@ -288,6 +301,7 @@ export const NODE_TOOLS = String.raw`(function makeTools(list, call, ToolError) 
   }
   for (const b of list) {
     const fn = (args) => {
+      if (b.refused) return Promise.reject(new ToolError(b.refused))
       if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args)))
         return Promise.reject(new TypeError(b.name + ' takes one object of named arguments: ' + b.node))
       const payload = {}
@@ -311,6 +325,7 @@ export const NODE_TOOLS = String.raw`(function makeTools(list, call, ToolError) 
     const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean)
     const out = list
       .filter((b) => {
+        if (b.refused) return false
         const also = (b.aliases || []).map((p) => 'tools.' + p.join('.')).join(' ')
         const hay = (b.name + ' ' + b.path.join('.') + ' ' + also + ' ' + b.doc).toLowerCase()
         return words.every((w) => hay.includes(w))
@@ -334,7 +349,19 @@ export const NODE_TOOLS = String.raw`(function makeTools(list, call, ToolError) 
     },
   }
   for (const [k, v] of Object.entries(hidden)) Object.defineProperty(tools, k, { value: v, enumerable: false })
-  return tools
+  // A name that isn't there throws a ToolError that says so, rather than "cannot read properties of undefined" one
+  // step later. Symbols, then (await), toJSON, inspect and _-names pass through, so printing and awaiting still work.
+  const PASS = new Set(['then', 'toJSON', 'inspect', 'constructor', 'asymmetricMatch', 'nodeType', 'length'])
+  const guard = (obj, path) => {
+    for (const [k, v] of Object.entries(obj)) if (v && typeof v === 'object') obj[k] = guard(v, path.concat(k))
+    return new Proxy(obj, {
+      get(t, k, r) {
+        if (typeof k !== 'string' || k in t || PASS.has(k) || k.startsWith('_') || k.startsWith('@@')) return Reflect.get(t, k, r)
+        throw new ToolError(['tools'].concat(path, k).join('.') + ": no such tool here (not in this session's tools). tools.search('" + k + "') lists what code can call")
+      },
+    })
+  }
+  return guard(tools, [])
 })`
 
 export const NODE_DRIVER = String.raw`

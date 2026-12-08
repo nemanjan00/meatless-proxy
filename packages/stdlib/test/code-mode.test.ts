@@ -12,7 +12,16 @@ import { memorySecretStore } from '@mp/secrets'
 import type { ToolResultContent } from '@mp/sessions'
 import { registerMcpTools } from '@mp/tools'
 import { describe, expect, it } from 'vitest'
-import { CODE_NEVER, DEFAULT_TOOLSET, codeAccess, identifier, registerPolicies, toolBindings, toolValue } from '../src/index.ts'
+import {
+  CODE_NEVER,
+  CODE_READS,
+  DEFAULT_TOOLSET,
+  codeAccess,
+  identifier,
+  registerPolicies,
+  toolBindings,
+  toolValue,
+} from '../src/index.ts'
 import { stack } from './helpers.ts'
 
 const SECRET = 'sk-test-vault-0123456789'
@@ -227,34 +236,31 @@ describe('code mode: tools called from code.run', () => {
     expect(w.hub.calls.map((c) => `${c.server}.${c.tool}`)).toEqual(['shop_db.execute_sql', 'crm.list_customers'])
   })
 
-  it('offers the session’s tools to code, namespaced, without the ones code may never call', async () => {
+  it('offers the session’s tools to code, namespaced, and search without the ones code may never call', async () => {
     const w = await world()
     await w.go([
       codeRun(
         cell(`
-          return {
+          return JSON.stringify({
             top: Object.keys(tools).sort(),
             sql: tools.describe('mcp.shop_db.execute_sql'),
             found: tools.search('customer').map((t) => t.call),
             writes: tools.search('create_ticket')[0].writes,
-          }
+            listed: tools.list().map((t) => t.tool),
+          })
         `),
       ),
-      (req) => {
-        const r = w.seen(req, 'call_code1').json.result as string
-        expect(r).toContain("'shop_db'")
-        expect(r).toContain("'crm'")
-        expect(r).toContain("'fs'")
-        expect(r).not.toContain("'sessions'")
-        expect(r).not.toContain("'code'")
-        expect(r).toContain('await tools.shop_db.execute_sql({ sql: string })')
-        expect(r).toContain('Runs a read-only SQL query')
-        expect(r).toContain("'tools.crm.list_customers'")
-        expect(r).toContain('writes: true')
-        return reply('ok')
-      },
+      reply('ok'),
     ])
-    expect(w.requests).toHaveLength(2)
+    const r = JSON.parse(JSON.parse(w.seen(w.requests[1]!, 'call_code1').json.result as string))
+    expect(r.top).toEqual(expect.arrayContaining(['shop_db', 'crm', 'fs', 'sessions']))
+    expect(r.sql).toContain('await tools.shop_db.execute_sql({ sql: string })')
+    expect(r.sql).toContain('Runs a read-only SQL query')
+    expect(r.found).toContain('tools.crm.list_customers')
+    expect(r.writes).toBe(true)
+    // Bound so a call says why it can't be made, but never offered.
+    expect(r.listed).toContain('sessions.list')
+    expect(r.listed.filter((n: string) => /^(code|tools)\.|^sessions\.(finish|fork|wait)$/.test(n))).toEqual([])
   })
 
   it('refuses tools that change things unless the cell allows writes', async () => {
@@ -305,13 +311,112 @@ describe('code mode: tools called from code.run', () => {
       expect(r).toContain(`${name} can't be called from code: call it directly`)
     expect(r).not.toContain('ran')
     expect((await w.t.sessions.children(w.session.id)).length).toBe(forks)
-    for (const name of ['sessions.fork', 'assistant.ask', 'employees.propose', 'proposals.status', 'procedures.run'])
+    for (const name of ['sessions.fork', 'sessions.wait', 'assistant.ask', 'employees.propose', 'tools.find', 'procedures.run'])
       expect(codeAccess({ name, description: '', parameters: {}, effect: 'read', source: 'stdlib' })).toBe('never')
+    for (const name of [
+      'sessions.finish',
+      'sessions.message',
+      'sessions.save_metadata',
+      'sessions.offload',
+      'sessions.follow_up',
+    ])
+      expect(codeAccess({ name, description: '', parameters: {}, effect: 'idempotent', source: 'stdlib' })).toBe('never')
+    for (const name of CODE_READS)
+      expect(codeAccess({ name, description: '', parameters: {}, effect: 'idempotent', source: 'stdlib' })).toBe('read')
     expect(codeAccess({ name: 'fs.write', description: '', parameters: {}, effect: 'idempotent', source: 'stdlib' })).toBe('read')
     expect(codeAccess({ name: 'chat.post', description: '', parameters: {}, effect: 'idempotent', source: 'stdlib' })).toBe(
       'write',
     )
     expect(CODE_NEVER).toEqual(expect.arrayContaining(['sessions.*', 'tools.*', 'assistant.*', 'employees.*', 'proposals.*']))
+  })
+
+  it('lets code read the employee’s own sessions, and nobody else’s, without steering the run', async () => {
+    const w = await world()
+    // Made-up past work: a dozen sessions of this employee, one of another employee's.
+    for (let i = 1; i <= 12; i++)
+      await w.t.sessions.create({
+        employeeId: w.t.employee.id,
+        title: `Past request ${i}`,
+        entries: [{ kind: 'user', content: { text: i % 2 ? 'lunch anyone?' : 'deck about the roadmap' } }],
+      })
+    const other = await w.t.sessions.create({
+      employeeId: 'emp_someone_else',
+      title: 'Not yours',
+      entries: [{ kind: 'user', content: { text: 'lunch anyone? (private)' } }],
+    })
+    const run = await w.go([
+      codeRun(
+        cell(`
+          const seen = []
+          for (let offset = 0; ; offset += 5) {
+            const page = await tools.sessions.list({ limit: 5, offset })
+            seen.push(...page.sessions.map((s) => s.title))
+            if (seen.length >= page.total || !page.sessions.length) break
+          }
+          const hits = await tools.sessions.search({ text: 'lunch anyone' })
+          const one = await tools.sessions.get({ sessionId: hits.entries[0].sessionId })
+          const piece = await tools.sessions.restore({ entryId: hits.entries[0].entryId, offset: 0, length: 5 })
+          const refused = []
+          for (const f of [
+            () => tools.sessions.restore({ entryId: hits.entries[0].entryId }),
+            () => tools.sessions.get({ sessionId: '${other.id}' }),
+            () => tools.sessions.finish({ output: 'placeholder', status: 'failed' }),
+          ])
+            try { await f(); refused.push('ran') } catch (e) { refused.push(e.name + ': ' + e.message) }
+          return JSON.stringify({ titles: seen, hits: hits.entries.map((e) => e.sessionId), one: one.title, piece: piece.text, refused })
+        `),
+      ),
+      reply('Read my past sessions.'),
+    ])
+    expect(run.data.state).toBe('completed')
+    const r = JSON.parse(JSON.parse(w.seen(w.requests[1]!, 'call_code1').json.result as string))
+    // Every own session, paged, and the other employee's in none of the answers.
+    expect(r.titles.filter((x: string) => x.startsWith('Past request'))).toHaveLength(12)
+    expect(r.titles).not.toContain('Not yours')
+    expect(r.hits.length).toBeGreaterThan(0)
+    expect(r.hits).not.toContain(other.id)
+    expect(r.one).toMatch(/^Past request/)
+    expect(r.piece).toBe('lunch')
+    expect(r.refused[0]).toContain('ToolError: sessions.restore from code only reads a piece of an entry')
+    expect(r.refused[1]).toMatch(/^ToolError: /)
+    expect(r.refused[2]).toBe("ToolError: sessions.finish can't be called from code: call it directly")
+    // The finish never reached the runner: the run ended with the model's own answer.
+    expect(run.data.result).toMatchObject({ status: 'completed', output: 'Read my past sessions.' })
+  })
+
+  it('says plainly why a tool can’t be called from code, and search offers only the ones it can', async () => {
+    const w = await world()
+    await w.go([
+      codeRun(
+        cell(`
+          const out = {}
+          try { await tools.sessions.fork({ title: 'x' }) } catch (e) { out.fork = e.name + ': ' + e.message }
+          try { await tools.code.run({ language: 'node', code: '1' }) } catch (e) { out.code = e.name + ': ' + e.message }
+          try { tools.sessions.no_such_tool() } catch (e) { out.missing = e.name + ': ' + e.message }
+          try { tools.nowhere.read() } catch (e) { out.nowhere = e.name + ': ' + e.message }
+          out.found = tools.search('sessions').map((t) => t.tool)
+          out.all = tools.list().map((t) => t.tool)
+          out.finish = tools.describe('sessions.finish')
+          out.keys = Object.keys(tools.sessions)
+          out.awaitable = typeof (await tools.sessions)
+          return JSON.stringify(out)
+        `),
+      ),
+      reply('ok'),
+    ])
+    const r = JSON.parse(JSON.parse(w.seen(w.requests[1]!, 'call_code1').json.result as string))
+    expect(r.fork).toBe("ToolError: sessions.fork can't be called from code: call it directly")
+    expect(r.code).toBe("ToolError: code.run can't be called from code: call it directly")
+    expect(r.missing).toContain('ToolError: tools.sessions.no_such_tool: no such tool here')
+    expect(r.nowhere).toContain('ToolError: tools.nowhere: no such tool here')
+    expect(r.found).toEqual(expect.arrayContaining(['sessions.list', 'sessions.search', 'sessions.get', 'sessions.restore']))
+    for (const banned of ['sessions.finish', 'sessions.fork', 'sessions.wait', 'sessions.message', 'code.run', 'tools.load']) {
+      expect(r.found).not.toContain(banned)
+      expect(r.all).not.toContain(banned)
+    }
+    expect(r.finish).toContain('Not callable from code: call it directly.')
+    expect(r.keys).toEqual(expect.arrayContaining(['list', 'finish']))
+    expect(r.awaitable).toBe('object')
   })
 
   it('takes the same checks as a direct call: hooks can deny, and the toolset and lists apply', async () => {

@@ -341,6 +341,11 @@ export interface PolicyConfig {
   progressEvery?: number
   /** And at least this long since the person last heard anything. Default 2 minutes. */
   progressMinMs?: number
+  /**
+   * Block, once, a run a person's message started from ending (failed or done) while that person heard nothing from
+   * it but an acknowledgement, to tell them how it ended. Default true.
+   */
+  tellOutcome?: boolean
   /** Keep response times on runs a person's message started (docs/spec.md#response-times). Default true. */
   responseTimes?: boolean
 }

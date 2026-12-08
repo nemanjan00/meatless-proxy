@@ -3191,7 +3191,7 @@ The model has tools for working with sessions:
 | rewind         | collapse a stretch of history (`from` and `to`, tool call ids or entry ids, in this run or earlier ones) into a summary, keeping everything after it word for word; or, with only `from`, jump back to an earlier point and continue from a summary of what happened since |
 | offload        | replace a message in history with a pointer, optionally to a docs chapter written first |
 | restore        | put an offloaded message back into the active history; or, with `offset` and `length`, read a piece of any entry of the employee's sessions by id without changing anything: an offloaded original, a big result in parts, one entry of a collapsed or compacted stretch, a `search` hit in another session (live, models read search hits this way and were refused). A collapsed or compacted stretch can't be put back whole, and nothing else of the history can be reopened: for that the tool points to `contents` and `search` (live, a model thought restore could reopen any part of its history) |
-| finish         | end the run with an output and, optionally, a structured `result` (a JSON object) stored on the run, which `wait` returns to a parent as is |
+| finish         | end the run with an output and, optionally, a structured `result` (a JSON object) stored on the run, which `wait` returns to a parent as is. The output must be the real outcome: empty or a placeholder ("placeholder", "TODO", "tbd", "n/a", "…") is refused with any status, and a `failed` one under 15 characters too unless a `result` carries the outcome; `NO_REPLY` is fine (live, a run for a person ended `{ output: "placeholder", status: "failed" }`) |
 | compact        | replace the whole history after the first entry with a summary of everything |
 
 #### Runs: ephemeral or committed
@@ -4566,9 +4566,27 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   memories, tickets, schedules, git, MCP tools not marked `read`) needs
   `allowWrites: true` on the `code.run`; `idempotent` doesn't count as
   harmless. Never callable from code, whatever the cell says: `sessions.*`
-  (they steer the run: suspend, end, rewind, fork), `code.*`, `tools.*`,
+  (they steer the run or other sessions: suspend, wait, end, rewind, fork,
+  start, message, follow up, or change a session's record), `code.*`,
+  `tools.*` (code has `tools.search` and `tools.describe` of its own),
   `assistant.*`, `employees.*`, `proposals.*`, `procedures.*` and
-  `skills.propose_install`; the model calls those itself. Pushing to a
+  `skills.propose_install`; the model calls those itself. The exceptions
+  are lookups that change nothing (`CODE_READS`), callable like any read
+  tool: `sessions.list`, `sessions.look_up`, `sessions.search`,
+  `sessions.get`, `sessions.tree`, `sessions.contents`, `employees.list`,
+  `employees.get` and `proposals.status`, each seeing what a direct call
+  sees (the employee's own sessions, its own proposals), and
+  `sessions.restore` with `offset` or `length` (reading a piece of an
+  entry); without them it puts an entry back into the history, which code
+  can't. Live, an employee asked to find what people liked about talking to
+  it paged through its sessions from code and got Python's
+  `AttributeError: '_Tools' object has no attribute 'sessions'`. A tool code
+  may never call is still bound, marked refused: calling it fails at once in
+  the cell with `tools.ToolError` ("sessions.finish can't be called from code:
+  call it directly"), and `tools.search`, `tools.list` and `tools.help` leave
+  it out. A name that isn't a tool of the session raises `tools.ToolError`
+  saying so ("tools.x.y: no such tool here …", in Python also an
+  `AttributeError`, so `hasattr` keeps working). Pushing to a
   protected branch stays impossible either way (the gate is a
   `beforeToolCall` policy). An MCP tool's effect is its server's `effects`
   (per tool) or `effect` when an admin set them, else what the server's MCP
@@ -4722,6 +4740,18 @@ Built-in policies, each configurable per deployment, employee or project:
   message that arrives during the work (the harness adds the 👀). Live, a person wrote three times
   during seven minutes and 40 tool calls of work and heard nothing until the
   end.
+- **Tell the person how it ended.** A run started by a person's message
+  (as for response times, below) that is about to end, failed or done,
+  while nothing has reached that person since their request but an
+  acknowledgement ("On it…", "Looking into it", a reaction), is blocked
+  once: tell them in their thread what happened, what you did, what didn't
+  work and why, and what they can do next, then finish. Not when the run's
+  final answer is about to be posted for it (done, no reply of its own, an
+  answer that isn't `NO_REPLY`), when it handed the work to another
+  session, for router contexts or ephemeral runs. One block per run, within
+  the usual limit of finish blocks. Live, an employee answered "On it…",
+  worked for ten steps, then ended `failed` with the output "placeholder":
+  the person never heard it had failed.
 - **Response times.** <a id="response-times"></a>A run started by a
   person's message (an event from a contact who is a person; not another
   employee, a local agent or a schedule; a session a router starts for the

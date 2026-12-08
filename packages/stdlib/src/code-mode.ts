@@ -14,8 +14,9 @@ export const DEFAULT_CODE_MAX_TOOL_CALLS = 200
 
 /**
  * Never callable from code, whatever the cell asks: control flow of the session (sessions.*, which suspend, end,
- * rewind or fork the run), code itself, loading tools, the dashboard assistant's and HR's tools, proposals, and
- * starting procedures. The model calls these directly.
+ * rewind, fork, start or message sessions, or change a session's record), code itself, loading tools, the
+ * dashboard assistant's and HR's tools, proposals, and starting procedures. The model calls these directly.
+ * `CODE_READS` are the exceptions: lookups in those namespaces that change nothing.
  */
 export const CODE_NEVER: readonly string[] = [
   'code.*',
@@ -28,6 +29,27 @@ export const CODE_NEVER: readonly string[] = [
   'skills.propose_install',
 ]
 
+/**
+ * Read-only tools of the `CODE_NEVER` namespaces that code may call: live, an employee paging through its own
+ * sessions from code (to analyse them without filling its context) got an AttributeError. Each sees what a direct
+ * call sees (the employee's own sessions; HR's opt-in lookups; its own proposals) and changes nothing.
+ * `sessions.restore` only reads from code: with `offset` or `length` (a piece of an entry); putting an offloaded
+ * entry back into the history steers the run (`codeRefusal`). Not here, though they only look: `sessions.wait`
+ * (suspends the run) and `tools.find` (code has `tools.search` and `tools.describe`).
+ */
+export const CODE_READS: readonly string[] = [
+  'sessions.list',
+  'sessions.look_up',
+  'sessions.search',
+  'sessions.get',
+  'sessions.tree',
+  'sessions.contents',
+  'sessions.restore',
+  'employees.list',
+  'employees.get',
+  'proposals.status',
+]
+
 /** Writes to the employee's own filesystem: the point of code mode, so they need no `allowWrites`. */
 export const CODE_OWN_FILE_WRITES: readonly string[] = ['fs.write', 'fs.move', 'fs.delete']
 
@@ -37,9 +59,10 @@ export const CODE_OWN_FILE_WRITES: readonly string[] = ['fs.write', 'fs.move', '
  * - `write`: only from a cell run with `allowWrites: true`. Everything else that changes things: posting in chat or
  *   Slack, writing docs or memories, tickets, schedules, git, `idempotent` or `non_idempotent` alike (idempotent
  *   means safe to retry, not harmless). MCP tools are `non_idempotent` unless their server's `effects` say `read`.
- * - `never`: `CODE_NEVER`.
+ * - `never`: `CODE_NEVER`, except `CODE_READS` (`read`).
  */
 export function codeAccess(def: ToolDefinition): 'read' | 'write' | 'never' {
+  if (CODE_READS.includes(def.name)) return 'read'
   if (CODE_NEVER.some((p) => globMatch(p, def.name))) return 'never'
   if (def.effect === 'read' || CODE_OWN_FILE_WRITES.includes(def.name)) return 'read'
   return 'write'
@@ -52,10 +75,15 @@ export function codeAccess(def: ToolDefinition): 'read' | 'write' | 'never' {
 export const MCP_READ_ONLY_NOTE =
   ". MCP tools whose server declares no effect count as writes: if it only reads, an admin can mark it read-only (Settings → MCP servers, the server's tools), and code may then call it without allowWrites"
 
-/** Why code may not call a tool now, or undefined when it may. */
-export function codeRefusal(def: ToolDefinition, allowWrites: boolean): string | undefined {
+/** Why code may not call a tool now (with these arguments), or undefined when it may. */
+export function codeRefusal(def: ToolDefinition, allowWrites: boolean, args?: unknown): string | undefined {
   const access = codeAccess(def)
   if (access === 'never') return `${def.name} can't be called from code: call it directly`
+  if (def.name === 'sessions.restore') {
+    const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>
+    if (a.offset === undefined && a.length === undefined)
+      return "sessions.restore from code only reads a piece of an entry (give offset, e.g. 0, and length): putting an offloaded entry back into your history can't be done from code: call it directly"
+  }
   if (access === 'write' && !allowWrites)
     return `${def.name} changes things outside your files, so code may call it only in a code.run with allowWrites: true (or call it directly)${def.name.startsWith('mcp.') ? MCP_READ_ONLY_NOTE : ''}`
   return undefined
@@ -181,7 +209,7 @@ function binding(def: ToolDefinition, path: string[]): ToolBinding {
   const doc = [
     def.description.trim() || def.name,
     lines.length ? `Arguments:\n${lines.join('\n')}` : 'No arguments.',
-    `Tool: ${def.name}. ${access === 'write' ? 'Changes things: callable only from a code.run with allowWrites: true.' : 'Callable from code.'}`,
+    `Tool: ${def.name}. ${access === 'never' ? 'Not callable from code: call it directly.' : access === 'write' ? 'Changes things: callable only from a code.run with allowWrites: true.' : 'Callable from code.'}`,
   ].join('\n\n')
   return {
     name: def.name,
@@ -192,6 +220,7 @@ function binding(def: ToolDefinition, path: string[]): ToolBinding {
     node,
     params: params.map(({ schema: _s, ...p }) => p),
     writes: access === 'write',
+    ...(access === 'never' ? { refused: codeRefusal(def, false) } : {}),
   }
 }
 
@@ -219,14 +248,16 @@ export interface CellToolsCount {
 }
 
 /**
- * The tools of one cell: the session's tools code may call (not `CODE_NEVER`), and a call that refuses writes
- * unless `allowWrites`, stops at `maxCalls`, and otherwise hands the call to the runner (`nested.call`).
+ * The tools of one cell: the session's tools, and a call that refuses writes unless `allowWrites`, stops at
+ * `maxCalls`, and otherwise hands the call to the runner (`nested.call`). The ones code may never call
+ * (`CODE_NEVER`) are bound too, marked `refused`: calling one fails with the reason in the cell itself (live, a
+ * missing binding surfaced as Python's AttributeError, which told the model nothing), and search leaves them out.
  */
 export async function cellTools(
   nested: NestedTools,
   o: { allowWrites: boolean; maxCalls: number },
 ): Promise<{ tools: CellTools; count: CellToolsCount }> {
-  const defs = (await nested.available()).filter((d) => codeAccess(d) !== 'never')
+  const defs = await nested.available()
   const count: CellToolsCount = { calls: 0, errors: 0 }
   const tools: CellTools = {
     bindings: toolBindings(defs),
@@ -240,7 +271,7 @@ export async function cellTools(
       }
       count.calls++
       try {
-        const r = await nested.call(name, args, { signal, refuse: (def) => codeRefusal(def, o.allowWrites) })
+        const r = await nested.call(name, args, { signal, refuse: (def, a) => codeRefusal(def, o.allowWrites, a) })
         if (r.isError) {
           count.errors++
           return { ok: false, error: errorText(r.output) }

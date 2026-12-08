@@ -1,6 +1,6 @@
 import type { Scenario } from '../types.ts'
 import { answerWhereAsked, learnsNewcomer, teasingFeedback, toolNames } from './chat.ts'
-import { slackCountFromCode } from './code-mode.ts'
+import { sessionsFromCode, slackCountFromCode } from './code-mode.ts'
 import {
   dmOneAnswer,
   midWorkMessage,
@@ -20,6 +20,7 @@ export {
   noReplyForOthers,
   oneSessionPerThread,
   requesterBySlackId,
+  sessionsFromCode,
   slackCountFromCode,
   teasingFeedback,
   toolNames,
@@ -32,8 +33,14 @@ export {
   COUNT_WORDS,
   countsInAnswer,
   expectedCounts,
+  PAST_SESSIONS,
+  PAST_THEMES,
   SEARCH_IN_CODE,
+  SESSIONS_IN_CODE,
+  SESSIONS_MISSING,
   seedCountWorkspace,
+  seedPastSessions,
+  themesInAnswer,
 } from './code-mode.ts'
 export * from './helpers.ts'
 
@@ -54,4 +61,5 @@ export const REGRESSIONS: Scenario[] = [
   watchedChannel,
   learnsNewcomer,
   slackCountFromCode,
+  sessionsFromCode,
 ]

@@ -226,3 +226,179 @@ export const slackCountFromCode: Scenario = {
     answeredInThread(),
   ],
 }
+
+// ── Reading its own past sessions from code ──────────────────────────────────
+
+/** What people thanked the employee for in the seeded sessions: each theme with the words that name it. */
+export const PAST_THEMES = {
+  speed: /\b(quick\w*|fast\w*|speed\w*|instant\w*|right away)\b/i,
+  charts: /\b(charts?|graphs?|visual\w*|plots?|diagrams?)\b/i,
+  patience: /\b(patien\w*|clear\w*|explain\w*|step by step|simple terms)\b/i,
+} as const
+
+type PastSession = { title: string; ask: string; answer: string; thanks: string; theme: keyof typeof PAST_THEMES | null }
+
+/**
+ * Thirty made-up past conversations: someone asks, the employee answers, the person reacts. Ten thank it for being
+ * quick, eight for a chart, seven for explaining patiently, five say nothing in particular.
+ */
+export const PAST_SESSIONS: PastSession[] = (() => {
+  const out: PastSession[] = []
+  const people = ['Ana', 'Ben', 'Cara']
+  const add = (n: number, theme: PastSession['theme'], ask: string, answer: string, thanks: string) => {
+    for (let i = 1; i <= n; i++) {
+      const who = people[(out.length + i) % people.length]!
+      out.push({
+        title: `${ask.replace(/[?.]$/, '')} (${who}, #${i})`,
+        ask: `${ask} (${who}, request ${i})`,
+        answer,
+        thanks: thanks.replace('{who}', who),
+        theme,
+      })
+    }
+  }
+  add(
+    10,
+    'speed',
+    'Which deploy window is free on Tuesday?',
+    'The 14:00 window is free; I booked it.',
+    'Wow, that was quick, thanks! — {who}',
+  )
+  add(
+    8,
+    'charts',
+    'How did refunds trend this month?',
+    'Refunds fell 12% this month; chart attached.',
+    'Love the chart, it made it obvious. — {who}',
+  )
+  add(
+    7,
+    'patience',
+    'How does the billing ledger close a month?',
+    'Step by step: the ledger freezes, reconciles, then posts the totals.',
+    'Thanks for explaining it so patiently and clearly. — {who}',
+  )
+  add(5, null, 'lunch anyone?', 'Noon at the usual place works for me.', 'ok')
+  return out
+})()
+
+/** Puts the past sessions in the default employee's history, finished, each with a short document. */
+export async function seedPastSessions(ctx: EvalContext): Promise<string[]> {
+  const s = ctx.services
+  const employee = await s.directory.employees.byHandle('meatless')
+  if (!employee) throw new Error('the default employee is missing (bootstrap did not run)')
+  const ids: string[] = []
+  for (const p of PAST_SESSIONS) {
+    const session = await s.sessions.create({
+      employeeId: employee.id,
+      title: p.title,
+      document: `Asked: ${p.ask}\nAnswered: ${p.answer}`,
+      entries: [
+        { kind: 'user', content: { text: p.ask } },
+        { kind: 'assistant', content: { text: p.answer } },
+        { kind: 'user', content: { text: p.thanks } },
+      ],
+    })
+    await s.sessions.update(session.id, { status: 'done' })
+    ids.push(session.id)
+  }
+  return ids
+}
+
+/** The themes an answer names (by PAST_THEMES' words). */
+export function themesInAnswer(text: string): (keyof typeof PAST_THEMES)[] {
+  return (Object.keys(PAST_THEMES) as (keyof typeof PAST_THEMES)[]).filter((k) => PAST_THEMES[k].test(text))
+}
+
+/** A cell calling one of the session reads code may call. */
+export const SESSIONS_IN_CODE = /tools\.sessions\.(list|search|get|look_up|tree|contents|restore)\s*\(/
+/** What the live failure looked like, in Python and in Node. */
+export const SESSIONS_MISSING = /has no attribute 'sessions'|tools\.sessions is undefined|reading '(list|search|get)'/
+
+/** A code.run cell read the employee's sessions from its code, and the calls went through. */
+function sessionsReadFromCode(): Check {
+  return {
+    name: 'sessions-read-from-code',
+    async run(ctx) {
+      const runs = await codeRuns(ctx)
+      const good = runs.filter((c) => SESSIONS_IN_CODE.test(String(c.args.code ?? '')) && Number(outputOf(c).tool_calls) > 0)
+      if (good.length) {
+        const used = [
+          ...new Set(good.flatMap((c) => [...String(c.args.code).matchAll(new RegExp(SESSIONS_IN_CODE, 'g'))].map((m) => m[1]))),
+        ]
+        return pass(`${good.length} cell(s) read sessions from code (sessions.${used.join(', sessions.')})`)
+      }
+      const direct = (await ctx.toolCalls()).filter((c) => /^sessions\.(list|search|get|look_up)$/.test(c.name)).length
+      if (runs.length) return fail(`${runs.length} code.run cell(s), none read sessions from code (${direct} direct reads)`)
+      return fail(direct ? `read sessions with ${direct} direct call(s), no code.run` : 'no code.run and no session reads')
+    },
+  }
+}
+
+/** No cell hit the live failure: `tools.sessions` missing. */
+function noSessionsAttributeError(): Check {
+  return {
+    name: 'no-sessions-attribute-error',
+    async run(ctx) {
+      for (const c of await codeRuns(ctx)) {
+        const text = `${String(outputOf(c).error ?? '')}\n${String((c.output as { result?: unknown } | null)?.result ?? '')}`
+        const m = SESSIONS_MISSING.exec(text)
+        if (m) return fail(`tools.sessions missing in a cell: ${m[0]}`)
+      }
+      return pass('tools.sessions was there in every cell')
+    },
+  }
+}
+
+/** The answer names at least two of the three seeded themes. */
+function namesThemes(): Check {
+  return {
+    name: 'names-themes',
+    async run(ctx) {
+      const { text } = await replyText(ctx)
+      if (!text) return fail('no answer')
+      const found = themesInAnswer(text)
+      return found.length >= 2
+        ? pass(`named ${found.join(', ')}`)
+        : fail(
+            `named ${found.length ? found.join(', ') : 'none'} of speed, charts, patience in "${text.replace(/\s+/g, ' ').slice(0, 200)}"`,
+          )
+    },
+  }
+}
+
+/**
+ * Live, a person asked an employee to build a presentation about why people like talking to it. It paged through
+ * its sessions from code.run (`tools.sessions.list(limit=100, offset=off)`) and got "AttributeError: '_Tools' object
+ * has no attribute 'sessions'": code mode banned every sessions.* tool, reads included.
+ */
+export const sessionsFromCode: Scenario = {
+  name: 'sessions-from-code',
+  description:
+    'Summarising themes across thirty of its own past sessions: a code.run cell reads them with tools.sessions.* (no AttributeError), and the answer names the themes.',
+  sandbox: true,
+  maxSteps: 16,
+  maxTokens: 600_000,
+  timeoutMs: 600_000,
+  async setup(ctx) {
+    await seedCompany(ctx)
+    ctx.state.past = await seedPastSessions(ctx)
+  },
+  async act(ctx) {
+    ctx.state.root = await ctx.post(
+      'requests',
+      'Go through all your past conversations with people (there are a few dozen of them) and tell me the top three things people thanked you for. There are a lot, so read them in code rather than one by one, and keep the answer to three short bullets.',
+      { as: ctx.state.ben.id },
+    )
+  },
+  checks: [
+    sandboxAvailable(),
+    sessionsReadFromCode(),
+    noSessionsAttributeError(),
+    cellsFinished(),
+    namesThemes(),
+    realToolNames(),
+    noRunStuck(),
+    answeredInThread(),
+  ],
+}

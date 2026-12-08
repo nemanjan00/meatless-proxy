@@ -82,7 +82,7 @@ export interface NestedTools {
 
 export interface NestedCallOptions {
   /** A caller's own gate, checked after the session's checks and before any hook: a reason refuses the call. */
-  refuse?: (def: ToolDefinition) => string | undefined
+  refuse?: (def: ToolDefinition, args: unknown) => string | undefined
   /** Aborts the call (e.g. the cell timed out). Default: the outer call's signal. */
   signal?: AbortSignal
 }
