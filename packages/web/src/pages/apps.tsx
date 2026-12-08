@@ -273,11 +273,16 @@ function Overview({ app: a }: { app: AppDetail }) {
   return (
     <div className="flex flex-col gap-4">
       {a.description && <p className="text-small text-fg-secondary">{a.description}</p>}
-      {a.url && (
+      {a.url ? (
         <div className="flex items-center gap-2">
           <code className="min-w-0 flex-1 truncate rounded-md border bg-level-1 px-2 py-1.5 font-mono text-micro">{a.url}</code>
           <CopyButton value={a.url} label="Copy address" />
         </div>
+      ) : (
+        <p className="rounded-md border border-dashed px-3 py-2 text-micro text-fg-tertiary" data-testid="app-no-address">
+          No address yet: this deployment has no apps domain. An admin sets APPS_DOMAIN (a wildcard DNS name such as
+          *.apps.example.com); until then the app runs but can't be opened.
+        </p>
       )}
       <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 text-mini sm:grid-cols-[140px_1fr]">
         <Field label="Status">
