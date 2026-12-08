@@ -182,6 +182,39 @@ export interface AttachedRemote {
   pushedAs: { employeeId: string; name: string } | null
 }
 
+// ─── README: a project's repository README, rendered on its page ──────────────
+
+/** The README of a project's repository at its default branch. */
+export interface RepoReadme {
+  /** Relative to the repository root, e.g. `README.md`. */
+  path: string
+  /** The branch it was read from (the default branch). */
+  ref: string
+  /** `markdown` for `.md`/`.markdown`/`.mdx` and a README without an extension, else `text`. */
+  format: 'markdown' | 'text'
+  content: string
+  /** Cut to the first 256 KB. */
+  truncated?: boolean
+  /** Where the repository lives: a local repository (`local:<slug>`), GitLab or GitHub. */
+  source: 'local' | 'gitlab' | 'github'
+  /** The README's page on its host. Absent for a local repository. */
+  webUrl?: string
+  /** A file's page on the host is `${blobBase}/<path>`: relative links resolve against it. Absent for a local repository. */
+  blobBase?: string
+  /** A file's bytes on the host are `${rawBase}/<path>`: relative images resolve against it. Absent for a local repository. */
+  rawBase?: string
+}
+
+/**
+ * `GET /api/projects/:id/readme` → the README of the project's first repository at its default branch,
+ * cached by the server for 10 minutes. `readme: null` when there is none or it can't be read (no
+ * repository, no integration token, the host unreachable): the page then shows nothing.
+ */
+export interface ProjectReadme {
+  projectId: string
+  readme: RepoReadme | null
+}
+
 /** The routes of this section (merged into `ROUTES`). */
 export const PROJECT_ROUTES = {
   createProject: ['POST', '/api/projects'],
@@ -198,6 +231,7 @@ export const PROJECT_ROUTES = {
   localTree: ['GET', '/api/projects/:id/local/tree'],
   localFile: ['GET', '/api/projects/:id/local/file'],
   attachRemote: ['POST', '/api/projects/:id/local/remote'],
+  projectReadme: ['GET', '/api/projects/:id/readme'],
 } as const
 
 /** The client methods of this section (part of `ApiClient`). */
@@ -246,6 +280,8 @@ export interface ProjectsApi {
    * project's repository (admins). The local repository is kept, as the repository's `previousUrl`.
    */
   attachRemote(id: string, body: AttachRemoteBody): Promise<AttachedRemote>
+  /** `GET /api/projects/:id/readme` → the repository's README at its default branch, or `readme: null`. */
+  projectReadme(id: string): Promise<ProjectReadme>
 }
 
 type Call = <T>(
@@ -272,5 +308,6 @@ export function projectsMethods(call: Call): ProjectsApi {
     localTree: (id, path, ref) => call('localTree', { id }, { path, ref }),
     localFile: (id, path, ref) => call('localFile', { id }, { path, ref }),
     attachRemote: (id, body) => call('attachRemote', { id }, undefined, body),
+    projectReadme: (id) => call('projectReadme', { id }),
   }
 }

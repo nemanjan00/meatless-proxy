@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { App } from '../src/app.tsx'
@@ -34,16 +34,16 @@ describe('expiring files under /tmp', () => {
 
   it('shows when a tmp file expires, in the list and on the file', async () => {
     renderAt(`/files?employee=${EMP.billing}&path=/tmp/open-invoices.csv`)
-    expect(await screen.findByText(/expires in 3 days/)).toBeInTheDocument()
+    // A link to a file opens the folders on the way to it.
     const list = await screen.findByTestId('file-list')
-    fireEvent.click(await within(list).findByRole('button', { name: /^tmp/ }))
-    const row = await within(list).findByRole('button', { name: /open-invoices\.csv/ })
+    const row = await within(list).findByRole('treeitem', { name: /open-invoices\.csv/ })
     expect(within(row).getByTestId('file-expiry')).toHaveTextContent('in 3 days')
+    expect(within(await screen.findByTestId('file-meta')).getByTestId('file-expiry')).toHaveTextContent('expires in 3 days')
   })
 
   it('shows no expiry for files elsewhere', async () => {
     renderAt(`/files?employee=${EMP.billing}&path=/notes/pay-123.md`)
-    await screen.findByText('/notes/pay-123.md')
+    expect(await screen.findByTestId('file-meta')).toHaveTextContent('Markdown')
     expect(screen.queryByTestId('file-expiry')).not.toBeInTheDocument()
   })
 })

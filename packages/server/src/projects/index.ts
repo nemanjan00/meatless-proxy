@@ -7,7 +7,10 @@ import { type Context, Hono } from 'hono'
 import { principalOf } from '../auth/guard.ts'
 import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import { actorOf } from '../http/views.ts'
+import { githubRepoPath } from '@mp/integration-github'
+import { gitlabProjectPath } from '../integrations/policies.ts'
 import { assertMayGrantRole } from '../local-projects/access.ts'
+import { readmeReader } from './readme.ts'
 import type { Services } from '../services.ts'
 
 /**
@@ -320,6 +323,38 @@ export function projectRoutes(s: Services): Hono {
     const role = c.req.query('role')
     await removeProjectPerson(s, id, c.req.param('contactId'), role ? roleOf(role, '') : undefined, actor(c))
     return c.json(await projectPeople(s, id))
+  })
+
+  // The README of the project's repository, cached (./readme.ts). Read by everyone signed in, like the project.
+  const readmes = readmeReader({
+    clock: s.clock,
+    logger: s.logger.child({ component: 'readme' }),
+    localRepos: s.localRepos,
+    hostOf(url) {
+      const ints = s.integrations
+      if (!ints) return null
+      if (ints.specs.github && githubRepoPath(url, s.config.GITHUB_BASE_URL || undefined)) return 'github'
+      return ints.specs.gitlab && gitlabProjectPath(url) ? 'gitlab' : null
+    },
+    async callTool(host, project, tool, args) {
+      const ints = s.integrations
+      if (!ints) return null
+      // The deployment's token first, then those of the employees on the project.
+      const employees = (await projectPeople(s, project.id)).people.flatMap((p) => (p.employeeId ? [p.employeeId] : []))
+      for (const employeeId of [undefined, ...employees]) {
+        const inst = await ints.instanceFor(host, employeeId)
+        if (!inst.hasToken) continue
+        const r = await inst.callTool(tool, args)
+        if (r.isError) throw new Error(typeof r.output === 'string' ? r.output : `${tool} failed`)
+        return r.output
+      }
+      return null
+    },
+  })
+
+  app.get('/api/projects/:id/readme', async (c) => {
+    const project = await s.directory.projects.require(c.req.param('id'))
+    return c.json({ projectId: project.id, readme: await readmes.read(project) } satisfies Api.ProjectReadme)
   })
 
   app.get('/api/employees/:id/projects', async (c) => {

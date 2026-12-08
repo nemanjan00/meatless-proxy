@@ -140,6 +140,7 @@ export function AppRoutes() {
         <Route path="proposals" element={<ProposalsPage />} />
         <Route path="proposals/:id" element={<ProposalPage />} />
         <Route path="files" element={<FilesPage />} />
+        <Route path="files/:employeeId/*" element={<FilesPage />} />
         <Route path="artifacts" element={<ArtifactsPage />} />
         {/* The link employees post: `<PUBLIC_URL>/a/<id>`. */}
         <Route path="a/:id" element={<ArtifactPage />} />

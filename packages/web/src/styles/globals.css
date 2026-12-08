@@ -388,6 +388,27 @@
 .prose-doc hr {
   border-color: var(--border);
 }
+/* A document in its own box (a file's preview, a README): no space above its first heading. */
+.prose-flush > :first-child {
+  margin-top: 0;
+}
+.prose-doc img {
+  display: inline-block;
+  max-width: 100%;
+  border-radius: 4px;
+}
+
+/* Highlighted source (components/code-view.tsx): Shiki gives each token both themes' colours. */
+.code-view span[style] {
+  color: var(--shiki-light);
+  font-style: var(--shiki-light-font-style, inherit);
+  font-weight: var(--shiki-light-font-weight, inherit);
+}
+.dark .code-view span[style] {
+  color: var(--shiki-dark);
+  font-style: var(--shiki-dark-font-style, inherit);
+  font-weight: var(--shiki-dark-font-weight, inherit);
+}
 
 /* Theme switch: the new theme grows as a circle from the theme button, 1s ease-in-out (as in the Kicksta
    dashboard). lib/theme.tsx sets --theme-x/-y/-r on <html> before the view transition starts, so the new

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { filesLink } from '../src/tools/knowledge.ts'
 import { stack } from './helpers.ts'
 
 describe('directory', () => {
@@ -271,7 +272,9 @@ describe('fs', () => {
     const t = await stack()
     await t.out('fs.write', { path: '/notes/a.md', content: '# A' })
     expect((await t.out('fs.read', { path: '/notes/a.md' })).content).toBe('# A')
-    expect((await t.out('fs.list', {})).entries).toEqual([{ name: 'notes', path: '/notes', type: 'dir' }])
+    expect((await t.out('fs.list', {})).entries).toEqual([
+      { name: 'notes', path: '/notes', type: 'dir', url: `/files/${t.employee.id}/notes/` },
+    ])
     await t.out('fs.move', { from: '/notes/a.md', to: '/notes/b.md' })
     expect((await t.out('fs.move', { from: '/notes/a.md', to: '/notes/b.md' })).note).toBe('already moved')
     expect((await t.out('fs.list', { path: '/notes' })).entries.map((e: any) => e.name)).toEqual(['b.md'])
@@ -303,5 +306,32 @@ describe('fs', () => {
     await t.out('fs.share', { path: '/exports', with: other.id, unshare: true })
     await expect(theirs.read(`/shared/${t.employee.id}/exports/report.csv`)).rejects.toThrow()
     expect((await t.call('fs.share', { path: '/exports', with: 'nobody' })).isError).toBe(true)
+  })
+
+  it('gives each file and directory a Files page link, absolute with PUBLIC_URL', async () => {
+    const t = await stack({ publicUrl: 'https://mp.example.com/' })
+    const me = t.employee.id
+    await t.out('fs.write', { path: '/exports/march report.csv', content: 'a,b' })
+    expect((await t.out('fs.read', { path: '/exports/march report.csv' })).url).toBe(
+      `https://mp.example.com/files/${me}/exports/march%20report.csv`,
+    )
+    expect((await t.out('fs.list', {})).entries[0].url).toBe(`https://mp.example.com/files/${me}/exports/`)
+    expect((await t.out('fs.list', { path: '/exports' })).entries[0].url).toBe(
+      `https://mp.example.com/files/${me}/exports/march%20report.csv`,
+    )
+    // Another employee's file shared with this one links to the owner's own file.
+    const other = await t.directory.employees.create({ name: 'Ops Bot' })
+    await t.files.forEmployee(other.id).write('/runbooks/deploy.md', '# Deploy')
+    await t.files.share(other.id, '/runbooks', t.employee.data.contactId, 'read')
+    const shared = await t.out('fs.read', { path: `/shared/${other.id}/runbooks/deploy.md` })
+    expect(shared.url).toBe(`https://mp.example.com/files/${other.id}/runbooks/deploy.md`)
+  })
+})
+
+describe('filesLink', () => {
+  it('is a path without PUBLIC_URL, the root without a trailing slash twice', () => {
+    expect(filesLink('emp_1', '/', true)).toBe('/files/emp_1/')
+    expect(filesLink('emp_1', '/notes/a#1.md', false)).toBe('/files/emp_1/notes/a%231.md')
+    expect(filesLink('emp_1', '/shared/emp_2', true, 'https://x.example.com')).toBe('https://x.example.com/files/emp_2/')
   })
 })
