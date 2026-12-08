@@ -2,7 +2,7 @@ import type { ApiEvent, Json } from '@mp/api'
 import { globMatch } from './trigger-explore.ts'
 
 /**
- * The trigger builder's catalogue (docs/spec.md#triggers-page): for each integration, the events a trigger can
+ * The trigger builder's catalogue (docs/spec.md, Web UI › Triggers): for each integration, the events a trigger can
  * wait for, in words ("A message is posted in…"), the event type behind each, and what narrows it (a Slack
  * channel, a GitLab project, a Linear team, a person). `buildMatch` turns the choices into the trigger's match;
  * `matchesEvent` replays a match on past events for the builder's preview.
