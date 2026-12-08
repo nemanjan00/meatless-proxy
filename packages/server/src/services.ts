@@ -57,6 +57,7 @@ import { createIntegrations, type Integrations, type IntegrationsOptions } from 
 import { defineSshFields, ensureSshKey, sshPrivateKey } from './ssh.ts'
 import { envSecretValues } from './env-secrets.ts'
 import { routerKeeps, routerToolset } from './provision.ts'
+import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_ROLE, ASSISTANT_TOOL_PATTERN, ASSISTANT_TOOLS } from './assistant/constants.ts'
 import { createWantsFallback } from './integrations/fallback.ts'
 import { Webhooks } from './webhooks/service.ts'
 import { wireOutsiderDms } from './integrations/outsiders.ts'
@@ -414,9 +415,11 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
   // Set once the integrations exist (below); until then no integration tools are hidden.
   let integrationsForTools: Integrations | null = null
   const toolListsFor = async (employeeId: string): Promise<ToolLists> => {
+    // The dashboard assistant (src/assistant) has its own tools and nothing else; nobody else ever has them.
+    if (employeeId === ASSISTANT_EMPLOYEE_ID) return { allow: [...ASSISTANT_TOOLS], deny: [] }
     const lists = await baseToolLists(employeeId)
-    const hidden = mcpServers?.hiddenFor(employeeId) ?? []
-    return hidden.length ? { ...lists, deny: [...lists.deny, ...hidden] } : lists
+    const hidden = [...(mcpServers?.hiddenFor(employeeId) ?? []), ASSISTANT_TOOL_PATTERN]
+    return { ...lists, deny: [...lists.deny, ...hidden] }
   }
   /**
    * What the runner offers the model, at each call: the lists above, minus the tools of integrations
@@ -648,7 +651,12 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     currentToolset,
     // Tools on demand: a session that can load tools (tools.load in its toolset) is offered its core set and what it loaded.
     // Router contexts on ROUTER_MODEL when set (a fork of one does the work: it has no router role).
-    modelFor: (session) => (session.data.meta?.role === 'router' ? config.ROUTER_MODEL : undefined),
+    modelFor: (session) =>
+      session.data.meta?.role === 'router'
+        ? config.ROUTER_MODEL
+        : session.data.meta?.role === ASSISTANT_ROLE
+          ? config.ASSISTANT_MODEL
+          : undefined,
     // A router context's model sees its latest decision lines only (the oldest go in chunks, see routerLogView).
     viewHistory: (session, history) =>
       session.data.meta?.role === 'router' && services.stdlib ? services.stdlib.routerLogView(history) : history,

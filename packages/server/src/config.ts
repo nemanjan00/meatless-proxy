@@ -138,6 +138,10 @@ export const configSchema = z.object({
    * often does. The work they start uses MODEL. Default: MODEL.
    */
   ROUTER_MODEL: optStr,
+  /** The model of the dashboard assistant (same provider). Default: MODEL. */
+  ASSISTANT_MODEL: optStr,
+  /** Where the docs the assistant and the Docs page read live (a checkout's root, with docs/). Default: this checkout's. */
+  DOCS_ROOT: optStr,
   SECRETS_KEY: optStr.refine((v) => v === undefined || v.length >= 16, 'must be at least 16 characters'),
   DATA_DIR: optStr.transform((v) => resolve(v ?? './.data/app')),
   GIT_CACHE_DIR: optStr,

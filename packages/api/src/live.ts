@@ -1,3 +1,4 @@
+import type { AssistantChange } from './assistant.ts'
 import type { ChatActivityDone, ChatActivityItem } from './chat-activity.ts'
 import type { EnvironmentExec, EnvironmentStats } from './environments.ts'
 import type { ApiActor, ApiEntry, ApiEvent, Checklist, InboxItem, Json, Message, Run, RunState, TokenUsage } from './resources.ts'
@@ -15,7 +16,7 @@ import type { ApiActor, ApiEntry, ApiEvent, Checklist, InboxItem, Json, Message,
  * - `chat:<channelId>`: messages in a channel (including thread replies), and who is working on its threads
  * - `records:<kind>`: record changes of one kind
  * - `events`: newly ingested events
- * - `person:<contactId>`: your new inbox items and read marks (only you may subscribe to yours)
+ * - `person:<contactId>`: your new inbox items and read marks, and what your assistant does in the UI (only you may subscribe to yours)
  * - `environments`: every environment's live metrics and changes (`env.stats`, `env.changed`), filtered by who may read its session
  */
 export type LiveChannel =
@@ -93,6 +94,10 @@ export interface LiveTopics {
   'inbox.item': { contactId: string; item: InboxItem }
   /** This person marked items read (`ids`) or cleared their inbox (`clear`), on any device. */
   'inbox.read': { contactId: string; ids?: string[]; clear?: boolean }
+  /** Your dashboard assistant asks your browser to open a page (and point at a field or section of it). */
+  'assistant.navigate': { contactId: string; sessionId: string; runId?: string; path: string; highlight?: string }
+  /** A change your assistant prepared was added, confirmed, cancelled, applied or failed. */
+  'assistant.change': { contactId: string; sessionId: string; change: AssistantChange }
 }
 
 export type LiveTopic = keyof LiveTopics
@@ -148,6 +153,8 @@ export function channelsFor<T extends LiveTopic>(topic: T, payload: LiveTopics[T
       return sessionId ? [channels.environments, channels.session(sessionId)] : [channels.environments]
     case 'inbox.item':
     case 'inbox.read':
+    case 'assistant.navigate':
+    case 'assistant.change':
       return [channels.person((p as LiveTopics['inbox.read']).contactId)]
     case 'entry.appended':
     case 'session.head':

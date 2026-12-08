@@ -135,6 +135,9 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'POST', path: '/api/mcp/tokens', need: 'viewer' },
   // The provider's models, for the model pickers (src/http/models.ts).
   { method: 'GET', path: '/api/models', need: 'viewer' },
+  // The dashboard assistant (src/assistant): your own conversation; writing to it is for members, as in chat.
+  // Its changes are applied as you, by the API's own rules: confirming one checks nothing more here.
+  { method: 'POST', path: '/api/assistant/*', need: 'member' },
   { method: 'POST', path: '/api/auth/links', need: 'admin' },
 
   // Admin: secrets (even their names), employees, the kill switch, import and export.
@@ -394,11 +397,26 @@ async function principalFor(s: Services, contactId: string, via: Principal['via'
 }
 
 /**
+ * Requests this process makes to its own API on behalf of a person (the dashboard assistant,
+ * src/assistant): the `Request` object itself is the credential, so nothing outside the process
+ * can claim one. The person's access is read fresh, as for a token.
+ */
+const IN_PROCESS = new WeakMap<Request, string>()
+
+/** Marks a request this process builds as made by `contactId` (with their current access, never more). */
+export function asContact(req: Request, contactId: string): Request {
+  IN_PROCESS.set(req, contactId)
+  return req
+}
+
+/**
  * The principal behind a request's credentials: `Authorization: Bearer <api token>`,
  * or the `mp_session` cookie (rotated and re-set when due). Null when there are none
  * or they don't check out.
  */
 export async function authenticate(c: Context, s: Services): Promise<Principal | null> {
+  const inProcess = IN_PROCESS.get(c.req.raw)
+  if (inProcess) return principalFor(s, inProcess, 'token')
   const bearer = bearerOf(c)
   if (bearer) {
     const contactId = await contactForToken(s.records, bearer)
@@ -425,7 +443,7 @@ export function guard(s: Services, opts: GuardOptions = {}): MiddlewareHandler {
   return async (c, next) => {
     const hit = matchRule(rules, c.req.method, c.req.path)
     const need = hit ? (typeof hit.rule.need === 'function' ? hit.rule.need(hit.params) : hit.rule.need) : 'public'
-    const hasCredentials = !!bearerOf(c) || !!getCookie(c, SESSION_COOKIE)
+    const hasCredentials = IN_PROCESS.has(c.req.raw) || !!bearerOf(c) || !!getCookie(c, SESSION_COOKIE)
     // Public routes don't look at credentials (the web UI, sign-in, webhooks and /mcp, which checks its own),
     // except /metrics, which admins may read.
     if (hasCredentials && (need !== 'public' || c.req.path === '/metrics')) {

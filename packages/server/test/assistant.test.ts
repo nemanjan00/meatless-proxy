@@ -1,0 +1,405 @@
+import { callTools, reply, type ModelRequest } from '@mp/model'
+import type { ToolContext } from '@mp/tools'
+import { memoryLogger, systemClock } from '@mp/core'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import {
+  ASSISTANT_CHANGE_KIND,
+  ASSISTANT_EMPLOYEE_ID,
+  ASSISTANT_TOOLS,
+  DocsIndex,
+  blockedRoute,
+  cleanPageContext,
+  redactSecrets,
+} from '../src/assistant/index.ts'
+import { asContact } from '../src/auth/guard.ts'
+import { testApp, until, type TestApp } from './helpers.ts'
+
+let t: TestApp
+let ana: string
+let bo: string
+let vic: string
+let adminId: string
+
+const lastText = (req: ModelRequest) => {
+  const last = req.messages.at(-1)!
+  return typeof last.content === 'string' ? last.content : ''
+}
+
+beforeAll(async () => {
+  t = await testApp({
+    script: (req: ModelRequest) => {
+      const last = req.messages.at(-1)!
+      if (last.role === 'tool') return reply('Opened your notification settings.')
+      const text = lastText(req)
+      if (text.includes('take me to notifications'))
+        return callTools([
+          { name: 'assistant__navigate', args: { path: '/settings/notifications', highlight: 'notifications-desktop' } },
+        ])
+      if (text.includes('confirmed the change')) return reply('Done: desktop notifications are on.')
+      return reply('Hello from the assistant.')
+    },
+  })
+  const s = t.a.services
+  adminId = (await t.admin()).contactId
+  ana = (await s.directory.contacts.create({ name: 'Ana Example', kind: 'person', access: 'member' })).id
+  bo = (await s.directory.contacts.create({ name: 'Bo Example', kind: 'person', access: 'member' })).id
+  vic = (await s.directory.contacts.create({ name: 'Vic Example', kind: 'person', access: 'viewer' })).id
+})
+afterAll(async () => {
+  await t.close()
+})
+
+/** A tool context in the person's assistant conversation (or any session, for the refusal tests). */
+async function ctxFor(contactId: string, over: Partial<ToolContext> = {}): Promise<ToolContext> {
+  const session = await t.a.assistant.service.ensure(contactId)
+  const emitted: { topic: string; payload: unknown }[] = []
+  const ctx: ToolContext & { emitted: typeof emitted } = {
+    employeeId: ASSISTANT_EMPLOYEE_ID,
+    sessionId: session.id,
+    runId: 'run_test',
+    callId: 'call_1',
+    idempotencyKey: 'run_test:1:call_1',
+    secrets: {},
+    signal: new AbortController().signal,
+    logger: memoryLogger([]),
+    clock: systemClock,
+    emit: (topic, payload) => {
+      emitted.push({ topic, payload })
+      t.a.services.bus.publish(topic, payload)
+    },
+    emitted,
+    ...over,
+  }
+  return ctx
+}
+
+const run = (name: string, args: unknown, ctx: ToolContext) => t.a.services.tools.execute(name, args, ctx)
+
+describe('dashboard assistant: tools are its own', () => {
+  it('only the assistant is offered its tools, and it gets nothing else', async () => {
+    const s = t.a.services
+    const employee = (await s.directory.employees.list()).items[0]!
+    const lists = await s.toolListsFor(employee.id)
+    const theirs = s.tools.allowed(lists).map((x) => x.name)
+    expect(theirs.length).toBeGreaterThan(10)
+    expect(theirs.filter((n) => n.startsWith('assistant.'))).toEqual([])
+    const mine = s.tools.allowed(await s.toolListsFor(ASSISTANT_EMPLOYEE_ID)).map((x) => x.name)
+    expect(mine.sort()).toEqual([...ASSISTANT_TOOLS].sort())
+  })
+
+  it('refuses a call from any session that is not an assistant conversation', async () => {
+    const s = t.a.services
+    const employee = (await s.directory.employees.list()).items[0]!
+    const routerId = (await s.routerSessionFor(employee.id))!
+    await expect(
+      run('assistant.pages', {}, await ctxFor(ana, { employeeId: employee.id, sessionId: routerId })),
+    ).rejects.toThrow(/only the dashboard assistant/)
+    // The assistant's id on another employee's session is refused too: the session decides.
+    await expect(run('assistant.pages', {}, await ctxFor(ana, { sessionId: routerId }))).rejects.toThrow(
+      /only a dashboard assistant conversation/,
+    )
+  })
+})
+
+describe('dashboard assistant: conversations', () => {
+  it('keeps one private conversation per person, with the page as untrusted context', async () => {
+    const sent = await t.req(
+      'POST',
+      '/api/assistant/messages',
+      { text: 'hi there', page: { path: '/triggers?x=1', title: 'Triggers', selection: { trigger: 'trg_01TEST', bad: 'no id' } } },
+      { 'x-mp-contact': ana },
+    )
+    expect(sent.status).toBe(201)
+    await t.settle()
+    const thread = await t.req('GET', '/api/assistant', undefined, { 'x-mp-contact': ana })
+    expect(thread.body.sessionId).toBe(sent.body.sessionId)
+    const messages = thread.body.items.filter((i: any) => i.type === 'message')
+    expect(messages.map((m: any) => [m.role, m.text])).toEqual([
+      ['user', 'hi there'],
+      ['assistant', 'Hello from the assistant.'],
+    ])
+    expect(messages[0].page).toEqual({ path: '/triggers', title: 'Triggers', selection: { trigger: 'trg_01TEST' } })
+    // The model saw the page as marked context, with the person's access.
+    const seen = t.model.calls.map((r) => JSON.stringify(r.messages)).find((m) => m.includes('hi there'))!
+    expect(seen).toContain('page-context')
+    expect(seen).toContain('access: member')
+    // A second message continues the same conversation.
+    const again = await t.req('POST', '/api/assistant/messages', { text: 'and again' }, { 'x-mp-contact': ana })
+    expect(again.body.sessionId).toBe(sent.body.sessionId)
+    await t.settle()
+
+    // Bo has his own, and can't read Ana's session.
+    expect((await t.req('GET', '/api/assistant', undefined, { 'x-mp-contact': bo })).body).toEqual({
+      sessionId: null,
+      items: [],
+      working: false,
+    })
+    expect((await t.req('GET', `/api/sessions/${sent.body.sessionId}`, undefined, { 'x-mp-contact': bo })).status).toBe(404)
+    expect((await t.req('GET', `/api/sessions/${sent.body.sessionId}`, undefined, { 'x-mp-contact': ana })).status).toBe(200)
+  })
+
+  it('refuses viewers, empty and oversized messages', async () => {
+    expect((await t.req('POST', '/api/assistant/messages', { text: 'hello' }, { 'x-mp-contact': vic })).status).toBe(403)
+    expect((await t.req('POST', '/api/assistant/messages', { text: '  ' }, { 'x-mp-contact': bo })).status).toBe(422)
+    expect((await t.req('POST', '/api/assistant/messages', { text: 'x'.repeat(9000) }, { 'x-mp-contact': bo })).status).toBe(
+      422,
+    )
+    // A viewer may still read (an empty) conversation.
+    expect((await t.req('GET', '/api/assistant', undefined, { 'x-mp-contact': vic })).status).toBe(200)
+  })
+
+  it('starts a new conversation on reset', async () => {
+    const before = (await t.req('GET', '/api/assistant', undefined, { 'x-mp-contact': ana })).body.sessionId
+    const reset = await t.req('POST', '/api/assistant/reset', {}, { 'x-mp-contact': ana })
+    expect(reset.body).toEqual({ sessionId: null, items: [], working: false })
+    const sent = await t.req('POST', '/api/assistant/messages', { text: 'fresh start' }, { 'x-mp-contact': ana })
+    expect(sent.body.sessionId).not.toBe(before)
+    await t.settle()
+  })
+})
+
+describe('dashboard assistant: navigation', () => {
+  it("sends assistant.navigate to the person's own live channel only", async () => {
+    const got: any[] = []
+    const other: any[] = []
+    const socket = (into: any[]) => ({ send: (d: string) => into.push(JSON.parse(d)), close() {} })
+    const mine = t.a.live.connect(socket(got), { contactId: bo })
+    const theirs = t.a.live.connect(socket(other), { contactId: ana })
+    mine.message(JSON.stringify({ type: 'subscribe', channels: [`person:${bo}`] }))
+    theirs.message(JSON.stringify({ type: 'subscribe', channels: [`person:${ana}`, `person:${bo}`] }))
+    await until(() => got.find((m) => m.type === 'subscribed'))
+    const sent = await t.req('POST', '/api/assistant/messages', { text: 'take me to notifications' }, { 'x-mp-contact': bo })
+    expect(sent.status).toBe(201)
+    const nav = await until(() => got.find((m) => m.type === 'event' && m.topic === 'assistant.navigate'), 'navigate')
+    expect(nav.payload).toMatchObject({
+      contactId: bo,
+      path: '/settings/notifications',
+      highlight: 'notifications-desktop',
+      sessionId: sent.body.sessionId,
+    })
+    await t.settle()
+    expect(other.find((m) => m.topic === 'assistant.navigate')).toBeUndefined()
+    // Someone else's person channel is refused.
+    expect(other.find((m) => m.type === 'error')?.message).toContain(`person:${bo}`)
+    const thread = (await t.req('GET', '/api/assistant', undefined, { 'x-mp-contact': bo })).body
+    expect(thread.items.find((i: any) => i.type === 'navigate')).toMatchObject({ path: '/settings/notifications' })
+    expect(thread.items.at(-1)).toMatchObject({ role: 'assistant', text: 'Opened your notification settings.' })
+    mine.close()
+    theirs.close()
+  })
+
+  it('refuses unknown pages, other origins and admin pages for members', async () => {
+    const ctx = await ctxFor(bo)
+    for (const path of ['https://example.com/x', '//example.com', '/nowhere', 'settings']) {
+      const r = await run('assistant.navigate', { path }, ctx)
+      expect(r.isError, path).toBe(true)
+    }
+    expect((await run('assistant.navigate', { path: '/settings/secrets' }, ctx)).output).toMatchObject({
+      error: expect.stringContaining('for admins'),
+    })
+    expect((await run('assistant.navigate', { path: '/now', highlight: 'Bad Target!' }, ctx)).isError).toBe(true)
+    const pages = (await run('assistant.pages', {}, ctx)).output as any
+    expect(pages.pages.some((p: any) => p.admin)).toBe(false)
+    const adminPages = (await run('assistant.pages', {}, await ctxFor(adminId))).output as any
+    expect(adminPages.pages.some((p: any) => p.path === '/settings/secrets')).toBe(true)
+  })
+})
+
+describe('dashboard assistant: the API as the person', () => {
+  it('reads as the person, with their access', async () => {
+    const me = await run('assistant.api_request', { method: 'GET', path: '/api/me' }, await ctxFor(bo))
+    expect(me.isError).toBeFalsy()
+    expect(me.output).toMatchObject({ status: 200, body: { contactId: bo, access: 'member' } })
+    const secrets = await run('assistant.api_request', { method: 'GET', path: '/api/secrets' }, await ctxFor(bo))
+    expect(secrets.isError).toBe(true)
+    expect((secrets.output as any).status).toBe(403)
+    const routes = (await run('assistant.api_routes', { filter: 'secrets' }, await ctxFor(bo))).output as any
+    expect(routes.access).toBe('member')
+    expect(routes.routes.find((r: any) => r.method === 'GET' && r.path === '/api/secrets')).toMatchObject({ allowed: false })
+    expect(routes.routes.find((r: any) => r.method === 'PUT' && r.path === '/api/secrets').blocked).toBeTruthy()
+  })
+
+  it("follows the person's access as it changes", async () => {
+    const cleo = (await t.a.services.directory.contacts.create({ name: 'Cleo Example', kind: 'person', access: 'admin' })).id
+    const ctx = await ctxFor(cleo)
+    expect(((await run('assistant.api_request', { method: 'GET', path: '/api/secrets' }, ctx)).output as any).status).toBe(200)
+    await t.a.services.directory.contacts.update(cleo, { access: 'member' })
+    expect(((await run('assistant.api_request', { method: 'GET', path: '/api/secrets' }, ctx)).output as any).status).toBe(403)
+    await t.a.services.directory.contacts.update(cleo, { access: 'none' })
+    await expect(run('assistant.api_request', { method: 'GET', path: '/api/me' }, ctx)).rejects.toThrow(/no longer sign in/)
+  })
+
+  it('prepares writes; only a confirmation by the person applies them, once', async () => {
+    const ctx = await ctxFor(bo)
+    const r = await run(
+      'assistant.api_request',
+      { method: 'PUT', path: '/api/me/notifications', body: { desktop: true }, summary: 'Turn on desktop notifications' },
+      ctx,
+    )
+    expect(r.isError).toBeFalsy()
+    const changeId = (r.output as any).changeId as string
+    expect((r.output as any).status).toBe('pending')
+    // Nothing changed yet.
+    expect((await t.req('GET', '/api/me/notifications', undefined, { 'x-mp-contact': bo })).body.desktop).toBe(false)
+    // Not Ana's to confirm (and not even visible to her), nor anyone's through the generic records API.
+    expect((await t.req('POST', `/api/assistant/changes/${changeId}/confirm`, {}, { 'x-mp-contact': ana })).status).toBe(404)
+    expect((await t.req('GET', `/api/records/${ASSISTANT_CHANGE_KIND}/${changeId}`)).status).toBe(404)
+    // Bo confirms: applied as him.
+    const ok = await t.req('POST', `/api/assistant/changes/${changeId}/confirm`, {}, { 'x-mp-contact': bo })
+    expect(ok.status).toBe(200)
+    expect(ok.body).toMatchObject({ status: 'applied', result: { status: 200 } })
+    expect((await t.req('GET', '/api/me/notifications', undefined, { 'x-mp-contact': bo })).body.desktop).toBe(true)
+    // Once.
+    expect((await t.req('POST', `/api/assistant/changes/${changeId}/confirm`, {}, { 'x-mp-contact': bo })).status).toBe(409)
+    expect((await t.req('POST', `/api/assistant/changes/${changeId}/cancel`, {}, { 'x-mp-contact': bo })).status).toBe(409)
+    // The assistant hears how it went, and the card shows it.
+    await t.settle()
+    const thread = (await t.req('GET', '/api/assistant', undefined, { 'x-mp-contact': bo })).body
+    expect(thread.items.find((i: any) => i.type === 'change')?.change).toMatchObject({ id: changeId, status: 'applied' })
+    expect(thread.items.at(-1)).toMatchObject({ role: 'assistant', text: 'Done: desktop notifications are on.' })
+  })
+
+  it('applies two confirmations racing each other only once', async () => {
+    const ctx = await ctxFor(bo)
+    const r = await run(
+      'assistant.api_request',
+      { method: 'PUT', path: '/api/me/notifications', body: { sound: true }, summary: 'Turn on the sound' },
+      ctx,
+    )
+    const id = (r.output as any).changeId
+    const both = await Promise.all([
+      t.req('POST', `/api/assistant/changes/${id}/confirm`, {}, { 'x-mp-contact': bo }),
+      t.req('POST', `/api/assistant/changes/${id}/confirm`, {}, { 'x-mp-contact': bo }),
+    ])
+    expect(both.map((x) => x.status).sort()).toEqual([200, 409])
+    await t.settle()
+  })
+
+  it('cancels without applying, and expires changes nobody confirmed', async () => {
+    const ctx = await ctxFor(bo)
+    const prep = async (summary: string) =>
+      (
+        (
+          await run(
+            'assistant.api_request',
+            { method: 'PUT', path: '/api/me/notifications', body: { hideDmText: true }, summary },
+            ctx,
+          )
+        ).output as any
+      ).changeId as string
+    const a = await prep('Hide DM text')
+    expect((await t.req('POST', `/api/assistant/changes/${a}/cancel`, {}, { 'x-mp-contact': bo })).body.status).toBe('cancelled')
+    expect((await t.req('GET', '/api/me/notifications', undefined, { 'x-mp-contact': bo })).body.hideDmText).toBe(false)
+    const b = await prep('Hide DM text, later')
+    await t.a.services.records.update(ASSISTANT_CHANGE_KIND, b, { createdAt: new Date(Date.now() - 3600_000).toISOString() })
+    const late = await t.req('POST', `/api/assistant/changes/${b}/confirm`, {}, { 'x-mp-contact': bo })
+    expect(late.status).toBe(409)
+    expect(late.body.error.message).toContain('expired')
+    expect((await t.req('GET', '/api/me/notifications', undefined, { 'x-mp-contact': bo })).body.hideDmText).toBe(false)
+    await t.settle()
+  })
+
+  it("never prepares what the person can't do, nor credentials, secrets or its own confirmations", async () => {
+    const before = (await t.a.services.records.query(ASSISTANT_CHANGE_KIND, { limit: 1000 })).total
+    const member = await ctxFor(bo)
+    const admin = await ctxFor(adminId)
+    const tries: [any, ToolContext, RegExp][] = [
+      [{ method: 'POST', path: '/api/employees', body: { name: 'Bot' }, summary: 'New employee' }, member, /needs admin/],
+      [{ method: 'POST', path: '/api/control/pause-all', summary: 'Pause everyone' }, member, /needs admin/],
+      [{ method: 'POST', path: '/api/auth/tokens', body: {}, summary: 'A token' }, admin, /credentials/],
+      [{ method: 'POST', path: '/api/auth/links', body: {}, summary: 'A link' }, admin, /credentials/],
+      [{ method: 'PUT', path: '/api/secrets', body: { name: 'X', value: 'sk-test' }, summary: 'Set X' }, admin, /secret values/],
+      [{ method: 'POST', path: '/api/assistant/changes/asc_1/confirm', summary: 'Confirm it' }, admin, /own changes/],
+      [{ method: 'PUT', path: '/api/me/notifications', body: { desktop: true } }, member, /summary is required/],
+      [{ method: 'GET', path: '/api/../mcp/admin' }, admin, /only \/api\//],
+      [{ method: 'GET', path: 'http://example.com/api/me' }, admin, /only \/api\//],
+    ]
+    for (const [args, ctx, why] of tries) {
+      const r = await run('assistant.api_request', args, ctx)
+      expect(r.isError, JSON.stringify(args)).toBe(true)
+      expect(JSON.stringify(r.output), JSON.stringify(args)).toMatch(why)
+    }
+    expect((await t.a.services.records.query(ASSISTANT_CHANGE_KIND, { limit: 1000 })).total).toBe(before)
+  })
+
+  it('never returns secret values', async () => {
+    expect((await t.req('PUT', '/api/secrets', { name: 'WIKI_TOKEN', value: 'sk-test-wiki' })).status).toBeLessThan(300)
+    const r = await run('assistant.api_request', { method: 'GET', path: '/api/secrets' }, await ctxFor(adminId))
+    expect(r.isError).toBeFalsy()
+    expect(JSON.stringify(r.output)).toContain('WIKI_TOKEN')
+    expect(JSON.stringify(r.output)).not.toContain('sk-test-wiki')
+    expect(
+      redactSecrets({ token: 'mpt_x', apiKey: 'sk-test', secretNames: ['A'], tokens: 12, nested: [{ password: 'p' }] }),
+    ).toEqual({ token: '[redacted]', apiKey: '[redacted]', secretNames: ['A'], tokens: 12, nested: [{ password: '[redacted]' }] })
+    expect(blockedRoute('PUT', '/api/secrets')).toBeTruthy()
+    expect(blockedRoute('GET', '/api/secrets')).toBeNull()
+  })
+
+  it('accepts in-process requests only as marked by the server itself', async () => {
+    const plain = await t.a.app.fetch(new Request('http://127.0.0.1/api/me'))
+    expect(plain.status).toBe(401)
+    const marked = await t.a.app.fetch(asContact(new Request('http://127.0.0.1/api/me'), bo))
+    expect(marked.status).toBe(200)
+    expect(((await marked.json()) as any).contactId).toBe(bo)
+  })
+})
+
+describe('dashboard assistant: proposals seam', () => {
+  it('says proposals are unavailable until a sink is plugged in, then files them as the person', async () => {
+    const ctx = await ctxFor(bo)
+    const args = { kind: 'employee.create', title: 'A support employee', summary: 'Answers support questions.', data: { name: 'Sam' } }
+    const none = await run('assistant.propose_change', args, ctx)
+    expect(none.isError).toBe(true)
+    expect(none.output).toMatchObject({ status: 'unavailable' })
+    const filed: any[] = []
+    t.a.assistant.setProposals({
+      async proposeChange(input, c) {
+        filed.push({ input, c })
+        return { status: 'submitted', id: 'prp_1' }
+      },
+    })
+    const ok = await run('assistant.propose_change', args, ctx)
+    expect(ok.output).toMatchObject({ status: 'submitted', id: 'prp_1' })
+    expect(filed[0].c).toMatchObject({ contactId: bo, access: 'member', sessionId: ctx.sessionId })
+    expect(filed[0].input).toMatchObject({ kind: 'employee.create', data: { name: 'Sam' } })
+  })
+})
+
+describe('dashboard assistant: docs', () => {
+  it('searches and reads the shipped docs, with links into the Docs page', async () => {
+    const docs = new DocsIndex()
+    expect(docs.list().map((d) => d.name)).toEqual(expect.arrayContaining(['spec', 'setup', 'employee']))
+    expect(docs.list().map((d) => d.name)).not.toContain('benchmark')
+    const hits = docs.search('harness chat channels threads')
+    expect(hits.length).toBeGreaterThan(0)
+    expect(hits.some((h) => h.link === '/docs/spec#harness-chat')).toBe(true)
+    const section = docs.read('spec', { anchor: 'harness-chat' })!
+    expect(section.text.startsWith('### Harness chat')).toBe(true)
+    expect(section.text).toContain('#### Tagging')
+    expect(docs.read('spec', { anchor: 'no-such-section' })).toBeNull()
+    expect(docs.read('../package')).toBeNull()
+    expect(docs.search('   ')).toEqual([])
+    const long = docs.read('spec')!
+    expect(long.more).toBe(true)
+    expect(docs.read('spec', { offset: long.text.length })!.offset).toBe(long.text.length)
+
+    const r = await run('assistant.docs_search', { query: 'kill switch' }, await ctxFor(bo))
+    expect((r.output as any).hits[0].link).toMatch(/^\/docs\//)
+  })
+
+  it('serves the docs over the API, and nothing outside them', async () => {
+    const list = await t.req('GET', '/api/docs', undefined, { 'x-mp-contact': vic })
+    expect(list.body.map((d: any) => d.name)).toContain('spec')
+    const spec = await t.req('GET', '/api/docs/spec', undefined, { 'x-mp-contact': vic })
+    expect(spec.body.title).toBe('vegan spec')
+    expect((await t.req('GET', '/api/docs/nope', undefined, { 'x-mp-contact': vic })).status).toBe(404)
+    expect((await t.req('GET', '/api/docs/..%2Fpackage', undefined, { 'x-mp-contact': vic })).status).toBe(404)
+  })
+
+  it('keeps page context to its documented shape', () => {
+    expect(cleanPageContext({ path: 'nope' })).toBeUndefined()
+    expect(cleanPageContext({ path: '/x"<script>', title: 'a\nb', selection: { employee: 'emp_01X', 'Bad Key': 'emp_1' } })).toEqual(
+      { path: '/xscript', title: 'a b', selection: { employee: 'emp_01X' } },
+    )
+  })
+})

@@ -58,6 +58,8 @@ HIDDEN_KINDS.add('identity_link')
 HIDDEN_KINDS.add('scheduled_task')
 // Webhooks have their own admin API (src/webhooks), which checks their auth and rules.
 HIDDEN_KINDS.add('webhook')
+// The dashboard assistant's prepared changes are the person's own (src/assistant).
+HIDDEN_KINDS.add('assistant_change')
 /** Kinds whose records can belong to a DM (and are then visible to its members only). */
 const CHAT_KINDS = new Set(['channel', 'message', 'event'])
 

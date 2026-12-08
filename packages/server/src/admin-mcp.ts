@@ -36,6 +36,34 @@ const INSTRUCTIONS = [
   'Changes are live at once for every employee: read before you change, and prefer the narrowest route.',
 ].join(' ')
 
+const DEFAULT_RULES = compileRules(GUARD_RULES)
+
+/**
+ * The HTTP API's routes (`app.routes`), each `METHOD /api/path` once, with the access each needs by the
+ * guard's rules, sorted by path. `filter` keeps the ones whose `METHOD /path` contains it (any case).
+ * Shared by the admin MCP server and the dashboard assistant (src/assistant).
+ */
+export function apiRouteList(
+  routes: { method: string; path: string }[],
+  filter?: string,
+  rules: ReturnType<typeof compileRules> = DEFAULT_RULES,
+): AdminRoute[] {
+  const seen = new Set<string>()
+  const out: AdminRoute[] = []
+  const needle = filter?.toLowerCase()
+  for (const r of routes) {
+    if (!r.path.startsWith('/api/') || r.method === 'ALL' || r.path.endsWith('*')) continue
+    const key = `${r.method} ${r.path}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (needle && !key.toLowerCase().includes(needle)) continue
+    const hit = matchRule(rules, r.method, r.path)
+    const need = hit ? (typeof hit.rule.need === 'function' ? 'member or admin, by kind' : hit.rule.need) : 'viewer'
+    out.push({ method: r.method, path: r.path, need })
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method))
+}
+
 /**
  * The harness's admin MCP server (docs/spec.md#the-admin-mcp-server): streamable HTTP at
  * `/mcp/admin`, for admins' tokens only. It is the admin UI over MCP: its tools call the HTTP API
@@ -76,20 +104,7 @@ export class AdminMcpServer {
 
   /** The API's routes, each once, with the access it needs. */
   listRoutes(filter?: string): AdminRoute[] {
-    const seen = new Set<string>()
-    const out: AdminRoute[] = []
-    const needle = filter?.toLowerCase()
-    for (const r of this.routes()) {
-      if (!r.path.startsWith('/api/') || r.method === 'ALL' || r.path.endsWith('*')) continue
-      const key = `${r.method} ${r.path}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      if (needle && !key.toLowerCase().includes(needle)) continue
-      const hit = matchRule(this.rules, r.method, r.path)
-      const need = hit ? (typeof hit.rule.need === 'function' ? 'member or admin, by kind' : hit.rule.need) : 'viewer'
-      out.push({ method: r.method, path: r.path, need })
-    }
-    return out.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method))
+    return apiRouteList(this.routes(), filter, this.rules)
   }
 
   private buildServer(incoming: Request, token: string): McpServer {

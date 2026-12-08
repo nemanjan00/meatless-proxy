@@ -124,6 +124,9 @@ export const LIVE_TOPICS = [
   'env.stats',
   'env.changed',
   INBOX_READ_TOPIC,
+  // The dashboard assistant (src/assistant): on the person's own channel only.
+  'assistant.navigate',
+  'assistant.change',
 ] as const
 
 export interface LiveHubOptions {

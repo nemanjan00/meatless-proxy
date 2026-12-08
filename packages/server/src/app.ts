@@ -25,6 +25,7 @@ import { ChatActivity, chatActivityRoutes } from './chat-activity.ts'
 import { notificationPrefsRoutes } from './notification-prefs.ts'
 import { HarnessMcpServer } from './mcp-server.ts'
 import { AdminMcpServer } from './admin-mcp.ts'
+import { type Assistant, registerAssistant } from './assistant/index.ts'
 import {
   githubHookProvisioning,
   gitlabHookProvisioning,
@@ -72,6 +73,8 @@ export interface App {
   mcp: HarnessMcpServer
   /** The admin UI over MCP, at `/mcp/admin` (src/admin-mcp.ts). */
   adminMcp: AdminMcpServer
+  /** The dashboard assistant: its conversations, docs and the proposals seam (src/assistant). */
+  assistant: Assistant
   /** Live previews: tokens, the preview listener, and the harness's refusal of preview origins. */
   previews: Previews
   /** What runs in each environment, and its metrics while someone watches (src/environments). */
@@ -173,6 +176,12 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
     () => app.routes,
   )
   app.all('/mcp/admin', (c) => adminMcp.handle(c.req.raw))
+  // The dashboard assistant (src/assistant): a sidebar chat whose tools call this app as the signed-in person.
+  const assistant = registerAssistant(services, {
+    fetch: (req) => app.fetch(req),
+    routes: () => app.routes,
+    ...(config.DOCS_ROOT ? { docsRoot: config.DOCS_ROOT } : {}),
+  })
 
   const migrationsReady = async () => {
     if (!services.pool) return true
@@ -205,6 +214,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', scheduleRoutes(services, auth.visibility)) // scheduled tasks and follow-ups (src/schedules)
   app.route('/', knowledgeRoutes(services, auth.visibility)) // Memory, Skills and People (src/knowledge)
   app.route('/', notificationPrefsRoutes(services))
+  app.route('/', assistant.routes)
   app.route('/', limitRoutes(services)) // Settings → Limits and Pricing (src/http/limits.ts)
   app.route('/', usageActivityRoutes(services)) // Usage → Activity (src/http/usage-activity.ts)
   app.route('/', modelRoutes(services)) // the provider's models, for the model pickers (src/http/models.ts)
@@ -225,6 +235,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
     activity,
     mcp,
     adminMcp,
+    assistant,
     previews,
     environments,
     idleStopper,
