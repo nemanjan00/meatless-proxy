@@ -257,7 +257,8 @@ describe('artifact types and the runtime', () => {
     const u = new URL(hand.headers.get('location')!)
     const ex = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host, 'sec-fetch-dest': 'document' })
     const jar = ([ex.headers['set-cookie']].flat() as string[]).map((c) => c.split(';')[0]).join('; ')
-    const boundRpc = ex.headers.location!.replace(/form\.json$/, ARTIFACT_RPC_PATH)
+    // The tab lands on the artifact's own link; its host page relays the page's calls there, by the cookie.
+    const boundRpc = `${ex.headers.location!}/${ARTIFACT_RPC_PATH}`
     const bound = await rawRequest(
       pp,
       boundRpc,

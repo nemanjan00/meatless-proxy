@@ -14,10 +14,12 @@ import {
   renderTemplatePage,
   wrapHtmlPage,
 } from '@mp/artifacts'
+import { escapeHtml, jsonForScript } from '@mp/artifacts'
 import { errorMessage, isMpError, type Logger, type MpError } from '@mp/core'
 import { downloadMime, isImageMime } from '@mp/files'
+import type { Config } from '../config.ts'
 import type { PreviewMode } from '../previews/origins.ts'
-import { splitHost } from '../previews/origins.ts'
+import { previewMode, publicPreviewOrigin, splitHost } from '../previews/origins.ts'
 import { type ArtifactSigner, artifactCookieName } from './tokens.ts'
 
 /** Where artifacts live on the preview origin: under the listener's reserved prefix, never proxied to an app. */
@@ -33,6 +35,41 @@ const MAX_RPC_BODY = 15 * 1024 * 1024
 
 /** The host artifacts are served at in domain mode, or null (port mode: the preview origin itself). */
 export const artifactsHost = (mode: PreviewMode) => (mode.kind === 'domain' ? `${ARTIFACTS_LABEL}.${mode.domain}` : null)
+
+/**
+ * An artifact's own link on the artifact origin, relative to it: the artifact alone, full screen, no harness around
+ * it. `/<artifact id>` on the artifacts host (domain mode), else under the reserved prefix (port mode, where the
+ * origin's other paths are previews').
+ */
+export const standalonePath = (mode: PreviewMode, artifactId: string) =>
+  mode.kind === 'domain' ? `/${artifactId}` : `${ARTIFACT_PREFIX}s/${artifactId}`
+
+/** A public link's path on the artifact origin (no sign-in): `/p/<secret>/` on the artifacts host, else prefixed. */
+export const publicPath = (mode: PreviewMode, token: string) =>
+  mode.kind === 'domain' ? `/p/${token}/` : `${ARTIFACT_PREFIX}p/${token}/`
+
+/**
+ * The artifact origin as a link for anyone (no request to take the host from): `artifacts.<PREVIEW_DOMAIN>`, else the
+ * preview port of `PREVIEW_PUBLIC_URL` or `PUBLIC_URL`. Null when nothing says where.
+ */
+export function artifactsOriginOf(
+  config: Pick<Config, 'PREVIEW_DOMAIN' | 'PREVIEW_PORT' | 'PUBLIC_URL'> & { PREVIEW_PUBLIC_URL?: string | undefined },
+): string | null {
+  const mode = previewMode(config)
+  if (mode.kind === 'domain') return `${mode.scheme}://${ARTIFACTS_LABEL}.${mode.domain}`
+  return publicPreviewOrigin(config, { envId: '', port: 0 })
+}
+
+/** The artifact origin's links, for the artifacts service (tool results, lists). */
+export function artifactOriginLinks(config: Parameters<typeof artifactsOriginOf>[0]) {
+  const o = artifactsOriginOf(config)
+  if (!o) return undefined
+  const mode = previewMode(config)
+  return {
+    standalone: (id: string) => `${o}${standalonePath(mode, id)}`,
+    public: (token: string) => `${o}${publicPath(mode, token)}`,
+  }
+}
 
 /**
  * The `sandbox` an artifact page gets, from its CSP (so it holds when it's opened in a tab of its own, too) and the
@@ -152,6 +189,8 @@ export interface ArtifactServeDeps {
   rpc?: (artifact: Artifact, caller: OriginCaller, call: ArtifactRpc) => Promise<unknown>
   /** The employee's name, for a page's byline. */
   authorName?: (employeeId: string) => Promise<string | undefined>
+  /** Someone opened a public link's page (its view count). */
+  onPublicView?: (artifact: Artifact) => void
   /** The client's address (for public callers' rate limits), `x-forwarded-for` with TRUST_PROXY. */
   clientAddress?: (req: IncomingMessage) => string
   logger: Logger
@@ -270,6 +309,9 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
     // the harness's frame, the path alone.
     const nav = isNavigation(req)
     const binding = nav ? r.grant.nonce : undefined
+    const cookies = binding ? { 'set-cookie': bindCookies(req, a.id, r.grant.contactId, binding) } : {}
+    // A tab lands on the artifact's own link, which frames the page itself.
+    if (nav && !r.grant.download) return redirect(req, res, standaloneHref(a, version.data.version), cookies)
     const path = deps.signer.path({
       artifactId: a.id,
       version: version.data.version,
@@ -280,13 +322,120 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
       req,
       res,
       `${ARTIFACT_PREFIX}v/${path}/${encodePath(version.data.entry)}${r.grant.download ? '?download=1' : ''}`,
-      binding ? { 'set-cookie': bindCookies(req, a.id, r.grant.contactId, binding) } : {},
+      cookies,
     )
+  }
+
+  /** The artifact's own link (a version other than the current one pinned with `?v=`). */
+  const standaloneHref = (a: Artifact, version?: number) =>
+    `${standalonePath(deps.mode, a.id)}${version && version !== a.data.version ? `?v=${version}` : ''}`
+
+  /** The viewer this browser was handed the artifact to (its cookie), or null. */
+  const cookieViewer = (req: IncomingMessage, artifactId: string): { contactId: string; binding: string } | null => {
+    const jar = cookiesOf(req)
+    for (const name of [artifactCookieName(artifactId), `${artifactCookieName(artifactId)}_x`]) {
+      const v = jar[name]
+      if (!v) continue
+      const r = deps.signer.checkCookie(decodeURIComponent(v))
+      if (r.ok && r.grant.artifactId === artifactId) return { contactId: r.grant.contactId, binding: r.grant.binding! }
+    }
+    return null
+  }
+
+  /** A fresh path to frame a version in, for this browser's viewer and binding. */
+  const frameFor = (a: Artifact, version: ArtifactVersion, who: { contactId: string; binding: string }) => {
+    const path = deps.signer.path({
+      artifactId: a.id,
+      version: version.data.version,
+      contactId: who.contactId,
+      binding: who.binding,
+    })
+    const r = deps.signer.checkPath(path)
+    return {
+      src: `${ARTIFACT_PREFIX}v/${path}/${encodePath(version.data.entry)}`,
+      expiresAt: new Date(r.ok ? r.grant.expiresAt : Date.now()).toISOString(),
+    }
+  }
+
+  /**
+   * The artifact's own link: `GET` (a page load) shows it alone, full screen, framed by the host page (`_kit/host.js`)
+   * for the viewer this browser was handed it to; without the cookie it goes through the harness's hand-off, which
+   * comes back here. `_mp/rpc` is the frame's runtime and `_mp/frame` a fresh path, both by the cookie.
+   */
+  async function standalone(req: IncomingMessage, res: ServerResponse, url: URL, id: string, prefix: string, sub?: string) {
+    if (sub === '_mp/host.js') return void serveKitFile(req, res, 'host.js')
+    const a = await deps.artifacts.get(id)
+    if (!a) return plain(req, res, 404, 'there is no such artifact')
+    const who = cookieViewer(req, a.id)
+    const allowed = !!who && (await deps.mayView(a, who.contactId))
+    const v = Number(url.searchParams.get('v'))
+    const pinned = Number.isInteger(v) && v > 0 ? v : undefined
+    if (sub === undefined || sub === '') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return plain(req, res, 405, 'method not allowed')
+      if (!isNavigation(req)) return plain(req, res, 404, 'not found')
+      if (!allowed) {
+        const to = handoff(req, a.id, pinned)
+        return to ? redirect(req, res, to) : plain(req, res, 401, 'open this artifact from the harness')
+      }
+      const version = await deps.artifacts.version(a.id, pinned).catch(() => null)
+      if (!version) return plain(req, res, 404, 'this version of the artifact is gone')
+      const frame = frameFor(a, version, who!)
+      const self = `${origin(req)}${prefix}`
+      const cfg = {
+        src: frame.src,
+        expiresAt: frame.expiresAt,
+        rpc: `${prefix}/_mp/rpc`,
+        frame: `${prefix}/_mp/frame${pinned ? `?v=${pinned}` : ''}`,
+      }
+      const title = escapeHtml(version.data.title)
+      const body = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>${title}</title>
+<style>html,body{margin:0;height:100%;background:#fff}@media (prefers-color-scheme:dark){html,body{background:#08090a}}iframe{position:fixed;inset:0;width:100%;height:100%;border:0;display:block}</style>
+<script type="application/json" id="vegan-host">${jsonForScript(cfg)}</script>
+<script src="${escapeHtml(prefix)}/_mp/host.js" defer></script>
+</head><body><iframe title="${title}" src="${escapeHtml(frame.src)}" sandbox="${ARTIFACT_SANDBOX}" allow="fullscreen; clipboard-write" referrerpolicy="no-referrer"></iframe></body></html>`
+      const buf = Buffer.from(body)
+      res.writeHead(200, {
+        ...baseHeaders(req),
+        'content-type': 'text/html; charset=utf-8',
+        'content-length': buf.length,
+        'content-security-policy': [
+          "default-src 'none'",
+          `script-src ${self}/_mp/host.js`,
+          "style-src 'unsafe-inline'",
+          `frame-src ${origin(req)}${ARTIFACT_PREFIX}v/`,
+          `connect-src ${self}/_mp/`,
+          "base-uri 'none'",
+          "form-action 'none'",
+          "frame-ancestors 'none'",
+        ].join('; '),
+        'set-cookie': bindCookies(req, a.id, who!.contactId, who!.binding),
+      })
+      res.end(req.method === 'HEAD' ? undefined : buf)
+      return
+    }
+    if (!allowed) return json(req, res, 403, { error: { code: 'denied', message: 'open this artifact from vegan' } })
+    if (sub === '_mp/frame') {
+      if (req.method !== 'GET') return plain(req, res, 405, 'method not allowed')
+      const version = await deps.artifacts.version(a.id, pinned).catch(() => null)
+      if (!version) return json(req, res, 404, { error: { code: 'not_found', message: 'this version of the artifact is gone' } })
+      return json(req, res, 200, frameFor(a, version, who!))
+    }
+    if (sub === ARTIFACT_RPC_PATH) {
+      if (req.method !== 'POST') return plain(req, res, 405, 'method not allowed')
+      return runtimeCall(req, res, a, { kind: 'viewer', contactId: who!.contactId, bound: true })
+    }
+    return plain(req, res, 404, 'not found')
   }
 
   /** A file of the design kit, the same under every version's path. */
   function serveKit(req: IncomingMessage, res: ServerResponse, rest: string): boolean {
-    const name = rest.slice(KIT_DIR.length + 1)
+    return serveKitFile(req, res, rest.slice(KIT_DIR.length + 1))
+  }
+
+  function serveKitFile(req: IncomingMessage, res: ServerResponse, name: string): boolean {
     const asset = name && !name.includes('..') ? kitAsset(name) : null
     if (!asset) {
       plain(req, res, 404, `${KIT_DIR}/${name} is not part of the design kit`)
@@ -334,7 +483,9 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
       throw e
     }
     const { bytes, file } = got
-    const frameAncestor = deps.harnessOrigin(deps.hostOf(req))
+    // The harness frames it, and so does the artifact's own link on this origin (its host page).
+    const harness = deps.harnessOrigin(deps.hostOf(req))
+    const frameAncestor = [harness, origin(req)].filter(Boolean).join(' ')
     const common: OutgoingHttpHeaders = {
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
@@ -488,10 +639,35 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
       .slice(0, 16)}`
 
   async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
-    if (!url.pathname.startsWith(ARTIFACT_PREFIX)) return false
+    const onHost = !!host && splitHost(deps.hostOf(req)).name === host
+    // The artifacts host's own links (domain mode): `/<artifact id>` and `/p/<public secret>/…`.
+    let pathname = url.pathname
+    let publicBase: string | null = null
+    if (onHost && !pathname.startsWith(ARTIFACT_PREFIX)) {
+      const pm = /^\/p\/([A-Za-z0-9_-]+)(\/.*)?$/.exec(pathname)
+      if (pm) {
+        publicBase = `/p/${pm[1]}/`
+        pathname = `${ARTIFACT_PREFIX}p/${pm[1]}${pm[2] ?? ''}`
+      } else if (/^\/art_[0-9A-Za-z]+(?:\/.*)?$/.test(pathname)) pathname = `${ARTIFACT_PREFIX}s${pathname}`
+      else {
+        plain(req, res, 404, 'not found')
+        return true
+      }
+    }
+    if (!pathname.startsWith(ARTIFACT_PREFIX)) return false
     // In domain mode artifacts have an origin of their own, and only there.
-    if (host && splitHost(deps.hostOf(req)).name !== host) {
+    if (host && !onHost) {
       plain(req, res, 404, 'not found')
+      return true
+    }
+    const sm = /^s\/(art_[0-9A-Za-z]+)(?:\/(.*))?$/.exec(pathname.slice(ARTIFACT_PREFIX.length))
+    if (sm) {
+      try {
+        await standalone(req, res, url, sm[1]!, standalonePath(deps.mode, sm[1]!), sm[2])
+      } catch (e) {
+        log.error('artifact request failed', { err: errorMessage(e) })
+        if (!res.headersSent) plain(req, res, 500, 'internal error')
+      }
       return true
     }
     const isRpc = url.pathname.endsWith(`/${ARTIFACT_RPC_PATH}`)
@@ -508,7 +684,7 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
         await exchange(req, res, url)
         return true
       }
-      const m = /^(v|p)\/([A-Za-z0-9_.-]+)(?:\/(.*))?$/.exec(url.pathname.slice(ARTIFACT_PREFIX.length))
+      const m = /^(v|p)\/([A-Za-z0-9_.-]+)(?:\/(.*))?$/.exec(pathname.slice(ARTIFACT_PREFIX.length))
       if (!m) {
         plain(req, res, 404, 'not found')
         return true
@@ -518,7 +694,7 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
         redirect(req, res, `${url.pathname}/`)
         return true
       }
-      const base = `${origin(req)}${ARTIFACT_PREFIX}${kind}/${token}/`
+      const base = `${origin(req)}${publicBase ?? `${ARTIFACT_PREFIX}${kind}/${token}/`}`
       if (kind === 'p') {
         const a = await deps.artifacts.byPublicToken(token!)
         if (!a) {
@@ -527,7 +703,11 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
         }
         if (rest === ARTIFACT_RPC_PATH) await runtimeCall(req, res, a, { kind: 'public', id: publicId(req) })
         else if (isRpc) plain(req, res, 404, 'not found')
-        else await serveFile(req, res, url, a, await deps.artifacts.version(a.id), base, rest)
+        else {
+          const version = await deps.artifacts.version(a.id)
+          if (isNavigation(req) && rest === version.data.entry) deps.onPublicView?.(a)
+          await serveFile(req, res, url, a, version, base, rest)
+        }
         return true
       }
       const r = deps.signer.checkPath(token!, { allowExpired: true })
@@ -551,14 +731,13 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
         else plain(req, res, 401, 'open this artifact from the harness')
         return true
       }
+      // A tab with the cookie opens on the artifact's own link (a download is served as one).
+      if (nav && (!r.ok || url.searchParams.get('download') !== '1')) {
+        redirect(req, res, standaloneHref(a, grant.version))
+        return true
+      }
       if (!r.ok) {
-        // An expired path: a tab that still holds the cookie gets a fresh one; anything else opens it again.
-        if (nav && bound) {
-          const fresh = deps.signer.path({ artifactId: a.id, version: grant.version, contactId: grant.contactId, binding: bound })
-          redirect(req, res, `${ARTIFACT_PREFIX}v/${fresh}/${rest}${url.search}`, {
-            'set-cookie': bindCookies(req, a.id, grant.contactId, bound),
-          })
-        } else plain(req, res, 401, 'this artifact link has expired: open it again from the harness')
+        plain(req, res, 401, 'this artifact link has expired: open it again from the harness')
         return true
       }
       if (rest === ARTIFACT_RPC_PATH) {

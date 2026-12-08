@@ -130,6 +130,8 @@ export interface Artifacts {
   readonly runtime: ArtifactRuntime
   /** Whether this deployment allows public links at all (`ARTIFACTS_PUBLIC_LINKS`). */
   readonly publicLinks: boolean
+  /** Whether a public link needs an admin's approval (`ARTIFACTS_PUBLIC_APPROVAL`). */
+  readonly publicApproval: boolean
   publish(input: PublishInput): Promise<PublishResult>
   get(id: string): Promise<Artifact | null>
   require(id: string): Promise<Artifact>
@@ -147,6 +149,12 @@ export interface Artifacts {
   setSharing(id: string, next: ArtifactSharing, by: Ref): Promise<Artifact>
   /** Asks for a public link; an admin approves it. `DeniedError` when public links are off. */
   requestPublic(id: string, by: Ref): Promise<Artifact>
+  /** Makes the public link now (a new secret), by whoever may share it. `DeniedError` when public links are off. */
+  createPublic(id: string, by: Ref): Promise<Artifact>
+  /** Counts a load of a public link's page (kept in memory, saved about once a minute). */
+  countPublicView(id: string): void
+  /** Views of the public link, the ones not saved yet included. */
+  publicViews(a: Artifact): number
   /** An admin's decision: a public link (a new secret), or none. `DeniedError` when public links are off. */
   approvePublic(id: string, adminContactId: string): Promise<Artifact>
   revokePublic(id: string, by: Ref): Promise<Artifact>
@@ -159,8 +167,12 @@ export interface Artifacts {
   canView(a: Artifact, viewer: ArtifactViewer, facts: ViewFacts): Promise<boolean>
   canManage(a: Artifact, viewer: ArtifactViewer): boolean
   isPublic(a: Artifact): boolean
-  /** The link people open: `<PUBLIC_URL>/a/<id>` (relative without a public URL). */
+  /** The link to the artifact in the harness's dashboard: `<PUBLIC_URL>/a/<id>` (relative without a public URL). */
   link(id: string): string
+  /** The artifact's own link, alone on the artifact origin (no harness around it); the dashboard link without one. */
+  url(id: string): string
+  /** The public link of an artifact that has one, or null. */
+  publicUrl(a: Artifact): string | null
 }
 
 export interface ArtifactsDeps {
@@ -176,6 +188,10 @@ export interface ArtifactsDeps {
   publicLinks?: boolean
   /** The harness's public URL, for links. */
   publicUrl?: string
+  /** `ARTIFACTS_PUBLIC_APPROVAL`: public links need an admin's approval. Default false. */
+  publicApproval?: boolean
+  /** Links on the artifact origin (the server knows where it is): an artifact's own, and a public one. */
+  originLinks?: { standalone(artifactId: string): string; public(token: string): string }
 }
 
 interface Collected {
@@ -216,6 +232,22 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
   const log = deps.logger ?? silentLogger
   const limits: ArtifactLimits = { ...DEFAULT_ARTIFACT_LIMITS, ...deps.limits }
   const publicLinks = deps.publicLinks ?? false
+  const publicApproval = deps.publicApproval ?? false
+  /** Public views not saved yet, by artifact. */
+  const views = new Map<string, number>()
+  let viewTimer: ReturnType<typeof setTimeout> | null = null
+  const saveViews = async () => {
+    viewTimer = null
+    const batch = [...views]
+    views.clear()
+    for (const [id, n] of batch) {
+      const a = await records.get<ArtifactData>('artifact', id).catch(() => null)
+      if (!a?.data.public?.token) continue
+      await records
+        .update<ArtifactData>('artifact', id, { public: { ...a.data.public, views: (a.data.public.views ?? 0) + n } })
+        .catch((e) => log.debug('could not count public views', { artifactId: id, err: errorMessage(e) }))
+    }
+  }
   defineArtifactKinds(records)
   const runtime = createArtifactRuntime({ records, storage, clock, ...(deps.bus ? { bus: deps.bus } : {}) })
 
@@ -532,6 +564,7 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
     limits,
     runtime,
     publicLinks,
+    publicApproval,
 
     async publish(input) {
       const again = await byCallKey(input.callKey)
@@ -744,6 +777,37 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
       return u
     },
 
+    async createPublic(id, by) {
+      requirePublicLinks()
+      const a = await requireArtifact(id)
+      if (a.data.public?.approvedAt && a.data.public.token) return a
+      const u = await patchPublic(
+        id,
+        (cur) => ({
+          ...cur.data.public,
+          ...(cur.data.public?.requestedAt ? {} : { requestedAt: clock.iso(), requestedBy: by }),
+          approvedAt: clock.iso(),
+          approvedBy: by.id,
+          // 192 random bits: the link is the key.
+          token: randomBytes(24).toString('base64url'),
+          views: 0,
+        }),
+        by,
+      )
+      await record(id, 'public_approved', by)
+      return u
+    },
+
+    countPublicView(id) {
+      views.set(id, (views.get(id) ?? 0) + 1)
+      if (!viewTimer) {
+        viewTimer = setTimeout(() => void saveViews(), 60_000)
+        ;(viewTimer as { unref?: () => void }).unref?.()
+      }
+    },
+
+    publicViews: (a) => (a.data.public?.views ?? 0) + (views.get(a.id) ?? 0),
+
     async approvePublic(id, adminContactId) {
       requirePublicLinks()
       const by = { kind: 'contact', id: adminContactId }
@@ -810,6 +874,8 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
     canManage: canManageArtifact,
     isPublic: (a) => isPublic(a, publicLinks),
     link,
+    url: (id) => (deps.originLinks ? deps.originLinks.standalone(id) : link(id)),
+    publicUrl: (a) => (isPublic(a, publicLinks) && deps.originLinks ? deps.originLinks.public(a.data.public!.token!) : null),
   }
   return service
 }

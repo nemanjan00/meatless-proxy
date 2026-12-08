@@ -21,6 +21,7 @@ import {
 import { createDirectory, watchesChannel, type Directory, type Employee } from '@mp/directory'
 import { createEvents, createScheduledTasks, type Events, type MpEvent, type ScheduledTasks } from '@mp/events'
 import { createArtifacts, type Artifacts } from '@mp/artifacts'
+import { artifactOriginLinks } from './artifacts/serve.ts'
 import { createFiles, directoryStorage, migrateFileRecords, type FileStorage, type FilesService } from '@mp/files'
 import type { GitCache, LocalRepos } from '@mp/git'
 import { gitCliLocalRepos } from '@mp/git-cli'
@@ -434,6 +435,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     bus,
     logger: logger.child({ component: 'artifacts' }),
     publicLinks: config.ARTIFACTS_PUBLIC_LINKS,
+    publicApproval: config.ARTIFACTS_PUBLIC_APPROVAL,
+    ...(config.PREVIEW_PORT || config.PREVIEW_DOMAIN ? { originLinks: artifactOriginLinks(config) } : {}),
     limits: { maxBytes: config.ARTIFACT_MAX_BYTES },
     ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
   })

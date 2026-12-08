@@ -210,7 +210,7 @@ describe('an artifact', () => {
     )
   })
 
-  it('the share dialog shares with everyone, records it, and approves a public link', async () => {
+  it('the share dialog shares with everyone, records it, copies either link, and makes a public link', async () => {
     renderAt(`/a/${DASHBOARD}`)
     await screen.findByTestId('artifact-frame')
     await userEvent.click(screen.getByRole('button', { name: /Share/ }))
@@ -228,8 +228,33 @@ describe('an artifact', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /Share/ }))
     const again = await screen.findByTestId('share-dialog')
-    await userEvent.click(within(again).getByRole('button', { name: 'Approve' }))
-    await waitFor(() => expect(within(again).getByText(/artifacts\.preview\.example\.com/)).toBeInTheDocument())
+    // Copy link: the artifact alone by default; with the switch, the dashboard view (remembered).
+    const link = within(again).getByTestId('share-link-url')
+    expect(link).toHaveTextContent(`https://artifacts.preview.example.com/${DASHBOARD}`)
+    await userEvent.click(within(again).getByRole('switch', { name: 'Show vegan around it' }))
+    expect(link).toHaveTextContent(`/a/${DASHBOARD}`)
+    expect(window.localStorage.getItem('vegan.artifacts.linkWithDashboard')).toBe('1')
+    await userEvent.click(within(again).getByRole('switch', { name: 'Show vegan around it' }))
+    // Anyone with the link: made at once, with its own copy button.
+    expect(within(again).getByText('Anyone with the link can view, without signing in.')).toBeInTheDocument()
+    await userEvent.click(within(again).getByRole('button', { name: 'Create link' }))
+    await waitFor(() =>
+      expect(within(again).getByTestId('public-link-url')).toHaveTextContent(/artifacts\.preview\.example\.com\/p\//),
+    )
+    expect(within(again).getByText(/0 views/)).toBeInTheDocument()
+    expect(within(again).getByRole('button', { name: 'Copy public link' })).toBeInTheDocument()
+  })
+
+  it('explains when public links are off', async () => {
+    renderAt(`/a/${DASHBOARD}`, (data) => {
+      const get = data.api.artifact.bind(data.api)
+      data.api.artifact = async (id) => ({ ...(await get(id)), public: { enabled: false } })
+    })
+    await screen.findByTestId('artifact-frame')
+    await userEvent.click(screen.getByRole('button', { name: /Share/ }))
+    const dialog = await screen.findByTestId('share-dialog')
+    expect(within(dialog).getByText(/Public links are off in this deployment/)).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Create link' })).not.toBeInTheDocument()
   })
 
   it('without the right to manage it there is no Share button', async () => {

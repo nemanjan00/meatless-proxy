@@ -34,6 +34,7 @@ const SOURCES: Record<string, Source> = {
   'kit.css': { mime: CSS, path: () => join(KIT_SRC, 'kit.css') },
   'kit.js': { mime: JS, path: () => join(KIT_SRC, 'kit.js') },
   'sdk.js': { mime: JS, path: () => join(KIT_SRC, 'sdk.js') },
+  'host.js': { mime: JS, path: () => join(KIT_SRC, 'host.js') },
   'echarts.js': { mime: JS, path: () => join(pkgDir('echarts'), 'echarts.min.js') },
   'inter.woff2': {
     mime: 'font/woff2',

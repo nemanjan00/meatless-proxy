@@ -24,9 +24,10 @@ export interface ArtifactSharing {
 }
 
 /**
- * A link that opens without signing in. Only when the deployment allows public links, and only once an admin
- * approved it for this artifact: anyone may ask (`requestedAt`), an admin decides. `token` is the secret in the
- * public URL; revoking clears it, so old links stop working.
+ * A link that opens without signing in (anyone with it views the artifact). Only when the deployment allows public
+ * links; whoever may share the artifact makes it (`approvedAt`), unless the deployment wants an admin's approval of
+ * each (`requestedAt` until then). `token` is the secret in the public URL (192 random bits); revoking clears it, so
+ * old links stop working. `views` counts the page's loads.
  */
 export interface ArtifactPublic {
   requestedAt?: string
@@ -34,6 +35,7 @@ export interface ArtifactPublic {
   approvedAt?: string
   approvedBy?: string
   token?: string
+  views?: number
 }
 
 /** One file of a version, relative to the version's root (`index.html`, `img/chart.png`). */

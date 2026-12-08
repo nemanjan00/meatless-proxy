@@ -18,6 +18,7 @@ import {
   FileSpreadsheet,
   FileText,
   Globe,
+  Link2,
   type LucideIcon,
   Lock,
   MessageCircleQuestion,
@@ -448,6 +449,25 @@ export function ArtifactFrame({
   )
 }
 
+const LINK_STYLE_KEY = 'vegan.artifacts.linkWithDashboard'
+
+/** Whether the share dialog copies the dashboard link (vegan around it) rather than the artifact's own; per viewer. */
+function readLinkStyle(): boolean {
+  try {
+    return window.localStorage.getItem(LINK_STYLE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeLinkStyle(on: boolean) {
+  try {
+    window.localStorage.setItem(LINK_STYLE_KEY, on ? '1' : '0')
+  } catch {
+    // Storage can be off (a private window): the choice lasts this dialog only.
+  }
+}
+
 /** The hand-off that opens an artifact in a tab of its own: the server binds that browser to it, never a raw token. */
 export const artifactTabHref = (id: string, version?: number) =>
   `/a/${encodeURIComponent(id)}?open=1${version ? `&v=${version}` : ''}`
@@ -520,7 +540,7 @@ export function ShareDialog({
       setBusy(false)
     }
   }
-  const publicAction = async (action: 'request' | 'approve' | 'revoke') => {
+  const publicAction = async (action: 'create' | 'request' | 'approve' | 'revoke') => {
     setBusy(true)
     try {
       onSaved(await api.artifactPublic(artifact.id, action))
@@ -542,6 +562,9 @@ export function ShareDialog({
   )
   const pub = artifact.public
   const caps = capabilityList(artifact.capabilities)
+  const [framed, setFramed] = useState(readLinkStyle)
+  const copyHref = framed || !artifact.url ? artifact.link : artifact.url
+  const framedId = useId()
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
       <DialogContent className="gap-4 sm:max-w-[520px]" data-testid="share-dialog">
@@ -603,36 +626,83 @@ export function ShareDialog({
           </span>
           <Switch id={companyId} checked={company} onCheckedChange={setCompany} aria-label="Everyone signed in" />
         </div>
-        {pub.enabled && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2" data-testid="public-link">
+        <div className="flex flex-col gap-2 rounded-lg border px-3 py-2" data-testid="share-link">
+          <div className="flex items-center justify-between gap-3">
             <span className="flex min-w-0 items-center gap-2">
-              <Globe className="size-4 shrink-0 text-fg-tertiary" />
+              <Link2 className="size-4 shrink-0 text-fg-tertiary" />
               <span className="min-w-0">
-                <span className="block text-mini">Public link</span>
-                <span className="block truncate text-micro text-fg-tertiary">
-                  {pub.approvedAt
-                    ? (pub.url ?? 'Anyone with the link can open it')
-                    : pub.requestedAt
-                      ? `Asked ${timeAgo(pub.requestedAt)} ago: an admin approves it`
-                      : 'Opens without signing in, once an admin approves it'}
+                <span className="block text-mini">Link</span>
+                <span className="block truncate text-micro text-fg-tertiary" data-testid="share-link-url">
+                  {copyHref}
                 </span>
               </span>
             </span>
-            {pub.approvedAt ? (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => publicAction('revoke')}>
-                Turn off
-              </Button>
-            ) : artifact.canApprovePublic ? (
+            <CopyButton value={copyHref} label="Copy link" />
+          </div>
+          {artifact.url && (
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor={framedId} className="text-micro text-fg-secondary">
+                Show vegan around it
+                <span className="block text-fg-tertiary">
+                  {framed ? 'Opens in the dashboard: versions, sharing, data.' : 'Opens the artifact alone, full screen.'}
+                </span>
+              </label>
+              <Switch
+                id={framedId}
+                checked={framed}
+                onCheckedChange={(on) => {
+                  setFramed(on)
+                  writeLinkStyle(on)
+                }}
+                aria-label="Show vegan around it"
+              />
+            </div>
+          )}
+        </div>
+        <div className="flex flex-col gap-2 rounded-lg border px-3 py-2" data-testid="public-link">
+          <div className="flex items-center justify-between gap-3">
+            <span className="flex min-w-0 items-center gap-2">
+              <Globe className="size-4 shrink-0 text-fg-tertiary" />
+              <span className="min-w-0">
+                <span className="block text-mini">Anyone with the link</span>
+                <span className="block text-micro text-fg-tertiary">
+                  {!pub.enabled
+                    ? 'Public links are off in this deployment (ARTIFACTS_PUBLIC_LINKS): an admin can turn them on.'
+                    : pub.approvedAt
+                      ? `Anyone with the link can view, without signing in${pub.views !== undefined ? ` · ${pub.views} ${pub.views === 1 ? 'view' : 'views'}` : ''}.`
+                      : pub.requestedAt
+                        ? `Asked ${timeAgo(pub.requestedAt)} ago: an admin approves it.`
+                        : pub.approval && !artifact.canApprovePublic
+                          ? 'Anyone with the link can view, without signing in, once an admin approves it.'
+                          : 'Anyone with the link can view, without signing in.'}
+                </span>
+              </span>
+            </span>
+            {!pub.enabled ? null : pub.approvedAt ? (
+              artifact.canManage ? (
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => publicAction('revoke')}>
+                  Turn off
+                </Button>
+              ) : null
+            ) : pub.requestedAt && artifact.canApprovePublic ? (
               <Button size="sm" variant="secondary" disabled={busy} onClick={() => publicAction('approve')}>
                 Approve
               </Button>
-            ) : pub.requestedAt ? null : (
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => publicAction('request')}>
-                Ask an admin
+            ) : pub.requestedAt || !artifact.canManage ? null : (
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => publicAction('create')}>
+                {pub.approval && !artifact.canApprovePublic ? 'Ask an admin' : 'Create link'}
               </Button>
             )}
           </div>
-        )}
+          {pub.approvedAt && pub.url && (
+            <div className="flex items-center justify-between gap-2 rounded-md bg-level-1 px-2 py-1">
+              <span className="truncate font-mono text-micro text-fg-secondary" data-testid="public-link-url">
+                {pub.url}
+              </span>
+              <CopyButton value={pub.url} label="Copy public link" />
+            </div>
+          )}
+        </div>
         <DialogFooter className="border-t pt-4">
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             Cancel

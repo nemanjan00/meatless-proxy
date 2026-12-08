@@ -31,7 +31,10 @@ const view = (arts: Artifacts, a: Artifact) => ({
   entry: a.data.entry,
   files: a.data.files,
   size: a.data.size,
-  url: arts.link(a.id),
+  // Its own link (the artifact alone, no harness around it): the one to post. The dashboard view is for the harness.
+  url: arts.url(a.id),
+  dashboardUrl: arts.link(a.id),
+  ...(arts.publicUrl(a) ? { publicUrl: arts.publicUrl(a) } : {}),
   sharedWith: {
     people: a.data.sharing.contacts,
     channels: a.data.sharing.channels,
@@ -104,7 +107,7 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
   kit.tool(
     {
       name: 'artifacts.publish',
-      description: `Publish work as an artifact: a page people open by link in the harness (a document, a dashboard, a spreadsheet, a deck, a form, a small tool), or a new version of one you published (id). ${TYPES_NOTE} Give exactly one of content (a type's data), markdown, html, or path (a file or directory of your filesystem: a directory needs an index.html or index.md, or entry; a CSV becomes a sheet; for a type, the file holding its data). files adds images, CSV, JS or CSS from your filesystem next to the page, so relative links (img/chart.png, data.csv) resolve. ${NETWORK_NOTE} ${RUNTIME_NOTE} Load the "Building mini apps" skill for anything interactive. A new artifact opens for the people where you were asked (the Slack channel's members, the person in a DM, the harness channel's members), the person you work for and admins; artifacts.share widens or narrows it. Every version is kept, and pages open in viewers update to it. Returns the link: post that one plain link with the title where you were asked.  ${SANDBOX_PATHS_NOTE}`,
+      description: `Publish work as an artifact: a page people open by link in the harness (a document, a dashboard, a spreadsheet, a deck, a form, a small tool), or a new version of one you published (id). ${TYPES_NOTE} Give exactly one of content (a type's data), markdown, html, or path (a file or directory of your filesystem: a directory needs an index.html or index.md, or entry; a CSV becomes a sheet; for a type, the file holding its data). files adds images, CSV, JS or CSS from your filesystem next to the page, so relative links (img/chart.png, data.csv) resolve. ${NETWORK_NOTE} ${RUNTIME_NOTE} Load the "Building mini apps" skill for anything interactive. A new artifact opens for the people where you were asked (the Slack channel's members, the person in a DM, the harness channel's members), the person you work for and admins; artifacts.share widens or narrows it. Every version is kept, and pages open in viewers update to it. Everything people open must work on a phone first (most open links from Slack): no horizontal page scroll, 16px gutters, 44px tap targets, full-width inputs with the right types. Returns url (the artifact alone, full screen) and dashboardUrl (the harness's view): post url, one plain link with the title, where you were asked.  ${SANDBOX_PATHS_NOTE}`,
       effect: 'idempotent',
       params: {
         properties: {
@@ -175,7 +178,7 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
         callKey: ctx.idempotencyKey,
         actor: kit.actor(ctx),
       })
-      const url = arts.link(r.artifact.id)
+      const url = arts.url(r.artifact.id)
       await kit.patchMeta(ctx.sessionId, (m) =>
         withProduced(m, { kind: 'artifact', what: `${r.artifact.data.title} (${r.artifact.id})`, url, at: deps.clock.iso() }),
       )
@@ -203,7 +206,7 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
         ...view(arts, r.artifact),
         version: r.version.data.version,
         files: r.version.data.files.map((f) => f.path),
-        note: `Published version ${r.version.data.version}. Post this one plain link with its title where you were asked: ${url}.${who}${wakes ? ' What people send through it comes to this session as events.' : ''}`,
+        note: `Published version ${r.version.data.version}. Post this one plain link with its title where you were asked: ${url} (it opens the artifact alone; dashboardUrl is the harness's view).${who}${wakes ? ' What people send through it comes to this session as events.' : ''}`,
       })
     },
   )
@@ -301,7 +304,7 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
     {
       name: 'artifacts.share',
       description:
-        "Show one of your artifacts to more people, or fewer (unshare: true). with: people (contact ids, @handles, emails, slack:U…), harness chat channels (#name or channel id: their members, now and later), Slack channels (slack_channel:C…, e.g. the channel or group DM you were asked in: its members, checked when they open it; they sign in with Slack the first time), 'company' (everyone signed in) or 'public' (asks an admin for a link that opens without signing in, when the deployment allows it). Share only with people who may see what's in it; asked in a Slack channel, share with that channel, then post the plain link there.",
+        "Show one of your artifacts to more people, or fewer (unshare: true). with: people (contact ids, @handles, emails, slack:U…), harness chat channels (#name or channel id: their members, now and later), Slack channels (slack_channel:C…, e.g. the channel or group DM you were asked in: its members, checked when they open it; they sign in once the first time), 'company' (everyone signed in) or 'public' (a link anyone can view without signing in, when the deployment allows public links; some deployments have an admin approve it first). Share only with people who may see what's in it; asked in a Slack channel, share with that channel, then post the plain link there.",
       effect: 'idempotent',
       params: {
         properties: {
@@ -348,9 +351,9 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
         else {
           if (!arts.publicLinks)
             return fail('public links are off in this deployment: share with people, a channel or the company')
-          next = await arts.requestPublic(art.id, by)
+          next = arts.publicApproval ? await arts.requestPublic(art.id, by) : await arts.createPublic(art.id, by)
           note = arts.isPublic(next)
-            ? 'It is public already.'
+            ? `Anyone with the public link can view it, without signing in${arts.publicUrl(next) ? `: ${arts.publicUrl(next)}` : ' (the share dialog shows it)'}. Post it only where everyone may see what's in it.`
             : 'An admin has to approve the public link: until then it opens only for people signed in who may see it.'
         }
       }

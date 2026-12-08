@@ -3473,9 +3473,20 @@ Open questions:
 
 An employee turns work people will open again or pass on into an
 **artifact**: a page opened by link, like a document, a dashboard, a
-spreadsheet, a deck, a form, or a small interactive tool. The link is
-`<PUBLIC_URL>/a/<id>`; it opens the artifact page of the web UI, which shows
-the artifact in a sandboxed frame.
+spreadsheet, a deck, a form, or a small interactive tool. It has two links:
+
+- **Its own link**, `<artifact origin>/<id>` (`artifacts.<PREVIEW_DOMAIN>/<id>`
+  in domain mode, `…:<PREVIEW_PORT>/__mp_preview/artifacts/s/<id>` in port
+  mode; `?v=<n>` pins a version): the artifact alone, full screen, nothing of
+  the harness around it. This is what the employee posts and what the share
+  dialog copies. A browser that holds the artifact's cookie (below) gets a
+  small host page on the artifact origin that frames the page in a sandbox
+  and relays its runtime; any other browser goes through the harness's
+  hand-off once (sign-in if needed, the access check, the cookie) and comes
+  back to it. Nothing of the harness shows except the sign-in page.
+- **Its dashboard link**, `<PUBLIC_URL>/a/<id>`: the artifact page of the web
+  UI (title bar, versions, sharing, data), which shows it in a sandboxed
+  frame. A harness chat message with either link gets the preview card.
 
 - **Types.** For most work the employee picks a **type** and gives data, not
   HTML; the harness supplies the page, in the house style
@@ -3526,15 +3537,22 @@ the artifact in a sandboxed frame.
   doesn't let you share further. Everyone else gets 404, in lists too. Every
   change is recorded as an `artifact_sharing` record (who, what, when) and
   shown in the artifact's sharing history.
-- **Public links** (no sign-in) only when the deployment allows them
-  (`ARTIFACTS_PUBLIC_LINKS`, off by default), and then only once an **admin
-  approves** that artifact's link; the employee or the person it was for may
-  ask. The link carries a random secret; turning it off (admins and the
-  person it was for) clears the secret, and turning the deployment flag off
-  closes every public link at once. Someone not signed in who follows
-  `/a/<id>` of a public artifact is sent to its public address; anyone else
-  not signed in is sent to sign in (with Slack when it is set up) and comes
-  back to the artifact.
+- **Public links**: anyone with the link can view it, without signing in,
+  only when the deployment allows public links (`ARTIFACTS_PUBLIC_LINKS`, off
+  by default: the master switch). Whoever may share the artifact makes it at
+  once (the person it was for and admins in the share dialog, the employee
+  with `artifacts.share { with: 'public' }`); a stricter deployment
+  (`ARTIFACTS_PUBLIC_APPROVAL`) has an admin approve each one (admins' own
+  are made at once). The link is `<artifact origin>/p/<secret>/` (prefixed
+  in port mode), the secret 192 random bits: the link is the key. It is
+  read-only, except for collections a page opens to the public (rate
+  limited per address and per artifact), counts its page's loads (shown in
+  the share dialog), and turning it off clears the secret; making it again
+  makes a new one, and turning the deployment flag off closes every public
+  link at once. Someone not signed in who follows `/a/<id>` of a public
+  artifact is sent to its public address; anyone else not signed in is sent
+  to sign in (the deployment's one-click way) and comes back to the
+  artifact.
 - **Served on the untrusted origin, never the harness's.** Artifacts run code
   an employee wrote, so they are served only by the [preview
   listener](#live-previews), under its reserved prefix
@@ -3563,16 +3581,19 @@ the artifact in a sandboxed frame.
   Without it the tab goes to the harness's **hand-off**,
   `<PUBLIC_URL>/a/<id>?open=1` (`&v=<n>` for a version): signed in (else
   sign-in first, and back) and allowed, it mints a token for that browser,
-  which the artifact origin exchanges for the cookie and a bound path. An
-  expired path in a tab that has the cookie is minted anew; anything else
-  opens through the hand-off again. **Open in new tab** and downloads go
-  through the hand-off too, never a raw token. A page's runtime calls in a
-  tab of its own (`_mp/rpc`) read with the path alone, but writes (database
-  writes, viewer stores, uploads, questions) need the cookie (over https a
-  `SameSite=None` twin, as an opaque origin's requests are cross-site), so
-  someone holding a copied link only reads; through the harness's frame they
-  go by the signed-in session as before. Every response of the artifact
-  origin carries `Referrer-Policy: no-referrer`.
+  which the artifact origin exchanges for the cookie, landing on the
+  artifact's own link (a download gets its file). A path opened as a page
+  with the cookie goes to the artifact's own link too; anything else opens
+  through the hand-off again. **Open in new tab** and downloads go through
+  the hand-off, never a raw token. On its own link, the host page relays the
+  page's runtime calls to `<own link>/_mp/rpc` (same-origin, by the cookie)
+  and fetches a fresh frame path from `<own link>/_mp/frame` before the old
+  one runs out, keeping the page's state. A path's own runtime endpoint
+  (`_mp/rpc`) reads with the path alone, but writes (database writes, viewer
+  stores, uploads, questions) need the cookie, so someone holding a copied
+  link only reads; through the harness's frame they go by the signed-in
+  session as before. Every response of the artifact origin carries
+  `Referrer-Policy: no-referrer`.
 - **A strict CSP on every response.** `default-src 'none'`; an HTML page may
   load scripts, styles, images, fonts and media only from its own version's
   path and the origins in `ARTIFACT_CDNS` (none by default), and may fetch
@@ -3596,9 +3617,11 @@ the artifact in a sandboxed frame.
   `/a/<id>`: the frame
   (`sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox
   allow-downloads allow-modals"`, never `allow-same-origin`), the version
-  picker, **Share** (people, channels, everyone signed in, the public link),
-  **Open** in a new tab and **Download** (each with a fresh token), the link
-  to copy, its files, the sharing history, the session that made it, what
+  picker, **Share** (people, channels, everyone signed in; **Copy link** with
+  a "Show vegan around it" switch, off by default, remembered per viewer: off
+  copies its own link, on the dashboard link; "Anyone with the link" with its
+  own copy button, its views and Turn off), **Open** in a new tab (its own
+  link, through the hand-off) and **Download**, its files, the sharing history, the session that made it, what
   its page may do (capability chips) and, for admins and the person it was
   for, its **data** (each collection as a table with who wrote what and
   when, and a CSV download with spreadsheet formulas defused; questions and
@@ -3607,17 +3630,17 @@ the artifact in a sandboxed frame.
   state when it hands one over (`vegan.hot`).
   The session page lists the artifacts it published, and a harness chat
   message with an artifact link shows a preview card (title, owner, version,
-  who can see it) to whoever may open it. In Slack the employee posts the
-  link with its title; in a channel it shares the artifact with that channel
+  who can see it) to whoever may open it. In Slack the employee posts its
+  own link with its title; in a channel it shares the artifact with that channel
   first (`slack_channel:C…`), and Slack shows a preview card only when everyone
   there may open it ([Slack as a home](#slack-as-a-home)).
 
 | Tool | What it does |
 |------|--------------|
-| artifacts.publish | `{ id?, title, description?, type?, content? \| html? \| markdown? \| path?, options?, capabilities?, files?, entry? }` → a new artifact, or a new version of one of yours (`id`), and its link. `type` is `doc`, `data`, `sheet`, `slides`, `form` (filled from `content`, `markdown` or the file at `path`) or `html`; `path` is a file or directory of the employee's filesystem (a directory needs `index.html` or `index.md`, or `entry`); `files` adds supporting files (`path`, or `{ path, as }`) next to the page so relative links resolve; `capabilities` declares the [runtime](#artifact-runtime). `_kit/` and `_mp/` are reserved. Paths follow the [one path convention](#employee-filesystem), so files `code.run` wrote under `/work/files` publish as they are. |
+| artifacts.publish | `{ id?, title, description?, type?, content? \| html? \| markdown? \| path?, options?, capabilities?, files?, entry? }` → a new artifact, or a new version of one of yours (`id`), with `url` (its own link: what to post) and `dashboardUrl`. `type` is `doc`, `data`, `sheet`, `slides`, `form` (filled from `content`, `markdown` or the file at `path`) or `html`; `path` is a file or directory of the employee's filesystem (a directory needs `index.html` or `index.md`, or `entry`); `files` adds supporting files (`path`, or `{ path, as }`) next to the page so relative links resolve; `capabilities` declares the [runtime](#artifact-runtime). `_kit/` and `_mp/` are reserved. Paths follow the [one path convention](#employee-filesystem), so files `code.run` wrote under `/work/files` publish as they are. |
 | artifacts.list | `{ query? }` → the employee's artifacts, newest first, with links and sharing |
 | artifacts.get | `{ id, version? }` → versions, files, sharing and the entry page's text (to change it and publish again) |
-| artifacts.share | `{ id, with, unshare? }`: people (contact ids, @handles, emails, `slack:U…`), `#channels` the employee can see, `company`, or `public` (asks an admin) |
+| artifacts.share | `{ id, with, unshare? }`: people (contact ids, @handles, emails, `slack:U…`), `#channels` the employee can see, `company`, or `public` (a link anyone views without signing in; asks an admin with `ARTIFACTS_PUBLIC_APPROVAL`) |
 | artifacts.data | `{ id, op, … }`: the artifact's database as the employee: `collections`, `get`, `query` (`where`, `orderBy`, `limit`, `after`, `since`), `set`, `update`, `delete` (`ifVersion`: compare-and-swap), `batch`; `viewers` (viewers' own stores), `files` and `file { fileId, saveTo }` (uploads, copied to its filesystem), `asks`. What it reads was written by people: marked as their input, not instructions |
 | artifacts.answer | `{ id, askId, answer }`: answers a question a page asked (`ask`); the page gets it |
 | artifacts.guide | `{ topic }`: the page rules (`html`), the runtime (`sdk`), or a type's input with an example |

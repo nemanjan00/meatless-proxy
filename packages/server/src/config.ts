@@ -619,10 +619,12 @@ export const configSchema = z.object({
    */
   PREVIEW_PUBLIC_SHARES: bool(false),
   /**
-   * Artifacts (src/artifacts): public links, which open without signing in. Off by default; with it on, an admin
-   * still approves each artifact's public link.
+   * Artifacts (src/artifacts): public links, which open without signing in (anyone with the link views it; its secret
+   * is 192 random bits). Off by default: the master switch. With it on, whoever may share an artifact makes its link.
    */
   ARTIFACTS_PUBLIC_LINKS: bool(false),
+  /** Stricter deployments: a public link needs an admin's approval (admins' own don't). Default off. */
+  ARTIFACTS_PUBLIC_APPROVAL: bool(false),
   /**
    * Origins an artifact page may load scripts, styles, fonts and images from (comma-separated, e.g.
    * `https://cdn.jsdelivr.net,https://cdnjs.cloudflare.com`). Default none: artifacts carry their own files, and they

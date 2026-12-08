@@ -135,6 +135,7 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
       updatedAt: iso(o.ago),
       access: { level: 'private', people: 0, channels: 0, label: '' },
       link: `/a/${id}`,
+      url: `https://artifacts.preview.example.com/${id}`,
       ...(o.capabilities ? { capabilities: o.capabilities } : {}),
       versions: o.versions.map((x) => ({ ...x, title: o.title })),
       sharing: { contacts: [], channels: [], company: false },
@@ -395,8 +396,14 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
       if (action === 'request') {
         r.detail.public = { ...r.detail.public, requestedAt: at }
         record(r, 'public_requested')
-      } else if (action === 'approve') {
-        r.detail.public = { ...r.detail.public, approvedAt: at, url: `https://artifacts.preview.example.com/p/${id}/` }
+      } else if (action === 'approve' || action === 'create') {
+        const secret = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(36).padStart(2, '0')).join('')
+        r.detail.public = {
+          ...r.detail.public,
+          approvedAt: at,
+          views: 0,
+          url: `https://artifacts.preview.example.com/p/${secret}/`,
+        }
         record(r, 'public_approved')
       } else {
         r.detail.public = { enabled: true }

@@ -15,7 +15,14 @@ import { mayOpenAsSlackChannelMember } from '../integrations/slack-members.ts'
 import { previewOrigin } from '../previews/origins.ts'
 import type { Previews } from '../previews/index.ts'
 import type { Services } from '../services.ts'
-import { ARTIFACT_OPEN_PATH, ARTIFACT_PREFIX, ARTIFACT_SANDBOX, artifactsHost, createArtifactHandler } from './serve.ts'
+import {
+  ARTIFACT_OPEN_PATH,
+  ARTIFACT_SANDBOX,
+  artifactsHost,
+  createArtifactHandler,
+  publicPath,
+  standalonePath,
+} from './serve.ts'
 import { createRuntimeGlue, isWriteOp } from './runtime.ts'
 import { ArtifactSigner } from './tokens.ts'
 
@@ -131,6 +138,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
           return glue.call(a, who, call)
         },
         authorName: async (id) => (await s.directory.employees.get(id))?.data.name,
+        onPublicView: (a) => arts.countPublicView(a.id),
         logger: s.logger.child({ component: 'artifacts' }),
       }).handle,
     )
@@ -198,7 +206,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     }
   }
 
-  const summary = async (a: Artifact): Promise<Api.ArtifactSummary> => {
+  const summary = async (a: Artifact, host: string): Promise<Api.ArtifactSummary> => {
     const d = a.data
     const requesterName = d.requesterId ? await nameOf('contact', d.requesterId) : undefined
     return {
@@ -219,6 +227,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
       updatedAt: d.updatedAt,
       access: await accessSummary(a),
       link: arts.link(a.id),
+      url: `${origin(host)}${standalonePath(previews.mode, a.id)}`,
       ...(d.capabilities && Object.keys(d.capabilities).length ? { capabilities: d.capabilities } : {}),
     }
   }
@@ -252,7 +261,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     const pub = a.data.public ?? {}
     const data = manage ? await dataSummary(a) : undefined
     return {
-      ...(await summary(a)),
+      ...(await summary(a, host)),
       ...(data ? { data } : {}),
       versions: versions.map((x) => ({
         version: x.data.version,
@@ -279,7 +288,9 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
         enabled: arts.publicLinks,
         ...(pub.requestedAt ? { requestedAt: pub.requestedAt } : {}),
         ...(pub.approvedAt ? { approvedAt: pub.approvedAt } : {}),
-        ...(manage && arts.isPublic(a) ? { url: `${origin(host)}${ARTIFACT_PREFIX}p/${pub.token}/` } : {}),
+        approval: arts.publicApproval,
+        ...(arts.isPublic(a) ? { views: arts.publicViews(a) } : {}),
+        ...(manage && arts.isPublic(a) ? { url: `${origin(host)}${publicPath(previews.mode, pub.token!)}` } : {}),
       },
       history: await Promise.all(
         history.map(async (h) => ({
@@ -308,7 +319,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
       ...(c.req.query('q') ? { text: c.req.query('q')! } : {}),
     })
     const out: Api.ArtifactSummary[] = []
-    for (const a of all) if (await arts.canView(a, v, facts)) out.push(await summary(a))
+    for (const a of all) if (await arts.canView(a, v, facts)) out.push(await summary(a, hostOf(c)))
     return c.json(out)
   })
 
@@ -436,7 +447,11 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     const { action } = await jsonBody<{ action?: unknown }>(c)
     const by = { kind: 'contact', id: p.contactId }
     let next: Artifact
-    if (action === 'request') {
+    if (action === 'create') {
+      // Whoever may share it makes the link; a deployment that wants approval has non-admins ask instead.
+      if (!arts.canManage(a, v)) throw new DeniedError('only admins and the person it was made for can make a public link')
+      next = arts.publicApproval && !v.admin ? await arts.requestPublic(a.id, by) : await arts.createPublic(a.id, by)
+    } else if (action === 'request') {
       if (!arts.canManage(a, v)) throw new DeniedError('only admins and the person it was made for can ask for a public link')
       next = await arts.requestPublic(a.id, by)
     } else if (action === 'approve') {
@@ -445,7 +460,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     } else if (action === 'revoke') {
       if (!arts.canManage(a, v)) throw new DeniedError('only admins and the person it was made for can take a public link back')
       next = await arts.revokePublic(a.id, by)
-    } else throw new BadRequestError('action must be request, approve or revoke')
+    } else throw new BadRequestError('action must be create, request, approve or revoke')
     return c.json(await detail(next, v, hostOf(c)))
   })
 
@@ -466,7 +481,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
       const v = Number(c.req.query('v'))
       const back = `/a/${encodeURIComponent(id)}?open=1${Number.isInteger(v) && v > 0 ? `&v=${v}` : ''}`
       const p = await signedIn(c, s)
-      if (!p) return c.redirect(signInUrl(back, { provider: 'slack' }), 302)
+      if (!p) return c.redirect(signInUrl(back), 302)
       const a = await visible(id, await viewerOfPrincipal(p))
       if (!viewable) throw new UnavailableError('artifacts are served on the preview listener, which is off (PREVIEW_PORT is 0)')
       const version = Number.isInteger(v) && v > 0 ? v : a.data.version
@@ -477,9 +492,9 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     }
     if (getCookie(c, SESSION_COOKIE) || c.req.header('authorization')) return next()
     const a = viewable ? await arts.get(c.req.param('id')) : null
-    if (a && arts.isPublic(a)) return c.redirect(`${origin(hostOf(c))}${ARTIFACT_PREFIX}p/${a.data.public!.token}/`, 302)
-    // Anyone else signs in first (with Slack when it's set up: most people use the employees there), then comes back.
-    return c.redirect(signInUrl(`/a/${encodeURIComponent(c.req.param('id'))}`, { provider: 'slack' }), 302)
+    if (a && arts.isPublic(a)) return c.redirect(`${origin(hostOf(c))}${publicPath(previews.mode, a.data.public!.token!)}`, 302)
+    // Anyone else signs in first (the deployment's one-click way), then comes back.
+    return c.redirect(signInUrl(`/a/${encodeURIComponent(c.req.param('id'))}`), 302)
   })
 
   return {

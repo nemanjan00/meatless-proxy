@@ -83,8 +83,13 @@ export interface ArtifactSummary {
   createdAt: string
   updatedAt: string
   access: ArtifactAccessSummary
-  /** The link people open: `<PUBLIC_URL>/a/<id>`. */
+  /** The link to it in the harness's dashboard: `<PUBLIC_URL>/a/<id>` (title bar, versions, sharing, data). */
   link: string
+  /**
+   * Its own link on the artifact origin: the artifact alone, full screen, no harness around it (people it is shared
+   * with; a browser that wasn't handed it goes through sign-in once). What to copy and post.
+   */
+  url?: string
   /** What the page may do at run time, when it declared anything. */
   capabilities?: ArtifactCapabilities
 }
@@ -131,6 +136,10 @@ export interface ArtifactDetail extends ArtifactSummary {
   public: {
     /** The deployment allows public links (`ARTIFACTS_PUBLIC_LINKS`). */
     enabled: boolean
+    /** A public link needs an admin's approval here (`ARTIFACTS_PUBLIC_APPROVAL`). */
+    approval?: boolean
+    /** Loads of the public link's page. */
+    views?: number
     requestedAt?: string
     approvedAt?: string
     /** The public URL, while it's public (admins and the requester see it). */
@@ -339,10 +348,10 @@ export interface ArtifactsApi {
   /** `PUT /api/artifacts/:id/sharing` → who sees it besides the requester and admins. Admins and the requester. */
   shareArtifact(id: string, body: ArtifactSharingInput): Promise<ArtifactDetail>
   /**
-   * `POST /api/artifacts/:id/public` body `{ action }`: `request` a public link (the requester), `approve` it (admins),
-   * `revoke` it (admins and the requester).
+   * `POST /api/artifacts/:id/public` body `{ action }`: `create` the public link (admins and the requester; with
+   * approval required, a non-admin's asks instead), `request` one, `approve` it (admins), `revoke` it.
    */
-  artifactPublic(id: string, action: 'request' | 'approve' | 'revoke'): Promise<ArtifactDetail>
+  artifactPublic(id: string, action: 'create' | 'request' | 'approve' | 'revoke'): Promise<ArtifactDetail>
   /** `DELETE /api/artifacts/:id` → deletes it with every version. Admins. */
   deleteArtifact(id: string): Promise<void>
   /**
@@ -384,13 +393,15 @@ export function artifactsMethods(call: Call, base = ''): ArtifactsApi {
 
 /** The artifact id in a link to one (`…/a/art_…`), or null. */
 export function artifactIdOfLink(href: string): string | null {
-  const m = /(?:^|\/)a\/(art_[0-9A-Za-z]+)(?:[/?#]|$)/.exec(href)
+  // The dashboard's `/a/<id>`, and the artifact's own link on the artifact origin (`/<id>`, or `…/artifacts/s/<id>`).
+  const m = /(?:^|\/)(?:a\/|s\/)?(art_[0-9A-Za-z]+)(?:[/?#]|$)/.exec(href)
   return m ? m[1]! : null
 }
 
 /** Every artifact link in a text, in order, without repeats. */
 export function artifactLinksIn(text: string): string[] {
   const out: string[] = []
-  for (const m of text.matchAll(/(?:https?:\/\/[^\s<>()]+)?\/a\/(art_[0-9A-Za-z]+)\b/g)) if (!out.includes(m[1]!)) out.push(m[1]!)
+  for (const m of text.matchAll(/(?:https?:\/\/[^\s<>()]+)?\/(?:a\/|s\/)?(art_[0-9A-Za-z]+)\b/g))
+    if (!out.includes(m[1]!)) out.push(m[1]!)
   return out
 }
