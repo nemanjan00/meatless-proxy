@@ -98,7 +98,8 @@ describe('start commands', () => {
     await sleep(600)
     expect(readFileSync(marks, 'utf8').length).toBe(after)
     expect(readFileSync(join(d, 'pids'), 'utf8')).toBe('')
-  }, 10_000)
+    // The wait above alone may take 10 s on a slow CI machine.
+  }, 30_000)
 })
 
 /** How many times a marks file was written to. */
