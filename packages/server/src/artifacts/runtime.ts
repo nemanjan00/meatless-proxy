@@ -20,7 +20,12 @@ export const RUNTIME_RATE = {
 const WRITES = new Set(['db.set', 'db.update', 'db.delete', 'viewer.set', 'viewer.delete', 'files.upload', 'ask.create'])
 
 /** Whether a runtime call changes something (a page opened without the browser's cookie may only read). */
-export const isWriteOp = (op: string) => WRITES.has(op)
+export const isWriteOp = (op: string) => WRITES.has(op) || BOARD_WRITES.has(op)
+
+/** A whiteboard's calls: many and small (cursors, edits as they happen), on a budget of their own. */
+const BOARD_OPS = new Set(['board.open', 'board.push', 'board.pull', 'board.presence', 'board.ask', 'board.undo'])
+const BOARD_WRITES = new Set(['board.push', 'board.ask', 'board.undo'])
+export const BOARD_RATE = { windowMs: 10_000, calls: 300, writes: 150, asksPerHour: 20 } as const
 
 /** A sliding-window counter per key (in memory: per instance). */
 export class RateWindow {
@@ -53,6 +58,14 @@ export function createRuntimeGlue(s: Services) {
 
   function limit(a: Artifact, who: RuntimeCaller, rpc: ArtifactRpc) {
     const key = `${a.id}:${who.kind}:${who.id}`
+    if (BOARD_OPS.has(rpc.op)) {
+      if (!rate.take(`b:${key}`, BOARD_RATE.calls, BOARD_RATE.windowMs)) throw new LimitError('too many board calls: slow down')
+      if (BOARD_WRITES.has(rpc.op) && !rate.take(`bw:${key}`, BOARD_RATE.writes, BOARD_RATE.windowMs))
+        throw new LimitError('too many board changes: slow down')
+      if (rpc.op === 'board.ask' && !rate.take(`bask:${key}`, BOARD_RATE.asksPerHour, 3600_000))
+        throw new LimitError('too many questions this hour')
+      return
+    }
     const write = WRITES.has(rpc.op)
     if (who.kind === 'public') {
       if (!write) return
@@ -88,22 +101,27 @@ export function createRuntimeGlue(s: Services) {
     if (!a) return
     const type = eventType(c, a)
     const who = c.by.name ?? (c.by.kind === 'public' ? 'Someone with the public link' : 'Someone')
+    const ask = c.payload as { text?: string; mention?: boolean; shapes?: unknown[] } | undefined
     const what =
-      type === 'submission.created'
-        ? `${who} answered the form`
-        : type === 'submission.updated'
-          ? `${who} changed their answer to the form`
-          : type === 'ask.created'
-            ? `${who} asked a question on`
-            : type === 'files.uploaded'
-              ? `${who} uploaded a file to`
-              : `${who} ${c.type === 'db.created' ? 'added' : c.type === 'db.updated' ? 'changed' : 'deleted'} ${c.collection}/${c.docId} of`
+      type === 'whiteboard.ask'
+        ? `${who} ${ask?.mention ? 'mentioned you in a note on' : 'asked you about'}`
+        : type === 'submission.created'
+          ? `${who} answered the form`
+          : type === 'submission.updated'
+            ? `${who} changed their answer to the form`
+            : type === 'ask.created'
+              ? `${who} asked a question on`
+              : type === 'files.uploaded'
+                ? `${who} uploaded a file to`
+                : `${who} ${c.type === 'db.created' ? 'added' : c.type === 'db.updated' ? 'changed' : 'deleted'} ${c.collection}/${c.docId} of`
     const read =
-      type === 'ask.created'
-        ? `Answer it with artifacts.answer { id: "${a.id}", askId: "${c.askId}" }.`
-        : type === 'files.uploaded'
-          ? `artifacts.data { id: "${a.id}", op: "files" } lists the uploads.`
-          : `artifacts.data { id: "${a.id}", op: "get", collection: "${c.collection}", docId: "${c.docId}" } reads it.`
+      type === 'whiteboard.ask'
+        ? `${ask?.shapes?.length ? `It is about ${ask.shapes.length} ${ask.shapes.length === 1 ? 'shape' : 'shapes'} (in the payload). ` : ''}whiteboard.read { id: "${a.id}" } shows the board; whiteboard.apply { id: "${a.id}", ops } changes it, live, as you.`
+        : type === 'ask.created'
+          ? `Answer it with artifacts.answer { id: "${a.id}", askId: "${c.askId}" }.`
+          : type === 'files.uploaded'
+            ? `artifacts.data { id: "${a.id}", op: "files" } lists the uploads.`
+            : `artifacts.data { id: "${a.id}", op: "get", collection: "${c.collection}", docId: "${c.docId}" } reads it.`
     const payload: Record<string, Json> = {
       artifactId: a.id,
       title: a.data.title,

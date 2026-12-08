@@ -626,6 +626,12 @@ export const configSchema = z.object({
   /** Stricter deployments: a public link needs an admin's approval (admins' own don't). Default off. */
   ARTIFACTS_PUBLIC_APPROVAL: bool(false),
   /**
+   * The tldraw license key for whiteboard artifacts (tldraw.dev). Without one, tldraw runs on http and localhost but
+   * hides the board after a few seconds on an https origin (its licence check), so production needs it; the key must
+   * cover the artifact origin's domain.
+   */
+  TLDRAW_LICENSE_KEY: optStr,
+  /**
    * Origins an artifact page may load scripts, styles, fonts and images from (comma-separated, e.g.
    * `https://cdn.jsdelivr.net,https://cdnjs.cloudflare.com`). Default none: artifacts carry their own files, and they
    * never reach the network (no fetch, no WebSocket) whatever this says.

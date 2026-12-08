@@ -25,6 +25,7 @@ export const MINI_APPS_SKILL: BuiltinSkill = {
    - sheet: a table people sort, filter or edit (CSV or rows). options { editable: true } saves edits, attributed.
    - slides: a presentation (Markdown, --- between slides, Note: for speaker notes).
    - form: collecting answers (sign-ups, surveys, requests, feedback). Each answer is saved, attributed to who sent it, and wakes this session.
+   - whiteboard: thinking together on a canvas (a retro, a map of a system, a plan to sort). People draw and write live; you work on the same board with whiteboard.read and whiteboard.apply (a layout op places a set of notes as a grid, a flow or a graph). An @mention of you in a note, or Ask with shapes selected, comes to you as an event.
 2. **Your own page** (type html) when a type can't do it: an interactive tool, a tracker, a calculator, a small game. Use the design kit and the runtime (below). Read artifacts.guide { topic: "html" } and { topic: "sdk" } first.
 3. **A server app** in your environment only when it needs a backend: secrets, external APIs, scheduled work, heavy compute. Code in /files, env.up { start, keepAlive }, then env.share. Don't build a server for what a page and its database can do.
 

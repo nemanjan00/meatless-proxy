@@ -1,6 +1,13 @@
 import type * as Api from '@mp/api'
 import { ARTIFACT_RPC_OPS } from '@mp/api'
-import { type Artifact, type ArtifactViewer, type RuntimeCaller, type ViewFacts, ARTIFACT_CHANGED } from '@mp/artifacts'
+import {
+  type Artifact,
+  type ArtifactViewer,
+  type RuntimeCaller,
+  type ViewFacts,
+  ARTIFACT_CHANGED,
+  prepareKit,
+} from '@mp/artifacts'
 import { DeniedError, NotFoundError, UnavailableError } from '@mp/core'
 import type { ContactData } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
@@ -94,6 +101,8 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     },
   }
   const glue = createRuntimeGlue(s)
+  // The kit's bundles (sheets, whiteboards): built in the image; a checkout without them builds them now, once.
+  if (viewable && !process.env.VITEST) void prepareKit(s.logger.child({ component: 'artifact-kit' }))
   const contactName = async (id: string) => ((await s.directory.contacts.get(id)) as StoredRecord<ContactData> | null)?.data.name
 
   // ── Access on the artifact origin: cached briefly, dropped when sharing changes ──
@@ -130,7 +139,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
             caller.kind === 'public'
               ? caller
               : { kind: 'contact', id: caller.contactId, name: (await contactName(caller.contactId)) ?? 'Someone' }
-          if (who.kind === 'public' && !['hello', 'db.set'].includes(call.op))
+          if (who.kind === 'public' && !['hello', 'db.set', 'board.open', 'board.pull'].includes(call.op))
             throw new DeniedError('someone with the public link can only answer it: open it from vegan for the rest')
           // Only the browser the harness handed the artifact to writes: someone holding a copied link only reads.
           if (caller.kind === 'viewer' && !caller.bound && isWriteOp(call.op))
@@ -139,6 +148,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
         },
         authorName: async (id) => (await s.directory.employees.get(id))?.data.name,
         onPublicView: (a) => arts.countPublicView(a.id),
+        ...(config.TLDRAW_LICENSE_KEY ? { boardLicenseKey: config.TLDRAW_LICENSE_KEY } : {}),
         logger: s.logger.child({ component: 'artifacts' }),
       }).handle,
     )

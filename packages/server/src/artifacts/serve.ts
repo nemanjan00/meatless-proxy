@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import type { ArtifactRpc } from '@mp/api'
 import {
@@ -189,6 +190,8 @@ export interface ArtifactServeDeps {
   rpc?: (artifact: Artifact, caller: OriginCaller, call: ArtifactRpc) => Promise<unknown>
   /** The employee's name, for a page's byline. */
   authorName?: (employeeId: string) => Promise<string | undefined>
+  /** `TLDRAW_LICENSE_KEY`, for whiteboards' pages. */
+  boardLicenseKey?: string
   /** Someone opened a public link's page (its view count). */
   onPublicView?: (artifact: Artifact) => void
   /** The client's address (for public callers' rate limits), `x-forwarded-for` with TRUST_PROXY. */
@@ -203,7 +206,7 @@ const safeName = (n: string) => n.replace(/[^\w.\- ]+/g, '_').slice(0, 120) || '
 const kitBaseFor = (path: string) => `${'../'.repeat(path.split('/').length - 1)}${KIT_DIR}/`
 
 /** The kinds the harness renders a page for from their entry file. */
-const TEMPLATE_KINDS = new Set(['data', 'doc', 'sheet', 'slides', 'form'])
+const TEMPLATE_KINDS = new Set(['data', 'doc', 'sheet', 'slides', 'form', 'whiteboard'])
 
 const STATUS: Record<string, number> = {
   validation: 422,
@@ -435,18 +438,34 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
     return serveKitFile(req, res, rest.slice(KIT_DIR.length + 1))
   }
 
+  /** The kit's text files, gzipped, by name (they never change while the server runs). */
+  const gzipped = new Map<string, Buffer>()
+
   function serveKitFile(req: IncomingMessage, res: ServerResponse, name: string): boolean {
     const asset = name && !name.includes('..') ? kitAsset(name) : null
     if (!asset) {
       plain(req, res, 404, `${KIT_DIR}/${name} is not part of the design kit`)
       return true
     }
-    const buf = Buffer.from(asset.bytes.buffer, asset.bytes.byteOffset, asset.bytes.byteLength)
+    // Text compresses well (univer.js is 7 MB, 1.7 MB gzipped): gzip once per file, when the browser takes it.
+    const zip = /^(text\/|application\/json|image\/svg)/.test(asset.mime) && asset.bytes.length > 1024
+    const gz = zip && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))
+    let buf = Buffer.from(asset.bytes.buffer, asset.bytes.byteOffset, asset.bytes.byteLength)
+    if (gz) {
+      let z = gzipped.get(name)
+      if (!z) {
+        z = gzipSync(buf, { level: 9 })
+        gzipped.set(name, z)
+      }
+      buf = z
+    }
     res.writeHead(200, {
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
       'content-type': asset.mime,
       'content-length': buf.length,
+      ...(gz ? { 'content-encoding': 'gzip' } : {}),
+      ...(zip ? { vary: 'accept-encoding' } : {}),
       'content-security-policy': "default-src 'none'; sandbox",
       'cache-control': 'private, max-age=3600',
       // Fonts and module scripts are fetched in CORS mode by an opaque origin (`null`).
@@ -531,6 +550,7 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
         kitBase,
         entryName: fileName(path),
         ...(capabilities ? { capabilities } : {}),
+        ...(deps.boardLicenseKey && version.data.kind === 'whiteboard' ? { boardLicenseKey: deps.boardLicenseKey } : {}),
         downloadHref: `${encodeURIComponent(fileName(path))}?download=1`,
       }
     }

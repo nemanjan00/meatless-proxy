@@ -194,6 +194,16 @@ describe('artifact types and the runtime', () => {
     expect(css.status).toBe(200)
     expect(css.headers['content-type']).toBe('text/css; charset=utf-8')
     expect(css.body).toMatch(/prefers-color-scheme: dark/)
+    expect(css.headers['content-encoding']).toBeUndefined()
+    // Gzipped for a browser that takes it.
+    const gz = await rawRequest(pp, loc.replace('form.json', '_kit/kit.css'), {
+      host: previewHost(),
+      'sec-fetch-dest': 'style',
+      'accept-encoding': 'gzip, br',
+    })
+    expect(gz.headers['content-encoding']).toBe('gzip')
+    expect(gz.headers.vary).toBe('accept-encoding')
+    expect(Number(gz.headers['content-length'])).toBeLessThan(css.body.length)
     const js = await rawRequest(pp, loc.replace('form.json', '_kit/sdk.js'), { host: previewHost(), 'sec-fetch-dest': 'script' })
     expect(js.headers['content-type']).toBe('text/javascript; charset=utf-8')
     expect(
