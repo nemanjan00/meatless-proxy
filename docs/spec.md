@@ -598,12 +598,19 @@ Everyone using the web UI, the API or the MCP server is signed in as a
 
 Employees share things with people who have no access to the harness:
 a live preview, an artifact, a link to the session that answered their DM.
-Those people use Slack, so they sign in with Slack and become **guests**.
+They sign in once, with the company's identity provider (Google, limited to
+the hosted domain) or with Slack, and become **guests**.
 
 - **Who.** A person whose access is `none` (as everyone the Slack integration
-  [found](#identity-from-integrations) starts) who signs in with Slack. Guest
-  isn't stored on the contact: it's what `none` means for a Slack sign-in.
-  Sign-in links, the identity provider and API tokens still refuse `none`, and
+  [found](#identity-from-integrations) starts) who signs in with the identity
+  provider or with Slack. With a hosted domain set (`OIDC_HOSTED_DOMAIN`), an
+  account from it that the directory doesn't know yet is added as a person
+  with access `none` at its first sign-in: the provider vouches that it's
+  someone in the company. Without a hosted domain nobody is created. Guest
+  isn't stored on the contact: it's what `none` means for these sign-ins.
+  `/auth/signin` goes straight to the identity provider when it's the only
+  provider (or `provider=oidc`), so opening a shared link is one click.
+  Sign-in links and API tokens still refuse `none`, and
   someone who had a sign-in and whose access an admin sets to `none` is signed
   out, not turned into a guest. Guests can't connect apps with
   [OAuth](#signing-in-apps-with-oauth) either. An admin promotes a guest by giving them an

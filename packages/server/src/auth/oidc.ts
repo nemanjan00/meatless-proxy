@@ -51,6 +51,8 @@ export interface OidcPending {
 export interface OidcIdentity {
   sub: string
   email: string
+  /** The person's name, when the provider shares it. */
+  name?: string
 }
 
 /** Everything `verify()` learned: the id_token's claims, and the email when the provider shared one. */
@@ -140,7 +142,8 @@ export class OidcClient {
     const { claims, email, emailVerified } = await this.verify(query, pending)
     if (!email) throw new OidcError('the provider did not share an email address')
     if (!emailVerified) throw new OidcError('the email address is not verified')
-    return { sub: String(claims.sub), email }
+    const name = typeof claims.name === 'string' && claims.name.trim() ? claims.name.trim().slice(0, 120) : undefined
+    return { sub: String(claims.sub), email, ...(name ? { name } : {}) }
   }
 
   /**

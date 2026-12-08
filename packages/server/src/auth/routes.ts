@@ -27,7 +27,7 @@ import {
   endAuthSession,
   findContact,
 } from './sessions.ts'
-import { accessOf } from './access.ts'
+import { accessOf, guestable, NO_ACCESS } from './access.ts'
 import { safeNext } from './return-to.ts'
 import { sharedSessions } from './shared.ts'
 import { SlackSignIn, SlackWorkspaceError, matchSlackContact } from './slack.ts'
@@ -166,9 +166,12 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
     const pending = openCookie<OidcPending>(getCookie(c, OIDC_COOKIE), opts.cookieKey)
     pendingCookie(c, OIDC_COOKIE, '/auth/oidc', '', 0)
     let email: string
+    let name: string | undefined
     try {
       const q = c.req.query()
-      email = (await oidc.finish({ ...q }, pending)).email
+      const who = await oidc.finish({ ...q }, pending)
+      email = who.email
+      name = who.name
     } catch (err) {
       if (err instanceof OidcDomainError) {
         s.logger.warn('oidc sign-in refused: account not from the hosted domain', { hd: err.got ?? null })
@@ -177,13 +180,32 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
       s.logger.warn('oidc sign-in failed', { err: errorMessage(err) })
       return failed(c, 'oidc_failed')
     }
-    const contact = await contactByEmail(s, email)
-    if (!contact || !accessOf(contact)) {
-      // Nobody is created: an admin adds the person to the directory first.
+    let contact = await contactByEmail(s, email)
+    // With a hosted domain, every account from it is someone in the company (the provider vouches for the domain):
+    // one the directory doesn't know yet is added as a person without access, who signs in as a guest. Most people
+    // work with the employees in Slack and only open what is shared with them.
+    if (!contact && cfg.OIDC_HOSTED_DOMAIN) {
+      const created = await s.directory.contacts.create({
+        kind: 'person',
+        name: name ?? email.split('@')[0]!,
+        email: email.toLowerCase(),
+        status: 'active',
+        access: NO_ACCESS,
+        source: 'oidc',
+      } as Parameters<typeof s.directory.contacts.create>[0])
+      contact = created as unknown as NonNullable<typeof contact>
+      s.logger.info('oidc sign-in: added a person from the hosted domain, as a guest', { contactId: created.id })
+    }
+    if (!contact) {
+      // Without a hosted domain nobody is created: an admin adds the person to the directory first.
       s.logger.info('oidc sign-in refused: no contact with that email')
       return failed(c, 'unknown_user')
     }
-    return startSession(c, contact.id, 'oidc', pending?.next ?? '/')
+    if (accessOf(contact)) return startSession(c, contact.id, 'oidc', pending?.next ?? '/')
+    // Someone without access signs in as a guest: only what is shared with them.
+    if (guestable(contact)) return startSession(c, contact.id, 'oidc', pending?.next ?? '/', true)
+    s.logger.info('oidc sign-in refused: no access', { contactId: contact.id })
+    return failed(c, 'no_access')
   })
 
   // ── Sign in with Slack ───────────────────────────────────────────────────
@@ -239,6 +261,9 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
     const provider = c.req.query('provider')
     if (slack && provider !== 'login' && (provider === 'slack' || !oidc || fromSlack(c.req.header('referer'))))
       return c.redirect(`/auth/slack/start?next=${encodeURIComponent(to)}`, 303)
+    // Google (OIDC) as the one click: asked for, or the only way to sign in besides links.
+    if (oidc && provider !== 'login' && (provider === 'oidc' || provider === 'google' || !slack))
+      return c.redirect(`/auth/oidc/start?next=${encodeURIComponent(to)}`, 303)
     return c.redirect(`/login?next=${encodeURIComponent(to)}`, 303)
   })
 

@@ -282,6 +282,36 @@ describe('OIDC sign-in limited to a hosted domain', () => {
     }
   })
 
+  it('signs in someone without access as a guest, and adds an unknown account from the domain as one', async () => {
+    const bo = await d.a.services.directory.contacts.create({
+      name: 'Bo Example',
+      kind: 'person',
+      email: 'bo@example.com',
+      access: 'none',
+    } as never)
+    idp.next = { alg: 'RS256', email: 'bo@example.com', hd: 'example.com' }
+    let r = await flow('/', d)
+    expect(r.callback.headers.get('location')).toBe('/')
+    let me = await d.req('GET', '/api/me', undefined, { cookie: `mp_session=${r.cookies.mp_session}` })
+    expect(me.body).toMatchObject({ contactId: bo.id, access: 'guest' })
+
+    const before = await d.a.services.store.records.count('contact')
+    idp.next = { alg: 'RS256', email: 'Cyd@Example.com', hd: 'example.com' }
+    r = await flow('/', d)
+    expect(r.callback.headers.get('location')).toBe('/')
+    expect(await d.a.services.store.records.count('contact')).toBe(before + 1)
+    me = await d.req('GET', '/api/me', undefined, { cookie: `mp_session=${r.cookies.mp_session}` })
+    expect(me.body).toMatchObject({ access: 'guest' })
+  })
+
+  it('sends /auth/signin straight to Google when it is the only provider', async () => {
+    const r = await d.a.app.request('/auth/signin?next=%2Fa%2Fart_x')
+    expect(r.status).toBe(303)
+    expect(r.headers.get('location')).toBe('/auth/oidc/start?next=%2Fa%2Fart_x')
+    const login = await d.a.app.request('/auth/signin?next=%2F&provider=login')
+    expect(login.headers.get('location')).toBe('/login?next=%2F')
+  })
+
   it('refuses a missing hd (a personal account), another domain and a look-alike subdomain, whatever the email says', async () => {
     const before = await d.a.services.store.records.count('auth_session')
     for (const hd of [undefined, 'other.example', 'sub.example.com', 'example.com.evil.example']) {
