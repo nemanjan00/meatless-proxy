@@ -13,6 +13,7 @@ import {
   type ArtifactVersionItem,
 } from '@mp/api'
 import { CHN, CON, EMP, SES, mockId } from './data.ts'
+import { mockPageShot } from './thumbnails.ts'
 
 /** What the artifacts mock borrows from the mock API. */
 export interface MockArtifactsHelpers {
@@ -114,6 +115,8 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
     sharing: ArtifactSharingInput
     ago: number
     capabilities?: ArtifactCapabilities
+    /** A picture of its page, as the server takes them (docs/spec.md "Page thumbnails"). */
+    thumbnail?: string
   }): Row => {
     const id = mockId('art', o.n)
     const v = o.versions[0]!
@@ -137,6 +140,7 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
       link: `/a/${id}`,
       url: `https://artifacts.preview.example.com/${id}`,
       ...(o.capabilities ? { capabilities: o.capabilities } : {}),
+      ...(o.thumbnail ? { thumbnailUrl: o.thumbnail, thumbnailVersion: v.version } : {}),
       versions: o.versions.map((x) => ({ ...x, title: o.title })),
       sharing: { contacts: [], channels: [], company: false },
       public: { enabled: true },
@@ -250,6 +254,7 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
       ),
       sharing: { contacts: [], channels: [CHN.billing], company: false },
       ago: 2 * HOUR,
+      thumbnail: mockPageShot({ title: 'Support, week 41', accent: '#5e6ad2', layout: 'dashboard' }),
     }),
     make({
       n: 2,
@@ -280,6 +285,7 @@ export function createMockArtifactsApi(h: MockArtifactsHelpers): ArtifactsApi {
       versions: versions(2, 'data.json', [['data.json', 3100, 'application/json; charset=utf-8']], 6 * HOUR),
       sharing: { contacts: [], channels: [], company: true },
       ago: 6 * HOUR,
+      thumbnail: mockPageShot({ title: 'Acme revenue, Q3', accent: '#4cb782', layout: 'dashboard', dark: true }),
     }),
     make({
       n: 5,

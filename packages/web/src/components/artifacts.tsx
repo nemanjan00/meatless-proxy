@@ -101,10 +101,39 @@ function hueOf(id: string): number {
 }
 
 /**
- * A generated thumbnail: a small drawing of the kind (bars for data, lines of text for a doc, a grid for a sheet, a
- * 16:9 frame for slides, fields for a form, a browser frame for a page). No screenshots: the server has no browser.
+ * A thumbnail: the picture of its page the server took (`src`, docs/spec.md "Page thumbnails"), else a small drawing
+ * of the kind (bars for data, lines of text for a doc, a grid for a sheet, a 16:9 frame for slides, fields for a form,
+ * a browser frame for a page): while the picture is pending, when it failed or doesn't load, or thumbnails are off.
  */
-export function ArtifactThumb({ kind, id, className }: { kind: ArtifactKind; id: string; className?: string }) {
+export function ArtifactThumb({
+  kind,
+  id,
+  src,
+  className,
+}: {
+  kind: ArtifactKind
+  id: string
+  src?: string | undefined
+  className?: string
+}) {
+  const [broken, setBroken] = useState<string | null>(null)
+  if (src && broken !== src)
+    return (
+      <img
+        src={src}
+        alt={`${kindLabel(kind)} preview`}
+        loading="lazy"
+        decoding="async"
+        onError={() => setBroken(src)}
+        className={cn('block h-32 w-full bg-level-2 object-cover object-top', className)}
+        data-testid="artifact-thumb-image"
+      />
+    )
+  return <DrawnThumb kind={kind} id={id} {...(className ? { className } : {})} />
+}
+
+/** The drawn placeholder of an artifact's kind. */
+function DrawnThumb({ kind, id, className }: { kind: ArtifactKind; id: string; className?: string }) {
   const hue = hueOf(id)
   const accent = `hsl(${hue} 60% 62%)`
   const soft = `hsl(${hue} 55% 62% / 0.22)`
