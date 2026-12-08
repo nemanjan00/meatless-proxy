@@ -76,6 +76,8 @@ export interface StackOptions {
   toolsOnDemand?: boolean
   /** Secret values for env.up `secrets`. Default: none (environments get no secrets). */
   envSecrets?: StdlibDeps['envSecrets']
+  /** Tool calls one code.run cell may make (code mode). Default: the stdlib's (200). */
+  codeMaxToolCalls?: number
 }
 
 /** Where a session's checkout is on disk (git.checkout no longer says: it isn't a path for the model). */
@@ -206,6 +208,7 @@ export async function stack(opts: StackOptions = {}) {
       ...(opts.defaults ? { defaults: opts.defaults } : {}),
       ...(opts.filesDir ? { filesDir: opts.filesDir } : {}),
       ...(opts.toolsOnDemand === false ? { toolsOnDemand: false } : {}),
+      ...(opts.codeMaxToolCalls !== undefined ? { codeMaxToolCalls: opts.codeMaxToolCalls } : {}),
     },
     worktreeFs,
   }

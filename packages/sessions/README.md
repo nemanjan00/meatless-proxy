@@ -28,7 +28,8 @@ extend them with `records.kinds.extend`.
   `ValidationError`. Forks get a `forked_from` link to their parent.
 - **Runs:** `createRun`, `getRun`, `requireRun`, `runs`, `activeContinuingRun`,
   `transition` (compare-and-swap over `RUN_TRANSITIONS`), `updateRun` (never the
-  state), `runHistory`, `append`. At most one non-terminal continuing run per
+  state), `runHistory`, `append`, `appendAside(runId, parent, entry)` (an entry beside the run's path, `meta.aside`,
+  without moving the tip: tool calls made from code, under the call that made them) and `asideOf(parent)`. At most one non-terminal continuing run per
   session: enforced by a unique record key (`continuing:<sessionId>`) that is
   cleared when the run ends, so it holds under concurrency on any store.
 - **Commit:** `commit` (CAS: head must still be the run's base, otherwise

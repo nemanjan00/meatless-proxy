@@ -46,6 +46,9 @@ export function registerStdlib(registry: ToolRegistry, deps: StdlibDeps): string
   if (deps.localProjects) registerProjectTools(kit, deps.localProjects)
   if (deps.git) registerGitTools(kit, deps.git, deps.worktreeFs ?? nodeWorktreeFs())
   if (deps.containers) registerEnvTools(kit, deps.containers)
-  if (deps.sandbox) registerCodeTools(kit, deps.sandbox)
+  if (deps.sandbox)
+    registerCodeTools(kit, deps.sandbox, {
+      ...(deps.config.codeMaxToolCalls !== undefined ? { maxToolCalls: deps.config.codeMaxToolCalls } : {}),
+    })
   return [...kit.names]
 }

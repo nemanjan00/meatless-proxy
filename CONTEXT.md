@@ -97,6 +97,12 @@ flowchart LR
 | **Cache kept** | up to that entry | up to the stretch | only the first entry |
 | **Undo** | `restore` puts it back | each entry readable with `restore` | each entry readable with `restore` |
 
+The cheapest token is one that never enters the context. For data work across
+tools (several calls, joins, exports) the model writes one `code.run` whose
+code calls the tools itself ([code mode](docs/spec.md#code-mode-tools-from-code)):
+the rows go from tool to code to a file, the model sees the cell's short
+summary, and the calls are kept beside the history, not on it.
+
 ## The three algorithms
 
 ### 1 · Offload: swap one big thing for a pointer

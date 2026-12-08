@@ -3,7 +3,7 @@ import { UnavailableError, ValidationError, errorMessage, silentLogger, systemCl
 import type { ContainerRuntime, EnvSpec } from '@mp/containers'
 import type { FilesService } from '@mp/files'
 import type { Actor } from '@mp/store'
-import { Kernel, LANGUAGES, type CellOutcome, type Language } from './kernel.ts'
+import { Kernel, LANGUAGES, type CellOutcome, type CellTools, type Language } from './kernel.ts'
 import { FILES_DIR, copyWorkspace, mountWorkspace, type Box, type FileChange, type Workspace } from './workspace.ts'
 
 /** Label on sandbox containers: the employee they belong to. */
@@ -69,6 +69,11 @@ export interface RunRequest {
   signal?: AbortSignal
   /** Who file changes are attributed to (the session). */
   actor?: Actor
+  /**
+   * Code mode: tools the cell may call, as `tools` in Python and Node, over the kernel's own stdin/stdout (no
+   * network, no secrets in the sandbox). The capability lasts as long as the cell.
+   */
+  tools?: CellTools
 }
 
 export interface RunResult {
@@ -340,7 +345,7 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
           if (fresh) kernel = await Kernel.start(runtime, box.envId, req.language, { workdir: FILES_DIR, maxChars: maxOutput })
           else ({ kernel, lost } = await kernelFor(box, req, notes))
           const snapshot = await syncLock(req.employeeId, () => ws.before(box))
-          const outcome = await kernel.run(req.code, timeoutMs, req.signal)
+          const outcome = await kernel.run(req.code, timeoutMs, req.signal, req.tools)
           if (fresh) await kernel.kill()
           else if (outcome.kind !== 'done') {
             lost = true

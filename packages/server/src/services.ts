@@ -741,6 +741,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
           : undefined,
     projectOf,
     maxSteps: config.MAX_STEPS,
+    maxNestedCalls: config.CODE_MAX_TOOL_CALLS_PER_RUN,
     limitsFor: runLimitsFor(usage),
     ...(config.MAX_TOKENS ? { maxTokens: config.MAX_TOKENS } : {}),
     contextWindow: contextWindowFor(config),
@@ -941,6 +942,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         // Environments get the employee's own files at /files, when they are on disk here.
         ...(o.fileStorage ? {} : { filesDir: config.FILES_DIR }),
         toolsOnDemand: config.TOOLS_ON_DEMAND,
+        codeMaxToolCalls: config.CODE_MAX_TOOL_CALLS,
       },
     }
     const names = stdlib.registerStdlib(tools, deps)

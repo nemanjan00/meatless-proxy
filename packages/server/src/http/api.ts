@@ -484,6 +484,9 @@ export function apiRoutes(deps: ApiDeps): Hono {
         const orig = await s.store.entries.get(content.original)
         if (orig) add([orig as Api.ApiEntry])
       }
+      // Tool calls a code.run cell made (code mode) hang beside the history, as a chain its result points at.
+      if (e.kind === 'tool_result' && typeof e.meta.nestedTip === 'string')
+        add(((await s.store.entries.path(e.meta.nestedTip)) as Api.ApiEntry[]).filter((x) => x.meta.aside === true))
     }
     const entries = (await vis.redactEntries(viewer(c), [...byId.values()] as never[])) as Api.ApiEntry[]
     entries.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1))

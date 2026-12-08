@@ -483,6 +483,7 @@ export function SessionDetailPage() {
                   <>
                     <Timeline
                       entries={history.data}
+                      aside={entryTree.data?.entries}
                       runStart={activeRun?.data.base ?? null}
                       runLabel={activeRun ? `${activeRun.data.mode} run · ${activeRun.data.state} · not committed yet` : null}
                       streaming={live ? streaming : null}

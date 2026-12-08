@@ -1,5 +1,5 @@
 import type { EntryTree } from '@mp/api'
-import { Bookmark, GitBranch, GitCommitHorizontal, Undo2 } from 'lucide-react'
+import { Bookmark, Braces, GitBranch, GitCommitHorizontal, Undo2 } from 'lucide-react'
 import { useEffect, useMemo, useRef } from 'react'
 import { StatusIcon } from '@/components/status-icon.tsx'
 import { type BranchKind, buildEntryRows, entryPreview } from '@/lib/entry-tree.ts'
@@ -13,6 +13,7 @@ const BRANCH_LABEL: Record<BranchKind, { label: string; color: string }> = {
   run: { label: 'run branch', color: 'var(--yellow)' },
   rewound: { label: 'rewound', color: 'var(--indigo)' },
   offloaded: { label: 'offloaded', color: 'var(--teal)' },
+  code: { label: 'calls from code', color: 'var(--blue)' },
   other: { label: 'branch', color: 'var(--fg-tertiary)' },
 }
 
@@ -116,6 +117,8 @@ export function EntryTreeView({ tree, highlight }: { tree: EntryTree; highlight?
                   <Undo2 className="size-3" />
                 ) : b.kind === 'offloaded' ? (
                   <Bookmark className="size-3" />
+                ) : b.kind === 'code' ? (
+                  <Braces className="size-3" />
                 ) : (
                   <GitBranch className="size-3" />
                 )}

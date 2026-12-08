@@ -91,7 +91,7 @@ export async function requestLine(deps: Deps, run: Run): Promise<string | undefi
   const entries = deps.records.store.entries
   let at: string | null = run.data.base
   for (let i = 0; i < 4 && at; i++) {
-    const next: Entry | undefined = (await entries.children(at)).find((e) => e.meta?.runId === run.id)
+    const next: Entry | undefined = (await entries.children(at)).find((e) => e.meta?.runId === run.id && e.meta?.aside !== true)
     if (!next) break
     const c = next.content as { text?: unknown } | null
     if ((next.kind === 'user' || next.kind === 'event') && typeof c?.text === 'string') return line(c.text, LINE_CHARS)

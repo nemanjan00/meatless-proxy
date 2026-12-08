@@ -211,6 +211,11 @@ pointer), and it points to its parent entry:
 
 - Entries are **never modified or deleted**. That's how "no context is lost"
   is guaranteed.
+- Some entries hang **beside** the path (`meta.aside`): tool calls a
+  `code.run` cell made from its code (code mode, `meta.nestedIn`), chained
+  under the entry the run was at when the cell started. They are in the tree
+  for the log and the UI, but no history includes them, so the model never
+  sees them; the cell's result points at the chain (`meta.nestedTip`).
 - Content is stored once by hash, so a 200 KB tool output that appears in 50
   forks is stored once.
 - A **session** has a `head`: the entry its history currently ends at. Its
@@ -344,6 +349,10 @@ Every tool is registered with an **effect class**:
   This is what a person would do after a network error.
 - The harness's own systems (chat, database, git branches, containers) are
   designed to be idempotent, so uncertainty only comes from outside systems.
+- **Calls from code** (code mode) are tool calls of their own, each with the
+  key `<run>:<step>:<call>.<n>`. The `code.run` that made them is
+  non-idempotent: after a crash in the middle of a cell it is marked
+  uncertain, with the calls its code had already made listed, never re-run.
 - Transient failures are retried with backoff. After the retry limit, the step
   fails, the model sees the error, and it decides what to do.
 
@@ -588,6 +597,10 @@ The runner keeps each request inside the model's **context window**:
   scope, like env vars, only for the duration of the call. The values never go
   into entries, the journal or the outbox.
 - Outputs are redacted for secret values before they're stored as entries.
+- A tool called from a `code.run` cell ([code mode](spec.md#code-mode-tools-from-code))
+  takes exactly this path, in the worker: the sandbox only sends the tool's
+  name and arguments over the kernel's stdin/stdout and gets the redacted
+  output back, so no secret ever reaches it.
 
 ## Deployment
 

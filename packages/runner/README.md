@@ -32,6 +32,14 @@ Executes runs, as described in [docs/execution.md](../../docs/execution.md).
   - `beforeToolCall` (can deny)
   - secret variables injected at call time and redacted from outputs
   - `afterToolCall` (transform; it also gets the call's `args`, as the model gave them)
+  - code mode (`ToolContext.nested`): a direct call can make tool calls of its own (code.run's cells). Each goes
+    through the same steps (toolset and lists, vision, the caller's `refuse` gate, `beforeToolCall` and
+    `afterToolCall` with `nestedIn`, secrets, redaction, `tool.called`/`tool.result` with `nestedIn`), one at a time,
+    with the idempotency key `<run>:<step>:<call>.<n>`. Control signals they return are ignored. They count in
+    `run.data.nestedCalls` against `maxNestedCalls` (`RunLimits`, else `opts.maxNestedCalls`, 1000); over it they're
+    refused. Each is a `tool_result` entry beside the history (`sessions.appendAside`, chained under the run's tip,
+    `meta.nestedIn`, `meta.args`), and the outer result entry gets `meta.nestedCalls` and `meta.nestedTip`. After a
+    crash, the uncertain result of the outer call lists the calls already made (`calls_made`).
   - control signals: suspend, commit, discard, end (with an optional structured `result`), rewind (with `keepAfter`, a
     collapse), offload, restore, compact, end. A history change that no
     longer applies leaves the history alone and appends a `system` note
@@ -150,7 +158,9 @@ run and handed to a waiting parent as is. `test/on-demand.test.ts` covers tools 
 demand: core versus on-demand offering, a load seen from the next call and in
 later runs, a call to an allowed tool that isn't loaded (runs, and loads it),
 refused calls outside the toolset or the lists, a fork's inherited calls, and
-sessions without the loader. `test/limits.test.ts` covers the wall clock
+sessions without the loader. `test/nested.test.ts` covers tool calls made from inside a tool call (code mode): the same hooks
+with `nestedIn`, the entries beside the history, no deeper nesting, refusals (unknown, outside the toolset, the
+caller's gate), control signals ignored and secrets redacted. `test/limits.test.ts` covers the wall clock
 (manual clock: paused between steps, not mid-tool; fresh allowance on resume;
 time across a suspend), step allowances from `limitsFor`, and the concurrency
 cap. `test/context.test.ts` covers context management: notes once each (no

@@ -94,7 +94,7 @@ access inside worktrees, default the local disk), `config.defaults.maxConcurrent
 | `employees.*`, `proposals.status` | The employee-setup tools (docs/spec.md#proposals), **opt-in**: only an employee whose allow list names `employees.*` and `proposals.*` has them (the HR preset), never one on `**`. list, get: employees without secrets, keys or router internals (an allow-list of fields). propose (`{ name, role, description, instructions, summary, … }`) and propose_change (`{ employee, …fields to set, summary }`, never the caller itself, never a rename): a `proposal` record (`type` `employee.new` / `employee.change`), capped by what the requester may grant (`capEmployeeSetup`: the rest is `held`), refused for viewers, AIs, deactivated people and work with no requester; a field naming a secret or a value that looks like a token is refused; the session subscribes to `{ mp, <proposal id> }` and hears the decision. `proposals.status` shows the caller's own; in a shared session (`sessionPersonFor` names its person: an assistant conversation) only that person's, and none when the person is unknown. Routers keep list, get and status |
 | `time.now` | the current time `{ iso, local, timezone, weekday, unix }`, in the company timezone or an IANA one asked for (an unknown one is an error naming an example) |
 | `web.fetch` | `{ url, summarize?, max_chars?, offset? }`: a page as readable text (HTML converted; JSON and text as they are), paged by `offset`; `summarize: true` or a question gives a summary or an answer instead (`deps.summarize`, one model call). Follows the employee's network setting like environments, never reaches private addresses (`fetchPublic`; `deps.webFetch` replaces it in tests). Not in router toolsets |
-| `code.*` | run (`{ language: 'python' \| 'node', code, timeoutMs?, fresh? }`, stateful per session, files at `/work/files`), reset |
+| `code.*` | run (`{ language: 'python' \| 'node', code, timeoutMs?, fresh?, allowWrites? }`, stateful per session, files at `/work/files`, the session's tools as `tools` in the code), reset |
 
 Notes on behaviour:
 
@@ -171,6 +171,16 @@ Notes on behaviour:
   session as the actor of file changes; a cell's error (or a timeout) is a
   tool error with the output. A session that ends (`done`, `abandoned`) loses
   its kernels (a `record.changed` subscription).
+- **Code mode** (`src/code-mode.ts`, docs/spec.md#code-mode-tools-from-code). With `ctx.nested` (the runner sets it),
+  a cell gets the session's tools as `tools` (`cellTools`): `toolBindings(defs)` makes the paths (`identifier`, MCP
+  tools under their server unless it clashes), Python and Node signatures and docs from the JSON schemas;
+  `codeAccess(def)` says `read` (effect `read`, and `CODE_OWN_FILE_WRITES`: `fs.write`, `fs.move`, `fs.delete`),
+  `write` (anything else: only with `allowWrites: true`) or `never` (`CODE_NEVER`: `sessions.*`, `code.*`, `tools.*`,
+  `assistant.*`, `employees.*`, `proposals.*`, `procedures.*`, `skills.propose_install`); `codeRefusal` is the gate
+  passed to `nested.call`. At most `config.codeMaxToolCalls` (`DEFAULT_CODE_MAX_TOOL_CALLS`, 200) calls per cell.
+  Outputs that are JSON text are parsed for code (`toolValue`); errors become `tools.ToolError` in the cell. The result
+  adds `tool_calls` and `tool_errors`. The progress-update policy neither counts calls from code nor adds its note to
+  their output (`afterToolCall`'s `nestedIn`).
 - **Forks** start "at the current point": the run's tip without the assistant
   message that asked for the fork. Runs are started with
   `cause: { type: 'fork' | 'loop', parentRunId }` and queued with
@@ -300,7 +310,12 @@ fake git cache and container runtime), policy tests drive the hooks directly,
 and `test/e2e.test.ts` runs sessions with the real runner and router and a
 scripted model (fork + wait, chat replies through subscriptions, procedures
 with the checklist gate, git with a denied push and the docs policy, commit on
-stop, memory, files, session messages). `test/env-egress.test.ts` covers env
+stop, memory, files, session messages). `test/code-mode.test.ts` runs code mode end to end
+(the real runner, a scripted model, the fake sandbox, a fake MCP hub): thousands of rows joined with a second tool and
+written to `/tmp/out.csv` while the model sees only the summary, the entries beside the history and the events, the
+bindings offered, writes refused without `allowWrites`, tools code may never call, hooks and lists, secrets injected and
+redacted, the token ending with the cell, the caps per cell and per run, a crash in the middle of a cell, an
+unavailable tool, and policy notes kept out of what code gets. `test/env-egress.test.ts` covers env
 naming, egress allowlists and narrowing, and the SSH key passed to git;
 `test/env-direct.test.ts` direct networks (not narrowed by the project, the
 model can't ask for or widen to one, turned off by the deployment, running

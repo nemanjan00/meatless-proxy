@@ -30,6 +30,9 @@ import {
   LOADED_TOOLS_META,
   loadedToolsOf,
   type ControlSignal,
+  type NestedCallOptions,
+  type NestedCallResult,
+  type NestedTools,
   type ToolContext,
   type ToolDefinition,
   type ToolLists,
@@ -101,13 +104,30 @@ export const afterModelCall = defineHook<RunContext & { response: ModelResponse;
 )
 
 /** Before each tool call. `{ deny }` refuses the call; the model sees the reason. */
-export const beforeToolCall = defineHook<RunContext & { tool: ToolDefinition; args: unknown; callId: string }, { deny: string }>(
-  'runner.beforeToolCall',
-)
+export const beforeToolCall = defineHook<
+  RunContext & {
+    tool: ToolDefinition
+    args: unknown
+    callId: string
+    /** Set for a call made from inside another tool call (code mode): the outer call's id. */
+    nestedIn?: string
+  },
+  { deny: string }
+>('runner.beforeToolCall')
 
 /** After each tool call: transform the result (redaction, trimming). */
 export const afterToolCall = defineHook<
-  RunContext & { tool: ToolDefinition; result: ToolResult /** The call's arguments, as the model gave them. */; args?: unknown },
+  RunContext & {
+    tool: ToolDefinition
+    result: ToolResult
+    /** The call's arguments, as the model (or, for a nested call, its code) gave them. */
+    args?: unknown
+    /**
+     * Set for a call made from inside another tool call (code mode): the outer call's id. Its result goes to code,
+     * not to the model, so notes meant for the model don't belong in it.
+     */
+    nestedIn?: string
+  },
   never
 >('runner.afterToolCall')
 
@@ -142,6 +162,11 @@ export interface RunnerOptions {
   maxSteps?: number
   /** Wall-clock time a run may work before it pauses, when `limitsFor` doesn't say. Default: none. */
   maxWallMs?: number
+  /**
+   * Tool calls a run may make from inside other tool calls (code.run's cells, code mode), when `limitsFor` doesn't
+   * say. Calls over it are refused with an error the code sees. Default 1000.
+   */
+  maxNestedCalls?: number
   /**
    * The limits of a run, read before it starts and before every model call (e.g. from `@mp/usage`):
    * its step and wall-clock limits, and how many runs its employee may have working at once.
@@ -236,6 +261,8 @@ export interface RunLimits {
   maxWallMs?: number
   /** Runs of the same employee working (`running`) at once; a run over it stays queued and is tried again. */
   maxConcurrentRuns?: number
+  /** Tool calls from inside code.run cells per run (code mode); calls over it are refused. */
+  maxNestedCalls?: number
 }
 
 export type ExecuteOutcome =
@@ -265,6 +292,7 @@ export function createRunner(opts: RunnerOptions): Runner {
   const baseLogger = opts.logger ?? silentLogger
   const maxSteps = opts.maxSteps ?? 150
   const maxFinishBlocks = opts.maxFinishBlocks ?? 5
+  const maxNestedCalls = opts.maxNestedCalls ?? 1000
   const noLimits: RunLimits = {}
   const limitsOf = async (run: Run, session: Session): Promise<RunLimits> =>
     opts.limitsFor ? await opts.limitsFor(run, session) : noLimits
@@ -727,6 +755,193 @@ export function createRunner(opts: RunnerOptions): Runner {
     }
   }
 
+  /**
+   * The part of a tool call every call goes through, direct or nested (code mode): `beforeToolCall`, secrets
+   * injected at call time, the handler, `afterToolCall`, redaction of the output, and the events.
+   */
+  const invoke = async (a: {
+    run: Run
+    session: Session
+    def: ToolDefinition
+    args: unknown
+    callId: string
+    step: number
+    idempotencyKey: string
+    signal: AbortSignal
+    logger: Logger
+    /** For a nested call: the id of the call it was made from. */
+    nestedIn?: string
+    nested?: NestedTools
+  }): Promise<{ denied: string } | { result: ToolResult; output: Json; args: Json }> => {
+    const { run, session, def, args, callId, step } = a
+    const name = def.name
+    const decision = await hooks.decide(beforeToolCall, {
+      run,
+      session,
+      tool: def,
+      args,
+      callId,
+      ...(a.nestedIn ? { nestedIn: a.nestedIn } : {}),
+    })
+    if (decision) return { denied: decision.deny }
+
+    const secretValues: Record<string, string> = {}
+    if (def.secrets?.length && opts.secrets) {
+      const projectId = opts.projectOf ? await opts.projectOf(session) : undefined
+      Object.assign(
+        secretValues,
+        await opts.secrets.resolve(def.secrets, {
+          employeeId: session.data.employeeId,
+          tool: name,
+          ...(projectId ? { projectId } : {}),
+        }),
+      )
+    }
+    const redact = createRedactor(Object.values(secretValues))
+    const ctx: ToolContext = {
+      employeeId: session.data.employeeId,
+      sessionId: session.id,
+      runId: run.id,
+      callId,
+      idempotencyKey: a.idempotencyKey,
+      ...(currentRequester(run) ? { requesterId: currentRequester(run) } : {}),
+      secrets: secretValues,
+      signal: a.signal,
+      logger: a.logger.child({ tool: name }),
+      clock,
+      emit,
+      ...(a.nested ? { nested: a.nested } : {}),
+    }
+    const where = { runId: run.id, sessionId: session.id, callId, step, name, ...(a.nestedIn ? { nestedIn: a.nestedIn } : {}) }
+    const shownArgs = redact((args ?? {}) as Json)
+    emit('tool.called', { ...where, args: shownArgs })
+    let result: ToolResult
+    try {
+      result = await tools.execute(name, args, ctx)
+    } catch (err) {
+      if (isMpError(err, 'unavailable')) throw err
+      if (a.nestedIn && a.signal.aborted) throw err
+      result = { output: { error: errorMessage(err), ...(isMpError(err) ? { code: err.code } : {}) }, isError: true }
+    }
+    result = await hooks
+      .transform(afterToolCall, { run, session, tool: def, result, args, ...(a.nestedIn ? { nestedIn: a.nestedIn } : {}) })
+      .then((x) => x.result)
+    const output = redact(result.output)
+    emit('tool.result', { ...where, isError: !!result.isError })
+    return { result, output, args: shownArgs }
+  }
+
+  /**
+   * Code mode: the tools a direct call (code.run) may call from inside itself. Each nested call takes the same
+   * checks as the model's own calls (toolset, lists, vision, then `invoke`), counts toward the run's
+   * `maxNestedCalls`, and is recorded as a `tool_result` entry beside the history: the first under the run's tip
+   * when the outer call made it, the next under the one before (one chain per outer call, `meta.nestedIn`). The
+   * model never sees them; the outer call's result entry points at the chain (`meta.nestedTip`).
+   */
+  const nestedFor = (
+    run: Run,
+    session: Session,
+    outer: { id: string; step: number; signal: AbortSignal },
+    logger: Logger,
+  ): { tools: NestedTools; recorded: () => { count: number; tip?: string } } => {
+    let seq = 0
+    let tip: string | undefined
+    let anchor: string | null | undefined
+    let used: number | undefined
+    let lists: ToolLists | undefined
+    let limit: number | undefined
+    let queue: Promise<unknown> = Promise.resolve()
+    const available = async () => {
+      const lists = await opts.toolListsFor(session.data.employeeId)
+      return session.data.toolset
+        .map((n) => tools.get(n)?.def)
+        .filter((d): d is ToolDefinition => !!d && !blind(d) && tools.isAllowed(d.name, lists))
+    }
+    const one = async (asked: string, args: unknown, o: NestedCallOptions = {}): Promise<NestedCallResult> => {
+      const n = ++seq
+      const callId = `${outer.id}.${n}`
+      const provider = tools.resolveProviderName(asked)
+      const registered = tools.get(asked) ?? (provider ? tools.get(provider) : null)
+      const name = registered?.def.name ?? asked
+      const signal = o.signal ?? outer.signal
+      // Read once per outer call: a cell may make hundreds of calls.
+      lists ??= await opts.toolListsFor(session.data.employeeId)
+      limit ??= (await limitsOf(run, session)).maxNestedCalls ?? maxNestedCalls
+      used = (used ?? (await sessions.requireRun(run.id)).data.nestedCalls ?? 0) + 1
+      let refusal: string | undefined
+      if (!registered) {
+        const like = similarTools(asked, session.data.toolset)
+        refusal = `unknown tool ${asked}${like.length ? `. Did you mean: ${like.join(', ')}?` : ''}`
+      } else if (blind(registered.def)) refusal = "this model can't see images"
+      else if (!session.data.toolset.includes(name) || !tools.isAllowed(name, lists))
+        refusal = `tool ${name} is not available in this session`
+      else if (used > limit)
+        refusal = `limit: this run already made ${limit} tool calls from code (maxNestedCalls); do the rest in fewer calls or ask a person to raise the limit`
+      else refusal = o.refuse?.(registered.def)
+      let output: Json
+      let isError = false
+      let shownArgs: Json = (args ?? {}) as Json
+      if (refusal !== undefined) {
+        output = { error: refusal }
+        isError = true
+      } else {
+        const r = await invoke({
+          run,
+          session,
+          def: registered!.def,
+          args: args ?? {},
+          callId,
+          step: outer.step,
+          idempotencyKey: `${run.id}:${outer.step}:${callId}`,
+          signal,
+          logger,
+          nestedIn: outer.id,
+        })
+        if ('denied' in r) {
+          output = { error: `denied: ${r.denied}` }
+          isError = true
+        } else {
+          output = r.output
+          isError = !!r.result.isError
+          shownArgs = r.args
+          if (r.result.control?.length)
+            logger.warn('a tool called from code asked to change the run; ignored', {
+              tool: name,
+              control: r.result.control.map((c) => c.type),
+            })
+        }
+      }
+      await sessions.updateRun(run.id, { nestedCalls: used }).catch(() => {})
+      try {
+        anchor ??= (await sessions.requireRun(run.id)).data.tip ?? run.data.base
+        const parent = tip ?? anchor
+        if (parent) {
+          const entry = await sessions.appendAside(run.id, parent, {
+            kind: 'tool_result',
+            content: { toolCallId: callId, name, output, ...(isError ? { isError: true } : {}) } as unknown as Json,
+            meta: { nestedIn: outer.id, nestedSeq: n, args: shownArgs, step: outer.step },
+          })
+          tip = entry.id
+        }
+      } catch (err) {
+        logger.warn('could not record a tool call made from code', { tool: name, err: errorMessage(err) })
+      }
+      return { callId, name, output, ...(isError ? { isError: true } : {}) }
+    }
+    return {
+      tools: {
+        available,
+        // One at a time, so the recorded chain is in call order.
+        call: (asked, args, o) => {
+          const next = queue.then(() => one(asked, args, o))
+          queue = next.catch(() => undefined)
+          return next
+        },
+      },
+      recorded: () => ({ count: seq, ...(tip ? { tip } : {}) }),
+    }
+  }
+
   const callTool = async (
     run: Run,
     session: Session,
@@ -734,7 +949,7 @@ export function createRunner(opts: RunnerOptions): Runner {
     step: number,
     resumed: boolean,
     logger: Logger,
-  ): Promise<{ content: ToolResultContent; control: ControlSignal[] }> => {
+  ): Promise<{ content: ToolResultContent; control: ControlSignal[]; meta?: Record<string, Json> }> => {
     const name =
       tools.resolveProviderName(call.name) ?? strayPrefixTool(call.name, session.data.toolset, tools.providerName) ?? call.name
     const registered = tools.get(name)
@@ -758,16 +973,31 @@ export function createRunner(opts: RunnerOptions): Runner {
     await loadOnCall(session, name, logger)
     // Crash recovery: a non-idempotent call whose outcome we don't know is never retried blindly.
     if (resumed && def.effect === 'non_idempotent') {
+      // Calls it made from its code before the restart (code mode) did happen: name them, so the model knows.
+      const runNow = await sessions.requireRun(run.id)
+      const anchor = runNow.data.tip ?? runNow.data.base
+      const made = anchor ? (await sessions.asideOf(anchor)).filter((e) => e.meta.nestedIn === call.id) : []
+      const calls = made.map((e) => {
+        const c = e.content as unknown as ToolResultContent
+        return { name: c.name, ...(c.isError ? { isError: true } : {}) }
+      })
       return {
         content: {
           ...base,
           output: {
             uncertain: true,
             note: 'The harness restarted during this call. It may or may not have happened. Check (e.g. read the thread or search for the ticket) before trying again.',
+            ...(calls.length
+              ? {
+                  calls_made: calls as unknown as Json,
+                  calls_note: 'These tool calls from its code did happen before the restart; its files may be half written.',
+                }
+              : {}),
           },
           isError: true,
         },
         control: [],
+        ...(made.length ? { meta: { nestedCalls: made.length, nestedTip: made.at(-1)!.id } } : {}),
       }
     }
     let args: unknown
@@ -776,47 +1006,23 @@ export function createRunner(opts: RunnerOptions): Runner {
     } catch {
       return { content: { ...base, output: { error: 'arguments are not valid JSON' }, isError: true }, control: [] }
     }
-    const decision = await hooks.decide(beforeToolCall, { run, session, tool: def, args, callId: call.id })
-    if (decision) return { content: { ...base, output: { error: `denied: ${decision.deny}` }, isError: true }, control: [] }
-
-    const secretValues: Record<string, string> = {}
-    if (def.secrets?.length && opts.secrets) {
-      const projectId = opts.projectOf ? await opts.projectOf(session) : undefined
-      Object.assign(
-        secretValues,
-        await opts.secrets.resolve(def.secrets, {
-          employeeId: session.data.employeeId,
-          tool: name,
-          ...(projectId ? { projectId } : {}),
-        }),
-      )
-    }
-    const redact = createRedactor(Object.values(secretValues))
     const ac = new AbortController()
-    const ctx: ToolContext = {
-      employeeId: session.data.employeeId,
-      sessionId: session.id,
-      runId: run.id,
+    const nested = nestedFor(run, session, { id: call.id, step, signal: ac.signal }, logger)
+    const r = await invoke({
+      run,
+      session,
+      def,
+      args,
       callId: call.id,
+      step,
       idempotencyKey: `${run.id}:${step}:${call.id}`,
-      ...(currentRequester(run) ? { requesterId: currentRequester(run) } : {}),
-      secrets: secretValues,
       signal: ac.signal,
-      logger: logger.child({ tool: name }),
-      clock,
-      emit,
-    }
-    emit('tool.called', { runId: run.id, sessionId: session.id, callId: call.id, step, name, args: redact(args as Json) })
-    let result: ToolResult
-    try {
-      result = await tools.execute(name, args, ctx)
-    } catch (err) {
-      if (isMpError(err, 'unavailable')) throw err
-      result = { output: { error: errorMessage(err), ...(isMpError(err) ? { code: err.code } : {}) }, isError: true }
-    }
-    result = await hooks.transform(afterToolCall, { run, session, tool: def, result, args }).then((x) => x.result)
-    const output = redact(result.output)
-    emit('tool.result', { runId: run.id, sessionId: session.id, callId: call.id, step, name, isError: !!result.isError })
+      logger,
+      nested: nested.tools,
+    })
+    if ('denied' in r) return { content: { ...base, output: { error: `denied: ${r.denied}` }, isError: true }, control: [] }
+    const { result, output } = r
+    const made = nested.recorded()
     return {
       content: {
         ...base,
@@ -825,6 +1031,7 @@ export function createRunner(opts: RunnerOptions): Runner {
         ...(result.images?.length ? { images: result.images as unknown as Json[] } : {}),
       },
       control: result.control ?? [],
+      ...(made.count ? { meta: { nestedCalls: made.count, ...(made.tip ? { nestedTip: made.tip } : {}) } } : {}),
     }
   }
 
@@ -925,7 +1132,11 @@ export function createRunner(opts: RunnerOptions): Runner {
           let control: ControlSignal[] = []
           for (const call of pending) {
             const r = await callTool(run, session, call, step, resumed, logger)
-            const entry = await sessions.append(runId, { kind: 'tool_result', content: r.content as unknown as Json })
+            const entry = await sessions.append(runId, {
+              kind: 'tool_result',
+              content: r.content as unknown as Json,
+              ...(r.meta ? { meta: r.meta } : {}),
+            })
             await offloadOversized(run, entry, r.content, logger)
             control = control.concat(r.control)
           }

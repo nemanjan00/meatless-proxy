@@ -179,6 +179,10 @@ export const configSchema = z.object({
   ),
   /** code.run: Python and Node in a sandbox container per employee. Needs DOCKER_ENABLED. */
   SANDBOX_ENABLED: bool(true),
+  /** Code mode: tool calls one code.run cell may make from its code. */
+  CODE_MAX_TOOL_CALLS: z.coerce.number().int().min(0).default(200),
+  /** Code mode: tool calls from code.run cells per run, all cells together. */
+  CODE_MAX_TOOL_CALLS_PER_RUN: z.coerce.number().int().min(0).default(1000),
   /** The sandbox image (docker/sandbox/Dockerfile). */
   SANDBOX_IMAGE: optStr.transform((v) => v ?? 'ghcr.io/nemanjan00/meatless-proxy-sandbox:latest'),
   /** The desktop sidecar of `env.up { desktop: true }` (docker/desktop/Dockerfile): Xvfb, x11vnc and websockify. */
@@ -697,7 +701,10 @@ export function describeConfig(c: Config): Record<string, unknown> {
     },
     toolsOnDemand: c.TOOLS_ON_DEMAND,
     imageDescriptions: c.IMAGE_DESCRIBE === 'off' ? 'off' : { when: c.IMAGE_DESCRIBE, model: c.IMAGE_DESCRIBE_MODEL ?? c.MODEL },
-    sandbox: c.DOCKER_ENABLED && c.SANDBOX_ENABLED ? { image: c.SANDBOX_IMAGE } : 'off',
+    sandbox:
+      c.DOCKER_ENABLED && c.SANDBOX_ENABLED
+        ? { image: c.SANDBOX_IMAGE, codeToolCalls: { perCell: c.CODE_MAX_TOOL_CALLS, perRun: c.CODE_MAX_TOOL_CALLS_PER_RUN } }
+        : 'off',
     envIdleStopMinutes: c.ENV_IDLE_STOP_MINUTES || 'off',
     mcpServers: c.MCP_SERVERS.map((s) => s.name),
     skillSources: { defaults: c.SKILL_SOURCES, githubToken: c.GITHUB_TOKEN ? 'set' : 'unset' },

@@ -239,6 +239,8 @@ export interface StdlibConfig {
    * registers neither tool, and sessions are offered every tool of their toolset.
    */
   toolsOnDemand?: boolean
+  /** Tool calls one code.run cell may make from its code (code mode, `CODE_MAX_TOOL_CALLS`). Default 200. */
+  codeMaxToolCalls?: number
 }
 
 export interface PolicyConfig {

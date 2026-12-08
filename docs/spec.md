@@ -3006,7 +3006,7 @@ hand.
 
 | Tool        | What it does |
 |-------------|--------------|
-| code.run    | `{ language: 'python' \| 'node', code, timeoutMs?, fresh? }` → `{ stdout, stderr, result?, error?, files_changed, duration_ms }`. Non-idempotent. |
+| code.run    | `{ language: 'python' \| 'node', code, timeoutMs?, fresh?, allowWrites? }` → `{ stdout, stderr, result?, error?, files_changed, duration_ms, tool_calls?, tool_errors? }`. Non-idempotent. |
 | code.reset  | restart this session's kernel for a language (or both). Idempotent. |
 
 - **Like a notebook.** Each session has one long-lived kernel per language.
@@ -3040,6 +3040,86 @@ hand.
   copied: what changed since the last cell goes in before it, and what the
   cell changed comes back after it (files over 25 MB are skipped, with a
   note); shares are then read-only copies.
+
+#### Code mode: tools from code
+
+A cell can call the session's tools itself, so data goes tool → code → file
+without passing through the model's context: one `code.run` reads thousands of
+rows from a data tool, joins them with another tool's result in pandas, writes
+`/work/files/tmp/out.csv` and returns a two-line summary. The model sees the
+cell's output only, never the rows.
+
+```python
+orders = pd.DataFrame(tools.shop_db.execute_sql(sql="select * from orders"))
+customers = pd.DataFrame(tools.crm.list_customers())
+out = orders.merge(customers, left_on="customer", right_on="id")
+out.to_csv("/work/files/tmp/out.csv", index=False)
+{"rows": len(out), "total": float(out.amount.sum())}
+```
+
+- **Bindings.** Every cell gets a `tools` object: in Python
+  `tools.<namespace>.<tool>(arg=…)` (keyword arguments, a signature and a
+  docstring from the tool's JSON schema, so `help()` works), in Node
+  `await tools.<namespace>.<tool>({ arg })`. The path is the tool's name with
+  each segment made an identifier (`clients-db` → `clients_db`, `from` →
+  `from_`); an MCP tool `mcp.<server>.<tool>` is `tools.<server>.<tool>`,
+  or `tools.mcp.<server>.<tool>` when the server's name is one of the
+  harness's namespaces. The value is the tool's output, JSON text parsed;
+  a failure raises `tools.ToolError` with the tool's error. Discovery inside
+  code, not in the prompt: `tools.search(words)`, `tools.describe(name)`
+  (the signature and description), and `tools.list()` / `tools.help()`.
+  The bindings are the session's tools as the runner sees them at that
+  moment: its toolset, the employee's allow and deny lists (opt-in tools
+  only when named), tools of integrations without a token left out, vision
+  tools only for a model that can see. On-demand tools don't need loading.
+- **One path for every check.** A call from code is a tool call of the run:
+  the runner's own path checks the toolset and lists, runs `beforeToolCall`
+  (policies such as the protected-branch gate), injects secrets at call time,
+  runs the handler and `afterToolCall`, redacts the output and publishes
+  `tool.called` and `tool.result` (with `nestedIn`, the code.run call's id).
+  Hooks get `nestedIn` too; notes meant for the model (progress reminders)
+  aren't added to what code gets. Nothing is checked twice or differently.
+- **Transport.** No network: the call travels over the kernel's own
+  stdin/stdout, the channel the harness already drives it with. The cell
+  writes a `call` frame with its capability token and waits; the harness
+  answers with one line. The token is new for each cell and valid only while
+  that cell runs: a thread or a timer left over from an earlier cell gets an
+  error (Node keeps each cell in its own async scope; Python refuses threads
+  that already existed when the cell started), and so does any frame with
+  another token. Secrets never enter the sandbox: not in its environment, not
+  in the arguments, not in what comes back.
+- **What code may call.** By default only reading tools (effect `read`) and
+  writes to the employee's own files (`fs.write`, `fs.move`, `fs.delete`).
+  Anything else that changes the world (posting in chat or Slack, docs,
+  memories, tickets, schedules, git, MCP tools not marked `read`) needs
+  `allowWrites: true` on the `code.run`; `idempotent` doesn't count as
+  harmless. Never callable from code, whatever the cell says: `sessions.*`
+  (they steer the run: suspend, end, rewind, fork), `code.*`, `tools.*`,
+  `assistant.*`, `employees.*`, `proposals.*`, `procedures.*` and
+  `skills.propose_install`; the model calls those itself. Pushing to a
+  protected branch stays impossible either way (the gate is a
+  `beforeToolCall` policy). MCP tools are `non_idempotent` unless their
+  server's `effects` say otherwise, so mark a server's reading tools `read`
+  for code to use them freely.
+- **Accounting.** Each call from code is a tool call: at most
+  `CODE_MAX_TOOL_CALLS` (200) per cell and `CODE_MAX_TOOL_CALLS_PER_RUN`
+  (1000) per run (`run.data.nestedCalls`); calls over either are refused with
+  an error the code sees. Calls run one at a time. The cell's timeout covers
+  them, and a cell that ends aborts a call still running. The result says how
+  many calls the cell made (`tool_calls`) and how many failed
+  (`tool_errors`).
+- **Recorded beside the history.** Each call is a `tool_result` entry of its
+  own (the redacted output, `meta.args`, `meta.nestedIn`), chained under the
+  entry the run was at when the cell started, never on the run's path: the
+  model never sees them, and the code.run result points at the chain
+  (`meta.nestedTip`, `meta.nestedCalls`). The session view shows them
+  collapsed under their `code.run` call, and the entry tree as a "calls from
+  code" branch.
+- **Crash safety.** `code.run` stays non-idempotent: after a restart in the
+  middle of a cell it isn't run again, it's marked uncertain, and the note
+  lists the calls its code had already made (`calls_made`), so the model can
+  check before running it again. Each call from code has its own idempotency
+  key (`<run>:<step>:<call>.<n>`).
 
 #### Sandbox security model
 
@@ -3490,6 +3570,7 @@ defaults, set by environment variables and changed by admins in
 | fan-out (children per loop) | 20 |
 | runs working at once, per employee (more wait in the queue) | 8 |
 | model calls per run | 150 (`MAX_STEPS`) |
+| tool calls from code per `code.run` cell, and per run | 200 and 1000 (`CODE_MAX_TOOL_CALLS`, `CODE_MAX_TOOL_CALLS_PER_RUN`) |
 | wall-clock time a run works | 60 minutes |
 | tokens per employee per day | 5 million |
 | cost per employee per day | off (it needs prices) |

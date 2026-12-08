@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { UnavailableError, errorMessage } from '@mp/core'
 import type { ContainerRuntime, Process } from '@mp/containers'
 import { FRAME_MARK, NODE_DRIVER, PYTHON_DRIVER } from './drivers.ts'
@@ -16,6 +16,42 @@ export interface CellFrame {
   result?: string
   resultTotal?: number
   error?: string
+}
+
+/**
+ * One tool as code sees it (code mode): where it sits under `tools` and how to call it. Made by the caller (the
+ * stdlib's code tools) from the tool's definition; the drivers only build objects from it.
+ */
+export interface ToolBinding {
+  /** The tool's registered name (`fs.read`, `mcp.<server>.<tool>`): what a call names. */
+  name: string
+  /** Identifiers under `tools`, e.g. `['fs', 'read']`. */
+  path: string[]
+  /** The first line of its description. */
+  summary: string
+  /** Its description, arguments and whether code may call it without `allowWrites`. */
+  doc: string
+  /** The Python signature, e.g. `tools.fs.read(*, path: str) -> Any`. */
+  python: string
+  /** The Node signature, e.g. `await tools.fs.read({ path: string })`. */
+  node: string
+  /** Arguments: the schema name, the Python keyword (absent when it can't be one), its Python type, required. */
+  params: { name: string; py?: string; pytype?: string; required?: boolean }[]
+  /** Changes things outside the employee's own files: callable only with `allowWrites`. */
+  writes: boolean
+}
+
+/** How the harness answers a tool call from a cell. */
+export type ToolReply = { ok: true; value: unknown } | { ok: false; error: string }
+
+/** The tools a cell may call (code mode). */
+export interface CellTools {
+  bindings: ToolBinding[]
+  /**
+   * Runs one call. `signal` aborts when the cell ends (finished, timed out, cancelled, the kernel died). Calls of a
+   * cell come one at a time.
+   */
+  call(name: string, args: unknown, signal: AbortSignal): Promise<ToolReply>
 }
 
 export type CellOutcome =
@@ -49,6 +85,10 @@ export class Kernel {
   private waiter: ((frame: Record<string, unknown>) => void) | null = null
   private dead = false
   private next = 1
+  /** The running cell's tool capability: its id, its token, its tools; null between cells. */
+  private cell: { id: number; token: string; tools: CellTools; abort: AbortController; queue: Promise<unknown> } | null = null
+  /** The hash of the bindings this kernel's driver has, so unchanged ones aren't sent again. */
+  private toolsHash: string | null = null
   exitCode: number | null = null
   pid: number | null = null
   version = ''
@@ -137,8 +177,46 @@ export class Kernel {
         this.raw(`[kernel frame unreadable: ${errorMessage(e)}]\n`)
         continue
       }
-      this.waiter?.(frame)
+      if (frame.call !== undefined) this.onCall(frame)
+      else this.waiter?.(frame)
     }
+  }
+
+  /**
+   * A tool call from a cell. Only the running cell's token is honoured; anything else (a thread or timer that
+   * outlived its cell, a forged frame) is answered with an error, so nothing waits forever.
+   */
+  private onCall(frame: Record<string, unknown>) {
+    const k = frame.call
+    const c = this.cell
+    const answer = (r: ToolReply) =>
+      this.proc
+        .write(`${JSON.stringify({ reply: k, ...r })}\n`)
+        .catch(() => undefined)
+        .then(() => undefined)
+    if (!c || frame.cell !== c.id || typeof frame.token !== 'string' || frame.token !== c.token) {
+      void answer({ ok: false, error: 'this tool token is not valid: tool calls only work while the cell that makes them runs' })
+      return
+    }
+    const name = typeof frame.tool === 'string' ? frame.tool : ''
+    const next = c.queue.then(async () => {
+      let r: ToolReply
+      if (c.abort.signal.aborted) r = { ok: false, error: 'the cell has ended' }
+      else
+        try {
+          r = await c.tools.call(name, frame.args ?? {}, c.abort.signal)
+        } catch (e) {
+          r = { ok: false, error: errorMessage(e) }
+        }
+      let line: string
+      try {
+        line = JSON.stringify({ reply: k, ...r })
+      } catch (e) {
+        line = JSON.stringify({ reply: k, ok: false, error: `the result can't be sent to code: ${errorMessage(e)}` })
+      }
+      await this.proc.write(`${line}\n`).catch(() => undefined)
+    })
+    c.queue = next.catch(() => undefined)
   }
 
   private raw(text: string) {
@@ -146,7 +224,7 @@ export class Kernel {
   }
 
   /** Runs one cell. On timeout or abort the caller should kill the kernel: its state is unknown. */
-  async run(code: string, timeoutMs: number, signal?: AbortSignal): Promise<CellOutcome> {
+  async run(code: string, timeoutMs: number, signal?: AbortSignal, tools?: CellTools): Promise<CellOutcome> {
     const raws = () => {
       const r = { rawStdout: this.rawOut, rawStderr: this.rawErr }
       this.rawOut = ''
@@ -155,6 +233,15 @@ export class Kernel {
     }
     if (this.dead) return { kind: 'died', exitCode: this.exitCode, ...raws() }
     const id = this.next++
+    let spec: Record<string, unknown> | undefined
+    if (tools) {
+      // A capability for this cell only: a fresh token, valid until the cell ends.
+      const token = randomBytes(16).toString('hex')
+      const hash = createHash('sha256').update(JSON.stringify(tools.bindings)).digest('hex').slice(0, 16)
+      spec = { token, hash, ...(hash !== this.toolsHash ? { list: tools.bindings } : {}) }
+      this.toolsHash = hash
+      this.cell = { id, token, tools, abort: new AbortController(), queue: Promise.resolve() }
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     let onAbort: (() => void) | undefined
     const outcome = await new Promise<Record<string, unknown>>((resolve) => {
@@ -167,11 +254,16 @@ export class Kernel {
         if (signal.aborted) onAbort()
         else signal.addEventListener('abort', onAbort, { once: true })
       }
-      this.proc.write(`${JSON.stringify({ id, code })}\n`).catch(() => resolve({ died: true }))
+      this.proc.write(`${JSON.stringify({ id, code, ...(spec ? { tools: spec } : {}) })}\n`).catch(() => resolve({ died: true }))
     })
     clearTimeout(timer)
     if (onAbort) signal?.removeEventListener('abort', onAbort)
     this.waiter = null
+    // The token ends with the cell; a call still in progress is aborted.
+    if (this.cell?.id === id) {
+      this.cell.abort.abort()
+      this.cell = null
+    }
     // Raw output a subprocess wrote just before the frame may still be in flight on the other stream.
     if (outcome.id === id) await new Promise((r) => setTimeout(r, 10))
     if (outcome.timeout) return { kind: 'timeout', ...raws() }

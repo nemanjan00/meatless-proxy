@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path'
 import { dockerRuntime } from '@mp/containers-docker'
 import { createFiles, directoryStorage, memoryStorage, type FileStorage } from '@mp/files'
 import { createRecords } from '@mp/records'
-import { createSandbox, type Sandbox, type SandboxOptions } from '@mp/sandbox'
+import { createSandbox, type CellTools, type Sandbox, type SandboxOptions } from '@mp/sandbox'
 import { memoryStore } from '@mp/store'
 import Docker from 'dockerode'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -265,5 +265,63 @@ describe.skipIf(!ENABLED)('code.run in the real sandbox image', () => {
     expect((await w.run(`open("/work/shared/${w.other}/reports/q3.md", "w")`)).error).toMatch(/Permission denied/)
     // Node sees the same files.
     expect((await w.run('require("node:fs").readFileSync("notes/out.txt", "utf8")', { language: 'node' })).result).toBe("'out'")
+  }, 600_000)
+
+  it('code mode: Python and Node cells call tools over the kernel channel, pandas joins their rows into a file', async () => {
+    const storage = memoryStorage()
+    const w = await world(storage)
+    sandboxes.push(w.sandbox)
+    const calls: string[] = []
+    const tools: CellTools = {
+      bindings: [
+        {
+          name: 'mcp.shop.rows',
+          path: ['shop', 'rows'],
+          summary: 'Rows.',
+          doc: 'Rows of the shop.',
+          python: 'tools.shop.rows(*, n: int) -> Any',
+          node: 'await tools.shop.rows({ n: number })',
+          params: [{ name: 'n', py: 'n', pytype: 'int', required: true }],
+          writes: false,
+        },
+      ],
+      async call(name, args) {
+        calls.push(name)
+        const n = Number((args as { n: number }).n)
+        return { ok: true, value: Array.from({ length: n }, (_, i) => ({ id: i, customer: i % 2 })) }
+      },
+    }
+    const py = await w.sandbox.run({
+      employeeId: w.me,
+      sessionId: 'ses_codemode',
+      language: 'python',
+      code: [
+        'import os, pandas as pd',
+        'rows = pd.DataFrame(tools.shop.rows(n=2000))',
+        "names = pd.DataFrame([{'customer': 0, 'name': 'Ana'}, {'customer': 1, 'name': 'Bo'}])",
+        "os.makedirs('/work/files/tmp', exist_ok=True)",
+        "rows.merge(names, on='customer').to_csv('/work/files/tmp/out.csv', index=False)",
+        'len(rows)',
+      ].join('\n'),
+      timeoutMs: 60_000,
+      tools,
+    })
+    expect(py.error).toBeUndefined()
+    expect(py.result).toBe('2000')
+    const csv = new TextDecoder()
+      .decode(await storage.read(w.me, '/tmp/out.csv'))
+      .trim()
+      .split('\n')
+    expect(csv).toHaveLength(2001)
+    const node = await w.sandbox.run({
+      employeeId: w.me,
+      sessionId: 'ses_codemode',
+      language: 'node',
+      code: '(await tools.shop.rows({ n: 3 })).length',
+      timeoutMs: 60_000,
+      tools,
+    })
+    expect(node.result).toBe('3')
+    expect(calls).toEqual(['mcp.shop.rows', 'mcp.shop.rows'])
   }, 600_000)
 })

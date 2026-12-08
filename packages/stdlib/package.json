@@ -30,5 +30,7 @@
     "@mp/model": "0.0.0",
     "@mp/sandbox": "0.0.0"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "@mp/mcp": "0.0.0"
+  }
 }

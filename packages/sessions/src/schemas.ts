@@ -95,6 +95,7 @@ export const runSchema: KindSchema = {
     { name: 'committed', type: 'json' },
     { name: 'context', type: 'json' },
     { name: 'offloaded', type: 'number', description: 'Tool results kept as previews in this run.' },
+    { name: 'nestedCalls', type: 'number', description: 'Tool calls made from inside code.run cells in this run.' },
     { name: 'response', type: 'json', description: 'Response times of a run a person asked for (RunResponse)' },
   ],
 }

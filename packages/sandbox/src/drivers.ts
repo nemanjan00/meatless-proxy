@@ -9,6 +9,13 @@
  * Frames:
  *   { ready: true, pid, language, version }
  *   { id, stdout, stderr, stdoutTotal, stderrTotal, result?, error? }
+ *   { call, cell, token, tool, args }       a tool call from the running cell (code mode)
+ *
+ * Code mode: a request may carry `tools: { token, hash, list? }`, the cell's capability token and the bindings
+ * (`list`, sent again only when they changed). The driver then defines `tools` for the cell. A call writes a
+ * `call` frame with the token and blocks (Python) or awaits (Node) the harness's answer, one JSON line on stdin:
+ * `{ reply, ok, value? , error? }`. The token is cleared when the cell ends, so calls from a thread or a timer that
+ * outlive the cell fail at once (and the harness refuses any token but the running cell's).
  *
  * The token comes as the first argument and the output cap (characters per stream) as the second.
  */
@@ -17,7 +24,7 @@
 export const FRAME_MARK = '\x1e'
 
 export const PYTHON_DRIVER = String.raw`
-import ast, asyncio, inspect, io, json, linecache, os, sys, traceback
+import ast, asyncio, inspect, io, json, linecache, os, sys, threading, traceback
 
 TOKEN = sys.argv[1]
 MAX = int(sys.argv[2]) if len(sys.argv) > 2 else 20000
@@ -48,14 +55,152 @@ class Capture(io.TextIOBase):
     def text(self):
         return ''.join(self.parts)
 
+def _jsonable(o):
+    for attr in ('to_dict', 'tolist', 'item'):
+        f = getattr(o, attr, None)
+        if callable(f):
+            try:
+                return f('records') if attr == 'to_dict' and hasattr(o, 'columns') else f()
+            except TypeError:
+                return f()
+    if isinstance(o, (set, frozenset, tuple)):
+        return list(o)
+    if hasattr(o, 'isoformat'):
+        return o.isoformat()
+    return str(o)
+
+_frame_lock = threading.Lock()
 def frame(obj):
-    sys.__stdout__.flush()
-    sys.__stderr__.flush()
-    proto_out.write('\x1e' + TOKEN + json.dumps(obj) + '\n')
-    proto_out.flush()
+    with _frame_lock:
+        sys.__stdout__.flush()
+        sys.__stderr__.flush()
+        proto_out.write('\x1e' + TOKEN + json.dumps(obj, default=_jsonable) + '\n')
+        proto_out.flush()
 
 g = {'__name__': '__main__', '__builtins__': __builtins__}
 FLAGS = getattr(ast, 'PyCF_ALLOW_TOP_LEVEL_AWAIT', 0)
+
+# ── Code mode: the harness's tools, called over this kernel's own stdin/stdout ──
+class ToolError(Exception):
+    """A tool called from code failed or was refused; the message says why."""
+
+_cell = {'token': None, 'id': None, 'older': ()}
+_call_lock = threading.Lock()
+_seq = [0]
+
+def _tool_call(name, args):
+    with _call_lock:
+        if _cell['token'] is None:
+            raise ToolError('tool calls only work while the cell that makes them runs')
+        # A thread an earlier cell started doesn't get this cell's token.
+        if threading.current_thread() in _cell['older']:
+            raise ToolError('tool calls only work while the cell that makes them runs (this thread is from an earlier cell)')
+        _seq[0] += 1
+        k = _seq[0]
+        frame({'call': k, 'cell': _cell['id'], 'token': _cell['token'], 'tool': name, 'args': args})
+        while True:
+            line = proto_in.readline()
+            if not line:
+                raise ToolError('the harness closed the connection')
+            if not line.strip():
+                continue
+            msg = json.loads(line)
+            if msg.get('reply') == k:
+                break
+    if not msg.get('ok'):
+        raise ToolError(msg.get('error') or ('%s failed' % name))
+    return msg.get('value')
+
+_PYTYPES = {'str': str, 'int': int, 'float': float, 'bool': bool, 'list': list, 'dict': dict}
+
+def _make_fn(b):
+    names = {p['py']: p['name'] for p in b['params'] if p.get('py')}
+    required = [p['name'] for p in b['params'] if p.get('required')]
+    def fn(*args, **kwargs):
+        payload = {}
+        if args:
+            if len(args) == 1 and isinstance(args[0], dict):
+                payload.update(args[0])
+            else:
+                raise TypeError('%s takes its arguments by name: %s' % (b['name'], b['python']))
+        for k, v in kwargs.items():
+            payload[names.get(k, k)] = v
+        payload = {k: v for k, v in payload.items() if v is not None or k in required}
+        return _tool_call(b['name'], payload)
+    leaf = b['path'][-1]
+    fn.__name__ = leaf
+    fn.__qualname__ = 'tools.' + '.'.join(b['path'])
+    fn.__module__ = 'tools'
+    fn.__doc__ = b['doc']
+    try:
+        P = inspect.Parameter
+        ps = [P(p['py'], P.KEYWORD_ONLY, default=(P.empty if p.get('required') else None),
+                annotation=_PYTYPES.get(p.get('pytype'), P.empty)) for p in b['params'] if p.get('py')]
+        if any(not p.get('py') for p in b['params']):
+            ps.append(P('more', P.VAR_KEYWORD))
+        fn.__signature__ = inspect.Signature(ps)
+    except Exception:
+        pass
+    return fn
+
+class _Namespace:
+    def __init__(self, path):
+        self._path = path
+    def __repr__(self):
+        names = sorted(k for k in vars(self) if not k.startswith('_'))
+        return '<tools%s: %s>' % (''.join('.' + p for p in self._path), ', '.join(names))
+    def __dir__(self):
+        return sorted(k for k in vars(self) if not k.startswith('_'))
+
+class _Tools(_Namespace):
+    """The tools of this session, callable from code: tools.<namespace>.<tool>(arg=...). The value is the
+tool's output (parsed JSON); a failure raises tools.ToolError. tools.search('words') finds tools,
+tools.describe('name') gives one's signature and description."""
+    ToolError = ToolError
+    def __init__(self, bindings):
+        _Namespace.__init__(self, [])
+        self._bindings = bindings
+        for b in bindings:
+            node = self
+            for i, seg in enumerate(b['path'][:-1]):
+                nxt = vars(node).get(seg)
+                if not isinstance(nxt, _Namespace):
+                    nxt = _Namespace(b['path'][: i + 1])
+                    setattr(node, seg, nxt)
+                node = nxt
+            setattr(node, b['path'][-1], _make_fn(b))
+    def _find(self, name):
+        n = name[6:] if name.startswith('tools.') else name
+        for b in self._bindings:
+            if b['name'] == n or '.'.join(b['path']) == n:
+                return b
+        raise ToolError('no tool %s here: tools.search() lists them' % name)
+    def search(self, query='', limit=20):
+        """Tools whose name or description has every word of query: [{call, tool, summary, writes}]."""
+        words = [w for w in str(query or '').lower().split() if w]
+        out = []
+        for b in self._bindings:
+            hay = (b['name'] + ' ' + '.'.join(b['path']) + ' ' + b['doc']).lower()
+            if all(w in hay for w in words):
+                out.append({'call': 'tools.' + '.'.join(b['path']), 'tool': b['name'], 'summary': b['summary'], 'writes': b['writes']})
+        return out[:limit] if limit else out
+    def list(self, query=''):
+        """Every tool (or the ones matching query), like search without a limit."""
+        return self.search(query, 0)
+    def describe(self, name):
+        """A tool's signature and description, by its name (fs.read, mcp.server.tool) or its path (tools.fs.read)."""
+        b = self._find(name)
+        return b['python'] + '\n\n' + b['doc']
+    def help(self, name=None):
+        print(self.describe(name) if name else _Tools.__doc__ + '\n\n' + '\n'.join(
+            '%s  %s' % (t['call'], t['summary']) for t in self.search('', 0)))
+
+_tools_obj = [None]
+def _set_tools(spec):
+    if 'list' in spec:
+        _tools_obj[0] = _Tools(spec['list'])
+    if _tools_obj[0] is not None:
+        g['tools'] = _tools_obj[0]
 
 def run_maybe_async(value):
     if inspect.iscoroutine(value):
@@ -68,12 +213,17 @@ def format_error(name):
     te.stack = traceback.StackSummary.from_list([f for f in te.stack if f.filename != '<string>'])
     return ''.join(te.format())
 
-def run(n, code):
+def run(n, code, spec=None):
     out, err = Capture(), Capture()
     sys.stdout, sys.stderr = out, err
     result, error = None, None
     name = '<cell %d>' % n
     linecache.cache[name] = (len(code), None, code.splitlines(True), name)
+    if spec:
+        _set_tools(spec)
+        with _call_lock:
+            _cell['token'], _cell['id'] = spec.get('token'), n
+            _cell['older'] = frozenset(t for t in threading.enumerate() if t is not threading.main_thread())
     try:
         tree = ast.parse(code, name, 'exec')
         last = None
@@ -91,6 +241,9 @@ def run(n, code):
         error = format_error(name)
     finally:
         sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
+        # The cell's token ends with it: a thread still calling tools afterwards gets ToolError.
+        with _call_lock:
+            _cell['token'], _cell['id'], _cell['older'] = None, None, ()
     res = {'id': n, 'stdout': out.text(), 'stderr': err.text(), 'stdoutTotal': out.total, 'stderrTotal': err.total}
     if result is not None:
         res['result'] = result if len(result) <= MAX else result[:MAX]
@@ -100,12 +253,75 @@ def run(n, code):
     return res
 
 frame({'ready': True, 'pid': os.getpid(), 'language': 'python', 'version': sys.version.split()[0]})
-for line in proto_in:
+while True:
+    line = proto_in.readline()
+    if not line:
+        break
     if not line.strip():
         continue
     req = json.loads(line)
-    frame(run(req.get('id', 0), req.get('code', '')))
+    if 'reply' in req:
+        continue
+    frame(run(req.get('id', 0), req.get('code', ''), req.get('tools')))
 `
+
+/**
+ * Builds the `tools` object of a Node cell (code mode) from the bindings the harness sends: plain objects of async
+ * functions by path, plus `search`, `list`, `describe` and `help`. JavaScript source (no backticks), shared by the
+ * Node driver and the test runtime's fake kernels: `(list, call, ToolError) => tools`, where `call(name, args)`
+ * returns a promise of the tool's value.
+ */
+export const NODE_TOOLS = String.raw`(function makeTools(list, call, ToolError) {
+  const tools = {}
+  const find = (name) => {
+    const n = String(name).replace(/^tools\./, '')
+    const b = list.find((x) => x.name === n || x.path.join('.') === n)
+    if (!b) throw new ToolError('no tool ' + name + ' here: tools.search() lists them')
+    return b
+  }
+  for (const b of list) {
+    let node = tools
+    for (const seg of b.path.slice(0, -1)) {
+      if (!node[seg] || typeof node[seg] !== 'object') node[seg] = {}
+      node = node[seg]
+    }
+    const fn = (args) => {
+      if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args)))
+        return Promise.reject(new TypeError(b.name + ' takes one object of named arguments: ' + b.node))
+      const payload = {}
+      for (const [k, v] of Object.entries(args || {})) if (v !== undefined) payload[k] = v
+      return call(b.name, payload)
+    }
+    Object.defineProperty(fn, 'name', { value: b.path[b.path.length - 1] })
+    fn.description = b.doc
+    fn.signature = b.node
+    fn.toString = () => b.node + '\n\n' + b.doc
+    node[b.path[b.path.length - 1]] = fn
+  }
+  const search = (query, limit) => {
+    const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean)
+    const out = list
+      .filter((b) => {
+        const hay = (b.name + ' ' + b.path.join('.') + ' ' + b.doc).toLowerCase()
+        return words.every((w) => hay.includes(w))
+      })
+      .map((b) => ({ call: 'tools.' + b.path.join('.'), tool: b.name, summary: b.summary, writes: b.writes }))
+    return limit === 0 ? out : out.slice(0, limit || 20)
+  }
+  const hidden = {
+    ToolError,
+    search,
+    list: (query) => search(query, 0),
+    describe: (name) => { const b = find(name); return b.node + '\n\n' + b.doc },
+    help: (name) => {
+      if (name) return console.log(hidden.describe(name))
+      console.log('The tools of this session, callable from code: await tools.<namespace>.<tool>({ arg }). The value is the tool output (parsed JSON); a failure rejects with tools.ToolError. tools.search(words) finds tools, tools.describe(name) gives one\'s signature and description.\n\n' +
+        search('', 0).map((t) => t.call + '  ' + t.summary).join('\n'))
+    },
+  }
+  for (const [k, v] of Object.entries(hidden)) Object.defineProperty(tools, k, { value: v, enumerable: false })
+  return tools
+})`
 
 export const NODE_DRIVER = String.raw`
 const vm = require('node:vm')
@@ -123,6 +339,36 @@ try {
 
 const realOut = process.stdout.write.bind(process.stdout)
 const frame = (obj) => realOut('\x1e' + TOKEN + JSON.stringify(obj) + '\n')
+
+// Code mode: the harness's tools, called over this kernel's own stdin/stdout.
+class ToolError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = 'ToolError'
+  }
+}
+const makeTools = ${NODE_TOOLS}
+// Each cell runs in its own async scope: a timer or promise it left behind keeps that cell's (expired) token, so it
+// can't borrow a later cell's.
+const { AsyncLocalStorage } = require('node:async_hooks')
+const cellScope = new AsyncLocalStorage()
+let toolsObj = null
+let callSeq = 0
+const waiting = new Map()
+const toolCall = (name, args) => {
+  const c = cellScope.getStore()
+  if (!c || !c.token) return Promise.reject(new ToolError('tool calls only work while the cell that makes them runs'))
+  const k = ++callSeq
+  return new Promise((resolve, reject) => {
+    waiting.set(k, { resolve, reject, name })
+    try {
+      frame({ call: k, cell: c.id, token: c.token, tool: name, args })
+    } catch (e) {
+      waiting.delete(k)
+      reject(new TypeError(name + ': arguments must be JSON: ' + (e && e.message)))
+    }
+  })
+}
 
 function capture() {
   const c = { parts: [], size: 0, total: 0 }
@@ -173,8 +419,12 @@ const show = (e) =>
 process.on('uncaughtException', (e) => (current ? current.stderr.write(show(e) + '\n') : process.stderr.write(show(e) + '\n')))
 process.on('unhandledRejection', (e) => (current ? current.stderr.write(show(e) + '\n') : process.stderr.write(show(e) + '\n')))
 
-async function run(n, code) {
+async function run(n, code, spec, scope) {
   current = { stdout: capture(), stderr: capture() }
+  if (spec) {
+    if (spec.list) toolsObj = makeTools(spec.list, toolCall, ToolError)
+    if (toolsObj) ctx.tools = toolsObj
+  }
   const filename = 'cell-' + n
   let result, error
   try {
@@ -197,6 +447,8 @@ async function run(n, code) {
   } catch (e) {
     error = show(e)
   }
+  // The cell's token ends with it: a timer or promise still calling tools afterwards gets a ToolError.
+  scope.token = null
   const c = current
   current = null
   const res = { id: n, stdout: c.stdout.text(), stderr: c.stderr.text(), stdoutTotal: c.stdout.total, stderrTotal: c.stderr.total }
@@ -214,7 +466,16 @@ let queue = Promise.resolve()
 rl.on('line', (line) => {
   if (!line.trim()) return
   const req = JSON.parse(line)
-  queue = queue.then(() => run(req.id || 0, req.code || '')).then(frame)
+  if (req.reply !== undefined) {
+    const w = waiting.get(req.reply)
+    if (!w) return
+    waiting.delete(req.reply)
+    if (req.ok) w.resolve(req.value)
+    else w.reject(new ToolError(req.error || w.name + ' failed'))
+    return
+  }
+  const scope = { token: (req.tools && req.tools.token) || null, id: req.id || 0 }
+  queue = queue.then(() => cellScope.run(scope, () => run(req.id || 0, req.code || '', req.tools, scope))).then(frame)
 })
 rl.on('close', () => queue.then(() => process.exit(0)))
 `

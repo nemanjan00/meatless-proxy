@@ -20,9 +20,11 @@ sandbox container per employee, with the employee's files at hand. Behind `code.
   the name stay within 48 characters), `truncate(text, max, total?)`, `LABEL_SANDBOX`, `LABEL_MOUNTS`, the defaults.
 - `SandboxNetwork`: `string[]` (hosts through the egress proxy; empty: none) or `{ direct: string }` (the employee's
   direct network, `EnvSpec.direct`).
+- Code mode: `RunRequest.tools` (`CellTools`: `bindings`, `call(name, args, signal)` → `ToolReply`), `ToolBinding`,
+  `NODE_TOOLS` (the source that builds Node's `tools` object, shared by the driver and the fake kernels).
 - `fakeSandboxRuntime({ storage?, features?, ... })`: a `fakeRuntime` whose kernels speak the protocol and run cells as
   JavaScript in the test process, with `print`, `write`, `read`, `remove`, `sleep`, `hang`, `die`, `raw` and `rawErr`
-  helpers. For tests only.
+  helpers, and in code mode `tools`, `callTool(name, args)`, `toolToken()` and `rawFrame(obj)`. For tests only.
 
 ## How it works
 
@@ -42,6 +44,15 @@ sandbox container per employee, with the employee's files at hand. Behind `code.
   in one `vm` context (the completion value is the result; top-level `await` goes through Node's own REPL transform, so
   `const` and `let` persist). `print` and `console.log` are captured and capped in the driver; what subprocesses write to
   the descriptors arrives as raw output around the frames. Cells of one session run one at a time.
+- **Code mode.** With `tools`, a request carries `tools: { token, hash, list? }`: a fresh random token for this cell
+  and the bindings (sent again only when their hash changed). The driver defines `tools` (Python: namespaces of
+  functions with keyword-only signatures and docstrings, `tools.ToolError`; Node: objects of async functions), plus
+  `tools.search`, `tools.list`, `tools.describe`, `tools.help`. A call writes a frame `{ call, cell, token, tool, args }`
+  and waits for one line on stdin, `{ reply, ok, value | error }`. The kernel honours only the running cell's token and
+  answers anything else with an error; calls are handled one at a time and aborted when the cell ends. The driver
+  clears the token when the cell ends: Node runs each cell in its own `AsyncLocalStorage` scope, so a timer left
+  behind keeps its expired token; Python refuses threads that existed before the cell started. No network is needed
+  and nothing secret crosses: the harness runs the tool and sends back its redacted output.
 - **Timeouts** (default 30 s, clamped to 1 s .. 5 min) and aborts kill the kernel (and its process group); the result says
   the state is lost. A kernel that dies (e.g. out of memory, exit 137) is reported the same way and restarted on the next
   run. `fresh` runs in a throwaway kernel. Idle kernels, then idle containers, are stopped after `idleMs` (15 min); a
@@ -60,12 +71,15 @@ sandbox container per employee, with the employee's files at hand. Behind `code.
 
 ## Tests
 
-`test/sandbox.test.ts` with `fakeSandboxRuntime`: state across cells, the container spec, egress, node, timeouts, dead
+`test/code-mode-drivers.test.ts` runs the real Python and Node drivers on this machine (skipped without `python3`;
+the pandas join also needs pandas): calls with signatures and docs, errors as `ToolError`, threads and timers of an
+earlier cell refused, forged tokens refused, kernels without tools unchanged. `test/sandbox.test.ts` with `fakeSandboxRuntime`: state across cells, the container spec, egress, node, timeouts, dead
 kernels, fresh kernels, concurrent cells of one session, isolation between sessions and employees, truncation, raw output,
 idle reaping, reset and session ends, dead and leftover containers, validation; copy mode (sync both ways, incremental
 copies, deletes on both sides, read-only shares, size limits, a file changed meanwhile) and mount mode (the mounts, direct
 writes, write and read-only shares, recreation when grants change, waiting for busy sessions). The real image is tested in
-`packages/server/test/sandbox-docker.test.ts` (`MP_DOCKER_TEST=1`).
+`packages/server/test/sandbox-docker.test.ts` (`MP_DOCKER_TEST=1`), code mode included (a pandas join of a tool's rows
+into a file, and a Node cell).
 
 ## Replacing it
 
