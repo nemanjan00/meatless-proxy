@@ -514,7 +514,7 @@ keeps the records and the bytes, on the files volume under `artifacts/`).
   `POST /api/artifacts/:id/rpc` (`{ op, args }`: a page's runtime call relayed by the web UI's frame, as the viewer,
   rate limited; docs/spec.md#artifact-runtime) and `GET /api/artifacts/:id/collections/:name` (`?format=csv`; admins
   and the person it was for). Anyone who may not see an artifact gets 404. `GET /a/:id` without a sign-in sends a public artifact's visitors to its
-  public address; otherwise the web UI answers.
+  public address, and everyone else to sign in (`signInUrl`, with Slack) and back.
 - **On the artifact origin** (`serve.ts`, mounted on the preview listener under `/__mp_preview/artifacts/`, at
   `artifacts.<PREVIEW_DOMAIN>` in domain mode): `open?token=` → a redirect to `v/<signed path>/<entry>`, where the
   path (`tokens.ts`, 4 hours, one version, one viewer) is the access: relative files resolve under it, the viewer's

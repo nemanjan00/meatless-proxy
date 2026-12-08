@@ -7,6 +7,7 @@ import type { StoredRecord } from '@mp/store'
 import { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { accessOf, guestable } from '../auth/access.ts'
+import { signInUrl } from '../auth/return-to.ts'
 import { SESSION_COOKIE, principalOf, type Principal } from '../auth/guard.ts'
 import { ChatVisibility } from '../auth/visibility.ts'
 import { BadRequestError, jsonBody } from '../http/util.ts'
@@ -454,10 +455,11 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
   // The link people get (`<PUBLIC_URL>/a/<id>`) is a page of the web UI. Someone not signed in, following the link of
   // an artifact an admin made public, goes straight to its public address; everyone else gets the UI (and signs in).
   routes.get('/a/:id', async (c, next) => {
-    if (getCookie(c, SESSION_COOKIE) || c.req.header('authorization') || !viewable) return next()
-    const a = await arts.get(c.req.param('id'))
-    if (!a || !arts.isPublic(a)) return next()
-    return c.redirect(`${origin(hostOf(c))}${ARTIFACT_PREFIX}p/${a.data.public!.token}/`, 302)
+    if (getCookie(c, SESSION_COOKIE) || c.req.header('authorization')) return next()
+    const a = viewable ? await arts.get(c.req.param('id')) : null
+    if (a && arts.isPublic(a)) return c.redirect(`${origin(hostOf(c))}${ARTIFACT_PREFIX}p/${a.data.public!.token}/`, 302)
+    // Anyone else signs in first (with Slack when it's set up: most people use the employees there), then comes back.
+    return c.redirect(signInUrl(`/a/${encodeURIComponent(c.req.param('id'))}`, { provider: 'slack' }), 302)
   })
 
   return {

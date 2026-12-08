@@ -359,9 +359,10 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
   it('public links stay off unless the deployment allows them', async () => {
     expect((await api(ana.headers, 'POST', `/api/artifacts/${reportId}/public`, { action: 'request' })).status).toBe(403)
     expect((await t.req('POST', `/api/artifacts/${reportId}/public`, { action: 'approve' })).status).toBe(403)
-    // Anonymous visitors of the link get the web UI (and sign in).
+    // Anonymous visitors of the link sign in first (with Slack when it's set up), then come back to it.
     const r = await t.a.app.request(`http://${harnessHost()}/a/${reportId}`, { headers: { host: harnessHost() } })
-    expect(r.status).not.toBe(302)
+    expect(r.status).toBe(302)
+    expect(r.headers.get('location')).toMatch(/^\/auth\/signin\?next=%2Fa%2Fart_\w+&provider=slack$/)
   })
 
   it('deleting is for admins', async () => {
@@ -421,7 +422,10 @@ describe('public artifact links', () => {
 
     expect((await asAna('POST', `/api/artifacts/${id}/public`, { action: 'revoke' })).status).toBe(200)
     expect((await rawRequest(pp, page.headers.location!, { host: url.host })).status).toBe(404)
-    expect((await t.a.app.request(`http://${host}/a/${id}`, { headers: { host } })).status).not.toBe(302)
+    // No longer public: someone not signed in is sent to sign in, and comes back to it.
+    const signin = await t.a.app.request(`http://${host}/a/${id}`, { headers: { host } })
+    expect(signin.status).toBe(302)
+    expect(signin.headers.get('location')).toBe(`/auth/signin?next=%2Fa%2F${id}&provider=slack`)
     const actions = (await asAna('GET', `/api/artifacts/${id}`)).body.history.map((h: any) => h.action)
     expect(actions).toEqual(['public_requested', 'public_approved', 'public_revoked'])
   })

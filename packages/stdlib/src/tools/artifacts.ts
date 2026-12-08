@@ -1,12 +1,4 @@
-import type {
-  Artifact,
-  ArtifactRpc,
-  ArtifactSharing,
-  Artifacts,
-  ArtifactVersion,
-  RuntimeCaller,
-  SourceFile,
-} from '@mp/artifacts'
+import type { Artifact, ArtifactRpc, ArtifactSharing, Artifacts, ArtifactVersion, RuntimeCaller, SourceFile } from '@mp/artifacts'
 import { ARTIFACT_GUIDE } from '@mp/artifacts'
 import { NotFoundError, ValidationError, type Json } from '@mp/core'
 import type { ToolContext } from '@mp/tools'

@@ -271,7 +271,9 @@ describe('a guest and artifacts', () => {
       expect(no.status).toBe(404)
       // The gallery and every answer stay for people with an access.
       expect((await t.req('GET', '/api/artifacts', undefined, guest)).status).toBe(403)
-      expect((await t.req('GET', `/api/artifacts/${shared.artifact.id}/collections/submissions`, undefined, guest)).status).toBe(403)
+      expect((await t.req('GET', `/api/artifacts/${shared.artifact.id}/collections/submissions`, undefined, guest)).status).toBe(
+        403,
+      )
     } finally {
       await t.close()
     }

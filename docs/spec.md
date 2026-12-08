@@ -3494,8 +3494,9 @@ the artifact in a sandboxed frame.
   ask. The link carries a random secret; turning it off (admins and the
   person it was for) clears the secret, and turning the deployment flag off
   closes every public link at once. Someone not signed in who follows
-  `/a/<id>` of a public artifact is sent to its public address; everyone
-  else gets the web UI.
+  `/a/<id>` of a public artifact is sent to its public address; anyone else
+  not signed in is sent to sign in (with Slack when it is set up) and comes
+  back to the artifact.
 - **Served on the untrusted origin, never the harness's.** Artifacts run code
   an employee wrote, so they are served only by the [preview
   listener](#live-previews), under its reserved prefix
