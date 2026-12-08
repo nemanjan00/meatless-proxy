@@ -12,6 +12,7 @@ import {
   type ChannelData,
   type Checklist,
   type ChecklistData,
+  type Json,
   type DeliveryData,
   type EmployeeData,
   type EmployeeSummary,
@@ -59,6 +60,7 @@ import { createMockProceduresApi } from './procedures.ts'
 import { createMockKnowledgeApi } from './knowledge.ts'
 import { createMockIdentityApi } from './identity.ts'
 import { createMockActivityApi } from './activity.ts'
+import { createMockTriggersApi, firedTriggers, mockOutcome as routedOutcome } from './triggers.ts'
 import { createMockLimitsApi } from './limits.ts'
 import { createMockEnvironmentsApi } from './environments.ts'
 import { createMockSchedulesApi } from './schedules.ts'
@@ -252,6 +254,23 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
           return true
       }
     })
+  }
+
+  /** A trigger saved in the server's shape (`match`, `target`) also gets the fields the API reads it with. */
+  const triggerView = (d: Record<string, unknown>): Record<string, unknown> => {
+    const match = d.match as { source?: string; type?: string; where?: Record<string, Json> } | undefined
+    const target = d.target as { type?: string; sessionId?: string } | undefined
+    if (!match) return d
+    const router = all<SessionData>('session').find(
+      (x) => x.data.employeeId === d.employeeId && (x.data.meta as { role?: unknown } | undefined)?.role === 'router',
+    )
+    return {
+      ...d,
+      source: match.source ?? '*',
+      type: match.type ?? '*',
+      ...(match.where ? { filters: match.where } : {}),
+      contextId: target?.type === 'session' ? target.sessionId : (router?.id ?? ''),
+    }
   }
 
   // ── entry tree ownership: which session each entry belongs to ──
@@ -538,7 +557,11 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
           ),
         )
       const id = mockId(schema?.prefix ?? kind.slice(0, 3), ++db.seq)
-      const rec = write(kind, id, data as Record<string, unknown>)
+      const rec = write(
+        kind,
+        id,
+        kind === 'trigger' ? triggerView(data as Record<string, unknown>) : (data as Record<string, unknown>),
+      )
       if (o.key) rec.key = o.key
       return delay(rec as unknown as ApiRecord<T>)
     },
@@ -696,15 +719,28 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
         expiresAt: new Date(db.now() + 5 * 60_000).toISOString(),
       })
     },
-    subscriptions: (q = {}) =>
-      delay(
+    subscriptions: (q = {}) => {
+      const ids = q.sessionIds ? new Set(q.sessionIds.split(',')) : null
+      const needle = q.q?.trim().toLowerCase()
+      const off = q.offset ?? 0
+      return delay(
         all<SubscriptionData>('subscription')
-          .filter((s) => !q.sessionId || s.data.sessionId === q.sessionId)
+          .filter(
+            (s) =>
+              (!q.sessionId || s.data.sessionId === q.sessionId) &&
+              (!ids || ids.has(s.data.sessionId)) &&
+              (!q.system || s.data.subject.system === q.system) &&
+              (q.active === undefined || String(s.data.active) === q.active) &&
+              (!needle || `${s.data.subject.system}:${s.data.subject.ref}`.toLowerCase().includes(needle)),
+          )
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .slice(off, off + (q.limit ?? 500))
           .map((s) => {
             const title = get<{ title?: string }>('session', s.data.sessionId)?.data.title
             return title ? { ...s, data: { ...s.data, sessionTitle: title } } : s
           }),
-      ),
+      )
+    },
     subjectPermalink: (q) => {
       const m = /^slack:([A-Z0-9]+)\/(\d+\.\d+)$/.exec(q.subject)
       if (!m) return fail(new ApiRequestError(400, 'validation', 'subject must be a Slack thread, slack:<channel>/<ts>'))
@@ -854,17 +890,23 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
     },
 
     listEvents: (q = {}) => {
+      const fired = q.triggerId ? firedTriggers(all) : null
+      const needle = q.q?.trim().toLowerCase()
       let items = all<EventData>('event').filter(
         (e) =>
           (!q.source || e.data.source === q.source) &&
           (!q.type || e.data.type === q.type) &&
           (!q.subject || e.data.subject?.ref === q.subject) &&
+          (!q.since || e.data.receivedAt >= q.since) &&
+          (!q.until || e.data.receivedAt < q.until) &&
+          (!fired || (fired.get(e.id) ?? []).includes(q.triggerId!)) &&
+          (!needle || JSON.stringify(e.data).toLowerCase().includes(needle)) &&
           (q.routed === undefined ||
             (q.routed === 'true' && e.data.routed) ||
             (q.routed === 'false' && !e.data.routed) ||
-            (q.routed === 'unmatched' &&
-              e.data.routed &&
-              (!e.data.matched?.length || e.data.matched.every((m) => m === 'fallback')))),
+            (q.routed === 'unmatched' && routedOutcome(e.data) === 'unmatched') ||
+            (q.routed === 'nowhere' && routedOutcome(e.data) === 'nowhere') ||
+            (q.routed === 'matched' && routedOutcome(e.data) === 'matched')),
       )
       items = items.sort((a, b) => b.data.receivedAt.localeCompare(a.data.receivedAt))
       const off = q.offset ?? 0
@@ -1324,6 +1366,8 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
 
     // Usage → Activity: people, employees, projects and sources (./activity.ts).
     ...createMockActivityApi({ db, delay, get, whoami: () => api.me() }),
+    // The Triggers page's counts: the flow and the subscription summary (./triggers.ts).
+    ...createMockTriggersApi({ db, delay, get, all }),
     // The provider's models, for the model pickers (./models.ts).
     ...createMockModelsApi({ delay }),
 

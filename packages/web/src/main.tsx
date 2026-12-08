@@ -12,7 +12,7 @@ import { createServerDataLayer } from '@/lib/data-layer.ts'
 async function dataLayer(): Promise<DataLayer> {
   if (import.meta.env.VITE_MOCK === '1') {
     const { createMockDataLayer } = await import('@/mock/index.ts')
-    return createMockDataLayer({ simulate: true, latencyMs: 60 })
+    return createMockDataLayer({ simulate: true, latencyMs: 60, traffic: true })
   }
   return createServerDataLayer()
 }

@@ -109,10 +109,13 @@ export async function visibleEventsPage(
   where: Condition[],
   limit: number,
   offset: number,
+  /** Case-insensitive search over the whole event. */
+  text?: string,
 ): Promise<{ items: MpEvent[]; total: number }> {
   const q = (extra: Condition[]) =>
     s.records.query<MpEvent['data']>('event', {
       where: [...where, ...extra],
+      ...(text ? { text } : {}),
       orderBy: { field: 'receivedAt', dir: 'desc' },
       limit: offset + limit,
     })
@@ -120,6 +123,7 @@ export async function visibleEventsPage(
   if (viewer.admin) {
     const all = await s.records.query<MpEvent['data']>('event', {
       where,
+      ...(text ? { text } : {}),
       orderBy: { field: 'receivedAt', dir: 'desc' },
       limit,
       offset,

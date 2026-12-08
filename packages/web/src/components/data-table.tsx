@@ -34,6 +34,8 @@ export function DataTable<T extends object>({
   initialSort,
   onRowClick,
   rowKey,
+  selectedKey,
+  rowTestId,
   className,
 }: {
   rows: T[]
@@ -41,6 +43,10 @@ export function DataTable<T extends object>({
   initialSort?: SortingState
   onRowClick?: (row: T) => void
   rowKey: (row: T) => string
+  /** The selected row's key: highlighted, and `aria-selected`. */
+  selectedKey?: string | null
+  /** A `data-testid` for every row. */
+  rowTestId?: string
   className?: string
 }) {
   const helper = useMemo(() => createColumnHelper<typeof features, T>(), [])
@@ -120,6 +126,10 @@ export function DataTable<T extends object>({
             key={row.id}
             className={cn('h-9 border-0', onRowClick && 'cursor-pointer')}
             onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+            {...(selectedKey !== undefined
+              ? { 'data-state': row.id === selectedKey ? 'selected' : undefined, 'aria-selected': row.id === selectedKey }
+              : {})}
+            {...(rowTestId ? { 'data-testid': rowTestId } : {})}
           >
             {row.getAllCells().map((cell) => {
               const col = byId.get(cell.column.id)

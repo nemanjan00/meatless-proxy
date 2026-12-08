@@ -71,6 +71,7 @@ import { SETUP_ROUTES, type SetupApi, setupMethods } from './setup.ts'
 import { SCHEDULE_ROUTES, type SchedulesApi, schedulesMethods } from './schedules.ts'
 import { ASSISTANT_ROUTES, type AssistantApi, assistantMethods } from './assistant.ts'
 import { PROPOSAL_ROUTES, type ProposalsApi, proposalsMethods } from './proposals.ts'
+import { TRIGGER_ROUTES, type TriggersApi, triggersMethods } from './triggers.ts'
 
 /**
  * Every endpoint of the HTTP API, as `[method, path]`. Path parameters are
@@ -192,6 +193,7 @@ export const ROUTES = {
   ...SCHEDULE_ROUTES,
   ...ASSISTANT_ROUTES,
   ...PROPOSAL_ROUTES,
+  ...TRIGGER_ROUTES,
 } as const satisfies Record<string, readonly [HttpMethod, string]>
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -243,10 +245,30 @@ export interface EventListQuery {
   type?: string
   /**
    * `true`: routed; `false`: not routed yet; `unmatched`: routed, no rule matched and it went to a
-   * fallback router session (events delivered to nobody are not included).
+   * fallback router session (events delivered to nobody are not included); `nowhere`: routed and
+   * delivered to nobody; `matched`: delivered by a rule (a trigger, a subscription, a tag).
    */
-  routed?: 'true' | 'false' | 'unmatched'
+  routed?: 'true' | 'false' | 'matched' | 'unmatched' | 'nowhere'
   subject?: string
+  /** Only events that fired this trigger. */
+  triggerId?: string
+  /** ISO timestamps: received at or after `since`, before `until`. */
+  since?: string
+  until?: string
+  /** Case-insensitive search over the event (its text, subject and payload). */
+  q?: string
+  limit?: number
+  offset?: number
+}
+
+/** Query for `GET /api/subscriptions`. */
+export interface SubscriptionListQuery {
+  sessionId?: string
+  /** Comma-separated session ids, at most 100. */
+  sessionIds?: string
+  system?: string
+  active?: 'true' | 'false'
+  q?: string
   limit?: number
   offset?: number
 }
@@ -304,7 +326,8 @@ export interface ApiClient
     IdentityApi,
     SchedulesApi,
     AssistantApi,
-    ProposalsApi {
+    ProposalsApi,
+    TriggersApi {
   // ── Records ──────────────────────────────────────────────────────────────
 
   /** `GET /api/kinds` → every record kind's schema (core and extension fields, title field). */
@@ -369,8 +392,12 @@ export interface ApiClient
   sessionEntryTree(id: string): Promise<EntryTree>
   /** `GET /api/sessions/:id/runs` → the session's runs, newest first. */
   sessionRuns(id: string): Promise<Run[]>
-  /** `GET /api/subscriptions?sessionId=` → subscriptions, optionally of one session. */
-  subscriptions(query?: { sessionId?: string }): Promise<Subscription[]>
+  /**
+   * `GET /api/subscriptions?sessionId=|sessionIds=&system=&active=&q=&limit=&offset=` → subscriptions, newest first
+   * (at most 500): of one session, of some sessions (comma-separated, at most 100), or all; optionally of one
+   * subject system, active (`true`) or ended (`false`), or with `q` in the subject.
+   */
+  subscriptions(query?: SubscriptionListQuery): Promise<Subscription[]>
   /**
    * `GET /api/subjects/permalink?subject=slack:<channel>/<ts>&sessionId=|eventId=` → where the Slack
    * thread opens: its permalink, or the channel (`app_redirect`) when Slack can't say. The subject must
@@ -779,6 +806,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...schedulesMethods(call),
     ...assistantMethods(call),
     ...proposalsMethods(call),
+    ...triggersMethods(call),
   }
 }
 

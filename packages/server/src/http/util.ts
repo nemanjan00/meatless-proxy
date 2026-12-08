@@ -71,6 +71,13 @@ export function intParam(v: string | undefined, name: string, def: number, max =
   return Math.min(n, max)
 }
 
+/** A timestamp query parameter, as an ISO string (anything `Date` parses), or a 400. */
+export function isoParam(v: string, name: string): string {
+  const t = Date.parse(v)
+  if (Number.isNaN(t)) throw new BadRequestError(`${name} must be a timestamp`)
+  return new Date(t).toISOString()
+}
+
 export function boolParam(v: string | undefined): boolean {
   return v === 'true' || v === '1' || v === 'yes'
 }
