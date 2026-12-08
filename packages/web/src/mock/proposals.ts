@@ -5,10 +5,12 @@ import {
   type CreateEmployeeBody,
   type EmployeePresetInfo,
   type EmployeeSetup,
+  type InstallSkillBody,
   type ProposalDetail,
   type ProposalsApi,
   type ProposalState,
   type ProposalSummary,
+  type SkillDetail,
 } from '@mp/api'
 import { CHN, CON, EMP, type MockDb, mockId, PRO } from './data.ts'
 
@@ -23,11 +25,18 @@ export interface MockProposalsHelpers {
   delay<T>(v: T): Promise<T>
   get<T>(kind: string, id: string): ApiRecord<T> | undefined
   createEmployee(body: CreateEmployeeBody): Promise<CreatedEmployee>
+  /** Installs a public skill (`skill.install` approvals). */
+  installSkill(body: InstallSkillBody): Promise<SkillDetail>
 }
 
 /** The HR employee that drafted them (no record of its own in the mock data). */
 export const MOCK_HR = { id: mockId('emp', 'H1'), name: 'HR' }
-export const PRP = { goals: mockId('prp', 1), billingChange: mockId('prp', 2), standup: mockId('prp', 3) }
+export const PRP = {
+  goals: mockId('prp', 1),
+  billingChange: mockId('prp', 2),
+  standup: mockId('prp', 3),
+  lunchSkill: mockId('prp', 4),
+}
 
 /** The built-in presets, as the server lists them (packages/stdlib/src/employee-presets.ts). */
 export const MOCK_PRESETS: EmployeePresetInfo[] = [
@@ -150,6 +159,31 @@ function seed(db: MockDb): ProposalDetail[] {
       decidedBy: { id: CON.ana, name: 'Ana Novak' },
       decidedAt: ago(db, 60 * 25),
     },
+    {
+      ...base,
+      proposedBy: { employee: { id: EMP.billing, name: 'Billing Bot' }, sessionId: mockId('ses', 'H2') },
+      id: PRP.lunchSkill,
+      type: 'skill.install',
+      state: 'pending',
+      title: 'Install skill: lunch-order',
+      summary: 'Ana asked for help with the Friday lunch order; this public skill covers it.',
+      createdAt: ago(db, 90),
+      updatedAt: ago(db, 90),
+      payload: {},
+      skill: {
+        id: 'example-org/agent-skills@main/lunch-order',
+        repo: 'example-org/agent-skills',
+        path: 'lunch-order',
+        ref: 'main',
+        url: 'https://github.com/example-org/agent-skills/tree/main/lunch-order',
+        name: 'lunch-order',
+        description: 'Collect lunch orders in a thread and send one list to the place.',
+        project: null,
+        reason: 'We order lunch together on Fridays and someone always collects it by hand.',
+      },
+      held: [],
+      heldCount: 0,
+    },
   ]
 }
 
@@ -157,7 +191,19 @@ const fail = (status: number, code: 'not_found' | 'validation' | 'conflict', mes
   Promise.reject(new ApiRequestError(status, code, message))
 
 const summaryOf = (p: ProposalDetail): ProposalSummary => {
-  const { payload: _p, held, note: _n, decidedBy: _d, decidedAt: _a, result: _r, error: _e, names: _x, current: _c, ...rest } = p
+  const {
+    payload: _p,
+    held,
+    note: _n,
+    decidedBy: _d,
+    decidedAt: _a,
+    result: _r,
+    error: _e,
+    names: _x,
+    current: _c,
+    skill: _s,
+    ...rest
+  } = p
   return { ...rest, heldCount: held.length }
 }
 
@@ -199,7 +245,14 @@ export function createMockProposalsApi(h: MockProposalsHelpers): ProposalsApi {
       if (p.state === 'approved') return h.delay({ proposal: structuredClone(p), applied: false })
       if (p.state === 'rejected') return fail(409, 'conflict', 'this proposal was rejected')
       const payload: EmployeeSetup = body.payload ?? p.payload
-      if (p.type === 'employee.new') {
+      if (p.type === 'skill.install' && p.skill) {
+        const d = await h.installSkill({
+          ref: p.skill.id,
+          ...(p.skill.project ? { scope: { type: 'project', projectId: p.skill.project.id } } : {}),
+        })
+        p.result = { skillId: d.skill.id }
+        p.skill.installedSkillId = d.skill.id
+      } else if (p.type === 'employee.new') {
         if (!payload.name?.trim()) return fail(422, 'validation', 'name is required')
         const r = await h.createEmployee({
           name: payload.name,

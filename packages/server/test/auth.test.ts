@@ -97,6 +97,9 @@ describe('nobody is trusted on their word', () => {
           'proposals',
           'proposal',
           'employeePresets',
+          // Public skill sources: looking up a repository or previewing a skill reads GitHub, so members do it.
+          'inspectSkillSource',
+          'previewCatalogSkill',
         ].includes(name)
       )
         expect(['viewer', 'public'], name).toContain(need)

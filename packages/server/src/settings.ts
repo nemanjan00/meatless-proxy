@@ -26,6 +26,8 @@ export const SettingNames = {
   bootstrap: 'bootstrap',
   /** The company timezone, an IANA name (`time.now` uses it). Default `DEFAULT_SETTINGS.timezone`. */
   timezone: 'timezone',
+  /** Public skill sources (`owner/repo[@ref][/path]` strings). Default: `SKILL_SOURCES`. */
+  skillSources: 'skills.sources',
 } as const
 
 /** Values used while a setting has never been set. */

@@ -37,6 +37,12 @@ export const skillSchema: KindSchema = {
       },
     },
     { name: 'enabled', type: 'boolean', description: 'False switches it off: no session sees or loads it. Default true.' },
+    {
+      name: 'source',
+      type: 'json',
+      description:
+        'Where it was installed from: a public repository (repo, path, ref, commitSha, treeSha, installedAt). Its content is external.',
+    },
   ],
 }
 
@@ -50,6 +56,30 @@ export interface SkillFile {
   content: string
 }
 
+/**
+ * Where an installed skill came from (a public GitHub repository), recorded at install and on each
+ * update. A skill with a source is external content: sessions get it marked as such.
+ */
+export interface SkillSource extends Record<string, unknown> {
+  /** `owner/repo`. */
+  repo: string
+  /** Its folder in the repository ('' for the root). */
+  path: string
+  /** The branch, tag or commit it follows. */
+  ref: string
+  /** The commit it was installed (or last updated) from. */
+  commitSha: string
+  /** The folder's tree sha at that commit: a different one upstream means an update. */
+  treeSha: string
+  url: string
+  installedAt: string
+  updatedAt?: string
+  /** A hash of the content as installed: a different one now means it was modified here. */
+  contentHash: string
+  /** An upstream tree sha an admin chose not to update to. */
+  ignoredTreeSha?: string
+}
+
 export interface SkillData extends Record<string, unknown> {
   name: string
   description: string
@@ -59,6 +89,8 @@ export interface SkillData extends Record<string, unknown> {
   files?: SkillFile[]
   /** False: switched off (not listed or loaded anywhere). Default true. */
   enabled?: boolean
+  /** Installed from a public source (see `SkillSources`). */
+  source?: SkillSource
 }
 
 export type Skill = StoredRecord<SkillData>
@@ -73,6 +105,8 @@ export interface SkillSummary {
   scope: SkillScope
   /** The company skill this project skill overrides, if any. */
   overrides?: string
+  /** Installed from a public source: external content, not the company's own. */
+  external?: boolean
 }
 
 export interface LoadedSkill {
@@ -81,6 +115,8 @@ export interface LoadedSkill {
   /** Record it with the session, so it's known which version was used. */
   version: number
   files: SkillFile[]
+  /** Where it was installed from, when it is external content. */
+  source?: SkillSource
 }
 
 /** Where a session is: its projects decide which project skills it sees. */
@@ -132,6 +168,7 @@ const summary = (s: Skill, overrides?: string): SkillSummary => ({
   version: s.version,
   scope: s.data.scope,
   ...(overrides ? { overrides } : {}),
+  ...(s.data.source ? { external: true } : {}),
 })
 
 /** Registers the `skill` kind and returns the skills service. */
@@ -213,7 +250,13 @@ export function createSkills({ records }: SkillsDeps): SkillsService {
         skill = [...resolved.values()].find((v) => v.skill.id === nameOrId)?.skill
       }
       if (!skill) throw new NotFoundError('skill', nameOrId)
-      return { skill, body: skill.data.body, version: skill.version, files: skill.data.files ?? [] }
+      return {
+        skill,
+        body: skill.data.body,
+        version: skill.version,
+        files: skill.data.files ?? [],
+        ...(skill.data.source ? { source: skill.data.source } : {}),
+      }
     },
 
     remove: (id, opts = {}) => records.delete('skill', id, { cascade: true, ...opts }),

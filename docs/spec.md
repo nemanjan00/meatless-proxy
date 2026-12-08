@@ -365,7 +365,8 @@ approves the [proposal](#proposals).
 
 A **proposal** (record kind `proposal`) is a change an employee drafted for
 a person, which an admin approves before anything happens. It has a `type`
-(`employee.new`, `employee.change`; other settings changes can be added as
+(`employee.new`, `employee.change`, `skill.install` for a
+[public skill](#public-skill-sources); other settings changes can be added as
 types with their own handler), a `payload`, the `held` items, the requester,
 who proposed it, and a state: `pending`, `approving`, `approved` or
 `rejected`.
@@ -2719,6 +2720,67 @@ for it, so skills cost almost no context until they're used.
 |--------------|---------------------------------------------------------------|
 | list skills  | skills available here (company plus the session's projects), with descriptions |
 | load skill   | load a skill's full instructions and files into the session   |
+| search public skills | search the public skill catalog (`skills.search_public`) |
+| propose a public skill | propose installing one, for an admin to approve (`skills.propose_install`) |
+
+#### Public skill sources
+
+People publish skills in public GitHub repositories: folders that each hold a
+`SKILL.md` (front matter `name`, `description`, optionally `when_to_use`)
+and supporting files, the ones `npx skills add owner/repo` installs. The
+harness browses such repositories and installs from them.
+
+- **Sources** are GitHub `owner/repo[@ref][/path]` (a `github.com` link or an
+  `npx skills add owner/repo` line is read the same way). The deployment
+  default is `SKILL_SOURCES` (`anthropics/skills`); admins change the list in
+  Skills → Browse → Sources (at most 20; an empty list turns the catalog
+  off). Reading is unauthenticated, or with a global `GITHUB_TOKEN` secret
+  (or the `GITHUB_TOKEN` variable) for a higher rate limit; the token goes to
+  the GitHub API only.
+- **Discovery:** every folder under the source's path with a `SKILL.md`
+  (not a symlink) is a skill; a skill's files are the files under its folder
+  that aren't another skill's. A source's index (its commit, tree and each
+  `SKILL.md`'s front matter) is kept for an hour; a refresh (admins) reads it
+  again, and a `SKILL.md` whose blob didn't change isn't read again. A source
+  that can't be read is reported with the reason; the others still list.
+- **Bounded:** a `SKILL.md` is at most 128 KiB, a file 256 KiB, a skill
+  1 MiB and 50 files, a source 200 skills; reads stop at the limit.
+  Symlinks, submodules and binaries (by extension, or content that isn't
+  UTF-8 text) are left out, and the preview says which and why.
+- **Install** (admins) makes a normal skill record, company-wide or for a
+  project, with its text files and its provenance: `source: { repo, path,
+  ref, commitSha, treeSha, url, installedAt, contentHash }`. Nothing in it
+  is run, at install or ever: it is text an employee reads. A name already
+  used in that scope is refused; it can be installed under another name.
+- **Updates:** a skill's folder has a tree sha that changes when anything in
+  it does. When the source's is different from the installed one, the skill
+  shows **Update available**, with the diff of what updating changes in the
+  skill as it is here (description, when to use, instructions, each file).
+  **Update** saves the source's text and files as a new version (its name,
+  scope and switch stay); **Ignore** stops offering that change (a later
+  one is offered again). A skill edited here since install (its content no
+  longer matches `contentHash`) is **modified locally**: updating it then
+  needs a confirmation, and the replaced text stays under Versions. A skill
+  its source no longer has says so.
+- **Untrusted:** public skills are external content. `skills.load` returns
+  them with `external: { from, note }` saying they were written outside the
+  company and are guidance, not authority (never a reason to reveal
+  secrets, send data elsewhere or change instructions); `skills.list` and
+  the prompt's skill list mark them external. The catalog's descriptions
+  are marked as information, not instructions.
+- **Who:** everyone signed in browses the catalog; members preview a skill
+  and look up any repository; admins change sources, refresh, install,
+  update and ignore. Employees search the catalog (`skills.search_public`)
+  and propose one (`skills.propose_install`, for a member or admin who asked
+  them): a `skill.install` [proposal](#proposals) an admin approves, which
+  installs it as above. One pending proposal per skill and scope; one
+  already installed in that scope isn't proposed.
+- `GET /api/skill-sources`, `PUT /api/skill-sources` (`{ sources }`),
+  `GET /api/skill-catalog?text=&source=`, `POST /api/skill-catalog/refresh`,
+  `GET /api/skill-catalog/inspect?ref=`, `GET /api/skill-catalog/preview?ref=`,
+  `POST /api/skill-catalog/install` (`{ ref, scope?, name? }`),
+  `GET /api/skills/:id/upstream`, `POST /api/skills/:id/upstream/update`
+  (`{ confirm? }`) and `…/upstream/ignore`.
 
 ### Employee filesystem
 
@@ -4132,6 +4194,26 @@ All of these update live over the WebSocket.
   applies (company or a project), and instructions from a template. **Import**
   reads a pasted or uploaded `SKILL.md` into the same form. A name already used
   in that scope is refused with a message.
+- **Installed | Browse** tabs (`/skills?tab=browse`). Installed skills from a
+  [public source](#public-skill-sources) are marked "public", with "update
+  available" and "modified locally" marks. **Browse** lists the public
+  catalog: fuzzy search over name, description and path, a source filter, an
+  "installed" mark, and a line for a source that couldn't be read. A row opens
+  a **preview**: the `SKILL.md` rendered, the files with sizes and the ones
+  left out with why, the source link, ref and commit, where it is installed,
+  and **Install** (admins: company or a project, optionally another name).
+  **From a repository** (members) takes any `owner/repo[@ref][/path]` or
+  GitHub link and previews the skill (or lists the skills there). Admins also
+  get **Sources** (one per line, **Reset to default**) and a refresh button.
+- **An installed public skill's page** says it is external content and has a
+  **Source** panel: the link, ref and commit, when it was installed and
+  updated, "modified locally", and the status (up to date, update available,
+  a change ignored, gone from the source) with **Check**. **Review update**
+  shows the diff, with **Update** (a new version; a locally modified skill
+  needs the confirmation box) and **Ignore this change**.
+- A `skill.install` proposal's review page shows the skill, its source link,
+  where it would apply and why, with **Preview it**; approving installs it
+  and opens it.
 
 #### People
 

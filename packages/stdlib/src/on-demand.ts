@@ -163,6 +163,12 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
     list: 'env.preview/screenshot/logs/down',
   },
   {
+    name: 'skills',
+    about: 'the public skill catalog: finding a public skill, proposing an install',
+    tools: ['skills.*'],
+    list: 'skills.search_public/propose_install',
+  },
+  {
     name: 'projects',
     about: 'branches awaiting review, harness-hosted local projects, procedure details',
     tools: ['projects.*', 'directory.*'],

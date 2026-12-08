@@ -14,13 +14,14 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { type ReactNode, useMemo, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { ConfirmDialog, DetailSection, Field, SidePanel, Tag, errorText } from '@/components/knowledge-ui.tsx'
 import { Markdown } from '@/components/markdown.tsx'
 import { NewSkillDialog, ScopePicker } from '@/components/new-skill-dialog.tsx'
+import { ExternalNote, SkillBrowsePage, SkillSourcePanel } from '@/components/skill-catalog.tsx'
 import { Page } from '@/components/page.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
 import { SplitView } from '@/components/split-view.tsx'
@@ -87,6 +88,11 @@ function SkillRow({ item }: { item: SkillListItem }) {
           {item.overrides && (
             <Tag title={`Replaces the company skill ${item.overrides.name} in this project's work`}>replaces company</Tag>
           )}
+          {k.data.source && (
+            <Tag title={`Installed from ${k.data.source.repo}${k.data.source.path ? `/${k.data.source.path}` : ''}`}>public</Tag>
+          )}
+          {item.upstream?.updateAvailable && <Tag className="border-[#828fff]/40 text-[#828fff]">update available</Tag>}
+          {item.upstream?.modifiedLocally && <Tag>modified locally</Tag>}
         </span>
         <span className="truncate text-mini text-fg-tertiary">{k.data.description}</span>
         <span className="flex min-w-0 flex-wrap items-center gap-x-3 text-micro text-fg-quaternary lg:hidden">
@@ -116,8 +122,44 @@ function SkillRow({ item }: { item: SkillListItem }) {
   )
 }
 
-/** `/skills`: company skills, then each project's, with who used them lately. */
+const TABS = [
+  { value: 'installed', label: 'Installed' },
+  { value: 'browse', label: 'Browse' },
+] as const
+
+/** Installed skills or the public catalog (`?tab=browse`). */
+function SkillTabs({ tab, onChange }: { tab: string; onChange(t: string): void }) {
+  return (
+    <div className="flex items-center gap-0.5" role="tablist" aria-label="Skills">
+      {TABS.map((t) => (
+        <button
+          key={t.value}
+          type="button"
+          role="tab"
+          aria-selected={tab === t.value}
+          onClick={() => onChange(t.value)}
+          className={cn(
+            'h-6 rounded-md border border-transparent px-2 text-fg-tertiary transition-quick hover:text-foreground',
+            tab === t.value && 'border-border bg-secondary text-foreground',
+          )}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** `/skills`: company skills, then each project's, with who used them lately; Browse: public skills to install. */
 export function SkillsPage() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'browse' ? 'browse' : 'installed'
+  const tabs = <SkillTabs tab={tab} onChange={(t) => setParams(t === 'browse' ? { tab: 'browse' } : {})} />
+  if (tab === 'browse') return <SkillBrowsePage tabs={tabs} />
+  return <InstalledSkills tabs={tabs} />
+}
+
+function InstalledSkills({ tabs }: { tabs: ReactNode }) {
   const [text, setText] = useState('')
   const [newOpen, setNewOpen] = useState<false | 'new' | 'import'>(false)
   const list = useLoad((a) => a.skills(), [])
@@ -162,6 +204,7 @@ export function SkillsPage() {
       actions={buttons('outline')}
       filters={
         <>
+          {tabs}
           <div className="relative w-full min-w-0 sm:w-64">
             <Search className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-quaternary" />
             <Input
@@ -590,6 +633,7 @@ export function SkillPage() {
                 Switched off: employees don't see or load it.
               </p>
             )}
+            {k.data.source && <ExternalNote className="mb-4 rounded-md border px-3 py-2" />}
             <h2 className="mb-1 font-mono text-title3 font-semibold break-words">{k.data.name}</h2>
             <p className="mb-2 text-regular text-fg-secondary">{k.data.description}</p>
             {k.data.whenToUse && (
@@ -617,6 +661,7 @@ export function SkillPage() {
                 </Can>
               </div>
             </SidePanel>
+            <SkillSourcePanel detail={detail} onChange={set} />
             <SidePanel title="Where it applies">
               {detail.project ? (
                 <Link

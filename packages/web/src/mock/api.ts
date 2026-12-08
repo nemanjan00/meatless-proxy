@@ -1337,7 +1337,14 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
     ...createMockAssistantApi({ delay, emit, now: db.now, me: () => me.id }),
 
     // Proposals an HR employee drafted, and the employee presets (./proposals.ts).
-    ...createMockProposalsApi({ db, iso, delay, get, createEmployee: (b) => api.createEmployee(b) }),
+    ...createMockProposalsApi({
+      db,
+      iso,
+      delay,
+      get,
+      createEmployee: (b) => api.createEmployee(b),
+      installSkill: (b) => api.installCatalogSkill(b),
+    }),
 
     // Who is working on chat threads, and a small simulation when you post (./chat-activity.ts).
     channelActivity: chatActivity.channelActivity,

@@ -403,6 +403,23 @@ export const configSchema = z.object({
   GITLAB_BASE_URL: url(['http:', 'https:']),
   /** GitHub Enterprise Server's URL; a `GITHUB_BASE_URL` secret overrides it per employee. Default https://github.com. */
   GITHUB_BASE_URL: url(['http:', 'https:']),
+  /**
+   * Public skill sources (docs/spec.md "Public skill sources"): GitHub `owner/repo[@ref][/path]`, comma-separated.
+   * The default list until an admin changes it in Skills → Browse; `none` for none.
+   */
+  SKILL_SOURCES: z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v.trim() === '') return ['anthropics/skills']
+      if (v.trim() === 'none') return []
+      return v
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean)
+    }),
+  /** A GitHub token for reading public skill sources with a higher rate limit (a global `GITHUB_TOKEN` secret also works). */
+  GITHUB_TOKEN: optStr,
   /** A self-hosted Telegram Bot API server (telegram-bot-api) to use instead of https://api.telegram.org. */
   TELEGRAM_API_URL: url(['http:', 'https:']),
   /** Webhook requests per minute per client address. */
@@ -567,6 +584,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
     sandbox: c.DOCKER_ENABLED && c.SANDBOX_ENABLED ? { image: c.SANDBOX_IMAGE } : 'off',
     envIdleStopMinutes: c.ENV_IDLE_STOP_MINUTES || 'off',
     mcpServers: c.MCP_SERVERS.map((s) => s.name),
+    skillSources: { defaults: c.SKILL_SOURCES, githubToken: c.GITHUB_TOKEN ? 'set' : 'unset' },
     bootstrap: c.MP_BOOTSTRAP,
     logLevel: c.LOG_LEVEL,
     publicUrl: c.PUBLIC_URL ?? null,
