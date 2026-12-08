@@ -8,7 +8,7 @@
  */
 import { ConflictError, NotFoundError, createEventBus, type EventBus } from '@mp/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { StoreTopics, type Store } from './types.ts'
+import { StoreTopics, type Condition, type Store } from './types.ts'
 
 export interface ContractContext {
   bus: EventBus
@@ -211,6 +211,36 @@ export function storeContract(name: string, make: (ctx: ContractContext) => Prom
         expect(await store.records.aggregate('visit', { where: { who: 'Cyd' } })).toEqual([])
         expect(await store.records.aggregate('visit', { where: { who: 'Cyd' }, groupBy: ['who'] })).toEqual([])
         await expect(store.records.aggregate('visit', { groupBy: [{ field: 'at', prefix: 0 }] })).rejects.toThrow()
+      })
+
+      it('aggregates by arrays, array elements and ids, and filters on arrays of objects', async () => {
+        // Shaped like routed events: the trigger ids that fired, and the deliveries with their reasons.
+        const mk = (data: Record<string, unknown>) => store.records.create('hop', data)
+        const a = await mk({ src: 'slack', r: { ids: ['t1'], ds: [{ reason: 'trigger', s: 'x' }] } })
+        await mk({ src: 'slack', r: { ids: ['t1'], ds: [{ reason: 'trigger', s: 'y' }] } })
+        await mk({ src: 'slack', r: { ids: [], ds: [{ reason: 'fallback', s: 'z' }] } })
+        await mk({ src: 'slack', r: { ids: [], ds: [] } })
+        await mk({ src: 'linear', r: { ids: ['t1', 't2'], ds: [{ reason: 'trigger' }, { reason: 'trigger' }] } })
+        await mk({ src: 'linear' })
+
+        const rows = (await store.records.aggregate('hop', { groupBy: ['src', 'r.ids', 'r.ds.0.reason'], max: ['createdAt'] }))
+          .map((r) => [...r.group, r.count, typeof r.max.createdAt])
+          .sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1))
+        expect(rows).toEqual([
+          ['linear', ['t1', 't2'], 'trigger', 1, 'string'],
+          ['linear', null, null, 1, 'string'],
+          ['slack', ['t1'], 'trigger', 2, 'string'],
+          ['slack', [], 'fallback', 1, 'string'],
+          ['slack', [], null, 1, 'string'],
+        ])
+        const ids = await store.records.aggregate('hop', { where: { src: 'slack' }, groupBy: ['id'] })
+        expect(ids).toHaveLength(4)
+        expect(ids.map((r) => r.group[0])).toContain(a.id)
+        const count = (where: Condition[]) => store.records.count('hop', where)
+        expect(await count([{ field: 'r.ds', op: 'contains', value: { reason: 'fallback' } }])).toBe(1)
+        expect(await count([{ field: 'r.ds', op: 'contains', value: { reason: 'trigger' } }])).toBe(3)
+        expect(await count([{ field: 'r.ds', op: 'eq', value: [] }])).toBe(1)
+        expect(await count([{ field: 'r.ids', op: 'contains', value: 't2' }])).toBe(1)
       })
 
       it('ne and nin match records where the field is missing', async () => {

@@ -18,6 +18,7 @@ import { customWebhookRoutes } from './http/custom-webhooks.ts'
 import { mcpServerRoutes } from './http/mcp-servers.ts'
 import { limitRoutes } from './http/limits.ts'
 import { usageActivityRoutes } from './http/usage-activity.ts'
+import { triggerFlowRoutes } from './http/trigger-flow.ts'
 import { modelRoutes } from './http/models.ts'
 import { sendError } from './http/util.ts'
 import { LiveHub, NowTracker } from './live.ts'
@@ -226,6 +227,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', assistant.routes)
   app.route('/', limitRoutes(services)) // Settings → Limits and Pricing (src/http/limits.ts)
   app.route('/', usageActivityRoutes(services)) // Usage → Activity (src/http/usage-activity.ts)
+  app.route('/', triggerFlowRoutes(services, auth.visibility)) // the Triggers page's counts (src/http/trigger-flow.ts)
   app.route('/', modelRoutes(services)) // the provider's models, for the model pickers (src/http/models.ts)
   app.route('/', chatAttachmentRoutes(services, auth.visibility))
   app.route('/', chatActivityRoutes(activity, auth.visibility))

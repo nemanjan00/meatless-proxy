@@ -105,6 +105,17 @@ checked through `gitlabProjectProtection`, four at a time. Members see the statu
 `acme/payments-api` (already the Payments project), `acme/invoices` and `acme/infra`, then 150 more
 (`src/mock/gitlab-projects.ts`, some Maintainer or Owner, some with an unprotected or no default branch).
 
+### Triggers
+
+`src/pages/triggers.tsx` is `/triggers`: a summary strip of clickable counts, the triggers as a sortable table
+(`src/components/sparkline.tsx` per row) with a detail panel (`src/components/trigger-detail.tsx`, a bottom sheet on
+phones), the foldable event flow (source → trigger → context, from `GET /api/triggers/flow`), the events that matched
+nothing (with **+ trigger**, `src/components/new-trigger-dialog.tsx`) or went to nobody, and the subscriptions grouped by
+system and session (`GET /api/subscriptions/summary`, then one page's subscriptions by `sessionIds`). The view lives in
+the URL (`src/lib/trigger-explore.ts`: `readView` / `writeView`). In `dev:mock` the data layer adds a month of busy,
+made-up traffic (`src/mock/traffic.ts`: a few thousand events, two more triggers, ~70 thread sessions with their
+subscriptions); tests turn it on with `createMockDataLayer({ traffic: true })`.
+
 ### Procedures
 
 `src/pages/procedures.tsx` over the typed procedures API (`@mp/api` `PROCEDURE_ROUTES`), not the generic records:

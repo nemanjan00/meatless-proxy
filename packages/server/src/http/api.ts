@@ -9,7 +9,7 @@ import type { MpEvent } from '@mp/events'
 import type { SlackIntegration } from '@mp/integration-slack'
 import type { SecretScope as DomainScope } from '@mp/secrets'
 import { TERMINAL_RUN_STATES, type RunState, type Session } from '@mp/sessions'
-import { normalizeWhere, type Condition, type StoredRecord } from '@mp/store'
+import { matches as matchesAll, normalizeWhere, type Condition, type StoredRecord } from '@mp/store'
 import type { UsageData } from '@mp/usage'
 import { Hono, type Context } from 'hono'
 import { AUTH_KINDS } from '../auth/access.ts'
@@ -22,7 +22,7 @@ import { lineage } from './lineage.ts'
 import { querySessionList, sessionOrigins } from './session-list.ts'
 import { bytesOf, contentDisposition, employeeFiles, fileBytes } from './files-access.ts'
 import { canReadWorkRecord, privateWorkFilter, visibleEventsPage, visibleLineage, visibleTree } from './private-views.ts'
-import { BadRequestError, boolParam, intParam, jsonBody, requireString } from './util.ts'
+import { BadRequestError, boolParam, intParam, isoParam, jsonBody, requireString } from './util.ts'
 import {
   Views,
   actorOf,
@@ -31,7 +31,6 @@ import {
   mapChecklist,
   mapEvent,
   mapSubscription,
-  isUnmatched,
   toJson,
   usageFilter,
 } from './views.ts'
@@ -496,10 +495,29 @@ export function apiRoutes(deps: ApiDeps): Hono {
   })
 
   app.get('/api/subscriptions', async (c) => {
-    const sessionId = c.req.query('sessionId')
+    const q = c.req.query()
+    const sessionId = q.sessionId
+    // Filters and paging (the Triggers page); without them, the latest 500 as before.
+    const where: Condition[] = []
+    if (q.sessionIds) {
+      const ids = q.sessionIds.split(',').filter(Boolean)
+      if (ids.length > 100) throw new BadRequestError('sessionIds takes at most 100 ids')
+      where.push({ field: 'sessionId', op: 'in', value: ids })
+    }
+    if (q.system) where.push({ field: 'subject.system', op: 'eq', value: q.system })
+    if (q.active === 'true' || q.active === 'false') where.push({ field: 'active', op: 'eq', value: q.active === 'true' })
+    else if (q.active) throw new BadRequestError('active must be true or false')
+    if (q.q?.trim()) where.push({ field: 'subjectKey', op: 'like', value: q.q.trim() })
     const subs = sessionId
-      ? await s.events.subscriptions.forSession(sessionId)
-      : (await s.records.query<any>('subscription', { orderBy: { field: 'createdAt', dir: 'desc' }, limit: 500 })).items
+      ? (await s.events.subscriptions.forSession(sessionId)).filter((x) => matchesAll(x, where))
+      : (
+          await s.records.query<any>('subscription', {
+            where,
+            orderBy: { field: 'createdAt', dir: 'desc' },
+            limit: intParam(q.limit, 'limit', 500, 500, 1),
+            offset: intParam(q.offset, 'offset', 0),
+          })
+        ).items
     if (sessionId) await vis.requireSession(viewer(c), sessionId)
     const hiddenWork = await vis.hiddenWork(viewer(c))
     const out = subs.filter((x) => !hiddenWork.sessions.has(x.data.sessionId)).map(mapSubscription)
@@ -810,18 +828,30 @@ export function apiRoutes(deps: ApiDeps): Hono {
     if (q.source) where.push({ field: 'source', op: 'eq', value: q.source })
     if (q.type) where.push({ field: 'type', op: 'eq', value: q.type })
     if (q.subject) where.push({ field: q.subject.includes(':') ? 'subjectKey' : 'subject.id', op: 'eq', value: q.subject })
-    if (q.routed === 'true' || q.routed === 'unmatched') where.push({ field: 'routed', op: 'eq', value: true })
+    if (q.triggerId) where.push({ field: 'routing.triggerIds', op: 'contains', value: q.triggerId })
+    if (q.since) where.push({ field: 'receivedAt', op: 'gte', value: isoParam(q.since, 'since') })
+    if (q.until) where.push({ field: 'receivedAt', op: 'lt', value: isoParam(q.until, 'until') })
+    if (q.routed === 'true') where.push({ field: 'routed', op: 'eq', value: true })
     else if (q.routed === 'false') where.push({ field: 'routed', op: 'eq', value: false })
-    else if (q.routed) throw new BadRequestError('routed must be true, false or unmatched')
+    else if (q.routed === 'unmatched')
+      // The fallback router gets an event only when no rule did (see `isUnmatched`), so one fallback delivery says it.
+      where.push(
+        { field: 'routed', op: 'eq', value: true },
+        { field: 'routing.deliveries', op: 'contains', value: { reason: 'fallback' } },
+      )
+    else if (q.routed === 'matched')
+      // Delivered by a rule: its first delivery has a reason, and that isn't the fallback (which comes alone).
+      where.push(
+        { field: 'routed', op: 'eq', value: true },
+        { field: 'routing.deliveries.0.reason', op: 'exists', value: true },
+        { field: 'routing.deliveries.0.reason', op: 'ne', value: 'fallback' },
+      )
+    else if (q.routed === 'nowhere')
+      where.push({ field: 'routed', op: 'eq', value: true }, { field: 'routing.deliveries', op: 'eq', value: [] })
+    else if (q.routed) throw new BadRequestError('routed must be true, false, matched, unmatched or nowhere')
     const limit = intParam(q.limit, 'limit', 50, 500, 1)
     const offset = intParam(q.offset, 'offset', 0)
-    if (q.routed === 'unmatched') {
-      const all = await s.records.query<MpEvent['data']>('event', { where, orderBy: { field: 'receivedAt', dir: 'desc' } })
-      const unmatched: MpEvent[] = []
-      for (const e of (all.items as MpEvent[]).filter(isUnmatched)) if (await vis.canSeeEvent(viewer(c), e)) unmatched.push(e)
-      return c.json({ items: unmatched.slice(offset, offset + limit).map(mapEvent), total: unmatched.length })
-    }
-    const page = await visibleEventsPage(s, viewer(c), where, limit, offset)
+    const page = await visibleEventsPage(s, viewer(c), where, limit, offset, q.q?.trim() || undefined)
     return c.json({ items: page.items.map(mapEvent), total: page.total } satisfies Api.Page<Api.ApiEvent>)
   })
 

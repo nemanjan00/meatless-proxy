@@ -3935,10 +3935,44 @@ it easy to see what is happening, and why:
   subscription that routed it, the context that handled it, and the forks, loops
   and procedure forks it started. You can follow it both ways: from an event to
   everything it caused, and from a session back to the event that started it.
-- **Triggers.** A map of triggers and subscriptions: which sources and event
-  types go to which contexts and employees, how often each one fired, and
-  recent events per trigger. Events that nothing matched, and that went to the
-  router, stand out.
+- **Triggers.** What comes in, what it starts, and what falls through, over
+  the last 24 hours, 7 days or 30 days. Every filter is in the URL, so a view
+  can be shared:
+  - A **summary strip** of counts, each a filter: events in the last 24 hours
+    and 7 days, events that matched a rule (and trigger fires), unmatched
+    events (they went to a router), events delivered to nobody (sessions' own
+    replies, people talking among themselves), events waiting to be routed,
+    active triggers and active subscriptions.
+  - **Filters**: the employee switcher, the source, the event type and a
+    search over triggers and events.
+  - **Triggers** as a sortable table: name, source and type, filters, context,
+    employee, fires in the range with a sparkline, when it last fired, and an
+    on/off switch for admins. Selecting one (`?trigger=`) opens its panel (a
+    sheet on phones): the rule in words (source, type, each filter, whether it
+    runs in its context or forks it), the context and employee, fires over the
+    range, and the events it matched, paged, each linked to its lineage.
+    Admins switch it on and off there and edit it as a record.
+  - The **event flow**, foldable: source and type → trigger → context, with
+    counts and how much of each source matched, matched nothing or went to
+    nobody. Clicking a node filters the page by it.
+  - **Events**: unmatched, delivered to nobody, waiting, matched, or all, a
+    page at a time. Above the unmatched ones, the sources and types they come
+    from, each with **+ trigger** (admins), which opens **New trigger**
+    prefilled: a name, the employee, the source and type, optional
+    `field = value` filters, and whether events go to the employee's router or
+    into a context session (run there or forked per event).
+  - **Subscriptions** grouped by system (Slack, Linear, GitLab, harness
+    threads…) and by session, latest first, with active/ended and a search over
+    subjects and session titles, a page of sessions at a time.
+
+  The counts come from the store's aggregate queries
+  (`GET /api/triggers/flow?range=&employeeId=&source=&type=` and
+  `GET /api/subscriptions/summary?system=&active=&q=&employeeId=&limit=&offset=`),
+  and lists are paged (`GET /api/events` takes `routed=matched|unmatched|nowhere`,
+  `triggerId`, `since`, `until` and `q`; `GET /api/subscriptions` takes
+  `sessionIds`, `system`, `active`, `q`, `limit` and `offset`), so the page
+  loads no more than a page of records however busy the deployment is. Empty
+  sections say what they are for and how data gets there.
 - **Schedules.** Every [scheduled task](#scheduled-tasks) and pending
   follow-up, grouped upcoming, paused and finished: its name first, the
   instruction faint beside it, the employee, the schedule in words ("every
