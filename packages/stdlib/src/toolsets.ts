@@ -7,6 +7,7 @@ export const REVIEWER_ONLY_TOOLS = ['checklist.record_review'] as const
  * runtime or sandbox) the runner simply doesn't offer them.
  */
 export const DEFAULT_TOOLSET: readonly string[] = [
+  'apps.config',
   'apps.create',
   'apps.deploy',
   'apps.get',
@@ -92,6 +93,7 @@ export const DEFAULT_TOOLSET: readonly string[] = [
   'procedures.run',
   'projects.branches',
   'projects.create_local',
+  'projects.import_files',
   'projects.list_files',
   'projects.read_file',
   'schedule.cancel',
@@ -171,6 +173,7 @@ export const ROUTER_EXCLUDED_TOOLS: readonly string[] = [
   'env.**',
   'fs.**',
   'projects.create_local',
+  'projects.import_files',
   'docs.write',
   'docs.write_chapter',
   'chat.add_member',

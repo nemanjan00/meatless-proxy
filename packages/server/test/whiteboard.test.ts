@@ -1,5 +1,5 @@
 import { newId } from '@mp/core'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ARTIFACT_EVENT_SOURCE, ARTIFACT_RPC_PATH } from '../src/artifacts/index.ts'
 import { LiveHub } from '../src/live.ts'
 import { testApp, until, type TestApp } from './helpers.ts'
@@ -113,6 +113,10 @@ describe('whiteboards through the API, the live channel and the employee’s too
 
   it('an @mention in a note and Ask with a selection wake the session that owns the board', async () => {
     const note = (text: string) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })
+    // Both questions in the same millisecond, as under load: each is an event of its own (the event's key was made
+    // from the time alone, and the second was dropped as a duplicate: this test failed when the suite ran busy).
+    const frozen = vi.spyOn(t.a.services.clock, 'now').mockReturnValue(t.a.services.clock.now())
+    onTestFinished(() => frozen.mockRestore())
     const r = await rpc(ana, 'board.push', {
       session: 's_ana',
       patch: [{ id: 'shape:q', set: { 'props.richText': note('Can you sort these, @meatless?') } }],
@@ -168,7 +172,8 @@ describe('whiteboards through the API, the live channel and the employee’s too
     )
     expect(change.channel).toBe(`artifact:${id}`)
     expect(change.payload.change.summary).toMatch(/laid out 2 nodes/)
-    expect(sent.find((m) => m.topic === 'artifact.board.presence' && m.payload.presence[0]?.employee)).toBeTruthy()
+    await until(() => sent.find((m) => m.topic === 'artifact.board.presence' && m.payload.presence[0]?.employee), 'its cursor')
+    await hub.flush()
     expect(sent.some((m) => m.cy?.type === 'event')).toBe(false)
     // Undo, as the employee: the new note and arrow go, the moved note goes back.
     const undo = await w.tool('whiteboard.apply', { id, ops: [{ op: 'undo' }] })

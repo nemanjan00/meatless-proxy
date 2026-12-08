@@ -17,6 +17,7 @@ import { type Context, Hono } from 'hono'
 import { type Principal, principalOf } from '../auth/guard.ts'
 import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import { actorOf } from '../http/views.ts'
+import { deployOnPush } from '../apps/autodeploy.ts'
 import { createProject, projectByRepository, repoKey } from '../projects/index.ts'
 import type { Services } from '../services.ts'
 import { sshPrivateKey } from '../ssh.ts'
@@ -205,7 +206,32 @@ export async function mergeLocalBranch(
     payload: { into: r.into, sha: r.sha, mode: r.mode },
     text: `${by.name} merged ${r.branch} into ${r.into} of ${project.data.name} (${r.mode === 'fast-forward' ? 'fast-forward' : 'merge commit'} ${r.sha.slice(0, 12)}).`,
   })
+  // Apps that deploy on push from the branch merged into (src/apps/autodeploy.ts): in the background.
+  const key = repoKey(localRepoUrl(slug))
+  void deployOnPush(s, {
+    repo: (k) => k === key,
+    branch: r.into,
+    commit: r.sha,
+    trigger: { kind: 'merge', branch: r.into, by: { kind: 'contact', id: by.contactId } },
+  }).catch((err) => s.logger.warn('deploy on push failed', { projectId, err: err instanceof Error ? err.message : String(err) }))
   return r
+}
+
+/**
+ * The first files of an empty local repository (`projects.import_files`, docs/spec.md "Importing files into a
+ * project"): the employee committed them on a branch of its own, and the default branch, which has no files yet, moves
+ * there by a fast-forward. Nothing to review in an empty repository; once it has files, every change goes through a
+ * person's merge again. Returns null (and changes nothing) when the default branch has files by now or the branch
+ * doesn't simply extend it; the import branch is deleted once it is the default branch.
+ */
+export async function startDefaultBranch(s: Services, slug: string, branch: string): Promise<{ sha: string } | null> {
+  if ((await s.localRepos.tree(slug)).entries.length) return null
+  const cmp = await s.localRepos.compare(slug, branch, { maxDiffBytes: 1 })
+  if (!cmp.fastForward || cmp.behind > 0) return null
+  const r = await s.localRepos.merge(slug, branch, { author: HARNESS_AUTHOR })
+  await s.localRepos.deleteBranch(slug, branch).catch(() => undefined)
+  s.logger.info('local repository started from an import', { slug, branch, sha: r.sha })
+  return { sha: r.sha }
 }
 
 export async function deleteLocalBranch(

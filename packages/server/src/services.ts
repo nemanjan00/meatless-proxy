@@ -90,7 +90,8 @@ import {
   type CapturedSecrets,
 } from './captured-secrets.ts'
 import { appSecretResolver } from './apps/secrets.ts'
-import { gitSourceReader } from './apps/source.ts'
+import { appConfigSecrets, capturedForApp, isCapturedValue } from './apps/config.ts'
+import { gitAncestry, gitSourceReader } from './apps/source.ts'
 import { routerKeeps, routerToolset } from './provision.ts'
 import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_ROLE, ASSISTANT_TOOL_PATTERN, ASSISTANT_TOOLSET } from './assistant/constants.ts'
 import { createWantsFallback } from './integrations/fallback.ts'
@@ -106,7 +107,7 @@ import { PreviewShares } from './previews/shares.ts'
 import { McpServers } from './mcp-servers/index.ts'
 import { privateEvents, privateSessions, watchDmLinks } from './private-work.ts'
 import { scheduledTaskRecipients } from './schedules/recipients.ts'
-import { createLocalProjectForEmployee } from './local-projects/index.ts'
+import { createLocalProjectForEmployee, startDefaultBranch } from './local-projects/index.ts'
 
 /** Integrations whose webhooks are per employee (an app each), by event source: the secret that sets one up. */
 const SLACK_SOURCE = 'integration:slack'
@@ -492,6 +493,13 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
   })
   // Apps: release snapshots on the files volume under `apps/`, a container each while they run (src/apps).
+  const appGitDeps = {
+    git,
+    directory,
+    worktreesRoot: config.WORKTREES_DIR,
+    sshKeyFor: async (employeeId: string) => (await sshPrivateKey({ secrets }, employeeId)) ?? undefined,
+  }
+  const ancestry = gitAncestry(appGitDeps)
   const apps = createApps({
     records,
     storage: fileStorage,
@@ -510,12 +518,12 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       defaultImage: config.APPS_DEFAULT_IMAGE,
       instanceId: `${hostname()}-${process.pid}-${randomBytes(3).toString('hex')}`,
     },
-    readGit: gitSourceReader({
-      git,
-      directory,
-      worktreesRoot: config.WORKTREES_DIR,
-      sshKeyFor: async (employeeId) => (await sshPrivateKey({ secrets }, employeeId)) ?? undefined,
-    }),
+    readGit: gitSourceReader(appGitDeps),
+    // Its own secret config vars: the secret store, scoped to the app (src/apps/config.ts).
+    configSecrets: appConfigSecrets(secrets),
+    // Deploy on push never goes back to an older commit than the one serving.
+    isAncestor: async (app, older, newer) =>
+      'repo' in app.data.source ? ancestry({ employeeId: app.data.runAs, repo: app.data.source.repo, older, newer }) : null,
     secretValues: appSecretResolver({ directory, secrets, logger: logger.child({ component: 'apps' }) }),
   })
   // Set once vision is known (below); `upload` mode queues a describe job per posted image.
@@ -1120,6 +1128,11 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       // Keys the person the work is for pasted into a message (src/captured-secrets.ts): theirs to use by name.
       ownSecrets: (ctx: { employeeId: string; requesterId: string }) =>
         capturedSecrets.usableNames(ctx.employeeId, ctx.requesterId),
+      // apps.config { secretFrom }: such a key, by name, as an app's secret config var (src/apps/config.ts).
+      appSecrets: {
+        captured: (ctx: { employeeId: string; requesterId?: string }, name: string) => capturedForApp(services, ctx, name),
+        isCaptured: (value: string) => isCapturedValue(capturedSecrets, value),
+      },
       // projects.create_local: a project on a repository the harness hosts, the employee a member (src/local-projects).
       localProjects: {
         create: (input: Parameters<typeof createLocalProjectForEmployee>[1]) => createLocalProjectForEmployee(services, input),
@@ -1130,6 +1143,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         // projects.read_file / list_files: any ref of a local repository, without a checkout.
         tree: (slug: string, o?: { ref?: string; path?: string }) => localRepos.tree(slug, o),
         readFile: (slug: string, o: { ref?: string; path: string; maxBytes?: number }) => localRepos.readFile(slug, o),
+        // projects.import_files into an empty repository: its default branch moves to the import (src/local-projects).
+        startDefaultBranch: (slug: string, branch: string) => startDefaultBranch(services, slug, branch),
       },
       defaultTimezone: async () => (await settings.get<string>(SettingNames.timezone)) || DEFAULT_SETTINGS.timezone,
       scheduledTasks,

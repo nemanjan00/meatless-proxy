@@ -41,6 +41,11 @@ export function memoryWorktreeFs(onWrite: (root: string, rel: string, content: s
       files.set(`${root}/${rel}`, content)
       onWrite(root, rel, content)
     },
+    async writeBytes(root, rel, bytes) {
+      const content = `base64:${Buffer.from(bytes).toString('base64')}`
+      files.set(`${root}/${rel}`, content)
+      onWrite(root, rel, content)
+    },
     async list(root, rel) {
       const prefix = rel ? `${root}/${rel}/` : `${root}/`
       const out = new Map<string, 'file' | 'dir'>()

@@ -41,6 +41,7 @@ export {
 export { finishedResponse, markReplied, responseStart } from './response-times.ts'
 export { nodeWorktreeFs, safeRelPath } from './worktree-fs.ts'
 export { branchFor, trailersFor } from './tools/git.ts'
+export { IMPORT_LIMITS } from './tools/import-files.ts'
 export { REVIEWER_PROMPT } from './tools/checklist.ts'
 export { ONCE_KIND, RESERVED_META, Roles, type WorktreeMeta, type EnvMeta } from './kit.ts'
 export * from './code-mode.ts'

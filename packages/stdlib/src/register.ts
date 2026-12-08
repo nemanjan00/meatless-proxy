@@ -10,6 +10,7 @@ import { registerEnvTools } from './tools/env.ts'
 import { registerWebhookTools } from './tools/webhooks.ts'
 import { registerEventTools } from './tools/events.ts'
 import { registerGitTools } from './tools/git.ts'
+import { registerImportFiles } from './tools/import-files.ts'
 import { registerProposalTools } from './tools/proposals.ts'
 import { registerImageTools } from './tools/images.ts'
 import { registerKnowledgeTools } from './tools/knowledge.ts'
@@ -49,6 +50,7 @@ export function registerStdlib(registry: ToolRegistry, deps: StdlibDeps): string
   if (deps.config.toolsOnDemand !== false) registerToolTools(kit)
   if (deps.localProjects) registerProjectTools(kit, deps.localProjects)
   if (deps.git) registerGitTools(kit, deps.git, deps.worktreeFs ?? nodeWorktreeFs())
+  if (deps.git) registerImportFiles(kit, deps.git, deps.worktreeFs ?? nodeWorktreeFs())
   if (deps.containers) registerEnvTools(kit, deps.containers)
   if (deps.sandbox)
     registerCodeTools(kit, deps.sandbox, {

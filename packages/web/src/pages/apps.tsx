@@ -243,6 +243,8 @@ export function AppPage() {
                 <Data app={a} />
               </TabsContent>
               <TabsContent value="settings" className="pt-4">
+                {'repo' in a.source && <AutoDeploy app={a} onSaved={setData} />}
+                <ConfigVars app={a} onSaved={setData} />
                 <Settings app={a} onSaved={setData} />
               </TabsContent>
               <TabsContent value="access" className="pt-4">
@@ -326,7 +328,14 @@ function Overview({ app: a }: { app: AppDetail }) {
           </Field>
         )}
         {'files' in a.source && <Field label="Source">{a.source.files} (files)</Field>}
-        {a.deployBranch && <Field label="Deploys on push">{a.deployBranch}</Field>}
+        {a.deployBranch && (
+          <Field label="Deploys on push">
+            <span className="font-mono text-micro">{a.deployBranch}</span>
+            {a.deployQueued && (
+              <span className="ml-2 text-micro text-fg-tertiary">{a.deployQueued.commit.slice(0, 8)} waiting to deploy</span>
+            )}
+          </Field>
+        )}
         <Field label="Last request">{a.lastRequestAt ? timeAgo(a.lastRequestAt) : '—'}</Field>
         <Field label="Sleeps after">{a.alwaysOn ? 'never (always on)' : `${a.idleMinutes} idle minutes`}</Field>
         <Field label="Who opens it">{a.access.label}</Field>
@@ -380,6 +389,14 @@ function Releases({
             >
               {r.status}
             </span>
+            {r.trigger && (
+              <span
+                className="rounded-sm border px-1 text-micro text-fg-tertiary"
+                title={`Deployed on ${r.trigger.kind === 'merge' ? 'a merge into' : 'a push to'} ${r.trigger.branch}${r.trigger.actor ? ` by ${r.trigger.actor}` : ''}`}
+              >
+                auto
+              </span>
+            )}
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-fg-secondary">
                 {r.commit && <span className="mr-2 font-mono text-micro text-fg-tertiary">{r.commit.slice(0, 8)}</span>}
@@ -523,6 +540,205 @@ const parseEnv = (text: string): Record<string, string> =>
       .filter((l) => l && !l.startsWith('#') && l.includes('='))
       .map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1)]),
   )
+
+/**
+ * Config vars (Heroku-style): add one (plain, or secret: stored encrypted for this app, never shown again), replace or
+ * delete a secret one, and allow the ones an employee set. A running app starts again with a change.
+ */
+function ConfigVars({ app: a, onSaved }: { app: AppDetail; onSaved(next: AppDetail): void }) {
+  const api = useApi()
+  const [name, setName] = useState('')
+  const [value, setValue] = useState('')
+  const [secret, setSecret] = useState(true)
+  const [replacing, setReplacing] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const run = async (what: string, fn: () => Promise<AppDetail>) => {
+    setBusy(true)
+    try {
+      onSaved(await fn())
+      toast(what)
+      return true
+    } catch (e) {
+      toast.error(errText(e))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  const add = async () => {
+    const k = (replacing ?? name).trim()
+    const ok = await run(`${k} saved${a.status === 'running' ? ': the app starts again with it' : ''}`, () =>
+      api.appConfig(a.id, secret || replacing ? { secret: { [k]: value } } : { set: { [k]: value } }),
+    )
+    if (ok) {
+      setName('')
+      setValue('')
+      setReplacing(null)
+    }
+  }
+  return (
+    <section className="mb-6 flex max-w-xl flex-col gap-2 text-mini" data-testid="app-config-vars">
+      <SectionTitle>Config vars</SectionTitle>
+      <p className="text-micro text-fg-tertiary">
+        Keys and tokens this app needs: kept encrypted for this app only, set as variables when it starts, never shown again. One
+        an employee sets waits for you to allow it.
+      </p>
+      {a.configSecrets.length > 0 && (
+        <ul className="flex flex-col divide-y rounded-lg border">
+          {a.configSecrets.map((v) => (
+            <li key={v.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+              <span className="min-w-0 flex-1">
+                <span className="font-mono text-small">{v.name}</span>
+                <span className="ml-2 text-micro text-fg-tertiary">
+                  {v.status === 'pending' ? 'waiting for you to allow it · ' : ''}set by {v.setBy.name ?? v.setBy.id},{' '}
+                  {formatDateTime(v.setAt)}
+                  {v.from ? ` · from a key sent in a message (${v.from})` : ''}
+                </span>
+              </span>
+              {v.status === 'pending' && (
+                <Button
+                  size="sm"
+                  className="min-h-9"
+                  disabled={busy}
+                  onClick={() => run(`${v.name} allowed`, () => api.allowAppConfig(a.id, v.name))}
+                >
+                  Allow
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="min-h-9"
+                disabled={busy}
+                onClick={() => {
+                  setReplacing(v.name)
+                  setValue('')
+                }}
+              >
+                Replace
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="min-h-9 text-destructive"
+                disabled={busy}
+                onClick={() => run(`${v.name} deleted`, () => api.appConfig(a.id, { unset: [v.name] }))}
+              >
+                <Trash2 /> Delete
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void add()
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor="app-var-name" className="text-fg-tertiary">
+            Name
+          </label>
+          <Input
+            id="app-var-name"
+            value={replacing ?? name}
+            disabled={!!replacing}
+            onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))}
+            className="w-48 font-mono text-small"
+            placeholder="OPENAI_API_KEY"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <label htmlFor="app-var-value" className="text-fg-tertiary">
+            {replacing ? `New value of ${replacing}` : 'Value'}
+          </label>
+          <Input
+            id="app-var-value"
+            type={secret || replacing ? 'password' : 'text'}
+            autoComplete="off"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            className="min-w-40 font-mono text-small"
+          />
+        </div>
+        {!replacing && (
+          <div className="flex min-h-11 items-center gap-2">
+            <Switch id="app-var-secret" checked={secret} onCheckedChange={setSecret} />
+            <label htmlFor="app-var-secret">Secret</label>
+          </div>
+        )}
+        <Button type="submit" size="sm" className="min-h-9" disabled={busy || !value || !(replacing ?? name).trim()}>
+          {replacing ? 'Replace' : 'Add'}
+        </Button>
+        {replacing && (
+          <Button type="button" size="sm" variant="ghost" className="min-h-9" onClick={() => setReplacing(null)}>
+            Cancel
+          </Button>
+        )}
+      </form>
+    </section>
+  )
+}
+
+/** Deploy on push: on, from a branch, or off. Saved on its own (it doesn't restart the app). */
+function AutoDeploy({ app: a, onSaved }: { app: AppDetail; onSaved(next: AppDetail): void }) {
+  const api = useApi()
+  const [on, setOn] = useState(!!a.deployBranch)
+  const [branch, setBranch] = useState(a.deployBranch ?? 'main')
+  const [saving, setSaving] = useState(false)
+  const changed = on !== !!a.deployBranch || (on && branch.trim() !== a.deployBranch)
+  const save = async () => {
+    setSaving(true)
+    try {
+      onSaved(await api.appSettings(a.id, { deployBranch: on ? branch.trim() : null }))
+      toast(on ? `Deploys every new commit of ${branch.trim()}` : 'Deploys only when asked')
+    } catch (e) {
+      toast.error(errText(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <form
+      className="mb-6 flex max-w-xl flex-col gap-2 text-mini"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save()
+      }}
+    >
+      <div className="flex min-h-11 items-center gap-2">
+        <Switch id="app-auto-deploy" checked={on} onCheckedChange={setOn} />
+        <label htmlFor="app-auto-deploy">Auto-deploy from a branch</label>
+      </div>
+      {on && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor="app-deploy-branch" className="text-fg-tertiary">
+            Each new commit of this branch is deployed (a merge on the project's page, or a push the git host reports)
+          </label>
+          <Input
+            id="app-deploy-branch"
+            value={branch}
+            onChange={(e) => setBranch(e.target.value)}
+            className="w-60 font-mono text-small"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+        </div>
+      )}
+      {changed && (
+        <Button type="submit" size="sm" className="min-h-9 self-start" disabled={saving || (on && !branch.trim())}>
+          Save
+        </Button>
+      )}
+    </form>
+  )
+}
 
 function Settings({ app: a, onSaved }: { app: AppDetail; onSaved(next: AppDetail): void }) {
   const api = useApi()

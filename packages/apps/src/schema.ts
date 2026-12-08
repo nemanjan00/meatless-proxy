@@ -43,6 +43,45 @@ export interface AppPublic {
   approvedBy?: string
 }
 
+/**
+ * What started a release on its own (deploy on push): an employee pushed the app's `deployBranch` to a repository the
+ * harness hosts (`push`), a person merged into it on the project's page (`merge`), or the git host said it moved
+ * (`webhook`, GitLab or GitHub).
+ */
+export interface ReleaseTrigger {
+  kind: 'push' | 'merge' | 'webhook'
+  branch: string
+  /** Who: the employee that pushed, the person that merged. */
+  by?: Ref
+  /** The git host's user that pushed, as the host names them (a webhook). */
+  actor?: string
+  /** The event that said so (a webhook). */
+  eventId?: string
+}
+
+/** A commit waiting to be deployed on push: the newest one wins, one deploy at a time. */
+export interface QueuedDeploy {
+  commit: string
+  trigger: ReleaseTrigger
+  at: string
+}
+
+/**
+ * A secret config var of an app (Heroku-style): its value is in the secret store, scoped to the app, never here or in
+ * any view. `set`: injected when a container starts. `pending`: an employee set it, and it waits for the app's owner
+ * (or an admin) to allow it; until then it isn't injected.
+ */
+export interface AppConfigSecret {
+  status: 'set' | 'pending'
+  setBy: Ref
+  setAt: string
+  /** The value came from a key a person pasted into a message: its captured name. */
+  from?: string
+  /** Who allowed it: the owner or an admin, or the owner having sent the key themselves. */
+  allowedBy?: Ref
+  allowedAt?: string
+}
+
 export interface AppLimits {
   memoryMb: number
   cpus: number
@@ -62,8 +101,10 @@ export interface AppData extends Record<string, unknown> {
   maintainers: string[]
   /** The project whose repository is its code base (the app shows on the project's page). */
   projectId?: string
-  /** The branch a push to deploys (deploy-on-push). Unset: deploys only when asked. */
+  /** The branch a push to deploys (deploy on push). Unset: deploys only when asked. */
   deployBranch?: string
+  /** A commit of `deployBranch` waiting to be deployed (a newer push replaces it). */
+  deployQueued?: QueuedDeploy
   /** The employee whose network setting and allowed secrets its containers get: the maintainer that deployed it last. */
   runAs: string
   sessionId?: string
@@ -83,6 +124,8 @@ export interface AppData extends Record<string, unknown> {
   env: Record<string, string>
   /** Secret names, set as environment variables when it starts. Values are never stored here. */
   secrets: string[]
+  /** Its own secret config vars, by name (values in the secret store, scoped to the app). */
+  configSecrets?: Record<string, AppConfigSecret>
   limits: AppLimits
   /** Minutes without a request before it sleeps. */
   idleMinutes: number
@@ -135,6 +178,8 @@ export interface AppReleaseData extends Record<string, unknown> {
   error?: string
   /** A rollback: the release it went back to. */
   rollbackOf?: number
+  /** Deployed on its own, on a push to the app's deploy branch: what started it. */
+  trigger?: ReleaseTrigger
   createdBy: Ref
   sessionId?: string
   runId?: string
@@ -163,6 +208,7 @@ export const appSchema: KindSchema = {
     { name: 'maintainers', type: 'json', required: true, description: 'employee ids' },
     { name: 'projectId', type: 'ref', ref: 'project' },
     { name: 'deployBranch', type: 'string' },
+    { name: 'deployQueued', type: 'json', description: '{ commit, trigger, at }: a commit waiting to be deployed on push' },
     { name: 'runAs', type: 'ref', ref: 'employee', required: true },
     { name: 'sessionId', type: 'ref', ref: 'session' },
     { name: 'source', type: 'json', required: true, description: '{ repo, ref?, path? } or { files }' },
@@ -174,6 +220,11 @@ export const appSchema: KindSchema = {
     { name: 'healthPath', type: 'string' },
     { name: 'env', type: 'json', required: true },
     { name: 'secrets', type: 'json', required: true, description: 'secret names only' },
+    {
+      name: 'configSecrets',
+      type: 'json',
+      description: 'secret config vars by name: { status, setBy, setAt, from?, allowedBy?, allowedAt? }, never values',
+    },
     { name: 'limits', type: 'json', required: true, description: '{ memoryMb, cpus }' },
     { name: 'idleMinutes', type: 'number', required: true },
     { name: 'alwaysOn', type: 'boolean', required: true },
@@ -218,6 +269,7 @@ export const appReleaseSchema: KindSchema = {
     { name: 'log', type: 'text' },
     { name: 'error', type: 'text' },
     { name: 'rollbackOf', type: 'number' },
+    { name: 'trigger', type: 'json', description: 'deploy on push: { kind, branch, by?, actor?, eventId? }' },
     { name: 'createdBy', type: 'object', fields: refFields, required: true },
     { name: 'sessionId', type: 'ref', ref: 'session' },
     { name: 'runId', type: 'ref', ref: 'run' },

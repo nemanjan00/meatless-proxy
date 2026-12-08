@@ -154,6 +154,18 @@ export interface StdlibDeps {
    */
   ownSecrets?: (ctx: { employeeId: string; requesterId: string }) => Promise<string[]>
   /**
+   * Keys people pasted into messages, for apps' secret config vars (`apps.config { secretFrom }`): one the employee
+   * may use for this person, by name (its value never reaches the model), and whether a value is such a key (then it
+   * is used by name, never passed as a value). Optional: without it `secretFrom` isn't available.
+   */
+  appSecrets?: {
+    captured(
+      ctx: { employeeId: string; requesterId?: string },
+      name: string,
+    ): Promise<{ value: string; senderContactId: string } | null>
+    isCaptured(value: string): boolean
+  }
+  /**
    * Creates a project on a new repository the harness hosts itself (`local:<slug>`), with the employee as a
    * member (`projects.create_local`). Optional: without it that tool isn't registered.
    */
@@ -174,6 +186,11 @@ export interface StdlibDeps {
       slug: string,
       opts?: { ref?: string; path?: string },
     ): Promise<{ path: string; ref: string; entries: { name: string; type: 'file' | 'dir'; size?: number }[] }>
+    /**
+     * The first files of an empty local repository (`projects.import_files`): its default branch moves to `branch`
+     * by a fast-forward, only while it has no files. Returns the new head, or null when it has files by now.
+     */
+    startDefaultBranch?(slug: string, branch: string): Promise<{ sha: string } | null>
     /** A file of a ref of a local repository. Binary files and files over `maxBytes` come without content. */
     readFile?(
       slug: string,
@@ -220,6 +237,8 @@ export interface StdlibDeps {
 export interface WorktreeFs {
   read(root: string, rel: string): Promise<string>
   write(root: string, rel: string, content: string): Promise<void>
+  /** Writes bytes as they are (binary files). Optional: without it, binary files can't be copied into a checkout. */
+  writeBytes?(root: string, rel: string, bytes: Uint8Array): Promise<void>
   /** Sets or clears a file's executable bits (git records them). Optional: without it, modes stay as they are. */
   setExecutable?(root: string, rel: string, executable: boolean): Promise<void>
   list(root: string, rel: string): Promise<{ name: string; type: 'file' | 'dir' }[]>

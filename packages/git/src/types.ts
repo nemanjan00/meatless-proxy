@@ -88,6 +88,22 @@ export interface GitStatus {
   conflicts: string[]
 }
 
+/**
+ * Published on the bus after an employee's `git.push` (`GitPushed`): what reached which branch of which repository.
+ * The server deploys apps on push from it (docs/spec.md "Apps").
+ */
+export const GIT_PUSHED = 'git.pushed'
+
+export interface GitPushed {
+  /** The repository's URL (`local:<slug>` for one the harness hosts). */
+  url: string
+  branch: string
+  /** The commit the branch is at now. */
+  sha: string
+  employeeId: string
+  sessionId: string
+}
+
 export interface GitCache {
   /** Where the bare mirror for a remote lives: `<root>/<host>/<path>`, like Go's module cache. */
   mirrorPath(url: string): string

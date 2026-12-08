@@ -7,7 +7,9 @@ The secrets port (L1): named secret variables, scoped resolution, redaction.
 - `SecretStore`: `set(name, value, scope, actor?)`, `delete` (idempotent), `list()` (metadata only, never values),
   `resolve(names, ctx)` (most specific scope wins: tool > project > employee > global; missing names left out).
 - `SecretScope`, `SecretMeta`, `SecretContext`, `scopeKey(scope)`. A `requester` scope holds one person's
-  secret for one employee (`employeeId: '*'`: any), resolved when the context names both (`requesterId`).
+  secret for one employee (`employeeId: '*'`: any), resolved when the context names both (`requesterId`). An
+  `app` scope holds an app's secret config vars, resolved only with `only: { type: 'app', id }`; `only` resolves
+  exactly one scope of any type, with no fallback.
 - `detectSecrets(text)`: key-shaped values in what people write (provider shapes, private key blocks, values
   assigned to secret names, random tokens after "token"/"api key"), each with a suggested name; conservative on
   ids, hashes, URLs and base64. `secretPlaceholder(name)`, `PLACEHOLDER_RE`, `replaceValues`, `uniqueName`.
