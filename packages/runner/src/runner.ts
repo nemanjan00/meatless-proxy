@@ -1696,7 +1696,38 @@ export function strayPrefixTool(
     })
     .filter((m) => m.len > 0)
     .sort((a, b) => b.len - a.len)
-  if (!matches.length || matches[1]?.len === matches[0]!.len) return null
+  if (matches.length) return matches[1]?.len === matches[0]!.len ? null : matches[0]!.name
+  return looseToolName(asked, toolset)
+}
+
+/** A tool name with every run of `.`, `_` and `-` as one `_`, lower case: how loosely spelled names are compared. */
+const looseName = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[._-]+/g, '_')
+    .replace(/^_|_$/g, '')
+
+/**
+ * The tool of a toolset that `asked` spells loosely: the same name, or the end of it after an underscore, once
+ * separators are ignored (`.`, `_`, `__`, `-` all alike), with or without `mcp.`. Live, a model called
+ * `mcp_acme-crm_db__query` for `mcp.acme-crm.db.query`. Only namespaced tools count, and only one may match best.
+ */
+export function looseToolName(asked: string, toolset: readonly string[]): string | null {
+  const want = looseName(asked)
+  if (!want) return null
+  const matches = toolset
+    .map((name) => {
+      const score = [name, name.replace(/^mcp\./, '')]
+        .filter((n) => n.includes('.'))
+        .map(looseName)
+        // An exact match beats any match of the end.
+        .map((n) => (n === want ? Number.MAX_SAFE_INTEGER : want.endsWith(`_${n}`) ? n.length : 0))
+        .reduce((m, x) => Math.max(m, x), 0)
+      return { name, score }
+    })
+    .filter((m) => m.score > 0)
+    .sort((a, b) => b.score - a.score)
+  if (!matches.length || matches[1]?.score === matches[0]!.score) return null
   return matches[0]!.name
 }
 

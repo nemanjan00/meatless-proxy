@@ -8,6 +8,7 @@ import {
   beforeModelCall,
   beforeToolCall,
   appendOnlyToolOrder,
+  looseToolName,
   renderMessages,
   similarTools,
   strayPrefixTool,
@@ -181,6 +182,44 @@ describe('runner', () => {
     expect(strayPrefixTool('mcp__stripe__stripe_api_read', toolset, pn)).toBeNull()
     // Two tools end it equally: no guess.
     expect(strayPrefixTool('x_a__run', ['a.run', 'mcp.a.run'], pn)).toBeNull()
+  })
+
+  it('runs the tool a loosely spelled name means: single or double underscores, hyphens or dots, only when one tool matches', () => {
+    const pn = (n: string) => n.replace(/\./g, '__').replace(/[^a-zA-Z0-9_-]/g, '_')
+    const toolset = ['mcp.acme-crm.db.query', 'mcp.acme-crm.db.list_tables', 'mcp.billing.invoices.list', 'chat.reply']
+    expect(strayPrefixTool('mcp_acme-crm_db__query', toolset, pn)).toBe('mcp.acme-crm.db.query')
+    expect(strayPrefixTool('mcp__acme_crm__db__query', toolset, pn)).toBe('mcp.acme-crm.db.query')
+    expect(strayPrefixTool('mcp.acme_crm.db.list-tables', toolset, pn)).toBe('mcp.acme-crm.db.list_tables')
+    expect(strayPrefixTool('acme-crm_db_query', toolset, pn)).toBe('mcp.acme-crm.db.query')
+    // Behind a stray prefix too.
+    expect(strayPrefixTool('mcp_orchard_billing-invoices_list', toolset, pn)).toBe('mcp.billing.invoices.list')
+    // Not a whole name, or nothing like it: no guess.
+    expect(strayPrefixTool('mcp_acme-crm_db__quer', toolset, pn)).toBeNull()
+    expect(strayPrefixTool('mcp_acme-crmdb_query', toolset, pn)).toBeNull()
+    expect(looseToolName('reply', toolset)).toBeNull()
+    // Two tools spelled alike: no guess (the model gets the candidates).
+    expect(looseToolName('mcp_acme-crm_db__query', [...toolset, 'mcp.acme_crm.db.query'])).toBeNull()
+  })
+
+  it('calls the tool behind a loosely spelled name, and lists candidates when it is ambiguous', async () => {
+    const h = harness([
+      callTools([
+        { name: 'mcp_acme-crm_db__query', id: 'c1' },
+        { name: 'mcp_acme_crm_db_ping', id: 'c2' },
+      ]),
+      reply('done'),
+    ])
+    h.tool({ name: 'mcp.acme-crm.db.query' }, async () => ({ output: 'rows' }))
+    h.tool({ name: 'mcp.acme-crm.db.ping' }, async () => ({ output: 'pong' }))
+    h.tool({ name: 'mcp.acme_crm.db.ping' }, async () => ({ output: 'pong too' }))
+    const s = await h.session(['mcp.acme-crm.db.query', 'mcp.acme-crm.db.ping', 'mcp.acme_crm.db.ping'])
+    await h.runner.execute((await h.start(s.id)).id)
+    const results = (await h.sessions.history(s.id))
+      .filter((x) => x.kind === 'tool_result')
+      .map((x) => x.content as unknown as ToolResultContent)
+    expect(results[0]).toMatchObject({ name: 'mcp.acme-crm.db.query', output: 'rows' })
+    expect(results[1]!.isError).toBe(true)
+    expect(JSON.stringify(results[1]!.output)).toContain('Did you mean')
   })
 
   it('orders tools append-only: offered ones keep their place, new ones go at the end', () => {

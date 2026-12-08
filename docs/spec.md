@@ -842,6 +842,11 @@ tools** from the start and loads the rest when it needs them
   one uncached call on Anthropic (the cache is a prefix, and the tools come
   first); the moving cache breakpoints
   ([prompt cache markers](#model-calls)) make it only one.
+- **A loosely spelled tool name** (`mcp_acme-crm_db__query` for
+  `mcp.acme-crm.db.query`: single or double underscores, hyphens, dots, with
+  or without `mcp`, behind a stray prefix or not) runs that tool when it is
+  the only toolset tool that matches once separators are ignored; with two
+  alike it fails as an unknown tool, naming the candidates.
 - **Calling a tool that isn't loaded** but is in the session's toolset and
   allowed runs it and loads it: the call is valid. A tool outside the
   toolset, or not allowed, is refused as before.
