@@ -420,6 +420,23 @@ goes through a real link and returns the cookie and CSRF headers. As a shortcut,
 `t.req(…, { 'x-mp-contact': id })` means `t.as(id)`: the helper translates it,
 the server ignores the header.
 
+## Keys pasted into messages (`src/captured-secrets.ts`)
+
+- `capturingEvents` wraps the events service (innermost): an event from an integration or harness chat is
+  screened with `@mp/secrets` `detectSecrets` before it is stored. Each key becomes a pending secret in the
+  `requester` scope (sender × employee, `*` for chat), a `captured_secret` record (name, sender, source,
+  `shared`, an HMAC fingerprint, never the value), and a placeholder in the text and payload; the text gets
+  `capturedNote` for the model. Chat posts and edits are screened through `ChatOptions.screenText`.
+  When screening fails, `stripKeys` takes the keys out with nothing saved.
+- Masking: an `afterToolCall` transform (last) on every tool result, `maskingEntries` on every history
+  entry appended, `maskingLogger` on every log line. A deleted key stays masked by fingerprint in tool results.
+- env.up: `ownSecrets` (the requester's pending names) are allowed without an admin listing them.
+- API: `GET /api/captured-secrets`, `POST /api/captured-secrets/:id/keep`, `DELETE /api/captured-secrets/:id`
+  (admins, or the sender for their own). Keeping makes an employee secret and allows it in environments.
+- `npm run secrets:scrub -- --since <date> [--dry-run] [--yes]` (`src/secrets-scrub.ts`): finds keys in
+  stored entries and records (events, messages, runs, sessions, with revisions), reports counts, and replaces
+  them in place (`Store.entries.scrub`, `Store.records.scrub`).
+
 ## Live previews
 
 `src/previews` (docs/spec.md "Live previews"). An environment started with

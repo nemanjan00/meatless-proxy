@@ -210,7 +210,10 @@ pointer), and it points to its parent entry:
 | `usage`     | tokens, for entries produced by a model call                    |
 
 - Entries are **never modified or deleted**. That's how "no context is lost"
-  is guaranteed.
+  is guaranteed. The one exception: a key someone pasted, which must never have
+  been stored, is replaced by a placeholder in place (`npm run secrets:scrub`,
+  [spec](spec.md#keys-pasted-into-messages)); the entry keeps its id, parent and
+  meta.
 - Some entries hang **beside** the path (`meta.aside`): tool calls a
   `code.run` cell made from its code (code mode, `meta.nestedIn`), chained
   under the entry the run was at when the cell started. They are in the tree
