@@ -149,6 +149,9 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'GET', path: '/api/employees/:id/projects', need: 'viewer' },
   { method: 'POST', path: '/api/employees', need: 'admin' },
   // Proposals an employee drafted, and the employee presets (src/proposals): admins review and decide.
+  // Members read the ones they asked for (the handler shows them only theirs); deciding is for admins.
+  { method: 'GET', path: '/api/proposals', need: 'member' },
+  { method: 'GET', path: '/api/proposals/:id', need: 'member' },
   { method: '*', path: '/api/proposals', need: 'admin' },
   { method: '*', path: '/api/proposals/*', need: 'admin' },
   { method: 'GET', path: '/api/employee-presets', need: 'admin' },

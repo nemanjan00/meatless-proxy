@@ -398,6 +398,8 @@ export type Checklist = ApiRecord<ChecklistData>
 export interface EmployeeSummary {
   id: string
   name: string
+  /** The dashboard assistant (`ASSISTANT_EMPLOYEE_ID`): not an employee, no employee record or page. */
+  assistant?: true
 }
 
 /** A session row in lists, with the facts a list needs. */

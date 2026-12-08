@@ -104,7 +104,7 @@ export function InboxPage() {
                   {i.detail && <div className="truncate text-micro text-fg-tertiary">{i.detail}</div>}
                 </div>
                 <span className="shrink-0 rounded-sm border px-1 text-tiny text-fg-tertiary">{t.label}</span>
-                {i.employee && <EmployeeAvatar name={i.employee.name} className="size-4" />}
+                {i.employee && <EmployeeAvatar name={i.employee.name} id={i.employee.id} className="size-4" />}
                 <span className="w-8 shrink-0 text-right text-micro text-fg-quaternary">{timeAgo(i.at)}</span>
               </Link>
             )

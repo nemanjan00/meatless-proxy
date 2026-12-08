@@ -105,7 +105,7 @@ export function SessionRow({ row, indent = 0 }: { row: SessionListItem; indent?:
         <Tooltip>
           <TooltipTrigger asChild>
             <span>
-              <EmployeeAvatar name={row.employee.name} className="size-4" />
+              <EmployeeAvatar name={row.employee.name} id={row.employee.id} className="size-4" />
             </span>
           </TooltipTrigger>
           <TooltipContent>{row.employee.name}</TooltipContent>
@@ -415,7 +415,7 @@ export function SessionsPage() {
                 {g.status ? (
                   <StatusIcon status={g.status} tooltip={false} className="size-3.5" />
                 ) : groupBy === 'employee' ? (
-                  <EmployeeAvatar name={g.label} className="size-4" />
+                  <EmployeeAvatar name={g.label} id={g.key} className="size-4" />
                 ) : (
                   <GitFork className="size-3.5 text-fg-tertiary" />
                 )}

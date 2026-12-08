@@ -6,13 +6,14 @@ import {
   type LiveTopic,
   assistantStarters,
 } from '@mp/api'
-import { Check, Compass, RotateCcw, Sparkles, X } from 'lucide-react'
+import { Check, Compass, RotateCcw, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { Spinner } from '@/components/chat-activity.tsx'
 import { Composer } from '@/components/chat-composer.tsx'
 import { Markdown } from '@/components/markdown.tsx'
+import { AssistantMark } from '@/components/people.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
@@ -22,21 +23,6 @@ import { useAuth } from '@/lib/auth.tsx'
 import { cn } from '@/lib/utils.ts'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
-
-/** The assistant's mark: a sparkle on the accent tint (it isn't an employee, so not the employee avatar). */
-function AssistantMark({ className }: { className?: string }) {
-  return (
-    <span
-      className={cn(
-        'inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-accent-tint text-[#828fff]',
-        className,
-      )}
-      aria-hidden
-    >
-      <Sparkles className="size-3" />
-    </span>
-  )
-}
 
 const STATUS_TEXT: Record<AssistantChange['status'], string> = {
   pending: 'Waiting for you',

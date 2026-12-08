@@ -1,5 +1,5 @@
 import type * as Api from '@mp/api'
-import { ACTIVITY_RANGES } from '@mp/api'
+import { ACTIVITY_RANGES, ASSISTANT_NAME, isAssistantEmployee } from '@mp/api'
 import { DeniedError, ValidationError } from '@mp/core'
 import type { AggregateRow, Condition, Store } from '@mp/store'
 import type { Context } from 'hono'
@@ -204,6 +204,7 @@ export async function usageActivity(d: ActivityDeps, range: Api.ActivityRange, n
       async ([employeeId, a]): Promise<Api.ActivityEmployee> => ({
         employeeId,
         name: await named('employee', employeeId),
+        ...(isAssistantEmployee(employeeId) ? { assistant: true as const } : {}),
         ...countsOf(a),
         people: a.people.size,
         bySource: a.bySource,
@@ -275,7 +276,7 @@ export function usageActivityRoutes(s: Services): Hono {
   const deps: ActivityDeps = {
     store: s.records.store,
     async name(kind, id) {
-      if (kind === 'employee') return (await s.directory.employees.get(id))?.data.name
+      if (kind === 'employee') return isAssistantEmployee(id) ? ASSISTANT_NAME : (await s.directory.employees.get(id))?.data.name
       if (kind === 'contact') return (await s.directory.contacts.get(id))?.data.name
       return (await s.directory.projects.get(id))?.data.name
     },

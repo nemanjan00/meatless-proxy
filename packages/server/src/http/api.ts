@@ -1197,7 +1197,7 @@ export function apiRoutes(deps: ApiDeps): Hono {
 
   const labelOf = async (v: Views, by: Api.UsageGroupBy, key: string, who?: Viewer): Promise<string> => {
     if (!key) return '(none)'
-    if (by === 'employee') return (await v.employee(key))?.data.name ?? key
+    if (by === 'employee') return (await v.employeeName(key)) ?? key
     if (by === 'session' || by === 'tree') {
       // The numbers of private sessions count; their titles are the DM's members' only.
       const x = await v.session(key)
