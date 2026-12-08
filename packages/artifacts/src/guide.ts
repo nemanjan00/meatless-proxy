@@ -17,6 +17,7 @@ Design:
 - Real content from the task, in its own terms and units. Never placeholder text.
 - Summary before detail: the few numbers that matter on top, then charts, then tables. State as form: pills and badges, a colored stripe for severity; keep good/bad colors apart from the accent.
 - The page is complete at rest: no content hidden behind animations or clicks. A tool opens in a working state with realistic, marked examples, or a designed empty state that fills from the database.
+- The gallery's picture of the page is taken once it loaded, went quiet and painted. A page that draws later (after a fetch, the runtime, a timer) puts data-mp-wait on <html> and calls kit.ready() once drawn (without kit.js: sets data-mp-ready on <html>). Under prefers-reduced-motion: reduce, show the final state without animating.
 - Records people add or change later (a tracker, a sign-up list, numbers you update) live in the database (capabilities.db, artifacts.data), not in the page's source.
 - Avoid the generic generated look: purple-blue gradients, emoji as section markers, everything centered, oversized rounded cards, decorative serif-on-cream. Calm, dense, aligned, like the harness itself.`
 

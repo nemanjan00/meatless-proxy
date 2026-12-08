@@ -27,7 +27,16 @@ release. The server wires it (`src/thumbnails`): what is captured, how its pages
 One JSON object per line. The harness sends `{ type: 'capture', url, width, height, scale, maxBytes, settleMs,
 timeoutMs }`, then answers each `{ type: 'request', id, url, method, headers, resourceType, body? }` with
 `{ type: 'response', id, status, headers: [[name, value]…], body (base64) }` or `{ type: 'fail', id, reason }`. The
-script ends with `{ type: 'shot', mime, data (base64), width, height }` or `{ type: 'error', message }`.
+script ends with `{ type: 'shot', mime, data (base64), width, height }` or `{ type: 'error', message }`; on the way it
+may send `{ type: 'log', text }` (the page's errors, logged at debug).
+
+It shoots once the page is ready, under `prefers-reduced-motion: reduce`: the load event, the network quiet (no relayed
+request for 500 ms), `document.fonts.ready`, the page's own signal when it says it gives one (`data-mp-ready` on
+`<html>`, or `mp:ready`: the design kit's `<body data-kit>` pages, and pages with `data-mp-wait`; see `kit.ready()`),
+then two frames and `settleMs` (300 ms), all within the time limit.
+
+`THUMBNAIL_CAPTURE_VERSION` is kept on each record: bump it when capturing gets better, and the server's hourly sweep
+takes every picture again, once.
 
 ## Tests
 

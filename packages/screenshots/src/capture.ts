@@ -33,7 +33,7 @@ export interface ScreenshotLimits {
   maxPageBytes: number
   /** Requests the page may make. Default 400. */
   maxRequests: number
-  /** Time to let the page draw after it went quiet (charts animate in). Default 1.2 s. */
+  /** Time to let the page settle after it is ready and two frames painted. Default 300 ms. */
   settleMs: number
 }
 
@@ -46,7 +46,7 @@ export const DEFAULT_SCREENSHOT_LIMITS: ScreenshotLimits = {
   maxBytes: 150 * 1024,
   maxPageBytes: 40 * 1024 * 1024,
   maxRequests: 400,
-  settleMs: 1200,
+  settleMs: 300,
 }
 
 /** A request the page made, for the caller to answer. Headers as Chromium sent them. */
@@ -136,6 +136,7 @@ interface Request {
   body?: string
 }
 type Outgoing =
+  | { type: 'log'; text: string }
   | Request
   | { type: 'shot'; mime: string; data: string; width: number; height: number }
   | { type: 'error'; message: string }
@@ -279,6 +280,7 @@ export function createScreenshotter(deps: ScreenshotterDeps): Screenshotter {
         return
       }
       if (msg.type === 'request' && Number.isInteger(msg.id) && typeof msg.url === 'string') void answer(p, msg)
+      else if (msg.type === 'log') log.debug('screenshot page said', { text: String(msg.text).slice(0, 500) })
       else if (msg.type === 'error') finish(new UnavailableError(`the screenshot failed: ${String(msg.message).slice(0, 300)}`))
       else if (msg.type === 'shot') {
         const bytes = new Uint8Array(Buffer.from(String(msg.data ?? ''), 'base64'))
