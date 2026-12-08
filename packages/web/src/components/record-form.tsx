@@ -418,13 +418,7 @@ function FieldControl({ field, form }: { field: FormField; form: ReturnType<type
           control={form.control}
           name={field.name}
           render={({ field: f }) => (
-            <Input
-              id={id}
-              type="datetime-local"
-              value={toLocalInput(String(f.value ?? ''))}
-              onChange={(e) => f.onChange(e.target.value)}
-              className={inline}
-            />
+            <DateTimeField id={id} value={String(f.value ?? '')} onChange={f.onChange} className={inline} />
           )}
         />
       )
@@ -441,4 +435,37 @@ function FieldControl({ field, form }: { field: FormField; form: ReturnType<type
         />
       )
   }
+}
+
+/**
+ * A date and time in the properties panel. Empty, it reads "Not set" like the other empty fields instead of the
+ * browser's `mm/dd/yyyy --:--` placeholder; it becomes the date picker once focused.
+ */
+function DateTimeField({
+  id,
+  value,
+  onChange,
+  className,
+}: {
+  id: string
+  value: string
+  onChange(v: string): void
+  className?: string
+}) {
+  const [editing, setEditing] = useState(false)
+  if (!value && !editing)
+    return (
+      <Input id={id} type="text" readOnly value="" placeholder="Not set" onFocus={() => setEditing(true)} className={className} />
+    )
+  return (
+    <Input
+      id={id}
+      type="datetime-local"
+      autoFocus={editing && !value}
+      value={toLocalInput(value)}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={() => setEditing(false)}
+      className={className}
+    />
+  )
 }

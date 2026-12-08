@@ -438,6 +438,7 @@ function EmployeeFiles({ employeeId, path, dir }: { employeeId: string; path: st
   }
   const permission = permOf(path)
 
+  const note = `Private to ${emp?.data.name ?? 'this employee'}'s sessions and admins. You see what it shared with you; files others shared with it appear under /shared (admins only).`
   return (
     <>
       <nav
@@ -515,10 +516,7 @@ function EmployeeFiles({ employeeId, path, dir }: { employeeId: string; path: st
             onEntries={onEntries}
           />
         </div>
-        <p className="mt-auto px-1 text-tiny text-fg-quaternary">
-          Private to {emp?.data.name ?? 'this employee'}'s sessions and admins. You see what it shared with you; files others
-          shared with it appear under /shared (admins only).
-        </p>
+        <p className="mt-auto px-1 text-tiny text-fg-quaternary max-md:hidden">{note}</p>
       </nav>
       <section className="flex min-w-0 flex-1 flex-col md:overflow-hidden">
         <Crumbs employeeId={employeeId} name={emp?.data.name ?? employeeId} path={path} dir={dir} />
@@ -529,6 +527,10 @@ function EmployeeFiles({ employeeId, path, dir }: { employeeId: string; path: st
             ) : (
               <FileView key={path} employeeId={employeeId} path={path} permission={permission} canWrite={canWrite(path)} />
             )}
+            {/* On a phone the tree above scrolls in a short box: the note would be cut off there. */}
+            <p className="mt-6 text-micro text-fg-quaternary md:hidden" data-testid="files-note">
+              {note}
+            </p>
           </div>
         </div>
       </section>

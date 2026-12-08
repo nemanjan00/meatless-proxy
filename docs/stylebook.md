@@ -74,7 +74,7 @@ small coloured icon in front of the title, never a coloured row.
 | State      | Colour                 | Icon (lucide)      |
 |------------|------------------------|--------------------|
 | queued     | text quaternary        | `circle-dashed`    |
-| running    | yellow `#f0bf00`       | `circle-dot` (animated) |
+| running    | yellow `#f0bf00` (dark); `#a87f00` in light mode, for 3:1 on white | `circle-dot` (animated) |
 | suspended / waiting | blue `#4ea7fc` | `circle-pause`     |
 | paused     | orange `#fc7840`       | `circle-alert`     |
 | completed  | indigo `#5e6ad2`       | `circle-check`     |
@@ -263,7 +263,7 @@ shadcn has no slot for.
   --bg-level-2: #f4f4f4;
   --bg-level-3: #f0f0f0;
   --accent-tint: #f1f1ff;
-  --status-running: #f0bf00;
+  --status-running: #a87f00;
   --status-waiting: #4ea7fc;
   --status-paused: #fc7840;
   --status-completed: #5e6ad2;
@@ -271,6 +271,7 @@ shadcn has no slot for.
 }
 
 .dark {
+  --status-running: #f0bf00;
   --background: #08090a;
   --foreground: #f7f8f8;
   --card: #0f1011;

@@ -39,13 +39,16 @@ export function FeatureSettings() {
           <div key={f.name} className="flex items-start gap-3 border-b px-3 py-3 last:border-0" data-testid="feature-row">
             <div className="min-w-0 flex-1">
               <label htmlFor={`feature-${f.name}`} className="text-fg-secondary">
-                {f.label} <code className="ml-1 font-mono text-micro text-fg-quaternary">{f.name}</code>
+                {f.label}
               </label>
               <p className="text-mini text-fg-tertiary">{f.description}</p>
               <p className="text-micro text-fg-quaternary">
                 {f.enabled ? 'When off: ' : 'Off: '}
                 {f.whenOff}
                 {f.override !== null && ` Default: ${f.default ? 'on' : 'off'}.`}
+              </p>
+              <p className="mt-0.5 text-tiny text-fg-quaternary" title="Its name in FEATURES_OFF and the API">
+                In FEATURES_OFF: <code className="font-mono">{f.name}</code>
               </p>
             </div>
             {f.override !== null && (

@@ -22,7 +22,7 @@ import { LinksGraph } from '@/components/links-graph.tsx'
 import { RepoLinks } from '@/components/links.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { SplitView } from '@/components/split-view.tsx'
-import { PersonAvatar } from '@/components/people.tsx'
+import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { BranchPatternSection } from '@/components/branch-pattern.tsx'
 import { ProjectPeopleSection } from '@/components/project-people.tsx'
 import { ProjectReadme } from '@/components/project-readme.tsx'
@@ -393,7 +393,6 @@ export function RecordDetailPage(props: { kind?: string; title?: string; basePat
         sideMax={460}
         main={
           <div className="mx-auto max-w-[720px] px-6 pt-8 pb-16">
-            <div className="mb-1 font-mono text-micro text-fg-quaternary">{r.id}</div>
             <h2 className="mb-2 text-title3 font-semibold">{title}</h2>
             {recordSubtitle(kind, r.data) && kind !== 'memory' && (
               <p className="mb-6 text-regular text-fg-tertiary">{recordSubtitle(kind, r.data)}</p>
@@ -494,8 +493,10 @@ export function RecordDetailPage(props: { kind?: string; title?: string; basePat
                   to={hrefFor(l.record.kind, l.record.id)}
                   className="flex h-7 items-center gap-2 rounded-md px-1 hover:bg-secondary"
                 >
-                  {l.record.kind === 'contact' ? (
-                    <PersonAvatar name={name} className="size-4" />
+                  {l.record.kind === 'contact' && (l.record.data as { kind?: string }).kind === 'ai' ? (
+                    <EmployeeAvatar name={name} className="size-4" />
+                  ) : l.record.kind === 'contact' ? (
+                    <PersonAvatar name={name} contactId={l.record.id} className="size-4" />
                   ) : (
                     <span className="size-1.5 shrink-0 rounded-full bg-[var(--indigo)]" />
                   )}
@@ -504,7 +505,7 @@ export function RecordDetailPage(props: { kind?: string; title?: string; basePat
                 </Link>
               )
             })}
-            <div className="mt-6 text-micro text-fg-quaternary">
+            <div className="mt-6 text-micro text-fg-quaternary" title={r.id}>
               v{r.version} · updated {timeAgo(r.updatedAt)} ago
             </div>
           </aside>
@@ -524,9 +525,9 @@ function ProjectRepositories({ data, className }: { data: Record<string, unknown
     <section className={className} data-testid="project-repositories">
       <SectionTitle className="mb-1">Repositories</SectionTitle>
       {repos.map((r) => (
-        <div key={r.url} className="flex h-8 min-w-0 items-center gap-2 border-b last:border-0">
+        <div key={r.url} className="flex min-h-8 min-w-0 items-center gap-2 border-b py-1 last:border-0">
           <GitBranch className="size-4 shrink-0 text-fg-tertiary" />
-          <RepoLinks repo={r} />
+          <RepoLinks repo={r} wrap />
         </div>
       ))}
     </section>

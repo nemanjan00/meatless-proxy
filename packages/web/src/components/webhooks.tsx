@@ -54,7 +54,7 @@ function WebhooksSection({ employeeId }: { employeeId: string }) {
     <section data-testid="webhooks">
       <div className="mb-2 flex items-center gap-2">
         <SectionTitle>Webhooks</SectionTitle>
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setEditing('new')}>
+        <Button size="sm" variant="outline" className="ml-auto" onClick={() => setEditing('new')}>
           <Plus /> Add webhook
         </Button>
       </div>

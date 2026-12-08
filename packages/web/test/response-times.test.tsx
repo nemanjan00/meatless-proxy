@@ -38,7 +38,7 @@ describe('Usage → Activity: response times', () => {
           .textContent!.replace(/,/g, ''),
       )
     const week = asked()
-    fireEvent.click(screen.getByRole('button', { name: '90 days' }))
+    fireEvent.click(screen.getByRole('button', { name: '90d' }))
     await waitFor(() => expect(asked()).toBeGreaterThan(week))
   })
 

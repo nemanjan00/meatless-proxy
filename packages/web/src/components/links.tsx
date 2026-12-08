@@ -1,6 +1,6 @@
 import type { ApiClient, EventSubject } from '@mp/api'
 import type { MouseEvent, ReactNode } from 'react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link } from 'react-router'
 import { useDeploymentNetwork } from '@/lib/auth.tsx'
 import { useOptionalApi } from '@/lib/api.tsx'
@@ -182,13 +182,32 @@ export function HandleLink({ handle, className }: { handle: { system: string; id
  * GitLab (pull requests and Actions on its GitHub); a local one points at the project's Repository
  * section. The raw URL is in the tooltip.
  */
+/** A long address that may wrap after its separators (`/`, `.`, `:`, `-`, `?`, `&`), not in the middle of a word. */
+export function WrapUrl({ text }: { text: string }) {
+  const parts = text.split(/(?<=[/.:?&=-])/)
+  return (
+    <>
+      {parts.map((p, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the parts are positional
+        <Fragment key={i}>
+          {p}
+          {i < parts.length - 1 && <wbr />}
+        </Fragment>
+      ))}
+    </>
+  )
+}
+
 export function RepoLinks({
   repo,
   projectId,
   compact = false,
+  wrap = false,
   className,
 }: {
   repo: { url: string; httpUrl?: string }
+  /** Wrap a long address at its slashes and dots instead of cutting it off (a project's own page). */
+  wrap?: boolean
   /** The project, when this isn't its own page: a local repository links to its page's Repository section. */
   projectId?: string
   /** Only the repository's own link. */
@@ -201,12 +220,17 @@ export function RepoLinks({
   return (
     <span className={cn('flex min-w-0 items-center gap-2', className)} data-testid="repo-links">
       {v.href ? (
-        <ChatLink href={v.href} title={v.raw} className="min-w-0 truncate font-mono text-micro" testId="repo-link">
-          {v.label}
+        <ChatLink
+          href={v.href}
+          title={v.raw}
+          className={cn('min-w-0 font-mono text-micro', wrap ? 'break-words' : 'truncate')}
+          testId="repo-link"
+        >
+          {wrap ? <WrapUrl text={v.label} /> : v.label}
         </ChatLink>
       ) : (
-        <span className="min-w-0 truncate font-mono text-micro text-fg-secondary" title={v.raw}>
-          {v.label}
+        <span className={cn('min-w-0 font-mono text-micro text-fg-secondary', wrap ? 'break-words' : 'truncate')} title={v.raw}>
+          {wrap ? <WrapUrl text={v.label} /> : v.label}
         </span>
       )}
       {v.local && !compact && <span className="shrink-0 text-micro text-fg-quaternary">hosted here</span>}
