@@ -1,7 +1,8 @@
-import type { Access, ApiRecord, ContactData, CreatedApiToken, EmployeeData, SecretScope } from '@mp/api'
+import type { Access, ApiRecord, CapturedSecretInfo, ContactData, CreatedApiToken, EmployeeData, SecretScope } from '@mp/api'
 import {
   Bell,
   Bot,
+  Check,
   ShieldCheck,
   CircleDollarSign,
   CirclePause,
@@ -371,6 +372,99 @@ function Employees() {
   )
 }
 
+/**
+ * Keys people pasted into messages (docs/spec.md "Keys pasted into messages"): saved as pending secrets, usable only
+ * on the sender's behalf until an admin keeps one for the employee (an employee secret, allowed in its environments)
+ * or deletes it. Names only, never values.
+ */
+function PastedKeys({ onKept }: { onKept(): void }) {
+  const api = useApi()
+  const { employees } = useEmployees()
+  const list = useLoad((a) => a.capturedSecrets(), [])
+  useLiveReload(['records:captured_secret'], list.reload)
+  const [deleting, setDeleting] = useState<CapturedSecretInfo | null>(null)
+  const pending = (list.data ?? []).filter((c) => c.status === 'pending')
+  const decided = (list.data ?? []).filter((c) => c.status !== 'pending').slice(0, 10)
+  if (!pending.length && !decided.length) return null
+  const from = (c: CapturedSecretInfo) =>
+    `${c.contactName ?? 'someone unknown'} · ${c.source === 'chat' ? 'harness chat' : c.source.replace(/^integration:/, '')}${
+      c.employeeName ? ` → ${c.employeeName}` : ''
+    } · ${timeAgo(c.createdAt)} ago`
+  const keep = async (c: CapturedSecretInfo, employeeId?: string) => {
+    try {
+      const kept = await api.keepCapturedSecret(c.id, employeeId ? { employeeId } : {})
+      toast(`${kept.keptAs} kept`, { description: 'Now a secret of the employee, allowed in its environments.' })
+      list.reload()
+      onKept()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e))
+    }
+  }
+  return (
+    <div className="mb-6" data-testid="pasted-keys">
+      <SectionTitle className="mb-2">Keys pasted into messages</SectionTitle>
+      <p className="mb-3 text-mini text-fg-tertiary">
+        Taken out of the message and saved. The employee uses one only for the person who sent it until you keep it. Keys posted
+        in a channel should be rotated.
+      </p>
+      <div className="rounded-xl border">
+        {pending.map((c) => (
+          <div key={c.id} className="flex min-h-10 flex-wrap items-center gap-3 border-b px-3 py-1.5 last:border-0">
+            <KeyRound className="size-3.5 shrink-0 text-fg-tertiary" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-mono text-micro text-foreground">{c.name}</span>
+              <span className="block truncate text-micro text-fg-tertiary">
+                {from(c)}
+                {c.shared ? ' · posted in a channel: rotate it' : ''}
+              </span>
+            </span>
+            {c.employeeId ? (
+              <Button size="sm" variant="outline" onClick={() => keep(c)} aria-label={`Keep ${c.name}`}>
+                <Check /> Keep
+              </Button>
+            ) : (
+              <FormSelect
+                label={`Keep ${c.name} for`}
+                className="w-40"
+                value={'' as string}
+                placeholder="Keep for…"
+                onChange={(v) => keep(c, v)}
+                options={employees.map((e) => ({ value: e.id, label: e.data.name }))}
+              />
+            )}
+            <RowActions
+              label={`Actions for ${c.name}`}
+              actions={[{ label: 'Delete', icon: <Trash2 />, destructive: true, onSelect: () => setDeleting(c) }]}
+            />
+          </div>
+        ))}
+        {decided.map((c) => (
+          <div key={c.id} className="flex min-h-9 items-center gap-3 border-b px-3 py-1 text-fg-quaternary last:border-0">
+            <KeyRound className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate text-micro">
+              <span className="font-mono">{c.keptAs ?? c.name}</span> ·{' '}
+              {c.status === 'kept' ? `kept${c.decidedAt ? ` ${timeAgo(c.decidedAt)} ago` : ''}` : 'deleted'} · {from(c)}
+            </span>
+          </div>
+        ))}
+      </div>
+      <ConfirmDialog
+        open={!!deleting}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title={`Delete ${deleting?.name ?? 'the key'}?`}
+        description="Its value is deleted. It stays masked if it turns up again. Ask the sender to rotate it."
+        confirm="Delete"
+        onConfirm={async () => {
+          if (!deleting) return
+          await api.deleteCapturedSecret(deleting.id)
+          setDeleting(null)
+          list.reload()
+        }}
+      />
+    </div>
+  )
+}
+
 function Secrets() {
   const api = useApi()
   const { employees, name } = useEmployees()
@@ -402,6 +496,7 @@ function Secrets() {
         Secret values are injected into tool calls like environment variables. The model only sees names. Values can be written,
         never read back.
       </p>
+      <PastedKeys onKept={list.reload} />
       <div className={cn(!mobile && 'rounded-xl border', mobile && 'flex flex-col gap-2')} data-testid="secrets">
         {(list.data ?? []).map((s) =>
           mobile ? (

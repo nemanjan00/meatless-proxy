@@ -61,6 +61,8 @@ const HIDDEN_KINDS = new Set<string>([
 for (const k of ['chat_attachment', 'image_description']) HIDDEN_KINDS.add(k)
 // Integration users without a contact (names, emails): admins, through /api/identity (src/integrations/identity-routes.ts).
 HIDDEN_KINDS.add('identity_link')
+// Keys pasted into messages have their own API (src/captured-secrets.ts): admins and the sender only.
+HIDDEN_KINDS.add('captured_secret')
 // Scheduled tasks have their own API (src/schedules), which hides a private (DM) session's tasks from non-members.
 HIDDEN_KINDS.add('scheduled_task')
 // Webhooks have their own admin API (src/webhooks), which checks their auth and rules.

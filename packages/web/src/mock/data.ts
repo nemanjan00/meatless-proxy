@@ -23,6 +23,7 @@ import type {
   RunData,
   RunState,
   SecretInfo,
+  CapturedSecretInfo,
   SessionData,
   SkillData,
   SubscriptionData,
@@ -53,6 +54,8 @@ export interface MockDb {
   usage: UsageData[]
   files: Map<string, Map<string, FileContent>>
   secrets: SecretInfo[]
+  /** Keys pasted into messages, saved as pending secrets (never values). */
+  capturedSecrets: CapturedSecretInfo[]
   control: ControlState
   inbox: InboxItem[]
   /** What each live run is doing, for the Now page. */
@@ -332,6 +335,7 @@ export function createMockDb(opts: { now?: number } = {}): MockDb {
     usage: [],
     files: new Map(),
     secrets: [],
+    capturedSecrets: [],
     control: { paused: false },
     inbox: [],
     steps: new Map(),
@@ -2787,6 +2791,35 @@ if __name__ == "__main__":
     60 * 24,
   )
   file(EMP.support, '/notes/sso.md', '# SSO notes\n\nCustomers on the old IdP need to re-link.\n', 60 * 30)
+
+  // ── keys pasted into messages (names only) ──
+  db.capturedSecrets = [
+    {
+      id: mockId('cps', 1),
+      name: 'OPENAI_API_KEY',
+      status: 'pending',
+      employeeId: EMP.billing,
+      employeeName: 'Billing',
+      contactId: CON.ana,
+      contactName: 'Ana',
+      detected: 'openai',
+      source: 'integration:slack',
+      shared: false,
+      createdAt: at(35),
+    },
+    {
+      id: mockId('cps', 2),
+      name: 'API_TOKEN',
+      status: 'pending',
+      employeeId: null,
+      contactId: CON.bob,
+      contactName: 'Bob',
+      detected: 'generic',
+      source: 'chat',
+      shared: true,
+      createdAt: at(60 * 5),
+    },
+  ]
 
   // ── secrets (names only) ──
   db.secrets = [
