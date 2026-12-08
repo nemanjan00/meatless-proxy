@@ -11,8 +11,21 @@ export interface SessionEnvMeta {
   image?: string
   profile?: string
   desktop?: boolean
-  checkouts?: { key: string; path: string }[]
+  checkouts?: { key: string; path: string; ref?: string; writable?: boolean }[]
   services?: string[]
+  /** Whether the employee's files are mounted at /files. */
+  files?: boolean
+  /** The secrets set as its environment variables, by name. */
+  secrets?: string[]
+  /** Files shared with the employee, at `/shared/<owner><path>`. */
+  shared?: { owner: string; path: string; writable?: boolean }[]
+  /** Start commands (env.up `start`), and the main container's start time they were last launched for. */
+  start?: string[]
+  startFor?: string
+  /** Exempt from the idle stop while its session isn't abandoned (env.up `keepAlive`). */
+  keepAlive?: boolean
+  /** Web terminal sessions opened to it, newest last (the last `MAX_TERMINAL_RECORDS`). */
+  terminals?: { by: string; name: string; startedAt: string; endedAt?: string; durationMs?: number; reason?: string }[]
 }
 
 export const sessionEnvOf = (s: Session | null | undefined): SessionEnvMeta | null => {

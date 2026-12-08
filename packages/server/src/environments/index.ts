@@ -1,5 +1,5 @@
 import type * as Api from '@mp/api'
-import { DESKTOP_PORTS, type EnvInfo, type EnvStats, type ImageInfo } from '@mp/containers'
+import { DESKTOP_PORTS, startLogs, type EnvInfo, type EnvStats, type ImageInfo } from '@mp/containers'
 import {
   ConflictError,
   DeniedError,
@@ -15,14 +15,18 @@ import { createRedactor } from '@mp/secrets'
 import type { Run, Session } from '@mp/sessions'
 import { DEFAULT_ENV_PROFILES, type EnvProfile } from '@mp/stdlib'
 import type { Actor } from '@mp/store'
-import { Hono } from 'hono'
+import { Hono, type MiddlewareHandler } from 'hono'
+import type { UpgradeWebSocket } from 'hono/ws'
 import { type Principal, principalOf, viewerOf } from '../auth/guard.ts'
 import type { ChatVisibility } from '../auth/visibility.ts'
 import { envSecretValues } from '../env-secrets.ts'
 import type { Services } from '../services.ts'
-import { ENV_USED_TOPIC, mayControlEnv, requestersOf, sessionEnvOf } from './access.ts'
+import { ENV_USED_TOPIC, mayControlEnv, requestersOf, sessionEnvOf, type SessionEnvMeta } from './access.ts'
+import { patchSessionEnv, type TerminalSessions } from './terminal.ts'
 
 export { ENV_USED_TOPIC, mayControlEnv, requestersOf, sessionEnvOf } from './access.ts'
+export { EnvironmentKeeper, keepEnvironments } from './keeper.ts'
+export { TerminalSessions, patchSessionEnv } from './terminal.ts'
 
 /** How often metrics are sampled while someone watches. */
 export const STATS_INTERVAL_MS = 5000
@@ -217,6 +221,7 @@ export class EnvironmentViews {
     private s: Services,
     private visibility: ChatVisibility,
     private monitor: EnvironmentMonitor,
+    private terminals: TerminalSessions | null = null,
   ) {}
 
   /**
@@ -321,6 +326,14 @@ export class EnvironmentViews {
     const profile = profileOf(this.profiles(), meta?.profile, image)
     const exec = this.monitor.execOf(info.id)
     const lastRun = runs.at(-1)
+    const abandoned = session?.data.status === 'abandoned'
+    const keepAsked = meta?.keepAlive === true
+    const keepAlive = keepAsked && !abandoned
+    const terminalRefusal = this.terminals
+      ? info.status !== 'running'
+        ? 'the environment is not running'
+        : await this.terminals.refusal(p, session)
+      : 'web terminals are off'
     return {
       envId: info.id,
       name: info.name,
@@ -361,7 +374,82 @@ export class EnvironmentViews {
       stats: this.monitor.statsOf(info.id) as Api.EnvironmentStats | null,
       canStop: control,
       canControl: control && info.desktop === true,
+      mounts: await this.mounts(meta, employeeId),
+      secretNames: Array.isArray(meta?.secrets) ? meta.secrets.filter((x) => typeof x === 'string') : [],
+      start: Array.isArray(meta?.start) ? meta.start.filter((x) => typeof x === 'string') : [],
+      keepAlive,
+      ...(keepAsked && abandoned ? { keepAliveNote: 'not kept alive: its session is abandoned' } : {}),
+      canKeepAlive: p.access === 'admin' || (control && keepAsked),
+      terminal: {
+        allowed: !terminalRefusal && (this.terminals?.countOf(info.id) ?? 0) < (this.terminals?.max ?? 0),
+        ...(terminalRefusal
+          ? { reason: terminalRefusal }
+          : (this.terminals?.countOf(info.id) ?? 0) >= (this.terminals?.max ?? 0)
+            ? { reason: `${this.terminals?.max} terminals are already open` }
+            : {}),
+        open: this.terminals?.countOf(info.id) ?? 0,
+        max: this.terminals?.max ?? 0,
+        idleMinutes: this.terminals?.idleMinutes ?? 0,
+        ...(p.access === 'admin' && Array.isArray(meta?.terminals) ? { recent: meta.terminals } : {}),
+      },
     }
+  }
+
+  /**
+   * Every mount as the page lists it: checkouts (`/workspace`, `/repos/<name>`) and refs' copies, the
+   * employee's files, files shared with it, and the git history. Host paths are never shown.
+   */
+  private async mounts(meta: SessionEnvMeta | null, employeeId: string | undefined): Promise<Api.EnvironmentMount[]> {
+    if (!meta) return []
+    const out: Api.EnvironmentMount[] = []
+    const checkouts = Array.isArray(meta.checkouts) ? meta.checkouts : []
+    for (const c of checkouts) {
+      const ref = typeof c.ref === 'string' ? c.ref : undefined
+      out.push({
+        target: String(c.path),
+        kind: ref ? 'ref' : 'checkout',
+        source: ref ? `${c.key} @ ${ref}` : String(c.key),
+        mode: c.writable === false ? 'ro' : 'rw',
+        persists: true,
+      })
+    }
+    const employee = employeeId ? await this.s.directory.employees.get(employeeId) : null
+    if (meta.files && employeeId)
+      out.push({
+        target: '/files',
+        kind: 'files',
+        source: `${employee?.data.name ?? 'the employee'}'s files`,
+        mode: 'rw',
+        persists: true,
+        browse: `/files?employee=${encodeURIComponent(employeeId)}&path=/`,
+      })
+    for (const sh of Array.isArray(meta.shared) ? meta.shared : []) {
+      if (typeof sh?.owner !== 'string' || typeof sh.path !== 'string') continue
+      const owner = await this.s.directory.employees.get(sh.owner)
+      const sub = sh.path === '/' ? '' : sh.path.replace(/\/+$/, '')
+      out.push({
+        target: `/shared/${sh.owner}${sub}`,
+        kind: 'shared',
+        source: `${owner?.data.name ?? sh.owner}'s ${sub || '/'}`,
+        mode: sh.writable ? 'rw' : 'ro',
+        persists: true,
+        ...(employeeId
+          ? {
+              browse: `/files?employee=${encodeURIComponent(employeeId)}&path=${encodeURIComponent(`/shared/${sh.owner}${sub}`)}`,
+            }
+          : {}),
+        ...(owner ? { owner: { id: owner.id, name: owner.data.name } } : {}),
+      })
+    }
+    if (checkouts.length)
+      out.push({
+        target: '.git of each repository',
+        kind: 'git',
+        source: "git history (the employee's mirror)",
+        mode: 'ro',
+        persists: true,
+      })
+    return out
   }
 
   /** The image as the page shows it, from a (cached) inspection. */
@@ -452,7 +540,7 @@ function latest(times: (string | null | undefined)[]): string {
 
 /** Whether an environment counts as idle for Stop idle: running, not busy, and quiet for `idleMs`. */
 export function isIdle(e: Api.Environment, now: number, idleMs: number): boolean {
-  return e.status === 'running' && !e.busy && now - Date.parse(e.lastActiveAt) >= idleMs
+  return e.status === 'running' && !e.busy && !e.keepAlive && now - Date.parse(e.lastActiveAt) >= idleMs
 }
 
 /** The note a session gets when someone stops its environment. */
@@ -515,8 +603,8 @@ const HARNESS: Principal = { contactId: 'system', name: 'The harness', access: '
 
 /**
  * Stops every environment idle for `minutes` or more by itself (docs/spec.md "Environments"): not busy
- * (no `env.exec`, no run in progress, nobody looking at its preview or desktop), private sessions'
- * included. Each session is told why. Returns the environments stopped.
+ * (no `env.exec`, no run in progress, nobody looking at its preview or desktop or in a terminal), not kept
+ * alive, private sessions' included. Each session is told why. Returns the environments stopped.
  */
 export async function stopIdleEnvironments(s: Services, views: EnvironmentViews, minutes: number): Promise<string[]> {
   const now = s.clock.now()
@@ -611,7 +699,11 @@ async function noteInSession(s: Services, sessionId: string, text: string, key: 
  * `GET /api/environments/:id/logs` and `…/processes`.
  * The desktop token is in src/previews (it belongs to the preview origin).
  */
-export function environmentRoutes(s: Services, views: EnvironmentViews): Hono {
+export function environmentRoutes(
+  s: Services,
+  views: EnvironmentViews,
+  terminal?: { sessions: TerminalSessions; upgrade: UpgradeWebSocket },
+): Hono {
   const app = new Hono()
 
   app.get('/api/environments', async (c) => {
@@ -666,10 +758,85 @@ export function environmentRoutes(s: Services, views: EnvironmentViews): Hono {
     return c.json(out)
   })
 
+  app.post('/api/environments/:id/keep-alive', async (c) => {
+    const p = principalOf(c)
+    const hit = await views.require(p, c.req.param('id'))
+    const body = ((await c.req.json().catch(() => ({}))) ?? {}) as { keepAlive?: unknown }
+    if (typeof body.keepAlive !== 'boolean') throw new ValidationError('keepAlive must be true or false')
+    if (!hit.session) throw new ValidationError('this environment belongs to no session')
+    // Admins turn it on or off; the session's requester may only turn it off.
+    if (p.access !== 'admin' && (body.keepAlive || !(await mayControlEnv(s, p, hit.session))))
+      throw new DeniedError(
+        body.keepAlive ? 'only admins can keep an environment alive' : "only admins and the person the session's work is for can",
+      )
+    const keepAlive = body.keepAlive
+    const done = await patchSessionEnv(
+      s,
+      hit.session.id,
+      hit.info.id,
+      (env) => {
+        const { keepAlive: _k, ...rest } = env
+        return keepAlive ? { ...rest, keepAlive: true } : rest
+      },
+      // Off, the session's next env.up doesn't ask for it again by itself.
+      (meta) => ({ ...meta, envKeepAlive: keepAlive }),
+    )
+    if (!done) throw new NotFoundError('environment', hit.info.id)
+    s.logger.info('environment keep-alive changed', { envId: hit.info.id, sessionId: hit.session.id, keepAlive, by: p.contactId })
+    s.bus.publish('env.changed', { sessionId: hit.session.id, envId: hit.info.id, op: 'up' })
+    return c.json({ envId: hit.info.id, keepAlive })
+  })
+
+  if (terminal) {
+    // The web terminal: an authenticated WebSocket on the harness's own origin (the preview origins are refused
+    // before any route, and cross-site upgrades by the CSRF guard). Checked before the upgrade.
+    const check: MiddlewareHandler = async (c, next) => {
+      const p = principalOf(c)
+      const hit = await views.require(p, c.req.param('id') ?? '')
+      await terminal.sessions.check(p, hit)
+      c.set('terminalHit' as never, hit as never)
+      await next()
+    }
+    app.get(
+      '/api/environments/:id/terminal',
+      check,
+      terminal.upgrade((c) => {
+        const p = principalOf(c)
+        const hit = c.get('terminalHit' as never) as unknown as { info: EnvInfo; session: Session | null }
+        const size = (k: string, d: number, max: number) => {
+          const v = Number(c.req.query(k))
+          return Number.isInteger(v) && v >= 1 && v <= max ? v : d
+        }
+        let conn: { message(text: string): void; close(): void } | null = null
+        return {
+          onOpen: (_evt, ws) => {
+            conn = terminal.sessions.attach(
+              p,
+              hit,
+              { send: (text) => ws.send(text), close: (code, reason) => ws.close(code, reason) },
+              { cols: size('cols', 80, 1000), rows: size('rows', 24, 500) },
+            )
+          },
+          onMessage: (evt) => conn?.message(typeof evt.data === 'string' ? evt.data : String(evt.data)),
+          onClose: () => conn?.close(),
+          onError: () => conn?.close(),
+        }
+      }),
+    )
+  }
+
   app.get('/api/environments/:id/logs', async (c) => {
     const hit = await views.require(principalOf(c), c.req.param('id'))
     const tail = Math.min(Math.max(1, Number(c.req.query('tail') ?? 300) || 300), 5000)
-    const logs = (await secretsRedactor(s, hit.session))(await s.containers!.logs(hit.info.id, { tail }))
+    const meta = sessionEnvOf(hit.session)
+    // The start commands' output is in their own logs, inside the environment.
+    const started =
+      meta?.start?.length && hit.info.status === 'running'
+        ? await startLogs(s.containers!, hit.info.id, Math.min(tail, 1000)).catch(() => '')
+        : ''
+    const logs = (await secretsRedactor(s, hit.session))(
+      (await s.containers!.logs(hit.info.id, { tail })) + (started ? `\n${started}` : ''),
+    )
     // Keep the end: that's where the news is.
     return c.json({ envId: hit.info.id, logs: logs.length > 200_000 ? logs.slice(-200_000) : logs })
   })

@@ -240,6 +240,8 @@ export const GUARD_RULES: GuardRule[] = [
   // a desktop's viewer is for members (control: admins and the requester, checked by the handler too).
   { method: 'POST', path: '/api/environments/:id/stop', need: 'member' },
   { method: 'POST', path: '/api/environments/:id/desktop', need: 'member' },
+  // Keep-alive: admins turn it on or off, the session's requester only off (checked by the handler).
+  { method: 'POST', path: '/api/environments/:id/keep-alive', need: 'member' },
   { method: 'POST', path: '/api/runs/:id/pause', need: 'member', check: all(readableRun, ownRun) },
   { method: 'POST', path: '/api/runs/:id/resume', need: 'member', check: all(readableRun, ownRun) },
   { method: 'POST', path: '/api/runs/:id/cancel', need: 'member', check: all(readableRun, ownRun) },

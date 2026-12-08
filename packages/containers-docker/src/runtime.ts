@@ -14,6 +14,7 @@ import {
   invalidEntryPath,
   invalidExpose,
   invalidNetworkSpec,
+  invalidTerminalSize,
   invalidVolumeMounts,
   type ContainerProcesses,
   type ContainerRuntime,
@@ -30,6 +31,8 @@ import {
   type PreviewTarget,
   type Process,
   type RuntimeFeatures,
+  type TerminalOptions,
+  type TerminalProcess,
 } from '@mp/containers'
 import {
   ConflictError,
@@ -976,6 +979,142 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
           await Promise.race([exited, new Promise((r) => setTimeout(r, KILL_WAIT_MS))])
         },
       }
+    },
+
+    async terminal(envId, cmd, o: TerminalOptions = {}): Promise<TerminalProcess> {
+      if (!cmd.length) throw new ValidationError('terminal needs a command')
+      const cols = o.cols ?? 80
+      const rows = o.rows ?? 24
+      const bad = invalidTerminalSize(cols, rows)
+      if (bad) throw new ValidationError(bad)
+      const container = docker.getContainer(envId)
+      // The process reports its pid first (so `kill` can reach it), then becomes the command, on a TTY.
+      const marker = `mp-pid-${randomBytes(6).toString('hex')}:`
+      let exec: Awaited<ReturnType<typeof container.exec>>
+      let stream: NodeJS.ReadWriteStream & { destroy?(): void }
+      try {
+        exec = await container.exec({
+          Cmd: ['sh', '-c', `echo "${marker}$$"; exec "$@"`, 'sh', ...cmd],
+          AttachStdin: true,
+          AttachStdout: true,
+          AttachStderr: true,
+          Tty: true,
+          Env: envList({ TERM: 'xterm-256color', ...o.env }),
+          ...(o.workdir ? { WorkingDir: o.workdir } : {}),
+        })
+        stream = (await exec.start({ hijack: true, stdin: true, Tty: true })) as unknown as NodeJS.ReadWriteStream & {
+          destroy?(): void
+        }
+      } catch (e) {
+        throw mapError(e, `environment ${envId}`)
+      }
+      const resize = async (c: number, r: number) => {
+        const badSize = invalidTerminalSize(c, r)
+        if (badSize) throw new ValidationError(badSize)
+        if (ended || !exec.resize) return
+        await exec.resize({ h: r, w: c }).catch((e) => log.debug('terminal resize failed', { env: envId, err: errorMessage(e) }))
+      }
+      let resolvePid!: (pid: number | null) => void
+      const pid = new Promise<number | null>((r) => {
+        resolvePid = r
+      })
+      const decoder = new StringDecoder('utf8')
+      let head = ''
+      let headDone = false
+      let ended = false
+      let killed = false
+      stream.on('data', (chunk: Buffer) => {
+        const text = decoder.write(chunk)
+        if (headDone) {
+          if (text) o.onOutput?.(text)
+          return
+        }
+        head += text
+        const nl = head.indexOf('\n')
+        if (nl < 0 && head.length <= 256) return
+        headDone = true
+        const first = (nl >= 0 ? head.slice(0, nl) : head).replace(/\r$/, '')
+        const n = first.startsWith(marker) ? Number(first.slice(marker.length)) : Number.NaN
+        resolvePid(Number.isInteger(n) && n > 0 ? n : null)
+        const rest = first.startsWith(marker) ? head.slice(nl + 1) : head
+        head = ''
+        if (rest) o.onOutput?.(rest)
+      })
+      const exited = new Promise<{ exitCode: number | null }>((resolve) => {
+        const done = async () => {
+          if (ended) return
+          ended = true
+          resolvePid(null)
+          const tail = decoder.end()
+          if (tail) o.onOutput?.(tail)
+          if (killed) return resolve({ exitCode: null })
+          try {
+            resolve({ exitCode: (await exec.inspect()).ExitCode ?? null })
+          } catch {
+            resolve({ exitCode: null })
+          }
+        }
+        stream.on('end', done)
+        stream.on('close', done)
+        stream.on('error', done)
+      })
+      await resize(cols, rows)
+      return {
+        exited,
+        resize,
+        write(data) {
+          if (ended) return Promise.reject(new ConflictError('the process has ended'))
+          return new Promise<void>((resolve, reject) => {
+            stream.write(typeof data === 'string' ? data : Buffer.from(data), (e) =>
+              e ? reject(mapError(e, 'stdin')) : resolve(),
+            )
+          })
+        },
+        end() {
+          if (!ended) stream.end()
+        },
+        async kill() {
+          if (ended) return
+          killed = true
+          const p = await Promise.race([pid, new Promise<null>((r) => setTimeout(() => r(null), KILL_WAIT_MS))])
+          if (p)
+            await runtime
+              .exec(envId, ['sh', '-c', 'kill -HUP -- "-$1" 2>/dev/null; kill -KILL "$1" 2>/dev/null; true', 'sh', String(p)], {
+                timeoutMs: KILL_WAIT_MS,
+              })
+              .catch((e) => log.warn('could not kill a terminal', { env: envId, err: errorMessage(e) }))
+          stream.destroy?.()
+          await Promise.race([exited, new Promise((r) => setTimeout(r, KILL_WAIT_MS))])
+        },
+      }
+    },
+
+    async startEnv(envId) {
+      const name = envName(envId)
+      let list: ContainerSummaryLike[]
+      try {
+        list = await docker.listContainers({ all: true, filters: { label: [`${LABEL_MANAGED}=true`, `${LABEL_ENV}=${name}`] } })
+      } catch (e) {
+        throw mapError(e, `environment ${envId}`)
+      }
+      const mine = list.filter((c) => owns(c.Labels))
+      if (!mine.some((c) => c.Labels[LABEL_ROLE] === 'main')) throw new NotFoundError('environment', envId)
+      // The way out and the preview forwarder first, then services, the main container, and the desktop in its namespace.
+      const order = (c: ContainerSummaryLike) =>
+        ({ proxy: 0, [PREVIEW_SUFFIX]: 1, service: 2, main: 3, [DESKTOP_SUFFIX]: 4 })[c.Labels[LABEL_ROLE] ?? ''] ?? 5
+      for (const c of mine.sort((a, b) => order(a) - order(b))) {
+        if (c.State === 'running') continue
+        try {
+          await docker.getContainer(c.Id).start()
+        } catch (e) {
+          // 304: already started.
+          if (statusOf(e) !== 304) throw mapError(e, `container ${c.Names[0] ?? c.Id} of ${envId}`)
+        }
+      }
+      log.info('environment started again', { env: name })
+      const info = await runtime.getEnv(envId)
+      if (!info) throw new NotFoundError('environment', envId)
+      return info
     },
 
     async copyIn(envId, dir, entries) {

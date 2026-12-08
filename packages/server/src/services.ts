@@ -959,6 +959,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         ...(config.ENV_DEFAULT_PROFILE ? { envDefaultProfile: config.ENV_DEFAULT_PROFILE } : {}),
         // Environments get the employee's own files at /files, when they are on disk here.
         ...(o.fileStorage ? {} : { filesDir: config.FILES_DIR }),
+        envKeepAliveMax: config.ENV_KEEP_ALIVE_MAX,
         toolsOnDemand: config.TOOLS_ON_DEMAND,
         codeMaxToolCalls: config.CODE_MAX_TOOL_CALLS,
       },

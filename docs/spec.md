@@ -2135,7 +2135,12 @@ person follows a project's contributing guide.
   the root of its [filesystem](#employee-filesystem), so `/files/a.zip` is
   `/a.zip` for `fs.*` and chat attachments. A build output copied there can be
   attached or shared at once, instead of being passed through `env.exec`'s
-  output. Files shared with the employee (`/shared`) are not mounted.
+  output. Files shared with the employee are mounted at
+  `/shared/<owner>/<path>` (the same paths as for `fs.*`), read-only, or
+  read-write for a `write` grant; dangling grants and paths that would leave
+  the owner's directory are skipped, and a grant inside a wider one that gives
+  no more is reached through it. Grants made while the environment runs need
+  a restart.
 - Resource limits (CPU, memory, time) apply per environment.
 - **Names and labels.** Every container, network and volume is named
   `mp-<employee>-<session>-…` and labelled with the employee and session, so
@@ -2239,6 +2244,108 @@ page). It's for trusted employees only.
   and the result then says to redirect it to a file (`> /files/out.txt`, or in
   `/workspace`) and read ranges with `fs.read` or `git.read_file`.
 
+#### What survives, and keeping an app running
+
+People use what an employee builds: a small web app it wrote and exposed for
+a preview, say. Only two things in an environment outlive it:
+
+- **The repositories** (`/workspace`, `/repos/<name>`: commit and push them
+  with `git.*`), and **`/files`**, the employee's filesystem.
+- Everything else is lost on `env.down`, `restart: true`, the idle stop or a
+  stopped container: packages installed outside them, files elsewhere, and
+  every running process. env.up's note says so, and so does the employee
+  prompt: for an app people keep using, put its code in `/files/<app>` or a
+  repository.
+
+To keep such an app up:
+
+- **`env.up { start: ["cd /files/todo-app && node server.js"] }`** runs each
+  command in the background after the environment starts and after every
+  restart, under a small `sh` supervisor in the main container
+  (`@mp/containers` `start.ts`). It restarts a command that exits, with a
+  backoff that doubles from 1 s to 60 s and starts over once a run lasted a
+  minute, and appends its output to a log in the container
+  (`/tmp/.mp-start/<n>.log`, cut when it passes 5 MB) that `env.logs` (as
+  `startLogs`) and the Environment page's logs show, masked like other output.
+  Each supervisor leads its own process group, so a new launch stops the old
+  commands with their children. On a running environment a different `start`
+  replaces the running ones (`[]` stops them) without a restart. Without
+  `start`, env.up uses the ones the session gave last (session meta
+  `envStart`), so a restart, or env.exec starting a stopped environment by
+  itself, brings the app back. A launch that fails is reported
+  (`start.error`) and doesn't undo the environment. At most 8 commands.
+- **`keepAlive: true`** exempts the environment from the idle stop while its
+  session isn't abandoned (`abandoned` is the closest a session gets to
+  archived; a `done` session's app stays up). An employee may keep at most
+  `ENV_KEEP_ALIVE_MAX` (default 3; 0 turns it off) environments alive at
+  once; env.up beyond that is refused and names them. Like `start`, it is
+  remembered for the session (`envKeepAlive`). The Environments page marks it
+  "kept alive"; an admin turns it on or off there
+  (`POST /api/environments/:id/keep-alive`), and the session's requester may
+  turn it off. Off, the session's next env.up doesn't ask for it by itself.
+- **Recovery.** Both are recorded on the environment (session meta `env.start`,
+  `env.startFor`: the main container's start time they were launched for, and
+  `env.keepAlive`). Where the workers run, a keeper looks at start and every
+  minute: a kept-alive environment that is stopped (a host reboot, a Docker
+  restart) is started again with what it was created with (the runtime's
+  `startEnv`: the proxy and preview sidecars, services, main container and
+  desktop, in that order), and a running environment whose container
+  started since its commands were launched gets them launched again. A
+  restart of the harness itself leaves the supervisors running in their
+  containers, so nothing is launched twice. Stopped environments that aren't
+  kept alive are left alone.
+
+#### The Environment page
+
+Each environment's sheet (the Environments page, a session's properties)
+has these tabs: Logs, Mounts, Processes, Terminal, Desktop, Metrics, Image and
+Details.
+
+- **Mounts** lists every mount as `target ← source` with its mode: each
+  checkout (`/workspace`, `/repos/<name>`, read-write) and read-only copy of a
+  ref, the employee's files (`/files ← Ana's files`, with a link to the Files
+  page there), files shared with the employee (`/shared/<owner>/…`, read-only
+  or read-write as the grant says, with a link), and the repositories' git
+  history (read-only). Host paths are never shown. Below it: the secret
+  **names** set as environment variables (never values), what survives a
+  restart (the repositories and `/files`, nothing else), and the start
+  commands and keep-alive state. Shared files are mounted when the
+  environment starts: a grant made later needs a restart.
+- **Desktop** shows the [desktop](#desktops) viewer (view-only, or control
+  for admins and the session's requester, as everywhere), or, without one,
+  says that `env.up { desktop: true }` starts one.
+
+#### Web terminal
+
+The Terminal tab opens an interactive shell in the environment's main
+container, in the browser (xterm.js), for looking around, reading logs or
+fixing something by hand.
+
+- **Transport.** A WebSocket on the harness's own origin,
+  `GET /api/environments/:id/terminal?cols=&rows=` (JSON text frames: `input`
+  and `resize` from the browser; `ready`, `output` and `exit` from the
+  server). It is never on a preview origin: the harness refuses preview hosts
+  and origins before any route, and cross-site upgrades with the CSRF guard.
+  The runtime's `terminal` runs `docker exec -it` with a pseudo-terminal
+  (`TERM=xterm-256color`, bash if the image has it, else sh, in `/workspace`
+  or `/files`), as the container's normal user, never root unless the image
+  runs as root.
+- **Who.** Admins only by default. `ENV_TERMINAL=requesters` also lets in the
+  person the session's work is for; `off` turns terminals off. Members,
+  viewers and anyone else get 403, checked before the upgrade.
+- **Secrets.** The harness never sends a secret to the terminal, but secrets
+  set with `env.up { secrets }` are the container's environment variables, so
+  anyone with a shell can read them (`env`). That is why terminals are for
+  admins unless a deployment decides otherwise.
+- **Limits.** At most `ENV_TERMINAL_MAX_SESSIONS` (2) terminals per
+  environment (429 beyond); one without input for `ENV_TERMINAL_IDLE_MINUTES`
+  (15) is closed; all close when the environment stops or the shell exits. An
+  open terminal counts as use of the environment for the idle stop.
+- **Audit.** Each terminal's start and end are recorded on the environment
+  (session meta `env.terminals`, the last 20: who, when, how long, why it
+  ended), logged, and published as `env.terminal`. Admins see them on the
+  Terminal tab. Keystrokes and output are not recorded.
+
 #### Live previews
 
 When an employee runs a project in its environment, people can watch it
@@ -2337,9 +2444,11 @@ screenshots.
 - **Idle environments stop by themselves.** One nobody used for
   `ENV_IDLE_STOP_MINUTES` (default 120; 0 turns it off) is stopped like Stop
   on the Environments page, checked every few minutes where the workers run.
-  Unused means no `env.exec`, no run of its session in progress, and nobody
+  Unused means no `env.exec`, no run of its session in progress, nobody
   looking at its preview or desktop (an open preview or desktop socket keeps
-  it up; a request counts as use). Private sessions' environments are
+  it up; every request to a preview counts as use), and no web terminal open.
+  A [kept-alive](#what-survives-and-keeping-an-app-running) environment is
+  never stopped for being idle. Private sessions' environments are
   included. The session gets a note saying why, and that `env.up` starts a new
   one; the repositories and `/files` are kept.
 
@@ -2377,8 +2486,9 @@ Open questions:
   others (Podman, Kubernetes, remote runners)?
 - Is one egress proxy shared by all environments (with per-environment
   allowlists), or does each environment get its own?
-- How long can an environment stay up, for example for someone to look at a
-  running preview?
+- Should kept-alive apps get a stable address of their own, beyond the
+  preview origin's per-environment one (which changes when the environment is
+  made anew)?
 - Housekeeping beyond idle environments (pruning worktrees and unused mirrors, dropping old
   ephemeral run entries) is left for later.
 

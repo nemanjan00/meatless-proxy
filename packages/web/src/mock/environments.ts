@@ -7,6 +7,7 @@ import {
   type EnvContainerProcesses,
   type EnvContainerStats,
   type Environment,
+  type EnvironmentMount,
   type EnvironmentsApi,
   type EnvironmentStats,
   type LiveTopic,
@@ -14,7 +15,7 @@ import {
   type RunData,
   type SessionData,
 } from '@mp/api'
-import { CON, type MockDb, SES } from './data.ts'
+import { CON, EMP, type MockDb, SES } from './data.ts'
 
 /** What the environments mock borrows from the mock API. */
 export interface MockEnvironmentsHelpers {
@@ -48,6 +49,17 @@ interface MockEnv {
   exec: Environment['exec']
   canStop: boolean
   canControl: boolean
+  /** Read-only copies of refs, next to the checkouts: `/repos/<name>@<ref>`. */
+  refs?: { key: string; ref: string; path: string }[]
+  /** Whether the employee's files are mounted at /files. */
+  files: boolean
+  /** Files shared with the employee: owner employee id, path in the owner's files, writable. */
+  shared?: { owner: string; path: string; writable: boolean }[]
+  secretNames: string[]
+  start: string[]
+  keepAlive: boolean
+  /** Whether the viewer may open a terminal (admins in the mock), and the terminal sessions so far. */
+  terminal: Environment['terminal']
   /** The base load of each container, so the numbers move around something plausible. */
   load: Record<string, { cpu: number; mem: number; limit: number | null; pids: number }>
   logs: string[]
@@ -92,6 +104,28 @@ function seed(db: MockDb): { envs: MockEnv[]; tick: number } {
       },
       canStop: true,
       canControl: true,
+      refs: [{ key: 'payments-api', ref: 'release-2.3', path: '/repos/payments-api@release-2.3' }],
+      files: true,
+      shared: [{ owner: EMP.infra, path: '/reports', writable: false }],
+      secretNames: ['NPM_TOKEN'],
+      start: ['cd /files/todo-app && node server.js'],
+      keepAlive: true,
+      terminal: {
+        allowed: true,
+        open: 0,
+        max: 2,
+        idleMinutes: 15,
+        recent: [
+          {
+            by: CON.dana,
+            name: 'Dana',
+            startedAt: new Date(now - 3 * 3600_000).toISOString(),
+            endedAt: new Date(now - 3 * 3600_000 + 7 * min).toISOString(),
+            durationMs: 7 * min,
+            reason: 'closed',
+          },
+        ],
+      },
       load: {
         main: { cpu: 86, mem: 1.3 * GIB, limit: 4 * GIB, pids: 38 },
         db: { cpu: 7, mem: 210 * MIB, limit: 4 * GIB, pids: 9 },
@@ -128,6 +162,11 @@ function seed(db: MockDb): { envs: MockEnv[]; tick: number } {
       exec: null,
       canStop: true,
       canControl: true,
+      files: true,
+      secretNames: [],
+      start: [],
+      keepAlive: false,
+      terminal: { allowed: true, open: 1, max: 2, idleMinutes: 15, recent: [] },
       load: {
         main: { cpu: 34, mem: 820 * MIB, limit: 2 * GIB, pids: 61 },
         desktop: { cpu: 6, mem: 96 * MIB, limit: 512 * MIB, pids: 7 },
@@ -157,6 +196,17 @@ function seed(db: MockDb): { envs: MockEnv[]; tick: number } {
       exec: { cmd: ['sh', '-c', 'du -xh /data | sort -h | tail -20'], startedAt: new Date(now - 6_000).toISOString() },
       canStop: false,
       canControl: false,
+      files: true,
+      secretNames: ['PGPASSWORD'],
+      start: [],
+      keepAlive: false,
+      terminal: {
+        allowed: false,
+        reason: 'Only admins can open a terminal in an environment.',
+        open: 0,
+        max: 2,
+        idleMinutes: 15,
+      },
       load: { main: { cpu: 12, mem: 180 * MIB, limit: null, pids: 4 } },
       logs: ['ssh staging-eu-1: connected', '/var/lib/docker 71G'],
       net: { rx: 1.4 * MIB, tx: 0.2 * MIB },
@@ -190,6 +240,11 @@ function seed(db: MockDb): { envs: MockEnv[]; tick: number } {
       exec: null,
       canStop: true,
       canControl: true,
+      files: false,
+      secretNames: [],
+      start: [],
+      keepAlive: false,
+      terminal: { allowed: true, open: 0, max: 2, idleMinutes: 15, recent: [] },
       load: { main: { cpu: 0.1, mem: 38 * MIB, limit: null, pids: 2 } },
       logs: ['> vitest run invoices/rounding', ' ✓ 41 tests passed'],
       net: { rx: 22 * MIB, tx: 0.4 * MIB },
@@ -348,6 +403,13 @@ export function createMockEnvironmentsApi(h: MockEnvironmentsHelpers): Environme
       stats: e.stats,
       canStop: e.canStop,
       canControl: e.canControl,
+      mounts: mountsOf(e, emp ? { id: emp.id, name: emp.data.name } : null, (id) => get<EmployeeData>('employee', id)?.data.name),
+      secretNames: e.secretNames,
+      start: e.start,
+      keepAlive: e.keepAlive && s?.data.status !== 'abandoned',
+      ...(e.keepAlive && s?.data.status === 'abandoned' ? { keepAliveNote: 'off: its session is abandoned' } : {}),
+      canKeepAlive: e.canStop,
+      terminal: e.terminal,
     }
   }
 
@@ -396,6 +458,16 @@ export function createMockEnvironmentsApi(h: MockEnvironmentsHelpers): Environme
       if (!e) return Promise.reject(notFound())
       return delay({ envId: e.envId, containers: processesOf(e) })
     },
+    setEnvironmentKeepAlive: (id, keepAlive) => {
+      const e = find(id)
+      if (!e) return Promise.reject(notFound())
+      // Admins turn it on or off; the session's requester only off (the mock viewer is an admin where canStop).
+      if (!e.canStop)
+        return Promise.reject(new ApiRequestError(403, 'denied', "only admins and the session's requester can change keep-alive"))
+      e.keepAlive = keepAlive
+      h.emit?.('env.changed', { sessionId: e.sessionId, envId: e.envId, op: 'up' })
+      return delay({ envId: e.envId, keepAlive })
+    },
     desktopToken: (id, o = {}) => {
       const e = find(id)
       if (!e) return Promise.reject(notFound())
@@ -417,4 +489,45 @@ export function createMockEnvironmentsApi(h: MockEnvironmentsHelpers): Environme
       return delay(out)
     },
   }
+}
+
+/** An environment's mounts as the server lists them: checkouts, refs, /files, /shared, then the git history. */
+function mountsOf(
+  e: MockEnv,
+  employee: { id: string; name: string } | null,
+  nameOf: (employeeId: string) => string | undefined,
+): EnvironmentMount[] {
+  const out: EnvironmentMount[] = e.checkouts.map((c) => ({
+    target: c.path,
+    kind: 'checkout' as const,
+    source: `${c.key} (mp/${e.name.split('-').slice(-2).join('-')})`,
+    mode: 'rw' as const,
+    persists: true,
+  }))
+  for (const r of e.refs ?? [])
+    out.push({ target: r.path, kind: 'ref', source: `${r.key} @ ${r.ref}`, mode: 'ro', persists: true })
+  if (e.files && employee)
+    out.push({
+      target: '/files',
+      kind: 'files',
+      source: `${employee.name}'s files`,
+      mode: 'rw',
+      persists: true,
+      browse: `/files?employee=${encodeURIComponent(employee.id)}&path=/`,
+    })
+  for (const sh of e.shared ?? []) {
+    const name = nameOf(sh.owner) ?? sh.owner
+    out.push({
+      target: `/shared/${sh.owner}${sh.path}`,
+      kind: 'shared',
+      source: `${name}'s ${sh.path}`,
+      mode: sh.writable ? 'rw' : 'ro',
+      persists: true,
+      ...(employee ? { browse: `/files?employee=${encodeURIComponent(employee.id)}&path=/shared/${sh.owner}${sh.path}` } : {}),
+      owner: { id: sh.owner, name },
+    })
+  }
+  if (e.checkouts.length)
+    out.push({ target: '/data/git/…', kind: 'git', source: 'git history of each repository', mode: 'ro', persists: true })
+  return out
 }

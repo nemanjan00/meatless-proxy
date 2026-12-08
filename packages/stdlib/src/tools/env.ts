@@ -3,7 +3,17 @@ import { mkdir } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import type { Json } from '@mp/core'
 import { createRedactor } from '@mp/secrets'
-import { DESKTOP_DISPLAY, egressEntryCovered, invalidExpose, type ContainerRuntime, type EnvSpec } from '@mp/containers'
+import {
+  DESKTOP_DISPLAY,
+  START_DIR,
+  egressEntryCovered,
+  invalidExpose,
+  invalidStart,
+  launchStart,
+  startLogs,
+  type ContainerRuntime,
+  type EnvSpec,
+} from '@mp/containers'
 import type { Session } from '@mp/sessions'
 import type { ToolContext, ToolHandler } from '@mp/tools'
 import { DEFAULT_ENV_PROFILES, describeProfiles, envProfile } from '../env-profiles.ts'
@@ -102,6 +112,16 @@ const FILES_NOTE =
 const ENV_NOTE =
   "A checkout is at /workspace and every repository of the environment at /repos/<name> (repos says which: your checkouts are writable, a ref's copy is read-only). Read-only git works inside (git log, show, diff, grep, status, branch -a): the history is mounted read-only. Commit and push only with the git.* tools: git commit inside fails."
 
+/** The most kept-alive environments one employee may have running, unless the deployment says (`ENV_KEEP_ALIVE_MAX`). */
+export const DEFAULT_KEEP_ALIVE_MAX = 3
+
+/** Told with every environment: what survives, and how to keep an app running for people. */
+export const PERSIST_NOTE =
+  'What survives env.down, a restart or the idle stop: the repositories (commit and push with git.*) and /files. Everything else is lost: packages installed outside them, files elsewhere, running processes. For an app people use beyond this session, keep its code in /files/<app> (or a repository), run it with start (supervised: restarted when it crashes and after every restart) and keepAlive: true so it is not stopped when idle.'
+
+/** Where files shared with the employee are in an environment: `/shared/<owner>/<path>`. */
+export const SHARED_MOUNT = '/shared'
+
 /** Added to env.up's note when the environment has no network. */
 const NO_NETWORK_NOTE = 'It has no network: nothing can be installed, so pick an image that already has the tools you need.'
 /** Added when it has one. */
@@ -196,6 +216,19 @@ const sessionSecretsOf = (session: Session): string[] => {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 }
 
+/** The start commands a session's environments get when env.up doesn't give any: the last ones it gave. */
+const sessionStartOf = (session: Session): string[] => {
+  const v = session.data.meta?.envStart
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+}
+
+/** What env.up says about start commands. */
+const startView = (commands: string[], error?: string) => ({
+  commands,
+  logs: `env.logs shows each command's output (kept in ${START_DIR} in the environment)`,
+  ...(error ? { error } : {}),
+})
+
 /** Told when an environment has secrets. */
 const secretsNote = (names: string[]) =>
   `Secrets set as environment variables: ${names.map((n) => `$${n}`).join(', ')}. Use them by name (e.g. in .npmrc as \${NPM_TOKEN}); never print them: their values are masked in outputs.`
@@ -219,6 +252,22 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
         })
       : {}
     return createRedactor([...Object.values(now), ...(injected.get(env.id) ?? [])])
+  }
+
+  /**
+   * The employee's other environments kept alive and running (another session's, whose meta still points
+   * at it), for the `keepAlive` cap.
+   */
+  const keptAliveElsewhere = async (employeeId: string, sessionId: string): Promise<string[]> => {
+    const out: string[] = []
+    for (const e of await runtime.listEnvs({ 'mp.employee': employeeId })) {
+      const sid = e.labels['mp.session']
+      if (!sid || sid === sessionId || e.status !== 'running') continue
+      const other = await kit.deps.sessions.get(sid)
+      const meta = other ? envOf(other) : null
+      if (meta?.id === e.id && meta.keepAlive === true && other!.data.status !== 'abandoned') out.push(e.id)
+    }
+    return out
   }
 
   /**
@@ -280,7 +329,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
     {
       name: 'env.up',
       description:
-        "Start this session's environment (containers on a private network) to explore, build, test or run code. Each repository is at /repos/<name>, one also at /workspace (the working directory). repos: projects to bring up together; a project id checks it out first if needed (your own writable branch, like git.checkout); { project, ref } mounts a read-only copy of a branch or commit. Without repos: every checkout of this session. Read-only git works inside (log, show, diff, grep); commit and push only with the git.* tools. /files is your filesystem root: copy what you build there to attach or share it. One environment per session: calling it again returns the running one; restart: true restarts it to add repositories or change its image (files outside the repositories and /files are lost). The result says its network (via proxy to allowed hosts, direct, or none): with network install what the work needs; without it nothing installs, so pick the profile with your tools. expose ports (listening on 0.0.0.0) to let people watch a dev server live (env.preview); desktop: true for GUI programs (env.screenshot).",
+        "Start this session's environment (containers on a private network) to explore, build, test or run code. Each repository is at /repos/<name>, one also at /workspace (the working directory). repos: projects to bring up together; a project id checks it out first if needed (your own writable branch, like git.checkout); { project, ref } mounts a read-only copy of a branch or commit. Without repos: every checkout of this session. Read-only git works inside (log, show, diff, grep); commit and push only with the git.* tools. /files is your filesystem root: copy what you build there to attach or share it. One environment per session: calling it again returns the running one; restart: true restarts it to add repositories or change its image (files outside the repositories and /files are lost). The result says its network (via proxy to allowed hosts, direct, or none): with network install what the work needs; without it nothing installs, so pick the profile with your tools. expose ports (listening on 0.0.0.0) to let people watch a dev server live (env.preview); desktop: true for GUI programs (env.screenshot). Only the repositories and /files survive a restart, env.down or the idle stop: for an app people keep using, put its code in /files/<app> or a repository, run it with start (supervised, restarted after crashes and restarts) and keepAlive: true.",
       effect: 'idempotent',
       params: {
         properties: {
@@ -351,6 +400,16 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
             type: 'boolean',
             description: 'A virtual screen (1440x900, DISPLAY=:99) for GUI programs and headed browsers; people watch it live.',
           },
+          start: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Shell commands run in the background after the environment starts and after every restart, each supervised: restarted with a backoff when it exits, its output in env.logs. E.g. ["cd /files/todo-app && node server.js"]. On a running environment it replaces the running ones. Default: the ones this session gave last; [] for none.',
+          },
+          keepAlive: {
+            type: 'boolean',
+            description: `Keep it running while nobody uses it (not stopped when idle), for an app people use beyond this session. At most ${kit.deps.config.envKeepAliveMax ?? DEFAULT_KEEP_ALIVE_MAX} of your environments at once; an admin can turn it off. Default: what this session asked for last.`,
+          },
         },
       },
     },
@@ -408,6 +467,24 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       secretNames = secretNames.filter((n) => secretValues[n] !== undefined)
       const clash = secretNames.filter((n) => a.env && Object.hasOwn(a.env, n))
       if (clash.length) return fail(`${clash.join(', ')} is both in env and in secrets: leave it out of env`)
+      // Start commands and keep-alive: the ones given, else what this session asked for last.
+      const badStart = invalidStart(a.start)
+      if (badStart.length) return fail('start must be a list of shell commands', { issues: badStart })
+      if (a.keepAlive !== undefined && typeof a.keepAlive !== 'boolean') return fail('keepAlive must be true or false')
+      const startArg = a.start === undefined ? null : (a.start as string[]).map((c) => c.trim())
+      const startCmds = startArg ?? sessionStartOf(session)
+      const keepAlive = a.keepAlive === undefined ? session.data.meta?.envKeepAlive === true : a.keepAlive === true
+      if (keepAlive && envOf(session)?.keepAlive !== true) {
+        const max = kit.deps.config.envKeepAliveMax ?? DEFAULT_KEEP_ALIVE_MAX
+        if (max <= 0)
+          return fail('keepAlive is off in this deployment (ENV_KEEP_ALIVE_MAX=0): environments are stopped when idle')
+        const others = await keptAliveElsewhere(ctx.employeeId, session.id)
+        if (others.length >= max)
+          return fail(
+            `you already keep ${others.length} environments alive, the most allowed (${max}): env.down one of them, or ask an admin to turn keep-alive off for one on the Environments page`,
+            { keptAlive: others },
+          )
+      }
       let restarted: string | undefined
       // A restart keeps what it ran (its profile or image) unless it's given another.
       let previous: { profile?: string; image?: string } | undefined
@@ -442,11 +519,54 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
               ? [`the environment is already running with its own secrets: to change them, call ${restartCall(a)}`]
               : []),
           ]
+          // Start commands and keep-alive change without a restart.
+          let liveStart = current.start ?? []
+          let startChanged = false
+          let startError: string | undefined
+          if (startArg !== null && JSON.stringify(startArg) !== JSON.stringify(liveStart)) {
+            const r = await launchStart(runtime, info.id, startArg).catch((e: unknown) => ({
+              exitCode: -1,
+              stdout: '',
+              stderr: e instanceof Error ? e.message : String(e),
+            }))
+            if (r.exitCode !== 0)
+              startError = `the start commands could not be started: ${r.stderr.slice(-300) || r.stdout.slice(-300)}`
+            else {
+              liveStart = startArg
+              startChanged = true
+              notes.push(
+                startArg.length
+                  ? 'start commands replaced: the earlier ones were stopped and these started'
+                  : 'start commands stopped',
+              )
+            }
+          }
+          const liveKeep = a.keepAlive === undefined ? current.keepAlive === true : keepAlive
+          if (startChanged || liveKeep !== (current.keepAlive === true)) {
+            await kit.patchMeta(session.id, (m) => {
+              const e = (m.env ?? {}) as Record<string, Json>
+              if (e.id !== info.id) return m
+              const { start: _s, startFor: _f, keepAlive: _k, ...rest } = e
+              return {
+                ...m,
+                envStart: liveStart,
+                envKeepAlive: liveKeep,
+                env: {
+                  ...rest,
+                  ...(liveStart.length ? { start: liveStart, startFor: info.startedAt ?? info.createdAt } : {}),
+                  ...(liveKeep ? { keepAlive: true } : {}),
+                },
+              }
+            })
+            kit.deps.bus?.publish('env.changed', { sessionId: session.id, envId: info.id, op: 'up' })
+          }
           return ok({
             envId: info.id,
             name: info.name,
             status: info.status,
             existing: true,
+            ...(liveStart.length || startError ? { start: startView(liveStart, startError) } : {}),
+            ...(liveKeep ? { keepAlive: true } : {}),
             ...(current.checkouts?.length
               ? {
                   repos: current.checkouts
@@ -638,6 +758,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       const filesRoot = kit.deps.config.filesDir
       const ownFiles = filesRoot && /^[A-Za-z0-9_-]+$/.test(ctx.employeeId) ? resolve(filesRoot, ctx.employeeId) : null
       if (ownFiles) await mkdir(ownFiles, { recursive: true })
+      // Files shared with the employee, at /shared/<owner><path>: read-only, or read-write for a write grant.
+      const shared = ownFiles && filesRoot ? await sharedMounts(kit, filesRoot, ctx.employeeId, emp.data.contactId) : []
       const mounts = [
         ...(workspace
           ? [
@@ -651,6 +773,11 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
             ]
           : []),
         ...(ownFiles ? [{ hostPath: ownFiles, containerPath: FILES_MOUNT }] : []),
+        ...shared.map((m) => ({
+          hostPath: m.hostPath,
+          containerPath: m.containerPath,
+          ...(m.writable ? {} : { readOnly: true }),
+        })),
       ]
       const envVars = {
         ...(workspace ? GIT_SAFE_ENV : {}),
@@ -673,6 +800,17 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
         labels: { 'mp.session': session.id, 'mp.employee': ctx.employeeId },
       }
       const info = await runtime.createEnv(spec)
+      // The start commands, supervised in the background. A failure to launch them doesn't undo the environment.
+      let startError: string | undefined
+      if (startCmds.length) {
+        const r = await launchStart(runtime, info.id, startCmds).catch((e: unknown) => ({
+          exitCode: -1,
+          stdout: '',
+          stderr: e instanceof Error ? e.message : String(e),
+        }))
+        if (r.exitCode !== 0)
+          startError = `the start commands could not be started: ${r.stderr.slice(-300) || r.stdout.slice(-300)}`
+      }
       if (secretNames.length) {
         injected.set(info.id, Object.values(secretValues))
         // Every use is recorded: which secrets, which session and call. Never the values.
@@ -696,6 +834,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       await kit.patchMeta(session.id, (m) => ({
         ...m,
         envSecrets: secretNames,
+        envStart: startCmds,
+        envKeepAlive: keepAlive,
         env: {
           id: info.id,
           name: info.name,
@@ -712,6 +852,11 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
             : {}),
           ...(a.services ? { services: (a.services as { name: unknown }[]).map((x) => String(x.name)) } : {}),
           ...(secretNames.length ? { secrets: secretNames } : {}),
+          ...(shared.length
+            ? { shared: shared.map((x) => ({ owner: x.owner, path: x.path, ...(x.writable ? { writable: true } : {}) })) }
+            : {}),
+          ...(startCmds.length && !startError ? { start: startCmds, startFor: info.startedAt ?? info.createdAt } : {}),
+          ...(keepAlive ? { keepAlive: true } : {}),
         },
       }))
       kit.deps.bus?.publish('env.changed', { sessionId: session.id, envId: info.id, op: 'up' })
@@ -728,7 +873,10 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
         ...(expose.length ? { previews: expose.map((port) => ({ port, url: previewLink(session.id, port) })) } : {}),
         ...(desktop ? { desktop: desktopOf(session.id) } : {}),
         ...(ownFiles ? { files: FILES_MOUNT } : {}),
+        ...(shared.length ? { shared: shared.map((x) => ({ path: x.containerPath, writable: x.writable })) } : {}),
         ...(secretNames.length ? { secrets: secretNames } : {}),
+        ...(startCmds.length ? { start: startView(startCmds, startError) } : {}),
+        ...(keepAlive ? { keepAlive: true } : {}),
         note: [
           ...(restarted ? [restarted] : []),
           ...(fallbackNote ? [fallbackNote] : []),
@@ -736,6 +884,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           net.direct || net.allow.length ? NETWORK_NOTE : NO_NETWORK_NOTE,
           ...(ownFiles ? [FILES_NOTE] : []),
           ...(secretNames.length ? [secretsNote(secretNames)] : []),
+          PERSIST_NOTE,
         ].join(' '),
       })
     }),
@@ -822,7 +971,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
   kit.tool(
     {
       name: 'env.logs',
-      description: "The latest logs of this session's environment (or another of your sessions', for reviews).",
+      description:
+        "The latest logs of this session's environment (or another of your sessions', for reviews), and its start commands' output (env.up start).",
       effect: 'read',
       params: { properties: { tail: { type: 'number', description: 'Lines. Default 200.' }, sessionId: { type: 'string' } } },
     },
@@ -830,8 +980,16 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       const session = await kit.ownSession(a.sessionId, ctx)
       const env = envOf(session)
       if (!env) return fail('this session has no environment')
-      const logs = await runtime.logs(env.id, { tail: Math.min(Math.max(1, a.tail ?? 200), 2000) })
-      return ok({ envId: env.id, logs: tail((await redactorFor(session, env))(logs), 12000) })
+      const lines = Math.min(Math.max(1, a.tail ?? 200), 2000)
+      const logs = await runtime.logs(env.id, { tail: lines })
+      const redact = await redactorFor(session, env)
+      // The start commands' output is in their own logs, inside the environment.
+      const started = env.start?.length ? await startLogs(runtime, env.id, lines).catch(() => '') : ''
+      return ok({
+        envId: env.id,
+        logs: tail(redact(logs), 12000),
+        ...(env.start?.length ? { start: env.start, startLogs: tail(redact(started), 12000) } : {}),
+      })
     },
   )
 
@@ -957,4 +1115,48 @@ export function gitHint(stderr: string): string | undefined {
   if (/(FETCH_HEAD|\.git\/[^:]*): Read-only file system/i.test(stderr))
     return "This repository copy is read-only and pinned to the commit env.up mounted: it can't fetch. For newer code, env.down then env.up to mount it again, or read the branch with the git host's tools (mcp.gitlab.get_file or mcp.github.get_file)."
   return undefined
+}
+
+/** A file or directory shared with the employee, as an environment mounts it. */
+interface SharedMount {
+  owner: string
+  /** The path in the owner's files. */
+  path: string
+  hostPath: string
+  /** `/shared/<owner><path>`. */
+  containerPath: string
+  writable: boolean
+}
+
+/**
+ * The live grants to the employee's contact from other employees (not dangling), as mounts under
+ * `/shared/<owner>`: read-only, or read-write for a write grant. Paths that would leave the owner's
+ * directory are skipped, and a grant inside another one of the same owner that gives no more is
+ * mounted through the outer one.
+ */
+async function sharedMounts(
+  kit: Kit,
+  filesRoot: string,
+  employeeId: string,
+  contactId: string | undefined,
+): Promise<SharedMount[]> {
+  if (!contactId) return []
+  const out: SharedMount[] = []
+  for (const g of await kit.deps.files.sharedWith(contactId).catch(() => [])) {
+    const { ownerEmployeeId: owner, path, permission } = g.data
+    if (owner === employeeId || !/^[A-Za-z0-9_-]+$/.test(owner) || typeof path !== 'string' || !path.startsWith('/')) continue
+    if (path.split('/').some((p) => p === '..' || p === '.')) continue
+    if (await kit.deps.files.isDangling(g).catch(() => true)) continue
+    const ownerRoot = resolve(filesRoot, owner)
+    const hostPath = resolve(ownerRoot, `.${path}`)
+    if (hostPath !== ownerRoot && !hostPath.startsWith(`${ownerRoot}/`)) continue
+    const containerPath = `${SHARED_MOUNT}/${owner}${path === '/' ? '' : path.replace(/\/+$/, '')}`
+    out.push({ owner, path, hostPath, containerPath, writable: permission === 'write' })
+  }
+  return out
+    .sort((a, b) => a.containerPath.localeCompare(b.containerPath))
+    .filter(
+      (m, _i, all) =>
+        !all.some((o) => o !== m && m.containerPath.startsWith(`${o.containerPath}/`) && (o.writable || !m.writable)),
+    )
 }
