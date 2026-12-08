@@ -605,6 +605,11 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://preview.invalid')
+    // A service worker controls every page under its scope on its origin. In port mode one origin serves every
+    // preview, desktop and artifact, so one app's worker would see (and could answer for) all of them, tokens and
+    // keys in their URLs included. In domain mode each app has an origin of its own, so only the reserved paths refuse.
+    if (req.headers['service-worker'] === 'script' && (deps.mode.kind === 'port' || url.pathname.startsWith(RESERVED_PREFIX)))
+      return page(req, res, 403, 'service workers are not served on this origin')
     if (url.pathname === PREVIEW_AUTH_PATH) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return page(req, res, 405, 'method not allowed')
       return exchange(req, res, url)

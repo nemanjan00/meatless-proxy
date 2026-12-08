@@ -2298,6 +2298,11 @@ being built.
     point, `<preview origin>/__mp_preview/open?env=&port=`, and the origin
     remembers the last preview it showed in `mp_preview_where` (not a
     credential, only where to bounce; `mp_*`, so the app never sees it).
+  - **No service workers on a shared origin.** A service worker answers for
+    every page under its scope, tokens and keys in their URLs included. In port
+    mode one origin serves every preview, desktop and artifact, so the listener
+    refuses every service worker script (`Service-Worker: script`) there; in
+    domain mode only under the reserved `/__mp_preview/` prefix.
 - The session page shows the preview in a frame next to the history. It
   reloads as the employee changes the code, and it's marked with which commit
   is running.
