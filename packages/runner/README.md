@@ -31,7 +31,7 @@ Executes runs, as described in [docs/execution.md](../../docs/execution.md).
     (`tools.loaded` on the bus) and runs
   - `beforeToolCall` (can deny)
   - secret variables injected at call time and redacted from outputs
-  - `afterToolCall` (transform)
+  - `afterToolCall` (transform; it also gets the call's `args`, as the model gave them)
   - control signals: suspend, commit, discard, end (with an optional structured `result`), rewind (with `keepAfter`, a
     collapse), offload, restore, compact, end. A history change that no
     longer applies leaves the history alone and appends a `system` note

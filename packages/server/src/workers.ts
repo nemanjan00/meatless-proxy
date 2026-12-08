@@ -55,9 +55,48 @@ export function toStoredRouting(res: RouteResult, at: string): StoredRouting {
   }
 }
 
+/** Records the feedback an event carries (src/feedback), before it is routed. Never fails routing: errors are logged. */
+async function recordFeedback(s: Services, eventId: string) {
+  try {
+    const event = await s.rawEvents.get(eventId)
+    if (!event || event.data.routed) return null
+    return await s.feedback.fromEvent(event)
+  } catch (err) {
+    s.logger.warn('feedback: could not record', { eventId, err: errorMessage(err) })
+    return null
+  }
+}
+
 /** Routes an event and stores the result on it. */
 export async function routeEvent(s: Services, eventId: string): Promise<RouteResult> {
+  const feedback = await recordFeedback(s, eventId)
   const res = await s.router.route(eventId)
+  // Feedback on a message reaches the session that wrote it, as information (a noted event, no model call), also
+  // when routing didn't take it there: a Slack reaction's subject is the message, not the thread the session follows.
+  if (
+    feedback?.data.sessionId &&
+    feedback.data.eventId === eventId &&
+    !res.deliveries.some((d) => d.sessionId === feedback.data.sessionId)
+  ) {
+    try {
+      const event = await s.rawEvents.require(eventId)
+      const delivery = {
+        sessionId: feedback.data.sessionId,
+        reason: 'subscription' as const,
+        expectedToAct: false,
+        trusted: false,
+        fork: false,
+        priority: 1,
+      }
+      res.deliveries.push({ ...delivery, outcome: await s.router.deliver(event, delivery) })
+    } catch (err) {
+      s.logger.warn('feedback: could not tell the session', {
+        eventId,
+        sessionId: feedback.data.sessionId,
+        err: errorMessage(err),
+      })
+    }
+  }
   const event = await s.rawEvents.get(eventId)
   if (event && !event.data.routing) {
     await s.records.update('event', eventId, { routing: toStoredRouting(res, s.clock.iso()) as unknown as Json })

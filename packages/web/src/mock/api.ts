@@ -60,6 +60,7 @@ import { createMockProceduresApi } from './procedures.ts'
 import { createMockKnowledgeApi } from './knowledge.ts'
 import { createMockIdentityApi } from './identity.ts'
 import { createMockActivityApi } from './activity.ts'
+import { createMockFeedbackApi } from './feedback.ts'
 import { createMockTriggersApi, firedTriggers, mockOutcome as routedOutcome } from './triggers.ts'
 import { createMockLimitsApi } from './limits.ts'
 import { createMockEnvironmentsApi } from './environments.ts'
@@ -1367,6 +1368,8 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
 
     // Usage → Activity: people, employees, projects and sources (./activity.ts).
     ...createMockActivityApi({ db, delay, get, whoami: () => api.me() }),
+    // Feedback on employees' messages: chat actions, the session's list, Activity's satisfaction (./feedback.ts).
+    ...createMockFeedbackApi({ delay, get, iso, me, react }),
     // The Triggers page's counts: the flow and the subscription summary (./triggers.ts).
     ...createMockTriggersApi({ db, delay, get, all }),
     // The provider's models, for the model pickers (./models.ts).

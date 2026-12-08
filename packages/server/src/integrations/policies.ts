@@ -8,6 +8,7 @@ import type { Entry } from '@mp/store'
 import { type ChatPolicy, isSlackDm, objectOf, slackChat, slackDmSubject, telegramChat } from './chat.ts'
 import type { IntegrationInstance } from './instances.ts'
 import type { IntegrationSpec } from './specs.ts'
+import type { PostedMessage } from '../feedback/index.ts'
 
 /** The chat integrations' policies, by integration name (./chat.ts). */
 export const CHAT_POLICIES: Record<string, ChatPolicy> = { slack: slackChat, telegram: telegramChat }
@@ -204,6 +205,32 @@ export interface IntegrationPolicyDeps {
   specs: Record<string, IntegrationSpec>
   /** Whether an employee reacts 👀 to a chat message that sets it to work (its `ackReaction`, on unless false). */
   acknowledges?(employeeId: string): Promise<boolean>
+  /**
+   * An employee's message posted in a chat (Slack), so a reaction on it later finds the session, run and thread
+   * that wrote it (src/feedback). Errors are logged.
+   */
+  onPosted?(post: PostedMessage): Promise<void>
+}
+
+/** The message a chat tool posted, from its output (Slack's `{ channel, ts, thread_ts }`), or null. */
+export function postedMessage(
+  system: string,
+  output: Record<string, unknown>,
+  o: { employeeId: string; sessionId: string; runId?: string; text?: unknown },
+): PostedMessage | null {
+  const channel = typeof output.channel === 'string' && output.channel ? output.channel : undefined
+  const ts = typeof output.ts === 'string' && output.ts ? output.ts : undefined
+  if (!channel || !ts) return null
+  return {
+    system,
+    channel,
+    ts,
+    ...(typeof output.thread_ts === 'string' && output.thread_ts ? { threadTs: output.thread_ts } : {}),
+    employeeId: o.employeeId,
+    sessionId: o.sessionId,
+    ...(o.runId ? { runId: o.runId } : {}),
+    ...(typeof o.text === 'string' && o.text ? { text: o.text } : {}),
+  }
 }
 
 /**
@@ -326,6 +353,16 @@ export function registerIntegrationPolicies(deps: IntegrationPolicyDeps): () => 
           const posted = chat.posted[call.tool]?.(objectOf(r.output))
           if (posted?.subject) await subscribeOnce(events, session, posted.subject, false)
           await followDm(events, session, posted?.dm ?? null)
+          const post = postedMessage(chat.system, objectOf(r.output), {
+            employeeId: run.data.employeeId,
+            sessionId: session.id,
+            runId: run.id,
+            text: call.args.text,
+          })
+          if (post && deps.onPosted)
+            await deps
+              .onPosted(post)
+              .catch((err) => logger.warn('could not remember the posted message', { runId: run.id, err: errorMessage(err) }))
         } catch (err) {
           logger.warn(`${name} reply: could not post the answer`, { runId: run.id, err: errorMessage(err) })
         }
@@ -348,6 +385,18 @@ export function registerIntegrationPolicies(deps: IntegrationPolicyDeps): () => 
           const { subject, dm } = of(objectOf(p.result.output))
           if (subject) await subscribeOnce(events, p.session, subject, false)
           await followDm(events, p.session, dm)
+          const post = postedMessage(spec.chat!.system, objectOf(p.result.output), {
+            employeeId: p.session.data.employeeId,
+            sessionId: p.session.id,
+            runId: p.run.id,
+            text: objectOf(p.args as Json).text,
+          })
+          if (post && deps.onPosted)
+            await deps
+              .onPosted(post)
+              .catch((err) =>
+                logger.warn('could not remember the posted message', { sessionId: p.session.id, err: errorMessage(err) }),
+              )
         } catch (err) {
           logger.warn(`could not follow the ${spec.label} conversation`, { sessionId: p.session.id, err: errorMessage(err) })
         }

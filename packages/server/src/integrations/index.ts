@@ -7,6 +7,7 @@ import type { Records } from '@mp/records'
 import type { SecretStore } from '@mp/secrets'
 import type { Sessions } from '@mp/sessions'
 import type { ToolHandler, ToolRegistry } from '@mp/tools'
+import { rememberPost } from '../feedback/index.ts'
 import { type AvatarSync, createAvatarSync } from './avatars.ts'
 import { createIdentityResolver, defineIdentityKinds, type IdentityResolver } from './identity.ts'
 import type { IdentityLookup } from './identity-lookups.ts'
@@ -264,6 +265,8 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
     instanceFor: (spec, employeeId) => instanceFor(spec, employeeId),
     acknowledges: async (employeeId) =>
       (await deps.records.get<{ ackReaction?: boolean }>('employee', employeeId))?.data.ackReaction !== false,
+    // Reactions on it are feedback later (src/feedback): they need the session, run and thread that wrote it.
+    onPosted: (post) => rememberPost(deps.records, deps.clock, post),
   })
 
   const offAsk = specs.slack

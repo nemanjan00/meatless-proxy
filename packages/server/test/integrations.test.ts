@@ -1261,6 +1261,32 @@ function integrationSuite(backend: Backend) {
     expect(subs.map((x) => `${x.data.subject.system}:${x.data.subject.id}`)).toEqual(['gitlab:acme/app@mp/meatless/fix'])
   })
 
+  it("a Slack reply is remembered with its session, run and thread, so reactions on it are feedback; a failed one isn't", async () => {
+    const s = t.a.services
+    const { afterToolCall } = await import('@mp/runner')
+    const session = await s.sessions.create({ employeeId: meatless, title: 'Slack reply', entries: [] })
+    const run = { id: 'run_test_reply', data: { employeeId: meatless, sessionId: session.id } } as any
+    const reply = (output: Record<string, unknown>, isError = false) =>
+      s.hooks.transform(afterToolCall, {
+        run,
+        session,
+        tool: { name: 'mcp.slack.reply' } as any,
+        result: { output, ...(isError ? { isError } : {}) } as any,
+        args: { channel: 'C0TEST0001', thread_ts: '1700000000.000100', text: 'On it.' },
+      })
+    await reply({ channel: 'C0TEST0001', ts: '1700000000.000900', thread_ts: '1700000000.000100' })
+    await reply({ error: 'channel_not_found' }, true)
+    const post = await s.records.getByKey<any>('chat_post', 'slack:C0TEST0001/1700000000.000900')
+    expect(post?.data).toMatchObject({
+      sessionId: session.id,
+      runId: 'run_test_reply',
+      employeeId: meatless,
+      thread: 'slack:C0TEST0001/1700000000.000100',
+      text: 'On it.',
+    })
+    expect((await s.records.query('chat_post', { where: { sessionId: session.id } })).items).toHaveLength(1)
+  })
+
   it('a push to a GitHub repository subscribes the session to its branch on GitHub, not GitLab', async () => {
     const s = t.a.services
     const { afterToolCall } = await import('@mp/runner')

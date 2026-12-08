@@ -74,6 +74,23 @@ function useMessageActions(onChange: (m: Message) => void): MessageActions {
           (e: Error) => toast.error('Could not delete', { description: e.message }),
         )
       },
+      // 👍 / 👎 / save as note on an employee's message: the reaction shows up through the live update.
+      feedback: async (m, rating, comment) => {
+        try {
+          await api.messageFeedback(m.id, { rating, ...(comment ? { comment } : {}) })
+          toast(
+            rating === 'note'
+              ? 'Saved as a note'
+              : rating === 'negative'
+                ? 'Thanks: the employee hears it'
+                : 'Thanks for the feedback',
+            rating === 'note' ? { description: 'The employee remembers it when working with you.' } : undefined,
+          )
+        } catch (e) {
+          toast.error('Could not send feedback', { description: e instanceof Error ? e.message : String(e) })
+          throw e
+        }
+      },
     }),
     [api, onChange],
   )

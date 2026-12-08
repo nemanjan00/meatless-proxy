@@ -971,6 +971,16 @@ and overrides for all), of each employee, and of each requester with an
 override, with each budget's usage, plus the models used in the last 30 days
 that have no price.
 
+`src/feedback` is explicit feedback on employees' replies (docs/spec.md#feedback-on-replies): `createFeedback`
+(the `feedback` kind; `fromEvent` records a feedback reaction, from harness chat or Slack, before `routeEvent` routes
+it, and a 👎-giver's reply in the thread within 30 minutes as what was wrong; `annotate` is the router's
+`prepareEvent` step that says what the reaction is, as information; `give` is harness chat's 👍 / 👎 / note;
+`withdraw`, `forSession`, `summary`). The integration policies remember each Slack message an employee posts
+(`chat_post`, `rememberPost`) so a reaction finds its session, run and thread. A 👎 with words and a saved note become
+a memory scoped to that person in the employee's workspace (no proposal). `src/feedback/routes.ts` serves `POST
+/api/chat/messages/:id/feedback`, `GET /api/sessions/:id/feedback` and `GET /api/feedback/summary?range=` (admins).
+`FEEDBACK_REACTIONS` changes which reactions count. Tests: `test/feedback.test.ts`.
+
 `src/http/usage-activity.ts` serves `GET /api/usage/activity?range=24h|7d|30d|90d`
 (Usage → Activity), for admins only: runs started in the period (deliveries
 only noted into a session's history don't count) per person, employee, project

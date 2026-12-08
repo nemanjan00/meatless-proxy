@@ -58,6 +58,9 @@ HIDDEN_KINDS.add('identity_link')
 HIDDEN_KINDS.add('scheduled_task')
 // Webhooks have their own admin API (src/webhooks), which checks their auth and rules.
 HIDDEN_KINDS.add('webhook')
+// Feedback has its own API (src/feedback/routes.ts): who rated what is for the session's readers and admins.
+HIDDEN_KINDS.add('feedback')
+HIDDEN_KINDS.add('chat_post')
 // The dashboard assistant's prepared changes are the person's own (src/assistant).
 HIDDEN_KINDS.add('assistant_change')
 HIDDEN_KINDS.add('assistant_ask')
@@ -1115,7 +1118,11 @@ export function apiRoutes(deps: ApiDeps): Hono {
     if (emoji === undefined && c.req.header('content-type')?.includes('json'))
       emoji = (await jsonBody<{ emoji?: unknown }>(c)).emoji
     await messageOr404(c.req.param('id'), c)
-    return c.json(await views().message(await s.chat.unreact(c.req.param('id'), emojiOf(emoji), await me(c))))
+    const msg = await s.chat.unreact(c.req.param('id'), emojiOf(emoji), await me(c))
+    // Taking back a 👍, 👎 or 📝 takes back that feedback (src/feedback); a note it made stays.
+    const rating = s.feedback.ratingOf(emojiOf(emoji))
+    if (rating) await s.feedback.withdraw({ system: 'mp', id: msg.id }, `contact:${me_(c)}`, rating)
+    return c.json(await views().message(msg))
   })
 
   app.post('/api/chat/read', async (c) => {

@@ -3,6 +3,8 @@ import { resolve } from 'node:path'
 import { parseEgressEntry } from '@mp/containers'
 import { checkSchedule } from '@mp/events'
 import { contextWindowOf } from '@mp/model'
+import { errorMessage } from '@mp/core'
+import { parseFeedbackReactions } from './feedback/index.ts'
 import { z } from 'zod'
 
 /**
@@ -354,6 +356,21 @@ export const configSchema = z.object({
     .optional()
     .transform((v) => (v ?? '').trim().toLowerCase() || 'view')
     .pipe(z.enum(['view', 'upload', 'off'])),
+  /**
+   * Reactions on an employee's own message that are feedback (src/feedback), over the defaults (+1/👍 positive,
+   * -1/👎 negative, memo/📝 note): `name=positive|negative|note|off` pairs, comma-separated, e.g. `heart=positive,memo=off`.
+   */
+  FEEDBACK_REACTIONS: z
+    .string()
+    .optional()
+    .transform((v, ctx) => {
+      try {
+        return parseFeedbackReactions(v)
+      } catch (err) {
+        ctx.addIssue({ code: 'custom', message: errorMessage(err) })
+        return z.NEVER
+      }
+    }),
   /** The model for describe calls, on the same provider. Default: MODEL. */
   IMAGE_DESCRIBE_MODEL: z
     .string()
