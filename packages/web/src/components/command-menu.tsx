@@ -1,8 +1,9 @@
-import type { ChatSearchResult, SessionListItem } from '@mp/api'
-import { CirclePause, CirclePlay, MessageSquare, Moon, Search, Stamp } from 'lucide-react'
+import type { AppSummary, ChatSearchResult, SessionListItem } from '@mp/api'
+import { CirclePause, CirclePlay, ExternalLink, MessageSquare, Moon, Search, Stamp } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
+import { AppIcon } from '@/components/apps.tsx'
 import { usePauseAll } from '@/components/kill-switch.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
 import { StatusIcon } from '@/components/status-icon.tsx'
@@ -42,7 +43,24 @@ export function CommandMenu({
   const [query, setQuery] = useState('')
   const [sessions, setSessions] = useState<SessionListItem[]>([])
   const [messages, setMessages] = useState<ChatSearchResult[]>([])
+  const [apps, setApps] = useState<AppSummary[]>([])
   const pauseAll = usePauseAll()
+
+  // The apps you may open (with an address): "Open app: <name>", once per opening of the menu.
+  useEffect(() => {
+    if (!open) return
+    let live = true
+    // Through a promise: a test's partial API without apps just shows none.
+    Promise.resolve()
+      .then(() => api.listApps())
+      .then(
+        (list) => live && setApps(list.filter((a) => a.url)),
+        () => {},
+      )
+    return () => {
+      live = false
+    }
+  }, [api, open])
 
   useEffect(() => {
     let first: string | null = null
@@ -178,6 +196,20 @@ export function CommandMenu({
                 </CommandItem>
               </>
             )}
+            {apps.map((a) => (
+              <CommandItem
+                key={`app-${a.id}`}
+                value={`open app ${a.name} ${a.description ?? ''}`}
+                onSelect={() => {
+                  onOpenChange(false)
+                  window.open(a.url!, '_blank', 'noopener,noreferrer')
+                }}
+              >
+                <AppIcon app={a} className="size-4 rounded-[4px] text-[9px]" />
+                Open app: {a.name}
+                <ExternalLink className="ml-auto text-fg-quaternary" />
+              </CommandItem>
+            ))}
             {employees.map((e, i) => (
               <CommandItem
                 key={e.id}
