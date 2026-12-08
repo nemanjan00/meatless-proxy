@@ -8,12 +8,14 @@ import {
   DESKTOP_DISPLAY,
   DESKTOP_PORTS,
   ExecAbortedError,
+  PERSISTENT_VOLUME_RE,
   TIMEOUT_EXIT_CODE,
   invalidDesktop,
   invalidEgressEntries,
   invalidEntryPath,
   invalidExpose,
   invalidNetworkSpec,
+  invalidPersistentVolumes,
   invalidTerminalSize,
   invalidVolumeMounts,
   type ContainerProcesses,
@@ -42,6 +44,7 @@ import {
   UnavailableError,
   ValidationError,
   errorMessage,
+  isMpError,
   silentLogger,
   systemClock,
   type Clock,
@@ -122,6 +125,8 @@ export const DEFAULT_NAME_PREFIX = 'mp-'
 export const LABEL_DEPLOYMENT = 'mp.deployment'
 export const LABEL_ENV = 'mp.env'
 export const LABEL_MANAGED = 'mp.managed'
+/** On a persistent volume (`EnvSpec.persistentVolumes`): its name before the prefix. */
+export const LABEL_VOLUME = 'mp.volume'
 export const LABEL_ROLE = 'mp.role'
 export const LABEL_SERVICE = 'mp.service'
 /** On the main container: the exposed ports, comma-separated. */
@@ -245,6 +250,7 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
   const previewNetworkName = (name: string) => `${prefix}${name}-${PREVIEW_SUFFIX}`
   const directNetworkName = (network: string) => `${prefix}${network}`
   const desktopName = (name: string) => `${prefix}${name}-${DESKTOP_SUFFIX}`
+  const persistentVolumeName = (name: string) => `${prefix}vol-${name}`
   /** The ports the preview forwarder carries: the exposed ones, and the desktop's. */
   const forwardedPorts = (spec: EnvSpec) => [...(spec.expose ?? []), ...(spec.desktop ? Object.values(DESKTOP_PORTS) : [])]
 
@@ -547,13 +553,20 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
         ...hardening,
         NetworkMode: net,
         Binds: binds,
-        ...(spec.volumes?.length || spec.volumeMounts?.length || ownVolumes.length
+        ...(spec.volumes?.length || spec.volumeMounts?.length || spec.persistentVolumes?.length || ownVolumes.length
           ? {
               Mounts: [
                 // Paths inside the harness container's own volumes (its worktrees), at their subpath.
                 ...ownVolumes,
                 // Fresh anonymous volumes, labelled, removed with the container.
                 ...(spec.volumes ?? []).map((v) => ({ Type: 'volume', Target: v, VolumeOptions: { Labels: labels } })),
+                // Persistent volumes: created (labelled) on first use, kept when the environment goes.
+                ...(spec.persistentVolumes ?? []).map((v) => ({
+                  Type: 'volume',
+                  Source: persistentVolumeName(v.name),
+                  Target: v.containerPath,
+                  VolumeOptions: { Labels: { ...baseLabels, [LABEL_MANAGED]: 'true', [LABEL_VOLUME]: v.name } },
+                })),
                 ...(spec.volumeMounts ?? []).map((m) => ({
                   Type: 'volume',
                   Source: m.volume,
@@ -1239,6 +1252,22 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
       return features
     },
 
+    async removeVolume(name) {
+      if (!PERSISTENT_VOLUME_RE.test(name)) throw new ValidationError(`bad volume name: ${name}`)
+      if (!docker.getVolume) throw new UnavailableError('this Docker client has no volumes')
+      const v = docker.getVolume(persistentVolumeName(name))
+      try {
+        // Only this deployment's own volume, never another's with a name alike.
+        if (!owns((await v.inspect()).Labels)) throw new ConflictError(`volume ${name} belongs to another deployment`)
+        await v.remove()
+      } catch (e) {
+        if (statusOf(e) === 404) return
+        if (statusOf(e) === 409) throw new ConflictError(`volume ${name} is in use`)
+        throw isMpError(e) ? e : mapError(e, `volume ${name}`)
+      }
+      log.info('persistent volume removed', { volume: name })
+    },
+
     async destroyEnv(envId) {
       const name = envName(envId)
       await removeAll(name)
@@ -1266,6 +1295,7 @@ function validate(spec: EnvSpec) {
   issues.push(...invalidExpose(spec.expose))
   issues.push(...invalidDesktop(spec.desktop, spec.expose))
   issues.push(...invalidVolumeMounts(spec.volumeMounts))
+  issues.push(...invalidPersistentVolumes(spec.persistentVolumes))
   for (const p of [...(spec.volumes ?? []), ...Object.keys(spec.tmpfs ?? {})])
     if (!isAbsolute(p) || p.includes(':') || p.includes(',')) issues.push(`bad container path: ${p}`)
   if (spec.user !== undefined && !USER_RE.test(spec.user)) issues.push(`bad user: ${spec.user}`)

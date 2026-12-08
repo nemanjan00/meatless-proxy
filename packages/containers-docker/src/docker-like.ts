@@ -14,6 +14,11 @@ export interface DockerLike {
   getContainer(id: string): ContainerLike
   listContainers(opts?: Record<string, any>): Promise<ContainerSummaryLike[]>
   getImage(name: string): { inspect(): Promise<unknown> }
+  /** A named volume (persistent volumes). Optional in fakes that never use them. */
+  getVolume?(name: string): {
+    inspect(): Promise<{ Labels?: Record<string, string> | null }>
+    remove(opts?: Record<string, any>): Promise<unknown>
+  }
   /** The daemon's version (`ApiVersion`, e.g. `1.45`). */
   version(): Promise<{ ApiVersion?: string; Version?: string }>
   pull(image: string, opts?: Record<string, any>): Promise<NodeJS.ReadableStream>

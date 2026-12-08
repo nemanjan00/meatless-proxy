@@ -24,6 +24,7 @@ import {
   invalidEntryPath,
   invalidExpose,
   invalidNetworkSpec,
+  invalidPersistentVolumes,
   invalidVolumeMounts,
 } from './types.ts'
 import { checkEgress, invalidEgressEntries, type EgressLogEntry } from './egress.ts'
@@ -191,6 +192,9 @@ export interface FakeRuntime extends ContainerRuntime {
   inspectImage(ref: string): Promise<ImageInfo | null>
   /** Sets what `inspectImage` reports for an image (by reference or ID), or `null` for no such image. */
   setImage(ref: string, info: Partial<Omit<ImageInfo, 'ref'>> | null): void
+  removeVolume(name: string): Promise<void>
+  /** The persistent volumes that exist (`EnvSpec.persistentVolumes`), by name. */
+  volumes(): string[]
   /** How many times `inspectImage` was called. */
   readonly imageInspections: number
 }
@@ -226,6 +230,17 @@ export function fakeRuntime(opts: FakeRuntimeOptions = {}): FakeRuntime {
   const screenshots = new Map<string, Uint8Array | Error>()
   const statOverrides = new Map<string, Partial<ContainerStats>>()
   const images = new Map<string, Partial<Omit<ImageInfo, 'ref'>> | null>()
+  /** Persistent volumes: their files, relative to the volume's root. */
+  const volumes = new Map<string, Map<string, FakeFile>>()
+  /** Keeps what a persistent volume's mount holds in the volume, as Docker's named volume would. */
+  const saveVolumes = (env: FakeEnv) => {
+    for (const v of env.spec.persistentVolumes ?? []) {
+      const kept = new Map<string, FakeFile>()
+      const root = v.containerPath.replace(/\/+$/, '')
+      for (const [p, f] of env.files) if (p.startsWith(`${root}/`)) kept.set(p.slice(root.length), { ...f })
+      volumes.set(v.name, kept)
+    }
+  }
   let imageInspections = 0
   let live_ = 0
   let lastMtime = 0
@@ -271,6 +286,8 @@ export function fakeRuntime(opts: FakeRuntimeOptions = {}): FakeRuntime {
       if (badExpose.length) throw new ValidationError('invalid expose list', badExpose)
       const badDesktop = invalidDesktop(spec.desktop, spec.expose)
       if (badDesktop.length) throw new ValidationError('invalid desktop', badDesktop)
+      const badVolumes = invalidPersistentVolumes(spec.persistentVolumes)
+      if (badVolumes.length) throw new ValidationError('invalid persistent volumes', badVolumes)
       const badMounts = invalidVolumeMounts(spec.volumeMounts)
       if (badMounts.length) throw new ValidationError('invalid volume mounts', badMounts)
       if (spec.volumeMounts?.some((m) => m.subpath) && !(opts.features?.volumeSubpath ?? true))
@@ -300,6 +317,14 @@ export function fakeRuntime(opts: FakeRuntimeOptions = {}): FakeRuntime {
         }
       const files = new Map<string, FakeFile>()
       for (const p of ['/', ...(spec.volumes ?? []), ...Object.keys(spec.tmpfs ?? {})]) mkdirs(files, p, 0)
+      for (const v of spec.persistentVolumes ?? []) {
+        mkdirs(files, v.containerPath, 0)
+        const root = v.containerPath.replace(/\/+$/, '')
+        // Another environment mounting it now shares it: what it wrote so far is there.
+        for (const e of envs.values()) if ((e.spec.persistentVolumes ?? []).some((x) => x.name === v.name)) saveVolumes(e)
+        if (!volumes.has(v.name)) volumes.set(v.name, new Map())
+        for (const [p, f] of volumes.get(v.name)!) files.set(`${root}${p}`, { ...f })
+      }
       envs.set(info.id, { info, spec: structuredClone(spec), logs: [], egress: [], files })
       return copy(info)
     },
@@ -377,6 +402,8 @@ export function fakeRuntime(opts: FakeRuntimeOptions = {}): FakeRuntime {
     },
 
     async destroyEnv(envId) {
+      const gone = envs.get(envId)
+      if (gone) saveVolumes(gone)
       envs.delete(envId)
       screenshots.delete(envId)
       for (const k of [...statOverrides.keys()]) if (k.startsWith(`${envId}:`)) statOverrides.delete(k)
@@ -389,6 +416,18 @@ export function fakeRuntime(opts: FakeRuntimeOptions = {}): FakeRuntime {
       const set = previewTargets.get(`${envId}:${port}`)
       if (set) return { ...set }
       return opts.previewTarget ? opts.previewTarget(env, port) : { host: '127.0.0.1', port }
+    },
+
+    async removeVolume(name) {
+      for (const e of envs.values())
+        if ((e.spec.persistentVolumes ?? []).some((v) => v.name === name))
+          throw new ConflictError(`volume ${name} is in use by ${e.info.id}`)
+      volumes.delete(name)
+    },
+
+    volumes() {
+      for (const e of envs.values()) saveVolumes(e)
+      return [...volumes.keys()].sort()
     },
 
     servePreview(envId, port, target) {

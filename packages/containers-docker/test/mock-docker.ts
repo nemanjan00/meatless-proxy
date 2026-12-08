@@ -69,6 +69,8 @@ export class MockDocker implements DockerLike {
   apiVersion = '1.47'
   /** Labels of images, as `image.inspect` reports them. */
   imageLabels = new Map<string, Record<string, string>>()
+  /** Named volumes, by name. */
+  volumes = new Map<string, { Labels: Record<string, string> }>()
 
   /** A made-up, stable image ID for a reference. */
   imageIdOf(ref: string | undefined): string | undefined {
@@ -164,6 +166,10 @@ export class MockDocker implements DockerLike {
   async createContainer(opts: Record<string, any>) {
     this.record('createContainer', opts)
     if (this.find(opts.name)) throw new HttpError(409, 'name in use')
+    // Like Docker: a named volume a mount asks for is made, with the mount's labels, when it doesn't exist.
+    for (const m of (opts.HostConfig?.Mounts ?? []) as Record<string, any>[])
+      if (m.Type === 'volume' && m.Source && !this.volumes.has(m.Source))
+        this.volumes.set(m.Source, { Labels: m.VolumeOptions?.Labels ?? {} })
     const id = `c${++this.seq}`.padEnd(12, '0')
     this.containers.set(id, {
       id,
@@ -341,6 +347,27 @@ export class MockDocker implements DockerLike {
   async version() {
     this.record('version')
     return { ApiVersion: this.apiVersion, Version: '29.0.0' }
+  }
+
+  getVolume(name: string) {
+    return {
+      inspect: async () => {
+        this.record('volume.inspect', name)
+        const v = this.volumes.get(name)
+        if (!v) throw new HttpError(404, 'no such volume')
+        return v
+      },
+      remove: async () => {
+        this.record('volume.remove', name)
+        if (!this.volumes.has(name)) throw new HttpError(404, 'no such volume')
+        const inUse = [...this.containers.values()].some(
+          (c) => !c.removed && (c.opts.HostConfig?.Mounts ?? []).some((m: Record<string, any>) => m.Source === name),
+        )
+        if (inUse) throw new HttpError(409, 'volume is in use')
+        this.volumes.delete(name)
+        return {}
+      },
+    }
   }
 
   getImage(name: string) {
