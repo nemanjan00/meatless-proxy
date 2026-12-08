@@ -206,6 +206,17 @@ export function createMockAttachmentsApi(ctx: {
       text: DEMO_SCRIPT,
     },
   ])
+  // The October billing run's question (SES.chatRun): its event text names this attachment (att 5).
+  seed(50, [
+    {
+      name: 'run-status.png',
+      url: dashboard(),
+      width: 960,
+      height: 420,
+      size: 131_877,
+      description: 'A dashboard with the billing run at 92% and one failed job',
+    },
+  ])
 
   /** The same attachment object everywhere: in the store and on its message. */
   const replace = (next: ChatAttachment) => {

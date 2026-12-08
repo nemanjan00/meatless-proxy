@@ -1,4 +1,4 @@
-import type { ApiEntry, AssistantContent, EventEntryContent, ToolResultContent } from '@mp/api'
+import type { ApiEntry, AssistantContent, ChatAttachment, EventEntryContent, Message, ToolResultContent } from '@mp/api'
 
 /**
  * Chat messages in a session's history: a Slack or Telegram message that reached the session (an event entry)
@@ -8,9 +8,14 @@ import type { ApiEntry, AssistantContent, EventEntryContent, ToolResultContent }
  * The event text is the one the model read (`renderEvent` in @mp/router, after the integration's mapping and
  * the names filled in): `[source type subject; from …; time]` and then `Slack #general (…) Ana (slack U1): hi`.
  * Anything that doesn't parse stays the plain entry it was.
+ *
+ * Harness chat (source `chat`) is read the same way: its event text is `#channel: text` and image or file lines,
+ * without the author, so the page loads the threads (`thread`) and matches each message to its record for who
+ * wrote it, its attachments and reactions. A message another session sent (`sessions.message`, e.g. forwarded by
+ * a router) and a question the dashboard assistant asked an employee (`assistant.ask_employee`) read as chat too.
  */
 
-export type ChatPlatform = 'slack' | 'telegram'
+export type ChatPlatform = 'slack' | 'telegram' | 'chat' | 'session'
 
 export interface ChatFile {
   name: string
@@ -18,6 +23,9 @@ export interface ChatFile {
   id?: string
   /** The path in the employee's files (an upload). */
   path?: string
+  /** A harness chat attachment's id (`att_…`): it can be shown. */
+  attachmentId?: string
+  image?: boolean
 }
 
 export interface ChatShared {
@@ -31,8 +39,11 @@ export interface ChatMessage {
   /** `in`: someone wrote it; `out`: the employee posted it. */
   direction: 'in' | 'out'
   kind: 'message' | 'reaction'
-  /** Who wrote it (incoming). `id` is the platform's user id. */
-  author?: { name?: string; id?: string }
+  /**
+   * Who wrote it (incoming). `id` is the platform's user id (a contact, employee or session id in harness
+   * chat, with `kind`); `agentFor`: a local agent's person; `handle`: an employee's chat handle.
+   */
+  author?: { name?: string; id?: string; kind?: 'person' | 'employee' | 'session'; handle?: string; agentFor?: string }
   /** The conversation: its id (`C…`, `D…`, a Telegram chat id) and how it reads (`#billing`, `DM`). */
   channel: { id?: string; label: string; dm: boolean }
   /** Messages of one thread (or one DM conversation) share it: `slack:C1/1700000000.000100`, `slack:D1`. */
@@ -58,6 +69,19 @@ export interface ChatMessage {
   expectedToAct?: boolean
   /** A link that opens it (an upload's permalink). */
   link?: string
+  /** Harness chat: the thread, the message's record (once loaded) and the reactions on it. */
+  chat?: {
+    threadId: string
+    channelName?: string
+    channelId?: string
+    record?: Message
+    attachments?: ChatAttachment[]
+    reactions?: ChatReaction[]
+  }
+  /** A message from another session: forwarded by a router (`forwarded`) or sent to this one. */
+  relay?: { from: string; forwarded: boolean }
+  /** A question the dashboard assistant asked an employee, and its answer when it came. */
+  ask?: { employee: { id?: string; name: string }; answer?: string }
 }
 
 // ── incoming: event entries ──
@@ -258,14 +282,124 @@ function telegramFromEvent(h: EventHeader, c: EventEntryContent): ChatMessage | 
   }
 }
 
+// ── harness chat and session messages ──
+
+/** `[image: chart.png 800x600, attachment att_…: "…"]`, `[file: notes.txt 1.2 KB text/plain, attachment att_…]`. */
+const CHAT_ATTACHMENT = /^\[(image|file): (.*?), attachment (att_[0-9A-Za-z]+)(?:\]|: )/
+const CHAT_CLIPPED = /… \[\d+ more characters: chat\.read for the rest\]$/
+
+/** Who an event is from, in the header's words (`from a person`, `from AI employee Bo`, …). */
+function chatWho(from: string | undefined): ChatMessage['author'] {
+  if (!from) return {}
+  if (from === 'from a person') return { kind: 'person' }
+  if (from === 'from another AI session') return { kind: 'session' }
+  const emp = /^from AI employee (.+)$/.exec(from)
+  if (emp) return { kind: 'employee', name: emp[1]! }
+  const agent = /^from another AI agent \((.+?)(?:, on behalf of (.+))?\)$/.exec(from)
+  if (agent) return { kind: 'person', name: agent[1]!, ...(agent[2] ? { agentFor: agent[2] } : {}) }
+  return {}
+}
+
+/** A DM channel's name: the harness names them `dm-…`. */
+const isDmName = (name: string | undefined) => !!name && /^dm-/.test(name)
+
+function harnessChatFromEvent(h: EventHeader, c: EventEntryContent): ChatMessage | null {
+  const threadId = h.subject?.system === 'mp' ? h.subject.id : undefined
+  if (!threadId) return null
+  const edited = h.type === 'message.edited'
+  if (!edited && !/^message\.(posted|replied|direct|mentioned)$/.test(h.type)) return null
+  let body = h.body
+  let channelName: string | undefined
+  if (edited) {
+    if (!body.startsWith('message.edited: ')) return null
+    body = body.slice('message.edited: '.length)
+  } else {
+    const line = /^#([^\n:]+): ?/.exec(body)
+    if (!line) return null
+    channelName = line[1]!
+    body = body.slice(line[0].length)
+  }
+  // Attachment lines come last, one per file.
+  const lines = body.split('\n')
+  const files: ChatFile[] = []
+  while (lines.length) {
+    const a = CHAT_ATTACHMENT.exec(lines.at(-1)!)
+    if (!a) break
+    lines.pop()
+    const image = a[1] === 'image'
+    const name = image ? a[2]!.replace(/ \d+x\d+$/, '') : a[2]!.replace(/ [\d.]+ \w+ \S+$/, '')
+    files.unshift({ name, attachmentId: a[3]!, image })
+  }
+  let text = lines.join('\n')
+  const clipped = CHAT_CLIPPED.test(text)
+  if (clipped) text = text.replace(CHAT_CLIPPED, '…')
+  const top = h.type !== 'message.replied' && !edited
+  const dm = isDmName(channelName)
+  return {
+    platform: 'chat',
+    direction: 'in',
+    kind: 'message',
+    author: chatWho(h.from),
+    channel: { label: dm ? 'DM' : channelName ? `#${channelName}` : 'Chat', dm },
+    threadKey: `chat:${threadId}`,
+    inThread: h.type === 'message.replied',
+    // A top-level message is its own thread's root: the thread id is its id.
+    ...(top ? { ts: threadId } : {}),
+    text,
+    format: 'markdown',
+    files,
+    shared: [],
+    ...(edited ? { edited: true } : {}),
+    ...(h.at ? { at: h.at } : {}),
+    ...(h.from ? { from: h.from } : {}),
+    trusted: c.trusted,
+    expectedToAct: c.expectedToAct,
+    ...(clipped || h.truncated ? { truncated: true } : {}),
+    chat: { threadId, ...(channelName ? { channelName } : {}) },
+  }
+}
+
+const RELAY =
+  /^(Forwarded by|Message from) (@[\w.-]+#[\w.-]+)(?:, your router\.[^\n]*| \(reply with sessions\.message to [^)\n]*\):?)\n([\s\S]*)$/
+
+/** A message another session sent this one (`sessions.message`), e.g. a router handing work on. */
+function relayFromEvent(h: EventHeader, c: EventEntryContent): ChatMessage | null {
+  if (h.type !== 'session.message') return null
+  const m = RELAY.exec(h.body)
+  if (!m) return null
+  const forwarded = m[1] === 'Forwarded by'
+  return {
+    platform: 'session',
+    direction: 'in',
+    kind: 'message',
+    author: { name: m[2]!, kind: 'session' },
+    channel: { label: forwarded ? 'Forwarded' : 'Session message', dm: false },
+    threadKey: `session:${m[2]}`,
+    inThread: false,
+    text: m[3]!,
+    format: 'markdown',
+    files: [],
+    shared: [],
+    ...(h.at ? { at: h.at } : {}),
+    trusted: c.trusted,
+    expectedToAct: c.expectedToAct,
+    ...(h.truncated ? { truncated: true } : {}),
+    relay: { from: m[2]!, forwarded },
+  }
+}
+
 /** The chat message an event entry carries, or null when it isn't one (or its text doesn't parse). */
 export function chatMessageFromEvent(content: EventEntryContent): ChatMessage | null {
   if (typeof content?.text !== 'string') return null
   const slack = isSlack(content.source)
   const telegram = isTelegram(content.source)
-  if (!slack && !telegram) return null
+  const harness = content.source === 'chat'
+  const session = content.source === 'session'
+  if (!slack && !telegram && !harness && !session) return null
   const h = parseEventHeader(content.text)
   if (!h) return null
+  if (harness) return harnessChatFromEvent(h, content)
+  if (session) return relayFromEvent(h, content)
   return slack ? slackFromEvent(h, content) : telegramFromEvent(h, content)
 }
 
@@ -305,13 +439,179 @@ const TELEGRAM_POSTING = new Set(['send_message', 'reply', 'edit_message', 'uplo
  */
 export function chatMessageFromCall(call: { name: string; arguments: string }, result?: ApiEntry): ChatMessage | null {
   const m = TOOL.exec(call.name)
-  if (!m || !isChatTool(call.name)) return null
+  const harness = HARNESS_TOOL.exec(call.name)
+  if (!harness && (!m || !isChatTool(call.name))) return null
   if (!result) return null
   if (result.kind === 'tool_result' && (result.content as unknown as ToolResultContent).isError) return null
   if (result.kind !== 'tool_result' && result.kind !== 'pointer') return null
   const args = outputObject(call.arguments)
   const out = result.kind === 'tool_result' ? outputObject((result.content as unknown as ToolResultContent).output) : {}
-  return m[1] === 'slack' ? slackFromCall(m[2]!, args, out) : telegramFromCall(m[2]!, args, out)
+  if (harness) return harnessFromCall(harness[1]!, args, out)
+  return m![1] === 'slack' ? slackFromCall(m![2]!, args, out) : telegramFromCall(m![2]!, args, out)
+}
+
+/** Harness chat's posting tools (@mp/stdlib tools/chat.ts) and the dashboard assistant's question to an employee. */
+const HARNESS_TOOL = /^(chat\.post|chat\.reply|chat\.invite|chat\.edit|chat\.react|assistant\.ask_employee)$/
+
+const pathsOf = (v: unknown): ChatFile[] =>
+  (Array.isArray(v) ? v : [])
+    .map((f) => (typeof f === 'string' ? f : str((f as { path?: unknown } | null)?.path)))
+    .filter((p): p is string => !!p)
+    .map((path) => ({ name: baseName(path), path }))
+
+function harnessFromCall(tool: string, a: Record<string, unknown>, out: Record<string, unknown>): ChatMessage | null {
+  // A repeat that wasn't posted again.
+  if (out.duplicate === true) return null
+  if (tool === 'assistant.ask_employee') {
+    const question = str(out.question) ?? str(a.question)
+    const threadId = str(out.threadId)
+    const emp = (out.employee ?? {}) as { id?: unknown; name?: unknown }
+    if (!question || !threadId) return null
+    const path = str(out.path)
+    return {
+      platform: 'chat',
+      direction: 'out',
+      kind: 'message',
+      channel: { ...(str(out.channelId) ? { id: str(out.channelId)! } : {}), label: 'DM', dm: true },
+      threadKey: `chat:${threadId}`,
+      inThread: false,
+      text: question,
+      format: 'markdown',
+      files: [],
+      shared: [],
+      ...(path?.startsWith('/chat/') ? { link: path } : {}),
+      chat: { threadId, ...(str(out.channelId) ? { channelId: str(out.channelId)! } : {}) },
+      ask: {
+        employee: { ...(str(emp.id) ? { id: str(emp.id)! } : {}), name: str(emp.name) ?? str(a.employee) ?? 'an employee' },
+        ...(str(out.answer) ? { answer: str(out.answer)! } : {}),
+      },
+    }
+  }
+  const channelName = (str(a.channel) ?? str(out.channel))?.replace(/^#/, '')
+  const dm = isDmName(channelName)
+  const threadId = str(out.threadId) ?? (tool === 'chat.reply' || tool === 'chat.invite' ? str(a.threadId) : undefined)
+  const messageId = tool === 'chat.edit' || tool === 'chat.react' ? str(a.messageId) : str(out.messageId)
+  const base = {
+    platform: 'chat' as const,
+    direction: 'out' as const,
+    channel: { label: dm ? 'DM' : channelName ? `#${channelName}` : 'Chat', dm },
+    threadKey: threadId ? `chat:${threadId}` : `chat:msg:${messageId ?? ''}`,
+    inThread: tool === 'chat.reply' || tool === 'chat.invite' || (tool === 'chat.post' && !!str(a.threadId)),
+    format: 'markdown' as const,
+    shared: [],
+    ...(messageId ? { ts: messageId } : {}),
+    ...(threadId ? { chat: { threadId, ...(channelName ? { channelName } : {}) } } : {}),
+  }
+  switch (tool) {
+    case 'chat.post':
+    case 'chat.reply':
+    case 'chat.invite': {
+      const files = pathsOf(a.attachments)
+      const invited = Array.isArray(out.invited) ? out.invited.filter((x): x is string => typeof x === 'string') : []
+      const text = [invited.join(' '), str(a.text) ?? ''].filter(Boolean).join(' ')
+      if (!text && !files.length) return null
+      return { ...base, kind: 'message', text, files }
+    }
+    case 'chat.edit': {
+      const text = str(a.text)
+      if (!text) return null
+      return { ...base, kind: 'message', text, files: [], edited: true }
+    }
+    case 'chat.react': {
+      const emoji = str(a.emoji)
+      if (!emoji || !messageId) return null
+      return { ...base, kind: 'reaction', text: '', files: [], reaction: { emoji, ts: messageId } }
+    }
+    default:
+      return null
+  }
+}
+
+/** The harness chat threads a history is about: from its chat events and its chat calls' results. */
+export function chatThreadIds(entries: ApiEntry[]): string[] {
+  const ids = new Set<string>()
+  for (const e of entries) {
+    if (e.kind === 'event') {
+      const c = e.content as unknown as EventEntryContent
+      if (c?.source !== 'chat' || typeof c.text !== 'string') continue
+      const h = parseEventHeader(c.text)
+      if (h?.subject?.system === 'mp' && /^msg_/.test(h.subject.id)) ids.add(h.subject.id)
+    } else if (e.kind === 'tool_result') {
+      const c = e.content as unknown as ToolResultContent
+      if (!HARNESS_TOOL.test(c.name) || c.isError) continue
+      const t = str(outputObject(c.output).threadId)
+      if (t) ids.add(t)
+    }
+  }
+  return [...ids]
+}
+
+/** What the page loaded about harness chat: threads (root first, then replies) and channels by id. */
+export interface ChatRecords {
+  threads?: ReadonlyMap<string, Message[]>
+  channels?: ReadonlyMap<string, { name: string; dm: boolean }>
+}
+
+const norm = (s: string) => s.replace(/\s+/g, ' ').trim()
+
+/** Matches the harness chat messages to their records: who wrote them, attachments, reactions, the channel. */
+function matchChatRecords(ordered: [string, ChatMessage][], recs: ChatRecords): void {
+  const used = new Set<string>()
+  const names = new Map<string, string>()
+  for (const list of recs.threads?.values() ?? []) for (const r of list) names.set(r.data.author.id, r.data.author.name)
+  for (const [, m] of ordered) {
+    if (m.platform !== 'chat' || !m.chat) continue
+    const list = recs.threads?.get(m.chat.threadId)
+    let rec: Message | undefined
+    if (list) {
+      if (m.ts) rec = list.find((r) => r.id === m.ts)
+      else if (m.direction === 'in') {
+        const text = norm(m.text.replace(/…$/, ''))
+        rec = list.find(
+          (r) =>
+            !used.has(r.id) &&
+            (m.inThread ? r.data.threadId : !r.data.threadId) &&
+            (norm(r.data.text) === text || (!!text && norm(r.data.text).startsWith(text))),
+        )
+      }
+    }
+    const root = list?.[0]
+    const channelId = rec?.data.channelId ?? root?.data.channelId ?? m.chat.channelId
+    const channel = channelId ? recs.channels?.get(channelId) : undefined
+    if (channelId) {
+      m.chat.channelId = channelId
+      m.channel = { ...m.channel, id: channelId }
+    }
+    if (channel) m.channel = { ...m.channel, label: channel.dm ? 'DM' : `#${channel.name}`, dm: channel.dm }
+    if (!rec) continue
+    used.add(rec.id)
+    m.chat.record = rec
+    if (m.kind === 'message') m.ts = rec.id
+    if (m.direction === 'in') {
+      const a = rec.data.author
+      m.author = {
+        name: a.name,
+        id: a.id,
+        kind: a.type,
+        ...(a.handle ? { handle: a.handle } : {}),
+        ...(a.agentFor ? { agentFor: a.agentFor } : {}),
+      }
+      // The event text was cut for the model; the record has all of it.
+      if (m.truncated) {
+        m.text = rec.data.text
+        m.truncated = false
+      }
+    }
+    if (rec.data.attachments?.length) m.chat.attachments = rec.data.attachments
+    const reactions = Object.entries(rec.data.reactions ?? {}).flatMap(([emoji, refs]) =>
+      refs.map((r) => ({
+        emoji,
+        by: names.get(r.id) ?? (r.kind === 'contact' ? 'someone' : 'an employee'),
+        direction: (r.kind === 'contact' ? 'in' : 'out') as 'in' | 'out',
+      })),
+    )
+    if (reactions.length) m.chat.reactions = reactions
+  }
 }
 
 function slackFromCall(tool: string, a: Record<string, unknown>, out: Record<string, unknown>): ChatMessage | null {
@@ -434,14 +734,15 @@ export interface ChatPlan {
 
 /** The key reactions are kept under for a message. */
 export const messageKey = (m: Pick<ChatMessage, 'platform' | 'channel'>, ts: string) =>
-  `${m.platform}:${m.channel.id ?? ''}/${ts}`
+  // Harness chat message ids are unique on their own.
+  m.platform === 'chat' ? `chat:/${ts}` : `${m.platform}:${m.channel.id ?? ''}/${ts}`
 
 /**
  * Reads the chat messages out of a history (items as the timeline pairs them: an entry, and for an assistant
  * entry the results of its calls), in order: which entries and calls are messages, which continue the thread
  * of the message before them, the reactions on each message, and the names and channel names seen.
  */
-export function planChat(items: { entry: ApiEntry; results?: Map<string, ApiEntry> }[]): ChatPlan {
+export function planChat(items: { entry: ApiEntry; results?: Map<string, ApiEntry> }[], records: ChatRecords = {}): ChatPlan {
   const plan: ChatPlan = {
     messages: new Map(),
     continues: new Set(),
@@ -463,6 +764,7 @@ export function planChat(items: { entry: ApiEntry; results?: Map<string, ApiEntr
       }
     }
   }
+  matchChatRecords(ordered, records)
   // Channel names and people's names, from what came in.
   for (const [, m] of ordered) {
     if (m.direction === 'in' && m.channel.id && !m.channel.dm && !/^#[A-Z0-9]+$/.test(m.channel.label))
@@ -480,6 +782,7 @@ export function planChat(items: { entry: ApiEntry; results?: Map<string, ApiEntr
     const target = m.reaction?.ts ?? m.ts
     const known = (m.edited || m.kind === 'reaction') && target ? threadOfTs.get(messageKey(m, target)) : undefined
     if (known) m.threadKey = known
+    if (m.platform === 'chat' && m.chat && known) m.chat.threadId = known.slice('chat:'.length)
     if (m.kind === 'reaction' && m.reaction?.ts) {
       const key = messageKey(m, m.reaction.ts)
       const by = m.direction === 'out' ? 'you' : (m.author?.name ?? m.author?.id ?? 'someone')

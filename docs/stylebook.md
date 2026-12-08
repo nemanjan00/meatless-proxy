@@ -157,8 +157,8 @@ The app is dense, like Linear's app. The layout follows its patterns:
   schema) and its links, edited inline.
 - **Session view:** the history is a timeline of entries (messages, tool calls
   collapsed to one line, summaries and pointers marked). The fork tree is in a
-  side panel, and threads and usage are in tabs. Slack and Telegram messages
-  in it are chat bubbles (14 px): a person's on the left on bg level 1 with
+  side panel, and threads and usage are in tabs. Slack, Telegram and harness
+  chat messages in it are chat bubbles (14 px): a person's on the left on bg level 1 with
   their 24 px picture, the employee's on the right on the accent tint with a
   border of indigo at 30 %, each with a 12 px radius (4 px at the corner by
   the avatar). Above the bubble, in `micro`: the name, the conversation (a
@@ -167,7 +167,9 @@ The app is dense, like Linear's app. The layout follows its patterns:
   quaternary). Files are 28 px chips with their file icon; reactions are
   20 px pills (accent tint when the employee reacted). A message continuing
   the thread above it has a small dot on the rail instead of the source icon,
-  and no conversation label.
+  and no conversation label. A message forwarded by another session has a
+  dashed border and "Forwarded by" before the session's name; an answer to
+  the assistant's question sits under it in a bordered box on bg level 1.
 - **Assistant sidebar** (`⌘J` / `Ctrl J`, or the ✨ button at the right of
   every page header): the [dashboard assistant](spec.md#the-dashboard-assistant)
   in a resizable panel on the right (380 px by default, 300–640 px), a

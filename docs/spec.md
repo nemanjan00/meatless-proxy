@@ -5831,6 +5831,19 @@ first and says what it does; resuming doesn't ask.
   The rendering is read from the history alone (the event header and the call's
   arguments and result); the mrkdwn renderer is shared (`lib/mrkdwn.tsx`), and
   it never puts message text into the page as HTML.
+  The harness's own chat reads the same way: its messages (`chat` events) and
+  what the employee posted with `chat.post`, `chat.reply`, `chat.invite`,
+  `chat.edit` and `chat.react`, rendered as Markdown. Their event text doesn't
+  name the writer, so the page loads the threads the history is about
+  (`GET /api/chat/threads/:id`) and matches each message to its record: who
+  wrote it (a person with their picture, a local agent with its person, an
+  employee or session with its handle), its attachments (images previewed),
+  its reactions as pills, and **Open in Chat** (`/chat/<channel>/<thread>`).
+  Until they load, or without access, the message shows without them. A
+  message another session sent (`sessions.message`) is a dashed bubble,
+  "Forwarded by @employee#router" or "From @employee#slug"; the dashboard
+  assistant's question to an employee (`assistant.ask_employee`) is the
+  assistant's message with the employee's answer under it.
 - **Sessions list.** Every session, in status tabs (All, Live, Ongoing, Done)
   and grouped by status, employee or fork tree. A filter bar narrows it by
   employee, project (sessions linked to it, except by a passing mention),

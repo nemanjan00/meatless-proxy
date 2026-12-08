@@ -271,7 +271,7 @@ export function TimelineEntry({
 }) {
   const e = item.entry
   const time = clockOrDate(e.createdAt)
-  const plan = chat ?? planChat([item])
+  const plan = chat ?? planChat([item], chatContext.chat)
   const usage = e.meta.usage as { input: number; output: number; cached: number } | undefined
   switch (e.kind) {
     case 'system':
@@ -465,7 +465,7 @@ export function Timeline({
   chatContext?: ChatContext
 }) {
   const items = pairToolResults(entries)
-  const chat = planChat(items)
+  const chat = planChat(items, chatContext?.chat)
   const nested = nestedCalls([...(aside ?? []), ...entries])
   const startIdx = runStart ? items.findIndex((i) => i.entry.parent === runStart) : -1
   return (

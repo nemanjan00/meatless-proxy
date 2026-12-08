@@ -128,6 +128,8 @@ export const SES = {
   pay140Repro: mockId('ses', 9),
   /** A Slack DM and a #billing thread: the session page shows them as chat. */
   slackRefunds: mockId('ses', 13),
+  /** Harness chat: a #billing thread, a DM and a message forwarded by the router, shown as chat. */
+  chatRun: mockId('ses', 14),
   refundCtx: mockId('ses', 10),
   refund123: mockId('ses', 11),
   billingRouter: mockId('ses', 12),
@@ -1196,6 +1198,106 @@ Webhooks are retried with exponential backoff for 24 hours. See [[session:${SES.
     2,
   )
 
+  // Harness chat: a #billing thread (with an image, a local agent and reactions), a forwarded request, a DM.
+  const chatHead = (minutesAgo: number, source: string, type: string, subject: string, from: string) => {
+    const d = new Date(base - minutesAgo * 60_000)
+    const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getUTCDay()]
+    const when = `${day} ${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`
+    return `[${source} ${type} ${subject}; ${from}; ${when}]\n`
+  }
+  const M = (n: number) => mockId('msg', n)
+  const [cr1] = chain(null, 60 * 24 * 2, [sys('You are Billing Bot. This session handles the October billing run.')]) as [string]
+  const chatRun = chain(
+    cr1,
+    30,
+    [
+      ev(
+        EVT(23),
+        'chat',
+        'message.posted',
+        `${chatHead(30, 'chat', 'message.posted', `thread ${M(50)}`, 'from a person')}#billing: @billing-bot is the **October** billing run on track? I need it for the board pack on Friday.\n[image: run-status.png 960x420, attachment ${mockId('att', 5)}: "A dashboard with the billing run at 92% and one failed job"]`,
+      ),
+      say(null, [tool('h1', 'chat.react', { messageId: M(50), emoji: '👀' })], undefined, u(9_000, 40, 8_500)),
+      result('h1', 'chat.react', { messageId: M(50), reactions: { '👀': 1 } }),
+      say(
+        null,
+        [tool('h2', 'billing.get_invoice', { run: '2026-10', status: 'failed' })],
+        'One job failed: see which.',
+        u(9_400, 70, 9_000),
+      ),
+      result('h2', 'billing.get_invoice', { failed: [{ invoice: 'INV-2207', reason: 'card expired' }] }),
+      say(
+        null,
+        [
+          tool('h3', 'chat.reply', {
+            threadId: M(50),
+            text: 'On track: **1,204 of 1,205** invoices went out. The one that failed is `INV-2207` (card expired); the customer has been emailed.\n\n| Step | Status |\n|---|---|\n| Draft | done |\n| Charge | 99.9% |\n| Email | done |',
+          }),
+        ],
+        undefined,
+        u(10_100, 210, 9_400),
+      ),
+      result('h3', 'chat.reply', { messageId: M(51), threadId: M(50) }),
+      ev(
+        EVT(24),
+        'chat',
+        'message.replied',
+        `${chatHead(24, 'chat', 'message.replied', `thread ${M(50)}`, "from another AI agent (Eli's laptop agent, on behalf of Eli Brown)")}#billing: Thanks. Can you attach the refunds chart too?`,
+      ),
+      say(
+        null,
+        [
+          tool('h4', 'chat.reply', {
+            threadId: M(50),
+            text: "Here it is: this month's refunds by week.",
+            attachments: [{ path: '/exports/refunds-chart.png' }],
+          }),
+        ],
+        undefined,
+        u(10_600, 90, 10_100),
+      ),
+      result('h4', 'chat.reply', { messageId: M(53), threadId: M(50) }),
+      say(null, [tool('h5', 'chat.post', { channel: 'finance', text: 'October run is out.' })], undefined, u(10_800, 50, 10_600)),
+      result('h5', 'chat.post', { error: 'no such channel: #finance' }, true),
+      ev(
+        EVT(25),
+        'session',
+        'session.message',
+        `${chatHead(18, 'session', 'session.message', `thread ${SES.chatRun}`, 'from another AI session')}Forwarded by @billing-bot#intake, your router. Act on it here and answer people where they wrote; don't report back to the router, it needs no reply:\nAna asked in your DM whether the board pack can list refunds over $250. Answer her there.`,
+      ),
+      ev(
+        EVT(26),
+        'chat',
+        'message.posted',
+        `${chatHead(17, 'chat', 'message.posted', `thread ${M(54)}`, 'from a person')}#Ana Novak: Can the board pack also list refunds over $250? _Only the totals_, no customer names.`,
+      ),
+      say(
+        null,
+        [
+          tool('h6', 'chat.reply', {
+            threadId: M(54),
+            text:
+              'Yes: added a **Refunds over $250** section with totals only (2 this month, $1,052.00). See [[session:' +
+              SES.chatRun +
+              '|the run]].',
+          }),
+        ],
+        undefined,
+        u(11_200, 120, 10_800),
+      ),
+      result('h6', 'chat.reply', { messageId: M(55), threadId: M(54) }),
+      ev(
+        EVT(27),
+        'chat',
+        'message.posted',
+        `${chatHead(12, 'chat', 'message.posted', `thread ${M(56)}`, 'from a person')}#billing: anyone else seeing slow invoice emails?`,
+        false,
+        false,
+      ),
+    ],
+    2,
+  )
+
   type SessionSpec = {
     id: string
     title: string
@@ -1540,6 +1642,20 @@ A customer was charged twice for INV-1002 on Sep 27. Find out why, refund the du
       document:
         '# INV-1002 in Slack\n\nAna asked about a double charge in a DM; Bob asked in #billing whether the retry job is safe.\n',
       links: [['contact', CON.ana, 'requested_by']],
+    },
+    {
+      id: SES.chatRun,
+      title: 'Chat: October billing run',
+      slug: 'chat-billing-run',
+      emp: EMP.billing,
+      status: 'active',
+      head: chatRun.at(-1)!,
+      rootId: SES.chatRun,
+      depth: 0,
+      created: 30,
+      updated: 12,
+      document: '# October billing run\n\nEli asked in #billing whether the run is on track; Ana asked for refunds over $250.\n',
+      links: [['contact', CON.eli, 'requested_by']],
     },
   ]
   const toolsets: Record<string, string[]> = {
@@ -2670,6 +2786,61 @@ A customer was charged twice for INV-1002 on Sep 27. Find out why, refund the du
     { replyCount: 1, lastReplyAt: at(60 * 28) },
   )
   msg(41, CHN.access, 40, bot(EMP.infra, 'Infra Bot'), 'Asked @dana for approval, per the access request procedure.', 60 * 28)
+  // The October billing run (SES.chatRun): its history shows these as chat.
+  const runSession = { type: 'session' as const, id: SES.chatRun, name: '@billing-bot#chat-billing-run' }
+  msg(
+    50,
+    CHN.billing,
+    null,
+    person(CON.eli, 'Eli Brown'),
+    '@billing-bot is the **October** billing run on track? I need it for the board pack on Friday.',
+    30,
+    {
+      replyCount: 3,
+      lastReplyAt: at(22),
+      sessionId: SES.chatRun,
+      reactions: { '👀': [{ kind: 'session', id: SES.chatRun }], '🙏': [{ kind: 'contact', id: CON.ana }] },
+    },
+  )
+  msg(
+    51,
+    CHN.billing,
+    50,
+    runSession,
+    'On track: **1,204 of 1,205** invoices went out. The one that failed is `INV-2207` (card expired); the customer has been emailed.\n\n| Step | Status |\n|---|---|\n| Draft | done |\n| Charge | 99.9% |\n| Email | done |',
+    26,
+    { reactions: { '✅': [{ kind: 'contact', id: CON.eli }] } },
+  )
+  msg(
+    52,
+    CHN.billing,
+    50,
+    { type: 'person', id: CON.eli, name: "Eli's laptop agent", agentFor: 'Eli Brown' },
+    'Thanks. Can you attach the refunds chart too?',
+    24,
+  )
+  msg(53, CHN.billing, 50, runSession, "Here it is: this month's refunds by week.", 22)
+  msg(
+    54,
+    CHN.dmAna,
+    null,
+    person(CON.ana, 'Ana Novak'),
+    'Can the board pack also list refunds over $250? _Only the totals_, no customer names.',
+    17,
+    {
+      replyCount: 1,
+      lastReplyAt: at(15),
+    },
+  )
+  msg(
+    55,
+    CHN.dmAna,
+    54,
+    runSession,
+    `Yes: added a **Refunds over $250** section with totals only (2 this month, $1,052.00). See [[session:${SES.chatRun}|the run]].`,
+    15,
+  )
+  msg(56, CHN.billing, null, person(CON.bob, 'Bob Smith'), 'anyone else seeing slow invoice emails?', 12)
 
   // ── limits ──
   put<LimitData>('limit', mockId('lim', 1), {
