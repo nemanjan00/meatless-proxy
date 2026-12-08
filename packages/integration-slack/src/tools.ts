@@ -124,6 +124,42 @@ const SEARCH_MAX_HOURS = 24 * 7
 const SEARCH_CALLS = 200
 /** search: how much further back it looks for threads that started earlier but got replies within since_hours. */
 const SEARCH_THREAD_LOOKBACK_HOURS = 24 * 7
+/** search: Slack calls one search has in flight at once (channels and threads are read in parallel). */
+export const SEARCH_CONCURRENCY = 4
+/** search: how long a channel's history and a thread's replies, once read, serve the next searches. */
+export const SEARCH_CACHE_MS = 60_000
+/** search: the most threads' replies kept. */
+const SEARCH_CACHE_THREADS = 5000
+
+/**
+ * What searches read, kept for `SEARCH_CACHE_MS` so the next search (another word, another author: code mode makes
+ * several in a row) doesn't read the same channels again. A channel's history is topped up with what was posted
+ * since; a thread's replies are reused only while its root's latest_reply is unchanged.
+ */
+export interface SearchCache {
+  /** Top-level messages of a channel from `oldest` on, newest first, read at `at`. */
+  history: Map<string, { oldest: string; at: number; messages: Obj[] }>
+  /** Replies of a thread (`<channel>:<root ts>`) from `oldest` on, read at `at` when the root's latest reply was `latest`. */
+  replies: Map<string, { oldest: string; at: number; latest: string | undefined; messages: Obj[] }>
+}
+
+export const searchCache = (): SearchCache => ({ history: new Map(), replies: new Map() })
+
+/** Runs at most `n` of the functions given to it at once. */
+function limiter(n: number) {
+  let active = 0
+  const waiting: (() => void)[] = []
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active >= n) await new Promise<void>((resolve) => waiting.push(resolve))
+    active++
+    try {
+      return await fn()
+    } finally {
+      active--
+      waiting.shift()?.()
+    }
+  }
+}
 const emoji = z.string().min(1).describe('Emoji name without colons, e.g. eyes or white_check_mark')
 
 const READ = { readOnlyHint: true, openWorldHint: true } as const
@@ -134,7 +170,12 @@ const queryWords = (q: string) =>
   [...q.toLowerCase().matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] ?? m[2])!.trim()).filter((w) => w.length > 0)
 
 /** Builds the MCP server exposing the Slack tools over `client`. */
-export function createSlackMcpServer(client: SlackClient, logger: Logger, clock: Clock = systemClock): McpServer {
+export function createSlackMcpServer(
+  client: SlackClient,
+  logger: Logger,
+  clock: Clock = systemClock,
+  cache: SearchCache = searchCache(),
+): McpServer {
   const server = new McpServer({ name: 'slack', version: '0.0.0' })
   const tool = <S extends z.ZodRawShape>(
     name: string,
@@ -317,7 +358,7 @@ export function createSlackMcpServer(client: SlackClient, logger: Logger, clock:
   )
   tool(
     'search',
-    `Search recent messages in the channels the app is in (not DMs), thread replies included: by words, author and who is mentioned. Reads the last since_hours (default ${SEARCH_HOURS}, max ${SEARCH_MAX_HOURS}) of each channel, and the replies posted in that time to threads started up to a week before it. Give at least one of query, from, mentions. Returns matches newest first, each with channel, channel_name, ts and thread_ts (read_thread for the conversation); truncated: true means it stopped early (narrow it with channels or since_hours).`,
+    `Search recent messages in the channels the app is in (not DMs), thread replies included: by words, author and who is mentioned. Reads the last since_hours (default ${SEARCH_HOURS}, max ${SEARCH_MAX_HOURS}) of each channel, and the replies posted in that time to threads started up to a week before it. Give at least one of query, from, mentions. Returns matches newest first, each with channel, channel_name, ts and thread_ts (read_thread for the conversation); truncated: true means it stopped early. Searching every channel for a week takes a while: when you know where or when, pass channels (ids from list_channels) and a small since_hours. Several searches in a row reuse what the first one read (for a minute), so try other words freely.`,
     {
       query: z.string().optional().describe('Words that must all appear, any case; "quoted phrase" for an exact phrase'),
       from: userId.optional().describe('Only messages by this Slack user id (U…)'),
@@ -337,13 +378,61 @@ export function createSlackMcpServer(client: SlackClient, logger: Logger, clock:
       const rootsOldest = ((since - SEARCH_THREAD_LOOKBACK_HOURS * 3600_000) / 1000).toFixed(6)
       let calls = 0
       let truncated = false
-      const slack = async (method: string, params: Obj) => {
-        if (calls >= SEARCH_CALLS) {
-          truncated = true
-          return null
+      const limit = limiter(SEARCH_CONCURRENCY)
+      const slack = (method: string, params: Obj) =>
+        limit(async () => {
+          if (calls >= SEARCH_CALLS) {
+            truncated = true
+            return null
+          }
+          calls++
+          return client.call(method, params)
+        })
+      const now = clock.now()
+      for (const [k, v] of cache.history) if (now - v.at >= SEARCH_CACHE_MS) cache.history.delete(k)
+      for (const [k, v] of cache.replies) if (now - v.at >= SEARCH_CACHE_MS) cache.replies.delete(k)
+
+      /** Pages of conversations.history from `from` on (exclusive), newest first; null when the budget ran out. */
+      const historySince = async (channel: string, from: string): Promise<Obj[] | null> => {
+        const out: Obj[] = []
+        let next: string | null | undefined
+        do {
+          const r = await slack('conversations.history', { channel, oldest: from, limit: 200, cursor: next ?? undefined })
+          if (!r) return null
+          out.push(...((r.messages as Obj[]) ?? []))
+          next = nextCursor(r)
+        } while (next)
+        return out
+      }
+      /** A channel's top-level messages since `from`: from the cache (topped up with newer ones) or read whole. */
+      const rootsOf = async (channel: string, from: string): Promise<Obj[]> => {
+        const hit = cache.history.get(channel)
+        if (hit && hit.oldest <= from) {
+          const newest = hit.messages.reduce((t, m) => (str(m.ts) && str(m.ts)! > t ? str(m.ts)! : t), hit.oldest)
+          const fresh = await historySince(channel, newest)
+          if (fresh) {
+            const seen = new Set(hit.messages.map((m) => m.ts))
+            hit.messages = [...fresh.filter((m) => !seen.has(m.ts)), ...hit.messages]
+          }
+          return hit.messages.filter((m) => str(m.ts) !== undefined && str(m.ts)! > from)
         }
-        calls++
-        return client.call(method, params)
+        const roots = await historySince(channel, from)
+        if (!roots) return []
+        cache.history.set(channel, { oldest: from, at: now, messages: roots })
+        return roots
+      }
+      /** A thread's replies since `from` (the root left out), from the cache while its latest reply is the same. */
+      const repliesOf = async (channel: string, root: Obj, from: string): Promise<Obj[] | null> => {
+        const key = `${channel}:${str(root.ts)}`
+        const latest = str(root.latest_reply)
+        const hit = cache.replies.get(key)
+        if (hit && hit.oldest <= from && hit.latest === latest) return hit.messages
+        const r = await slack('conversations.replies', { channel, ts: root.ts, oldest: from, limit: 1000 })
+        if (!r) return null
+        const messages = ((r.messages as Obj[]) ?? []).filter((m) => m.ts !== root.ts)
+        if (cache.replies.size >= SEARCH_CACHE_THREADS) cache.replies.delete(cache.replies.keys().next().value!)
+        cache.replies.set(key, { oldest: from, at: now, latest, messages })
+        return messages
       }
 
       // The channels to read: the given ones, or every channel the app is in.
@@ -371,42 +460,32 @@ export function createSlackMcpServer(client: SlackClient, logger: Logger, clock:
         if (a.mentions && !new RegExp(`<@${a.mentions}(\\|[^>]*)?>`).test(text)) return false
         return words.every((w) => lower.includes(w))
       }
-      const found: Obj[] = []
-      const skipped: { channel: string; error: string }[] = []
-      for (const ch of channels) {
-        const roots: Obj[] = []
-        try {
-          let next: string | null | undefined
-          do {
-            const r = await slack('conversations.history', {
-              channel: ch.id,
-              oldest: rootsOldest,
-              limit: 200,
-              cursor: next ?? undefined,
-            })
-            if (!r) break
-            roots.push(...((r.messages as Obj[]) ?? []))
-            next = nextCursor(r)
-          } while (next)
-          const all = [...roots]
-          for (const root of roots) {
-            if (!num(root.reply_count) || !str(root.ts)) continue
+      // Channels (and their threads) are read in parallel, SEARCH_CONCURRENCY calls at a time; the results are put
+      // together in channel order, so they're the same as reading one channel after another.
+      const perChannel = await Promise.all(
+        channels.map(async (ch) => {
+          const found: Obj[] = []
+          try {
+            const roots = await rootsOf(ch.id, rootsOldest)
             // A thread with no reply in the window has nothing to find (without latest_reply, read it anyway).
-            const latest = str(root.latest_reply)
-            if (latest ? latest < oldest : str(root.ts)! < oldest) continue
-            const r = await slack('conversations.replies', { channel: ch.id, ts: root.ts, oldest, limit: 1000 })
-            if (!r) break
-            // The root comes back too: it's already in.
-            all.push(...((r.messages as Obj[]) ?? []).filter((m) => m.ts !== root.ts))
+            const threads = roots.filter((root) => {
+              if (!num(root.reply_count) || !str(root.ts)) return false
+              const latest = str(root.latest_reply)
+              return !(latest ? latest < oldest : str(root.ts)! < oldest)
+            })
+            const replies = await Promise.all(threads.map((root) => repliesOf(ch.id, root, oldest)))
+            const all = [...roots, ...replies.flatMap((r) => r ?? [])]
+            for (const m of all)
+              if (str(m.ts)! >= oldest && matches(m)) found.push({ channel: ch.id, channel_name: ch.name, ...compactMessage(m) })
+            return { found }
+          } catch (err) {
+            // One channel the app can't read doesn't spoil the search.
+            return { found, skipped: { channel: ch.id, error: slackErrorCode(err) ?? errorMessage(err) } }
           }
-          for (const m of all)
-            if (str(m.ts)! >= oldest && matches(m)) found.push({ channel: ch.id, channel_name: ch.name, ...compactMessage(m) })
-        } catch (err) {
-          // One channel the app can't read doesn't spoil the search.
-          skipped.push({ channel: ch.id, error: slackErrorCode(err) ?? errorMessage(err) })
-        }
-        if (truncated) break
-      }
+        }),
+      )
+      const found = perChannel.flatMap((c) => c.found)
+      const skipped = perChannel.flatMap((c) => (c.skipped ? [c.skipped] : []))
       found.sort((x, y) => (String(x.ts) < String(y.ts) ? 1 : -1))
       return compact({
         messages: found.slice(0, want).map((m) => compact(m)),

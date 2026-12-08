@@ -1224,10 +1224,22 @@ Each integration has three parts:
 
 | | Slack | Telegram | Linear | GitLab | GitHub |
 |---|---|---|---|---|---|
-| Tools | post, reply in thread, read channel or thread, react, look up users, open DM, [ask with inputs and buttons](#interactive-questions-in-slack), post Block Kit, save a shared file into the employee's files, share a file from the employee's files | send, reply, edit its own message, react, look up a chat, read what the bot received (the Bot API has no history), save a file sent to the bot into the employee's files, send a file from them | search, get, create and update issues; comment; assign; set state and labels; list teams, projects and cycles; create sub-issues for [real forks](#real-forks-go-through-the-task-system) | projects, branches and files; create and update merge requests; comment on MRs and issues; pipeline status and job logs; issues | repositories, branches and files; create and update pull requests; comment and reply in review threads; Actions runs, checks and job logs; issues |
+| Tools | post, reply in thread, read channel or thread, [search](#searching-slack), react, look up users, open DM, [ask with inputs and buttons](#interactive-questions-in-slack), post Block Kit, save a shared file into the employee's files, share a file from the employee's files | send, reply, edit its own message, react, look up a chat, read what the bot received (the Bot API has no history), save a file sent to the bot into the employee's files, send a file from them | search, get, create and update issues; comment; assign; set state and labels; list teams, projects and cycles; create sub-issues for [real forks](#real-forks-go-through-the-task-system) | projects, branches and files; create and update merge requests; comment on MRs and issues; pipeline status and job logs; issues | repositories, branches and files; create and update pull requests; comment and reply in review threads; Actions runs, checks and job logs; issues |
 | Events in | Events API (messages, mentions, reactions, app DMs); interactivity (answers to questions asked with inputs) | webhook updates with a secret token (DMs, group messages, mentions and replies to the bot, edits, channel posts, reactions) | webhooks (issue created, updated or assigned; comments; state changes) | webhooks (MR opened or updated; comments; pipeline and job status; push; issues) | webhooks, HMAC-signed (pull request opened, updated, approved, merged or closed; reviews and comments; workflow runs, failed jobs and other apps' failed checks; push; issues), mapped to the same event types as GitLab's (`pull_request.*` for `merge_request.*`) |
 | Subjects | `slack:<channel>/<thread ts>` | `telegram:<chat id>/<first message id>` (a reply chain), `telegram:<chat id>/t<topic id>` (a forum topic) | `linear:<issue identifier>` | `gitlab:<project>!<mr iid>`, `gitlab:<project>#<issue iid>`, `gitlab:<project>@pipeline/<id>` | `github:<owner/repo>#<number>` (pull requests and issues share their numbers), `github:<owner/repo>@<branch>` |
 
+- <a id="searching-slack"></a>**Searching Slack.** A bot token can't use
+  Slack's own search, so `search` reads the channels the app is in: the last
+  `since_hours` (default 24, at most a week) of each, and the replies in that
+  time to threads started up to a week before, at most 200 Slack calls. The
+  channels and their threads are read in parallel, four calls at a time, and
+  the results are put together in channel order, newest first, the same as
+  reading one by one. What one search read serves the next ones for a minute
+  (code mode often searches several times in a row): a channel's history is
+  topped up with what was posted since, a thread's replies are reused while
+  its latest reply is the same, and a wider window reads again. The
+  description tells the model to pass `channels` and a small `since_hours`
+  when it knows where or when.
 - **Slack is company chat alongside harness chat:** a session working on a
   Slack thread subscribes to it, and replies go back to Slack. A session that
   posts in Slack (`post_message` or `reply`) subscribes to that thread, and in
