@@ -594,7 +594,7 @@ export function ShareDialog({
   const framedId = useId()
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
-      <DialogContent className="gap-4 sm:max-w-[520px]" data-testid="share-dialog">
+      <DialogContent className="grid-cols-[minmax(0,1fr)] gap-4 sm:max-w-[520px]" data-testid="share-dialog">
         <DialogHeader>
           <DialogTitle className="text-title1">Share “{artifact.title}”</DialogTitle>
           <DialogDescription className="text-mini text-fg-tertiary">
@@ -654,8 +654,8 @@ export function ShareDialog({
           <Switch id={companyId} checked={company} onCheckedChange={setCompany} aria-label="Everyone signed in" />
         </div>
         <div className="flex flex-col gap-2 rounded-lg border px-3 py-2" data-testid="share-link">
-          <div className="flex items-center justify-between gap-3">
-            <span className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center justify-between gap-3">
+            <span className="flex min-w-0 flex-1 items-center gap-2">
               <Link2 className="size-4 shrink-0 text-fg-tertiary" />
               <span className="min-w-0">
                 <span className="block text-mini">Link</span>
@@ -687,8 +687,8 @@ export function ShareDialog({
           )}
         </div>
         <div className="flex flex-col gap-2 rounded-lg border px-3 py-2" data-testid="public-link">
-          <div className="flex items-center justify-between gap-3">
-            <span className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center justify-between gap-3">
+            <span className="flex min-w-0 flex-1 items-center gap-2">
               <Globe className="size-4 shrink-0 text-fg-tertiary" />
               <span className="min-w-0">
                 <span className="block text-mini">Anyone with the link</span>
@@ -722,8 +722,8 @@ export function ShareDialog({
             )}
           </div>
           {pub.approvedAt && pub.url && (
-            <div className="flex items-center justify-between gap-2 rounded-md bg-level-1 px-2 py-1">
-              <span className="truncate font-mono text-micro text-fg-secondary" data-testid="public-link-url">
+            <div className="flex min-w-0 items-center justify-between gap-2 rounded-md bg-level-1 px-2 py-1">
+              <span className="min-w-0 flex-1 truncate font-mono text-micro text-fg-secondary" data-testid="public-link-url">
                 {pub.url}
               </span>
               <CopyButton value={pub.url} label="Copy public link" />
