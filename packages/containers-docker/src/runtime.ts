@@ -599,7 +599,10 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
     })
     if (direct) await docker.getNetwork(direct).connect({ Container: mainName(spec.name) })
     await main.start()
-    await chownMountPoints(mainName(spec.name), [...(spec.volumes ?? []), ...(spec.persistentVolumes ?? []).map((v) => v.containerPath)])
+    await chownMountPoints(mainName(spec.name), [
+      ...(spec.volumes ?? []),
+      ...(spec.persistentVolumes ?? []).map((v) => v.containerPath),
+    ])
     if (spec.desktop) await createDesktop(spec, labels)
     if (forwardedPorts(spec).length) await createForwarder(spec, net, labels)
   }
@@ -677,7 +680,11 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
       const info = await docker.getNetwork(previewNet).inspect()
       if (owns(info.Labels)) {
         const left = new Set([...Object.keys(info.Containers ?? {}), ...(self ? [self] : [])])
-        for (const c of left) await docker.getNetwork(previewNet).disconnect({ Container: c, Force: true }).catch(() => undefined)
+        for (const c of left)
+          await docker
+            .getNetwork(previewNet)
+            .disconnect({ Container: c, Force: true })
+            .catch(() => undefined)
       }
     } catch (e) {
       if (statusOf(e) !== 404) throw mapError(e, `network ${previewNet}`)

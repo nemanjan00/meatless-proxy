@@ -13,8 +13,11 @@ import {
   Wrench,
 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
+import { ChatBubble, type ChatContext } from '@/components/chat-bubble.tsx'
+import { SourceIcon } from '@/components/event-parts.tsx'
 import { Markdown } from '@/components/markdown.tsx'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible.tsx'
+import { type ChatPlan, planChat } from '@/lib/chat-messages.ts'
 import { clockOrDate, formatTokens } from '@/lib/format.ts'
 import { cn } from '@/lib/utils.ts'
 
@@ -102,10 +105,28 @@ function Row({
   )
 }
 
+/** A chat message's row: the platform's mark on the rail, or a dot when it continues the thread above it. */
+function ChatRow({ source, cont, children }: { source: string; cont: boolean; children: ReactNode }) {
+  return (
+    <div className={cn('relative flex gap-3', cont ? 'pt-0.5 pb-2' : 'py-2')} data-testid="chat-row">
+      <div className="relative z-10 mt-1 flex size-5 shrink-0 items-center justify-center">
+        {cont ? (
+          <span className="size-1.5 rounded-full bg-fg-quaternary/60" />
+        ) : (
+          <span className="flex size-5 items-center justify-center rounded-full border bg-background [&_svg]:size-3">
+            <SourceIcon source={source} />
+          </span>
+        )}
+      </div>
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  )
+}
+
 function Output({ value }: { value: unknown }) {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
   return (
-    <pre className="max-h-72 overflow-auto rounded-md border bg-level-2 p-2 font-mono text-micro whitespace-pre-wrap text-fg-secondary">
+    <pre className="max-h-72 overflow-auto rounded-md border bg-level-2 p-2 font-mono text-micro whitespace-pre-wrap text-fg-secondary [overflow-wrap:anywhere]">
       {text}
     </pre>
   )
@@ -236,14 +257,21 @@ export function TimelineEntry({
   item,
   onShowBranch,
   nested,
+  chat,
+  chatContext = {},
 }: {
   item: TimelineItem
   onShowBranch?: (entryId: string) => void
   /** Tool calls made from code.run cells, by the code.run call's id. */
   nested?: Map<string, ApiEntry[]>
+  /** The history's chat messages (`planChat`); without it, this entry's own. */
+  chat?: ChatPlan
+  /** What the page knows for chat messages: the employee, people, the Slack workspace. */
+  chatContext?: ChatContext
 }) {
   const e = item.entry
   const time = clockOrDate(e.createdAt)
+  const plan = chat ?? planChat([item])
   const usage = e.meta.usage as { input: number; output: number; cached: number } | undefined
   switch (e.kind) {
     case 'system':
@@ -262,6 +290,27 @@ export function TimelineEntry({
       )
     case 'event': {
       const c = e.content as unknown as EventEntryContent
+      const m = plan.messages.get(e.id)
+      if (m)
+        return (
+          <ChatRow source={c.source} cont={plan.continues.has(e.id)}>
+            <ChatBubble
+              m={m}
+              plan={plan}
+              ctx={chatContext}
+              time={time}
+              cont={plan.continues.has(e.id)}
+              raw={
+                <div className="flex flex-col gap-1">
+                  <div className="font-mono text-micro text-fg-quaternary">
+                    {c.source} · {c.type} · as the employee read it
+                  </div>
+                  <Output value={c.text} />
+                </div>
+              }
+            />
+          </ChatRow>
+        )
       return (
         <Row
           icon={<Radio />}
@@ -303,9 +352,24 @@ export function TimelineEntry({
           <div className="mt-0.5 flex flex-col gap-1">
             {c.reasoning && <Reasoning text={c.reasoning} />}
             {c.text && <Markdown text={c.text} className="text-small" tags />}
-            {(c.toolCalls ?? []).map((call) => (
-              <ToolCall key={call.id} call={call} result={item.results?.get(call.id)} nested={nested?.get(call.id)} />
-            ))}
+            {(c.toolCalls ?? []).map((call) => {
+              const result = item.results?.get(call.id)
+              const tool = <ToolCall key={call.id} call={call} result={result} nested={nested?.get(call.id)} />
+              const m = plan.messages.get(call.id)
+              if (!m) return tool
+              return (
+                <div key={call.id} className={cn(plan.continues.has(call.id) ? 'pt-0.5' : 'py-1')}>
+                  <ChatBubble
+                    m={m}
+                    plan={plan}
+                    ctx={chatContext}
+                    time={clockOrDate(result?.createdAt ?? e.createdAt)}
+                    cont={plan.continues.has(call.id)}
+                    raw={tool}
+                  />
+                </div>
+              )
+            })}
           </div>
         </Row>
       )
@@ -388,6 +452,7 @@ export function Timeline({
   runLabel,
   streaming,
   onShowBranch,
+  chatContext,
 }: {
   entries: ApiEntry[]
   /** Entries beside the history (e.g. the session's entry tree): the calls code.run cells made are shown under them. */
@@ -396,8 +461,11 @@ export function Timeline({
   runLabel?: ReactNode
   streaming?: { content: string; reasoning: string } | null
   onShowBranch?: (entryId: string) => void
+  /** What the page knows for chat messages (Slack, Telegram): the employee, people, the Slack workspace. */
+  chatContext?: ChatContext
 }) {
   const items = pairToolResults(entries)
+  const chat = planChat(items)
   const nested = nestedCalls([...(aside ?? []), ...entries])
   const startIdx = runStart ? items.findIndex((i) => i.entry.parent === runStart) : -1
   return (
@@ -412,7 +480,7 @@ export function Timeline({
               <span className="h-px flex-1 bg-[var(--yellow)]/30" />
             </div>
           )}
-          <TimelineEntry item={it} onShowBranch={onShowBranch} nested={nested} />
+          <TimelineEntry item={it} onShowBranch={onShowBranch} nested={nested} chat={chat} chatContext={chatContext} />
         </div>
       ))}
       {streaming && (streaming.content || streaming.reasoning) && (

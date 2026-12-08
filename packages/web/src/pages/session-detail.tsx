@@ -30,6 +30,7 @@ import {
 } from '@/components/environment.tsx'
 import { PreviewPanel } from '@/components/preview-panel.tsx'
 import { RecentRuns } from '@/components/recent-runs.tsx'
+import { useChatContext } from '@/components/chat-bubble.tsx'
 import { Timeline } from '@/components/history.tsx'
 import { SessionArtifacts } from '@/components/artifacts.tsx'
 import { SessionFeedback } from '@/components/feedback.tsx'
@@ -280,6 +281,7 @@ export function SessionDetailPage() {
     [id, usageInterval],
   )
   const { handle } = useEmployees()
+  const chatContext = useChatContext(d?.employee, history.data)
   const [streaming, setStreaming] = useState<{ content: string; reasoning: string } | null>(null)
 
   const onLive = useCallback(
@@ -505,6 +507,7 @@ export function SessionDetailPage() {
                       runLabel={activeRun ? `${activeRun.data.mode} run · ${activeRun.data.state} · not committed yet` : null}
                       streaming={live ? streaming : null}
                       onShowBranch={showBranch}
+                      chatContext={chatContext}
                     />
                     {runs.data && <RecentRuns runs={runs.data} />}
                     <Can fallback={<ReadOnlyNote />}>
