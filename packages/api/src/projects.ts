@@ -124,6 +124,8 @@ export interface LocalProject {
   canMerge: boolean
   /** Whether they may attach a remote (admins). */
   canAttachRemote: boolean
+  /** Whether the viewer may move it to GitLab or GitHub: admins, its owners and leads, the owner of an app built from it. */
+  canPromote: boolean
 }
 
 /** `GET /api/projects/:id/local/compare?branch=` → a branch against the default branch. */
@@ -165,6 +167,27 @@ export interface LocalFile {
 }
 
 /** `POST /api/projects/:id/local/remote` body: the remote to push everything to and switch the project to. */
+/** `POST /api/projects/:id/local/promote`: move a harness-hosted repository to GitLab or GitHub. */
+export interface PromoteRepositoryBody {
+  host: 'gitlab' | 'github'
+  /** A GitLab group or user path, or a GitHub organisation or user. */
+  namespace: string
+  /** The repository's name there. Default: the local repository's. */
+  name?: string
+  visibility: 'private' | 'internal' | 'public'
+}
+
+export interface PromotedRepository {
+  projectId: string
+  /** The new ssh URL (the project's repository now), its https URL and its page. */
+  url: string
+  httpUrl: string
+  webUrl: string
+  branches: string[]
+  /** The local repository, kept read-only until an admin removes it. */
+  previousUrl: string
+}
+
 export interface AttachRemoteBody {
   /** The new, empty remote (ssh or https, no credentials in it). */
   url: string
@@ -231,6 +254,7 @@ export const PROJECT_ROUTES = {
   localTree: ['GET', '/api/projects/:id/local/tree'],
   localFile: ['GET', '/api/projects/:id/local/file'],
   attachRemote: ['POST', '/api/projects/:id/local/remote'],
+  promoteRepository: ['POST', '/api/projects/:id/local/promote'],
   projectReadme: ['GET', '/api/projects/:id/readme'],
 } as const
 
@@ -280,6 +304,12 @@ export interface ProjectsApi {
    * project's repository (admins). The local repository is kept, as the repository's `previousUrl`.
    */
   attachRemote(id: string, body: AttachRemoteBody): Promise<AttachedRemote>
+  /**
+   * `POST /api/projects/:id/local/promote` → creates the repository on GitLab or GitHub with the deployment's token,
+   * pushes every branch and tag, and makes it the project's repository. Admins, the project's owners and leads, and the
+   * owner of an app built from it.
+   */
+  promoteRepository(id: string, body: PromoteRepositoryBody): Promise<PromotedRepository>
   /** `GET /api/projects/:id/readme` → the repository's README at its default branch, or `readme: null`. */
   projectReadme(id: string): Promise<ProjectReadme>
 }
@@ -308,6 +338,7 @@ export function projectsMethods(call: Call): ProjectsApi {
     localTree: (id, path, ref) => call('localTree', { id }, { path, ref }),
     localFile: (id, path, ref) => call('localFile', { id }, { path, ref }),
     attachRemote: (id, body) => call('attachRemote', { id }, undefined, body),
+    promoteRepository: (id, body) => call('promoteRepository', { id }, undefined, body),
     projectReadme: (id) => call('projectReadme', { id }),
   }
 }

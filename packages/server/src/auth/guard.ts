@@ -263,6 +263,8 @@ export const GUARD_RULES: GuardRule[] = [
   // branches for admins and the project's owners, backups and reviewers. AI employees never sign in: no route merges for them.
   { method: 'POST', path: '/api/projects/local', need: 'admin' },
   { method: 'POST', path: '/api/projects/:id/local/remote', need: 'admin' },
+  // Moving it to GitLab or GitHub: admins, its owners and leads, an app's owner (checked by the handler).
+  { method: 'POST', path: '/api/projects/:id/local/promote', need: 'member' },
   { method: 'POST', path: '/api/projects/:id/local/merge', need: 'member', check: mergeGuard },
   { method: 'POST', path: '/api/projects/:id/local/branches/delete', need: 'member', check: mergeGuard },
   // Projects and who works on them (src/projects): knowledge too, like the links they are.

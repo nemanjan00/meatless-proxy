@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
+import { MoveRepositoryDialog } from '@/components/move-repository.tsx'
 import { SectionTitle } from '@/components/page.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
 import { RecordPicker } from '@/components/record-picker.tsx'
@@ -452,6 +453,7 @@ export function LocalRepositorySection({
     if (wanted && loaded) section.current?.scrollIntoView?.({ block: 'start' })
   }, [wanted, loaded])
   const [attach, setAttach] = useState(false)
+  const [move, setMove] = useState(false)
   const data = local.data
   const changed = (next?: LocalProject) => (next ? local.setData(next) : local.reload())
   const pending = data?.branches.filter((b) => b.ahead > 0) ?? []
@@ -491,11 +493,21 @@ export function LocalRepositorySection({
       <SectionTitle
         className="mb-1"
         actions={
-          data?.canAttachRemote ? (
-            <Button size="xs" variant="ghost" onClick={() => setAttach(true)}>
-              <Upload />
-              Attach a remote
-            </Button>
+          data?.canAttachRemote || data?.canPromote ? (
+            <>
+              {data.canPromote && (
+                <Button size="xs" variant="ghost" onClick={() => setMove(true)}>
+                  <Upload />
+                  Move to GitLab/GitHub
+                </Button>
+              )}
+              {data.canAttachRemote && (
+                <Button size="xs" variant="ghost" onClick={() => setAttach(true)}>
+                  <Upload />
+                  Attach a remote
+                </Button>
+              )}
+            </>
           ) : undefined
         }
       >
@@ -553,6 +565,15 @@ export function LocalRepositorySection({
         </Tabs>
       )}
       <AttachRemoteDialog projectId={projectId} open={attach} onOpenChange={setAttach} onAttached={() => onRemoteAttached?.()} />
+      {data?.canPromote && (
+        <MoveRepositoryDialog
+          projectId={projectId}
+          slug={data.slug}
+          open={move}
+          onOpenChange={setMove}
+          onMoved={() => onRemoteAttached?.()}
+        />
+      )}
     </section>
   )
 }

@@ -223,6 +223,7 @@ export function createMockProjectsApi({ db, iso, delay, write, get, all }: MockP
     branches: [...repo.branches.values()].map(({ files: _files, ...b }) => b),
     canMerge: true,
     canAttachRemote: true,
+    canPromote: true,
   })
 
   const roleOf = (v: unknown, def: string) => (typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : def)
@@ -449,6 +450,28 @@ export function createMockProjectsApi({ db, iso, delay, write, get, all }: MockP
         })
       }
       return delay({ projectId: id, readme: null })
+    },
+    promoteRepository(id, body) {
+      const repo = mockLocalRepos(db).get(id)
+      const p = get<ProjectData>('project', id)
+      if (!repo || !p) return fail(404, 'not_found', 'this project has no local repository')
+      const name = body.name || repo.slug
+      const host = body.host === 'github' ? 'github.com' : 'gitlab.example.com'
+      const url = `git@${host}:${body.namespace}/${name}.git`
+      const httpUrl = `https://${host}/${body.namespace}/${name}.git`
+      write<ProjectData>('project', id, {
+        ...p.data,
+        repositories: [{ url, httpUrl, defaultBranch: 'main', previousUrl: `local:${repo.slug}` }],
+      })
+      mockLocalRepos(db).delete(id)
+      return delay({
+        projectId: id,
+        url,
+        httpUrl,
+        webUrl: `https://${host}/${body.namespace}/${name}`,
+        branches: ['main', ...repo.branches.keys()],
+        previousUrl: `local:${repo.slug}`,
+      })
     },
     attachRemote(id, body) {
       const repo = mockLocalRepos(db).get(id)
