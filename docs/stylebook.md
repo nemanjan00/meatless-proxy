@@ -180,7 +180,10 @@ The app is dense, like Linear's app. The layout follows its patterns:
 | tabs, dialogs, scroll areas   | `Tabs`, `Dialog`, `ScrollArea`                 |
 
 shadcn has no markdown editor and no tree view. The fork tree is built from
-`Collapsible`. The markdown editor is still an open question (see below).
+`Collapsible`. The repository tree (Projects, GitLab's projects) is plain
+36 px list rows (a chevron, a folder icon, the group and a count) with ARIA
+tree roles; search highlights matched characters in the brand colour. The
+markdown editor is still an open question (see below).
 
 ## Tokens
 

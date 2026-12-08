@@ -79,6 +79,15 @@ instead of the generic record form. A project's page shows `ProjectPeopleSection
 (`src/components/project-people.tsx`): who leads it (`ProjectLeadLine`: the lead, or **No lead**), then the employees
 and people on it, lead and owners first, with the same add and remove and a role that can also be lead (a person only;
 the server refuses an AI). The Projects list shows each project's lead, or "no lead" (`GET /api/projects/leads`).
+The Projects list (`src/pages/projects.tsx`, docs/spec.md#web-ui) loads every project (pages of 500) and shows them
+in `src/components/repo-tree.tsx`: a Go-module-style tree with the repository host as the root and its groups beneath
+(`src/lib/repo-tree.ts`: single-child chains fold into one row, Local repositories and Other last, counts per group),
+keyboard-navigable as an ARIA tree, with each viewer's open groups kept in `localStorage` (`mp.projects.expanded`).
+Search is fuzzy (`src/lib/fuzzy.ts`, fzf-style subsequence matching with word-start, camelCase and run bonuses and
+smart case) over name, aliases, the full repository path and description; results are a flat ranked list with the
+matched characters highlighted. `/` focuses search, Esc clears, ↑/↓ and Enter open. GitLab's project browser uses
+the same component (`mp.gitlab-projects.expanded`). The mock (`src/mock/project-catalog.ts`) adds about a hundred
+made-up projects in nested groups.
 Admins can pick **Local repository** in the dialog (`POST /api/projects/local`): the harness hosts the repository. A
 local project's page then has `LocalRepositorySection` (`src/components/local-repository.tsx`,
 docs/spec.md#local-projects): **To review** lists the branches ahead of `main`, each opening its commits, changed files
@@ -365,6 +374,9 @@ employee dialog (derived handle, a taken handle, a missing name), and the Settin
 for viewers), the New project dialog (owner preset, repositories and docs, a missing name, a taken name, from the
 Projects list with a picked owner), a project's people (owners first, the AI badge and handle, adding an employee, no
 duplicate AI contacts), and GitLab's Add as project.
+`projects-list.test.tsx`: the Projects tree (groups, counts, defaults, click and keyboard, remembered and unreadable
+storage, expand and collapse all) and its fuzzy search (`/`, ranking, highlights, aliases, repository paths, Enter,
+Esc, no match). `fuzzy.test.ts` and `repo-tree.test.ts` test the matcher and the tree builder on their own.
 `procedures.test.tsx`: the list (starts, owners, approvals, context states, search, owner filter, empty state), the
 page (triggers in words, approvals, runs, rebuilding an out-of-date context, Run now linking to the run, adding a
 schedule trigger, the catch-all message, editing steps with the preview and a new version, history, archiving,
