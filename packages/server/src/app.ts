@@ -9,6 +9,7 @@ import { bootstrap, isEmpty, migrateEmployees } from './bootstrap.ts'
 import { addStdlibToolsToRouters } from './router-tools.ts'
 import type { Config } from './config.ts'
 import { createAuth, ensureAdmin, principalOf } from './auth/index.ts'
+import { oauthRoutes } from './oauth/index.ts'
 import { apiRoutes } from './http/api.ts'
 import { chatAttachmentRoutes } from './http/chat-attachments.ts'
 import { Metrics, metricsRoutes } from './http/metrics.ts'
@@ -220,6 +221,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', customWebhookRoutes(services))
   app.route('/', webhookRoutes(services))
   app.route('/', auth.routes)
+  // Apps that sign in with OAuth for /mcp and /mcp/admin: vegan is their authorization server (src/oauth).
+  app.route('/', oauthRoutes(services, overrides.oauth))
   app.route('/', metricsRoutes(services, metrics))
   app.route('/', previews.routes)
   app.route('/', artifacts.routes)

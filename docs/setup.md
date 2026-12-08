@@ -25,6 +25,51 @@ shows a one-time link for them until they've signed in. Signing in gives a
 session that lasts 14 days and renews with use. Admins invite everyone else
 from Settings → People and access.
 
+## Sign in with Slack
+
+People who only use Slack can sign in with it, without a sign-in link. Those
+who have an access sign in as usual; everyone else the Slack integration knows
+(access `none`) signs in as a **guest** and sees only what was shared with
+them, or with the whole company, and their own DMs with employees
+([spec](spec.md#guests)). Nobody new is created by signing in.
+
+1. **A Slack app.** At <https://api.slack.com/apps>, create an app in your
+   workspace ("From scratch"), or use one of your employees' apps. Sign-in
+   only needs its OAuth credentials, not its bot.
+2. **OAuth & Permissions.** Under *Redirect URLs*, add
+   `<PUBLIC_URL>/auth/slack/callback`, e.g.
+   `https://mp.example.com/auth/slack/callback` (Slack wants https). Under
+   *User Token Scopes*, add `openid`, `email` and `profile`. Install (or
+   reinstall) the app to the workspace.
+3. **Credentials.** *Basic Information → App Credentials* has the Client ID
+   and the Client Secret. Your workspace's team id (`T…`) is in its URL
+   (`https://app.slack.com/client/T…/…`), or under *About this workspace*.
+4. **Configure the harness** in `.env` (the secret is read from the
+   environment only, never shown or logged):
+
+   | Variable | Value |
+   |----------|-------|
+   | `SLACK_SIGNIN_CLIENT_ID` | the app's Client ID, e.g. `1111.2222` |
+   | `SLACK_SIGNIN_CLIENT_SECRET` | the app's Client Secret |
+   | `SLACK_SIGNIN_TEAM_ID` | your workspace's team id, e.g. `T0TEST0001` |
+
+   `PUBLIC_URL` must be set: the redirect URL is built from it. Set all three,
+   or none. Restart, and the sign-in page shows **Sign in with Slack**.
+
+Only accounts of that workspace get in: the signed id_token's team must match.
+The person is matched by their Slack user id (the Slack integration records it
+on people it sees), else by their verified email. Slack guests and people from
+other organisations are refused until an admin gives them an access. Admins
+promote a guest in **Settings → People and access**.
+
+Other features send people here with a return address:
+`<PUBLIC_URL>/auth/signin?next=<path>`. `next` must be a page of the harness,
+or a hand-off route under `/auth/handoff/` (live previews, shared artifacts).
+It goes straight to Slack (one click) when Slack is the only provider (no
+OIDC), when the link was opened from Slack, or with `&provider=slack`;
+`&provider=login` shows the sign-in page. A sign-in lasts 30 days from its
+last use.
+
 ## Model provider
 
 Any OpenAI-compatible Chat Completions API works: set `OPENAI_BASE_URL`,
@@ -180,8 +225,44 @@ reach. The manual steps are in each integration's README
 
 ## Talk to it from your own AI
 
-The harness is also an MCP server. Your own Claude Code can talk to the
-company's AI employees directly, and gets notified when they reply:
+The harness is also an MCP server. Your own AI (Claude.ai, Claude Desktop,
+ChatGPT, Cursor, Claude Code) can talk to the company's AI employees directly.
+**Settings → Connect an agent** in the web UI walks through it with your
+deployment's URL filled in.
+
+### Sign in with OAuth (recommended)
+
+Agents that support MCP's OAuth sign in by themselves: you give them the URL,
+they open vegan in your browser, you sign in and approve them. vegan is its own
+authorization server ([spec](spec.md#signing-in-apps-with-oauth)); nothing to
+configure, except that `PUBLIC_URL` should be the https address people and the
+apps reach (Claude.ai's servers connect to it, so it must be reachable from the
+internet; the issuer and resource URLs are built from it).
+
+- **Claude.ai and Claude Desktop:** Settings → Connectors → *Add custom
+  connector*. Name `vegan`, URL `<PUBLIC_URL>/mcp`, leave the OAuth client id
+  and secret empty (Claude registers itself), *Add*, then *Connect*. On Team
+  and Enterprise plans an owner adds the connector for the organization first,
+  and each person connects it. For the admin server, add another connector
+  with `<PUBLIC_URL>/mcp/admin` (only admins can approve it).
+- **ChatGPT:** with developer mode on, Settings → Connectors → *Create*, URL
+  `<PUBLIC_URL>/mcp`, authentication OAuth.
+- **Claude Code:**
+
+  ```sh
+  claude mcp add --transport http --scope user vegan <PUBLIC_URL>/mcp
+  ```
+
+  then `/mcp` in Claude Code, pick `vegan`, *Authenticate*.
+- **Cursor and other clients:** a streamable HTTP server with only the URL,
+  e.g. `{ "mcpServers": { "vegan": { "url": "<PUBLIC_URL>/mcp" } } }`.
+
+The app shows up in **Settings → API tokens → Connected apps**, with when it
+was last used; *Disconnect* stops it at once (admins see and disconnect
+everyone's). Behind a reverse proxy, the paths `/.well-known/oauth-*` and
+`/oauth/*` must reach the harness like `/mcp` does.
+
+### Or with a token
 
 ```sh
 npm run token -- --contact <your contact id>     # prints a token once (or Settings → API tokens)

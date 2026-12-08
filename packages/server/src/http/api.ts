@@ -14,6 +14,7 @@ import { matches as matchesAll, normalizeWhere, type Condition, type StoredRecor
 import type { UsageData } from '@mp/usage'
 import { Hono, type Context } from 'hono'
 import { AUTH_KINDS } from '../auth/access.ts'
+import { OAUTH_KINDS } from '../oauth/index.ts'
 import { ARTIFACT_RECORD_KINDS } from '@mp/artifacts'
 import { PersonInbox } from '../inbox.ts'
 import { principalOf, viewerOf } from '../auth/guard.ts'
@@ -46,6 +47,8 @@ import { assertLocalReposUnchanged, assertMayGrantRole } from '../local-projects
 const HIDDEN_KINDS = new Set<string>([
   'secret',
   ...AUTH_KINDS,
+  // Registered apps, their grants, codes and tokens (src/oauth): credentials, with their own API.
+  ...OAUTH_KINDS,
   'mcp_server',
   'mcp_oauth_state',
   'inbox_state',
@@ -416,14 +419,16 @@ export function apiRoutes(deps: ApiDeps): Hono {
         shownLinks.push(l)
     const shownRun = activeRun && (await vis.canReadRun(viewer(c), activeRun)) ? activeRun : null
     const outcome = await v.outcome(session)
+    // A guest (docs/spec.md "Guests") reads their own DM's work, not the records and channels it touched.
+    const guest = principalOf(c).access === 'guest'
     return c.json({
       session: session as Api.Session,
       employee,
       checklist: checklist ? mapChecklist(checklist as DomainChecklist) : null,
       activeRun: shownRun as Api.Run | null,
-      links: shownLinks,
+      links: guest ? [] : shownLinks,
       tokens,
-      threads: threads.filter((t) => !hidden.has(t.channelId)),
+      threads: guest ? [] : threads.filter((t) => !hidden.has(t.channelId)),
       ...(outcome ? { outcome } : {}),
     } satisfies Api.SessionDetail)
   })

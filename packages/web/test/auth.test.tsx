@@ -1,7 +1,7 @@
 import { ApiRequestError, type Me } from '@mp/api'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { App } from '../src/app.tsx'
 import { UNAUTHORIZED_EVENT, atLeast, csrfToken } from '../src/lib/auth.tsx'
 import { CHN, createMockDataLayer } from '../src/mock/index.ts'
@@ -150,8 +150,12 @@ describe('Connect an agent page', () => {
         `claude mcp add --transport http --scope user vegan ${url} --header "Authorization: Bearer ${token}"`,
       ),
     ).toBeInTheDocument()
-    const config = JSON.parse(within(page).getByText(/"mcpServers"/).textContent!)
-    expect(config.mcpServers.vegan).toEqual({ type: 'http', url, headers: { Authorization: `Bearer ${token}` } })
+    const configs = within(page)
+      .getAllByText(/"mcpServers"/)
+      .map((x) => JSON.parse(x.textContent!))
+    // Signing in with OAuth comes first: just the URL. The token config is the fallback.
+    expect(configs[0].mcpServers.vegan).toEqual({ url })
+    expect(configs[1].mcpServers.vegan).toEqual({ type: 'http', url, headers: { Authorization: `Bearer ${token}` } })
     expect(within(page).queryByText(/<your token>/)).toBeNull()
     expect(within(page).getByText('claude --dangerously-load-development-channels server:vegan')).toBeInTheDocument()
     expect((await data.api.listTokens()).map((t) => t.name)).toContain('Local agent')
@@ -162,6 +166,60 @@ describe('Connect an agent page', () => {
     const page = await screen.findByTestId('connect-agent')
     expect(within(page).getByText(/Joining chat and posting need member access/)).toBeInTheDocument()
     expect(within(page).queryByText(/join vegan chat as/)).toBeNull()
+  })
+})
+
+describe('signing in apps with OAuth', () => {
+  it('shows the OAuth way first on Connect an agent: the URL, Claude.ai connectors and the tokenless Claude Code command', async () => {
+    renderAt('/settings/agent')
+    const page = await screen.findByTestId('connect-agent')
+    const url = `${location.origin}/mcp`
+    const text = page.textContent ?? ''
+    expect(text.indexOf('1. Add vegan to your agent')).toBeGreaterThan(-1)
+    expect(text.indexOf('2. Or use a token')).toBeGreaterThan(text.indexOf('1. Add vegan to your agent'))
+    expect(within(page).getByText(/Add custom connector/)).toBeInTheDocument()
+    expect(within(page).getByText(`claude mcp add --transport http --scope user vegan ${url}`)).toBeInTheDocument()
+  })
+
+  it('the consent screen names the app and where it returns, and approving sends the browser back with a code', async () => {
+    const assign = vi.fn()
+    const original = window.location
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...original, assign } })
+    try {
+      renderAt('/oauth/consent?request=mpq_demo')
+      const page = await screen.findByTestId('oauth-consent')
+      expect(await within(page).findByRole('heading', { name: /Claude wants to connect/ })).toBeInTheDocument()
+      expect(within(page).getByTestId('oauth-redirect-host')).toHaveTextContent('claude.ai')
+      fireEvent.click(within(page).getByRole('button', { name: 'Approve' }))
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('https://claude.ai/api/mcp/auth_callback?code=mpc_mock'))
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original })
+    }
+  })
+
+  it('says when a request expired, and a refusal leaves only Deny', async () => {
+    renderAt('/oauth/consent?request=mpq_gone')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/expired or was already answered/)
+    cleanup()
+    renderAt('/oauth/consent?request=mpq_demo', (d) => {
+      const view = d.api.oauthRequest
+      d.api.oauthRequest = async (id) => ({
+        ...(await view(id)),
+        resource: 'admin',
+        refusal: 'Only admins can connect apps to the admin MCP server.',
+      })
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Only admins/)
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeInTheDocument()
+  })
+
+  it('lists connected apps in API tokens, and disconnects one', async () => {
+    renderAt('/settings/tokens')
+    const apps = await screen.findByTestId('connected-apps')
+    expect(await within(apps).findByText('Claude')).toBeInTheDocument()
+    fireEvent.click(within(apps).getByRole('button', { name: 'Disconnect Claude' }))
+    expect(await within(apps).findByText('No apps connected.')).toBeInTheDocument()
   })
 })
 
@@ -178,8 +236,12 @@ describe('Admin agent page', () => {
         `claude mcp add --transport http --scope user vegan-admin ${url} --header "Authorization: Bearer ${token}"`,
       ),
     ).toBeInTheDocument()
-    const config = JSON.parse(within(page).getByText(/"mcpServers"/).textContent!)
-    expect(config.mcpServers['vegan-admin']).toEqual({ type: 'http', url, headers: { Authorization: `Bearer ${token}` } })
+    const configs = within(page)
+      .getAllByText(/"mcpServers"/)
+      .map((x) => JSON.parse(x.textContent!))
+    expect(configs[0].mcpServers['vegan-admin']).toEqual({ url })
+    expect(configs[1].mcpServers['vegan-admin']).toEqual({ type: 'http', url, headers: { Authorization: `Bearer ${token}` } })
+    expect(within(page).getByText(`claude mcp add --transport http --scope user vegan-admin ${url}`)).toBeInTheDocument()
     expect(within(page).getByText('api_routes')).toBeInTheDocument()
     expect((await data.api.listTokens()).map((t) => t.name)).toContain('Admin agent')
   })

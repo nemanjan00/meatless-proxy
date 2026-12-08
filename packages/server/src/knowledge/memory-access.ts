@@ -1,7 +1,7 @@
 import type { ContactData } from '@mp/directory'
 import type { Memory } from '@mp/memory'
 import type { Link, StoredRecord } from '@mp/store'
-import type { Access } from '../auth/access.ts'
+import type { Level } from '../auth/access.ts'
 import type { Services } from '../services.ts'
 
 /**
@@ -20,7 +20,8 @@ import type { Services } from '../services.ts'
 
 export interface MemoryViewer {
   contactId: string
-  access: Access
+  /** Guests never reach memories (the guard), but the type says what a principal may be. */
+  access: Level
 }
 
 const ABOUT = 'about'
