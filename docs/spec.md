@@ -471,8 +471,11 @@ protected branches, cannot merge, and cannot deploy.
 - **No merge tool exists.** Not in the standard library, not in the GitLab or GitHub
   integration, not for [local projects](#local-projects). The harness's own
   push policy refuses protected branches (`main`, `master`, `production`,
-  `release/**`) and anything but the employee's own `mp/**` branches, before
-  git is asked, for every repository. In a [local project](#local-projects)
+  `release/**`) and anything but the employee's **own** branches, before
+  git is asked, for every repository: a branch of one of the session's
+  checkouts, or a name the project's [branch pattern](#branches) gives that
+  employee and no one else (another employee's `mp/bo/…` is refused like
+  `main`). In a [local project](#local-projects)
   merging is a person's action on the project's page in the web UI; AI
   employees never sign in, so no route merges for them.
 - **Its own merge requests, it may tidy.** `update_merge_request` changes a
@@ -1863,6 +1866,27 @@ and can run it.
 - Each session works on its **own branch**, e.g. `mp/<employee>/<session-slug>`,
   because git allows a branch to be checked out in only one worktree. A fork
   gets a new worktree at the same commit, on its own branch.
+- <a id="branches"></a>**Branch names per project.** A project's
+  `branchPattern` says how branches are named in its repositories, with the
+  placeholders `{employee}` (the employee's key) and `{slug}` (the session's);
+  unset, it is `mp/{employee}/{slug}`. Some CI tags docker images with the
+  branch name, where `/` breaks the build: the **Docker-tag safe** preset is
+  `mp-{employee}_{slug}`. The project's page has a Branch names section with
+  both presets and an example; the records API refuses a pattern that:
+  - doesn't have `{employee}` and `{slug}` exactly once each, `{employee}`
+    first;
+  - doesn't follow `{employee}` with `/`, `_` or `.`. Employee keys are slugs
+    (`[a-z0-9-]`), so the employee in a branch name is never ambiguous: with
+    `mp-{employee}-{slug}`, `mp-ana-b-fix` could be Ana's or Ana B's, and the
+    push policy couldn't tell whose it is;
+  - has anything but letters, digits, `.`, `_`, `/` and `-`, or makes an
+    invalid git ref.
+  The pattern wins over an employee's own `git.branchPrefix`. A stored pattern
+  that isn't valid is never used (the default is). Changing it changes only new
+  checkouts: an existing checkout keeps its branch and still pushes it.
+  `git.push` pushes only the employee's own branches: a checkout's branch, or a
+  name that matches the pattern with exactly this employee's key; protected
+  branches are refused first, whatever the pattern says.
 - `git.write_file` makes a file starting with `#!` executable (scripts, CLI
   entry points), or sets or clears the bit when told (`executable`); git
   records it. Live, a CLI's `bin/` entry point was committed without it.

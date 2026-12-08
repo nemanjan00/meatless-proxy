@@ -248,6 +248,8 @@ export interface ProjectData extends Record<string, unknown> {
   repositories?: { url: string; httpUrl?: string; defaultBranch?: string; path?: string; previousUrl?: string }[]
   links?: { system: string; ref: string }[]
   document?: string
+  /** How employees name branches here: `{employee}` and `{slug}`. Unset: `mp/{employee}/{slug}`. */
+  branchPattern?: string
 }
 
 /** Kind `procedure`. */

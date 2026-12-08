@@ -4,6 +4,7 @@ import type { Message as DomainMessage } from '@mp/chat'
 import type { Checklist as DomainChecklist } from '@mp/checklists'
 import { ConflictError, DeniedError, NotFoundError, ValidationError, errorMessage, isMpError, type Json } from '@mp/core'
 import { invalidNetwork, projectRoleProblem } from '@mp/directory'
+import { invalidBranchPattern } from '@mp/git'
 import { downloadMime, sniffFile } from '@mp/files'
 import type { MpEvent } from '@mp/events'
 import type { SlackIntegration } from '@mp/integration-slack'
@@ -159,6 +160,11 @@ export function apiRoutes(deps: ApiDeps): Hono {
 
   /** An employee's network setting is checked here too: the generic records API bypasses the directory. */
   const checkNetwork = (kind: string, data: Record<string, unknown>) => {
+    // A project's branch pattern must keep whose a branch is provable (the push policy depends on it).
+    if (kind === 'project' && 'branchPattern' in data && data.branchPattern !== null && data.branchPattern !== '') {
+      const bad = invalidBranchPattern(data.branchPattern)
+      if (bad) throw new ValidationError(bad)
+    }
     if (kind !== 'employee' || !('network' in data) || data.network === null) return
     const bad = invalidNetwork(data.network)
     if (bad) throw new ValidationError(bad)

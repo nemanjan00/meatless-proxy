@@ -311,6 +311,12 @@ export const projectSchema: KindSchema = {
       },
     },
     {
+      name: 'branchPattern',
+      type: 'string',
+      description:
+        "How employees name their branches in its repositories: {employee} and {slug} (the session's), e.g. mp-{employee}_{slug} for CI that tags docker images with the branch. {employee} comes first, followed by /, _ or .; unset: mp/{employee}/{slug}.",
+    },
+    {
       name: 'envProfile',
       type: 'string',
       description:
@@ -359,6 +365,8 @@ export interface ProjectData extends Record<string, unknown> {
   egress?: { allow: string[] }
   /** The environment profile its work runs in by default (env.up). */
   envProfile?: string
+  /** How employees name branches in its repositories (`{employee}`, `{slug}`; `@mp/git` `invalidBranchPattern`). Unset: `mp/{employee}/{slug}`. */
+  branchPattern?: string
   links?: { system?: string; ref?: string }[]
 }
 

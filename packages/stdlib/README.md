@@ -228,7 +228,9 @@ Notes on behaviour:
 - **Git**: worktrees at `<worktreesRoot>/<sessionId>/<mirrorKey>` on branch
   `<employee.git.branchPrefix || 'mp/<employee slug>'>/<session slug>`, recorded
   in `session.meta.worktrees`. Commits carry `Session:` and `Requested-by:`
-  trailers. Pushes go through `assertPushAllowed` with `config.pushPolicy`.
+  trailers. Pushes go through `assertPushAllowed` with `config.pushPolicy`'s protected branches, then `ownsBranch`: only a
+  checkout's branch or a name the project's `branchPattern` (else the employee's `git.branchPrefix`, else
+  `mp/{employee}/{slug}`) gives this employee; `branchFor(employee, slug, project?)` names new checkouts.
   `git.checkout` (fetch, worktree) and `git.push` pass `{ sshPrivateKey }` from
   `deps.sshKeyFor(employeeId)` when it returns a key, else no auth. A local
   repository (`local:<slug>`) gets no auth; `git.push` to one says a person
