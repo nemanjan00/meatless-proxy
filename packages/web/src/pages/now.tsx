@@ -253,6 +253,14 @@ function IdleRow({ item, onChanged }: { item: NowItem; onChanged(): void }) {
   )
 }
 
+/**
+ * Whether an item is the viewer's own dashboard assistant at work: it shows whichever employee is selected in
+ * the switcher (it isn't any employee's work, and the person is watching it in the sidebar).
+ */
+export function mineAssistant(item: NowItem, contactId: string | undefined): boolean {
+  return !!contactId && !!item.employee.assistant && item.session.data.meta?.assistantFor === contactId
+}
+
 export function NowPage() {
   const api = useApi()
   const { currentId } = useEmployees()
@@ -267,9 +275,11 @@ export function NowPage() {
     'checklist.changed',
   ])
   useLiveReload(['now'], snap.reload, ['run.state', 'control.changed'])
-  const items = (snap.data?.items ?? []).filter((i) => !currentId || i.employee.id === currentId)
+  const { can, me } = useAuth()
+  const items = (snap.data?.items ?? []).filter(
+    (i) => !currentId || i.employee.id === currentId || mineAssistant(i, me?.contactId),
+  )
   const paused = snap.data?.paused ?? false
-  const { can } = useAuth()
 
   const toggleAll = async () => {
     setPausing(true)

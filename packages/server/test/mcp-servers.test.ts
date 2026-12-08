@@ -167,6 +167,10 @@ function mcpSuite(backend: Backend) {
 
       const tools = (await t.req('GET', `/api/mcp-servers/${id}/tools`)).body
       expect(tools.map((x: any) => x.toolName).sort()).toEqual(['mcp.notes.echo', 'mcp.notes.whoami'])
+      // ?q= narrows by name or description, ignoring case (the assistant finds one tool in a long list).
+      const found = (await t.req('GET', `/api/mcp-servers/${id}/tools?q=WHOAMI`)).body
+      expect(found.map((x: any) => x.toolName)).toEqual(['mcp.notes.whoami'])
+      expect((await t.req('GET', `/api/mcp-servers/${id}/tools?q=nothing-like-it`)).body).toEqual([])
 
       // A router context keeps only its routing tools: the work sessions it starts get the employee's full
       // toolset, these tools included (adding them to the router would only have them taken away at its next run).

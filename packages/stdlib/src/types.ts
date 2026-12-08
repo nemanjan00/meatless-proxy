@@ -42,7 +42,8 @@ export interface StdlibDeps {
   offeredToolsetFor?: (employeeId: string) => Promise<string[]>
   /**
    * The one person a shared session works for: the dashboard assistant's conversations (one per person, all
-   * owned by one id). `proposals.status` then shows only the proposals that person asked for; `null` (a shared
+   * owned by one id). `proposals.status` then shows the proposals that person asked for, whoever drafted them (HR
+   * drafts them for the assistant), never what the harness drafted; `null` (a shared
    * session whose person is unknown) shows none. Undefined, or without it: the session isn't shared, and it
    * sees every proposal its employee drafted.
    */

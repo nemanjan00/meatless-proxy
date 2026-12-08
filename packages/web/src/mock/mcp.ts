@@ -6,6 +6,7 @@ import {
   type McpServerCreate,
   type McpServerInfo,
   type McpServerTool,
+  filterMcpTools,
 } from '@mp/api'
 import { EMP, type MockDb, mockId } from './data.ts'
 
@@ -243,10 +244,10 @@ export function createMockMcpApi(h: { db: MockDb; iso(): string; delay<T>(v: T):
         return Promise.reject(e)
       }
     },
-    mcpServerTools: (id) => {
+    mcpServerTools: (id, q) => {
       try {
         const s = find(id)
-        return h.delay(s.status.state === 'connected' ? tools(s.name) : [])
+        return h.delay(s.status.state === 'connected' ? filterMcpTools(tools(s.name), q) : [])
       } catch (e) {
         return Promise.reject(e)
       }

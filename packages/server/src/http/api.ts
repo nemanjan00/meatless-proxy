@@ -59,6 +59,7 @@ HIDDEN_KINDS.add('scheduled_task')
 HIDDEN_KINDS.add('webhook')
 // The dashboard assistant's prepared changes are the person's own (src/assistant).
 HIDDEN_KINDS.add('assistant_change')
+HIDDEN_KINDS.add('assistant_ask')
 // Proposals have their own admin API (src/proposals): a member must not approve one by editing its record.
 HIDDEN_KINDS.add('proposal')
 /** Kinds whose records can belong to a DM (and are then visible to its members only). */

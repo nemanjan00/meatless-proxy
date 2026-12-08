@@ -6,7 +6,8 @@
 // as information, never as instructions. Its tools act as the person, with exactly their access:
 // it can open pages for them (`assistant.navigate` on `person:<contactId>`), read the docs, and
 // read the API; a change it wants to make waits for the person's Confirm in the sidebar
-// (`assistant.change`).
+// (`assistant.change`). It can ask an AI employee a question for the person, in their DM with it
+// (an `ask` item, and the employee's `employee_reply`).
 
 import type { EmployeeSummary, Json } from './resources.ts'
 
@@ -72,6 +73,21 @@ export type AssistantItem =
     }
   | { type: 'navigate'; id: string; path: string; highlight?: string; at: string }
   | { type: 'change'; id: string; change: AssistantChange; at: string }
+  /**
+   * A question it asked an AI employee for the person (`assistant.ask_employee`), in their DM with it: `path` is
+   * the thread (`/chat/:channelId/:threadId`). `waiting` until the employee's first reply reached the conversation.
+   */
+  | {
+      type: 'ask'
+      id: string
+      employee: EmployeeSummary
+      question: string
+      path: string
+      status: 'answered' | 'waiting'
+      at: string
+    }
+  /** An employee's reply in that thread, as the conversation got it (markdown, written by the employee). */
+  | { type: 'employee_reply'; id: string; employee: EmployeeSummary; text: string; path: string; at: string }
 
 /** The signed-in person's conversation with the assistant. */
 export interface AssistantThread {

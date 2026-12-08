@@ -150,6 +150,16 @@ export interface McpServerTool {
   effect: McpEffect
 }
 
+/** `GET /api/mcp-servers/:id/tools?q=`: the tools whose name, registered name or description contains `q`, ignoring case. */
+export function filterMcpTools<T extends Pick<McpServerTool, 'name' | 'toolName' | 'description'>>(
+  tools: T[],
+  q?: string | null,
+): T[] {
+  const needle = (q ?? '').trim().toLowerCase()
+  if (!needle) return tools
+  return tools.filter((t) => `${t.name}\n${t.toolName}\n${t.description}`.toLowerCase().includes(needle))
+}
+
 /** `POST /api/mcp-servers/:id/oauth/start`: where to send the person. */
 export interface McpOAuthStart {
   authorizationUrl: string

@@ -161,7 +161,12 @@ The app is dense, like Linear's app. The layout follows its patterns:
   replies are rendered markdown next to a sparkle mark on the accent tint,
   a page it opened is one tertiary line, and a change it prepared is a card
   (bg level 1, 12 px radius) with the summary, the request in mono, and
-  **Confirm** (primary) / **Cancel** (ghost). A field or section it points
+  **Confirm** (primary) / **Cancel** (ghost). A question it asked an
+  employee is a card of the same kind: "Asked *name* for you", the question,
+  **Open thread** (a link to the DM thread) and, while it waits, a running
+  spinner line; the employee's reply sits under it with the employee's
+  avatar, in a bordered box, so it never reads as the assistant's own words.
+  A field or section it points
   at gets a 2 px accent outline (4 px offset) for 2.5 s, after scrolling
   into view (no smooth scroll with reduced motion). Pages mark what it can
   point at with `data-assistant-target`. Wherever an employee is shown

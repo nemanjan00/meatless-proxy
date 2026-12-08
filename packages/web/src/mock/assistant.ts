@@ -10,12 +10,13 @@ import {
   ApiRequestError,
   appPageFor,
 } from '@mp/api'
+import { EMP } from './data.ts'
 
 /**
  * The dashboard assistant in mock mode: canned replies streamed like the real one (`model.delta` and
  * `entry.appended` on its session's channel), a page it opens when asked where something is
  * (`assistant.navigate` on the person's channel), and a change to confirm when asked to turn
- * something on. Nothing here calls a model.
+ * something on, and a question to an employee ("ask support …") with its reply. Nothing here calls a model.
  */
 
 type Emit = <T extends LiveTopic>(topic: T, payload: LiveTopics[T]) => void
@@ -97,6 +98,27 @@ export function createMockAssistantApi(o: MockAssistantOptions): AssistantApi {
         await answer(runId, `I opened [${appPageFor(path)?.title ?? path}](${path}) for you.`)
         return
       }
+      if (/^ask\b/i.test(text)) {
+        // "ask support …": a question to an employee in your DM with it, and its reply.
+        const employee = { id: EMP.support, name: 'Support Bot' }
+        const path = `/chat/chn_mockdmsupport/msg_mockask${items.length}`
+        const question = text.replace(/^ask\s+(@?[\w-]+\s+)?/i, '') || text
+        const askItem: AssistantItem = {
+          type: 'ask',
+          id: `ask_${items.length}`,
+          employee,
+          question,
+          path,
+          status: 'answered',
+          at: iso(),
+        }
+        items.push(askItem)
+        appended(runId, 'tool_result', { name: 'assistant.ask_employee', output: { path } })
+        const reply = 'Happy to help: the refund went out this morning.'
+        items.push({ type: 'employee_reply', id: `rep_${items.length}`, employee, text: reply, path, at: iso() })
+        await answer(runId, `Support Bot says the refund went out this morning ([thread](${path})).`)
+        return
+      }
       if (/turn on|enable|switch on|mute/i.test(text)) {
         const change: AssistantChange = {
           id: `asc_${changes.size + 1}`,
@@ -116,7 +138,7 @@ export function createMockAssistantApi(o: MockAssistantOptions): AssistantApi {
       const where = page ? ` You are on ${page.title ?? page.path}.` : ''
       await answer(
         runId,
-        `This is the mock assistant: it answers with canned replies.${where} Ask me to *take you to* a page, or to *turn on* desktop notifications. See [the spec](/docs/spec#the-dashboard-assistant).`,
+        `This is the mock assistant: it answers with canned replies.${where} Ask me to *take you to* a page, to *turn on* desktop notifications, or *ask support* something. See [the spec](/docs/spec#the-dashboard-assistant).`,
       )
     } finally {
       working = false

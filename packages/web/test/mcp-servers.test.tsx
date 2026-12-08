@@ -57,6 +57,17 @@ describe('MCP servers', () => {
     expect(screen.queryByTestId('mcp-server-crm')).toBeNull()
   })
 
+  it("narrows a server's tools by text (?q=), in the mock as on the server", async () => {
+    const data = layer()
+    const docs = (await data.api.mcpServers()).find((s) => s.name === 'docs')!
+    expect(await data.api.mcpServerTools(docs.id)).toHaveLength(4)
+    expect((await data.api.mcpServerTools(docs.id, 'SEARCH')).map((t) => t.name)).toEqual([
+      'search',
+      'search_pages_by_space_and_label_with_attachments',
+    ])
+    expect((await data.api.mcpServerTools(docs.id, 'read a page')).map((t) => t.name)).toEqual(['get_page'])
+  })
+
   it("shows an employee's own servers, with Needs sign-in and Connect", async () => {
     const data = layer()
     const crm = (await data.api.mcpServers()).find((s) => s.name === 'crm')!

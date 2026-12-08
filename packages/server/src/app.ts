@@ -296,6 +296,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         metrics.close()
         await mcp.close()
         tracker.close()
+        assistant.service.asks.close()
         activity.close()
         const closing = server
           ? new Promise<void>((resolve) => {

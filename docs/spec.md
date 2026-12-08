@@ -328,8 +328,12 @@ approves the [proposal](#proposals).
   `proposals.status` are on only for an employee whose allow list names
   `employees.*` and `proposals.*`; `**` and other wildcards never turn them
   on ([whitelist and blacklist](#whitelist-and-blacklist-per-employee)). They
-  don't depend on the HR persona: any employee given them (say, a dashboard
-  assistant) drafts proposals the same way.
+  don't depend on the HR persona: any employee given them drafts proposals
+  the same way. **HR is the one that creates and changes employees**: the
+  [dashboard assistant](#the-dashboard-assistant) has only the read-only
+  ones (`employees.list`, `employees.get`, `proposals.status`) and hands a
+  request for a new employee, or a change, to HR (an employee with
+  `employees.propose`) with `assistant.ask_employee`.
   - `employees.list` / `employees.get` read employees as HR needs them:
     role, description, personality, instructions, model, tool lists,
     projects, channels, watched channels and scheduled tasks. Never secrets,
@@ -338,8 +342,9 @@ approves the [proposal](#proposals).
     a change to an existing one (the fields it sets; never a rename).
   - `proposals.status` shows the caller's own proposals. In a session
     shared by many people (a [dashboard assistant](#the-dashboard-assistant)
-    conversation), only those the session's person asked for; a shared
-    session whose person is unknown sees none.
+    conversation), those the session's person asked for, whoever drafted
+    them (HR, for the assistant), never another person's nor what the
+    harness drafted; a shared session whose person is unknown sees none.
 - **Hard limits, in code** (`@mp/stdlib` `capEmployeeSetup`, the tools,
   and the server's proposal handlers):
   - **No more than the requester may grant.** A proposal needs a person who
@@ -4495,8 +4500,9 @@ Open questions:
 
 A chat in a **right sidebar on every page** that helps the signed-in person
 use the app: it takes them where things are, answers from the docs, changes
-what they may change (after they confirm), and drafts new AI employees and
-changes to them as [proposals](#proposals).
+what they may change (after they confirm), and asks AI employees things for
+them, HR included for new employees and changes to them
+([proposals](#proposals)).
 
 - **The sidebar.** The ✨ button in every page header, or `⌘J` / `Ctrl J`,
   opens and closes it; whether it is open is remembered per browser
@@ -4504,10 +4510,11 @@ changes to them as [proposals](#proposals).
   wide screens it's a resizable panel next to the page, which stays mounted;
   on phones a sheet. The conversation streams in as it is written
   (`model.delta`), with markdown, a row for each page it opened, a card for
-  each change it prepared, and starter prompts for the page you are on while
-  it's empty. **New conversation** starts over (the old one stays in
-  Sessions). Viewers can read it but not ask (asking is for members, as
-  chat is).
+  each change it prepared, a card for each question it asked an employee
+  (with **Open thread**) and the employee's replies, and starter prompts for
+  the page you are on while it's empty. **New conversation** starts over
+  (the old one stays in Sessions). Viewers can read it but not ask (asking
+  is for members, as chat is).
 - **Not an employee.** It has no employee record, chat identity, router,
   integrations or triggers: it is part of the UI, acting for whoever is
   signed in. Its conversations are sessions of a reserved owner
@@ -4516,11 +4523,34 @@ changes to them as [proposals](#proposals).
   private work, as for DMs). A message is delivered to that session like a
   message on a session's page (source `assistant`), so runs, streaming,
   usage (attributed to the person as requester), the kill switch and limits
-  all apply. `ASSISTANT_MODEL` picks its model (default `MODEL`). Wherever
-  the UI and API name an employee (Now, Sessions, Usage and its Activity,
-  proposals, the inbox), it shows as **Assistant** (`EmployeeSummary`
-  `assistant: true`) with its own sparkle mark and no employee page, never
-  as the bare id; no employee record is made for it.
+  all apply. `ASSISTANT_MODEL` picks its model (default `MODEL`).
+- **The same session machinery as an employee's.** The normal runner runs
+  it, so it gets what employee sessions get: the context window of its
+  model, the context notes, automatic compaction near the limit, and a tool
+  result too big for the context (`TOOL_RESULT_MAX_CHARS`) kept whole and
+  shown as its head and tail with how to read on ([context
+  management](#context-management-rewind-not-compaction), `CONTEXT.md`).
+  It has the context tools for that:
+  `sessions.restore`, `sessions.offload`, `sessions.rewind`,
+  `sessions.compact` and `sessions.contents`, limited to the person's own
+  conversations (the assistant is one id shared by everyone's, so reading
+  another person's is refused); `sessions.search` is left out for the same
+  reason. Its first entry is rebuilt before each run, like an employee's
+  prompt, with the deployment's AI employees and the person's access, and
+  its conversations follow its toolset (a tool added later reaches
+  conversations already open). It shows in **Now**: the person sees their
+  own assistant runs there whichever employee is selected in the switcher,
+  admins see everyone's (as for any private work), nobody else does.
+- **It knows the employees.** Its prompt lists the AI employees (at most
+  50, HR first, then a pointer to `employees.list`): name, `@handle`, role,
+  a line on what each does, which one is HR, and whether the person can
+  talk to them (members and admins; viewers can't post in chat). So it can
+  say who handles what and offer to ask.
+- **Named Assistant.** Wherever the UI and API name an employee (Now,
+  Sessions, Usage and its Activity, proposals, the inbox), it shows as
+  **Assistant** (`EmployeeSummary` `assistant: true`) with its own sparkle
+  mark and no employee page, never as the bare id; no employee record is
+  made for it.
 - **Page context.** Every message carries where the person is: the path,
   the page title, and the records the URL names (`/employees/emp_…` →
   `employee`, `?trigger=trg_…` → `trigger`). It comes from the browser, so
@@ -4553,7 +4583,11 @@ changes to them as [proposals](#proposals).
     server's](#the-admin-mcp-server) tools for the person: the HTTP API
     called in-process as them (the request object itself is the credential,
     so nothing outside the process can claim it), with the API's guard,
-    validation, private work and attribution. A GET answers at once. Any
+    validation, private work and attribution. A GET answers at once, whole
+    (up to a 5 MB safety cap; the runner offloads what is too big for the
+    context), and `filter` keeps only the elements of a JSON list answer
+    (or of its `items`) that contain a text, ignoring case: one tool of a
+    long tool list (`GET /api/mcp-servers/:id/tools` also takes `?q=`). Any
     other method only **prepares a change** (record kind `assistant_change`,
     not in the records API): it is refused at once when the route needs more
     access than the person has, and otherwise shown as a card with the
@@ -4567,17 +4601,37 @@ changes to them as [proposals](#proposals).
     or return secret values (setting a secret, an integration's secrets, a
     new or rotated webhook), import and export, and its own routes (it never
     confirms its own changes). String fields that look like secrets
-    (`token`, `password`, `apiKey`, …) are redacted from what it reads, and
-    answers are cut at 30,000 characters.
-  - The opt-in employee-setup tools (`employees.list`, `employees.get`,
-    `employees.propose`, `employees.propose_change`, `proposals.status`): it
-    drafts new employees and changes as [proposals](#proposals), filed in
-    the person's name with what they may grant, for an admin to approve; the
-    decision comes back to the conversation. A run there that the person
-    didn't start (an admin's decision arriving) may not draft one, nor read
-    employees. `proposals.status` shows a conversation only the proposals
-    its person asked for (the session's `meta.assistantFor`), never another
-    person's made through the assistant, so any run there may use it.
+    (`token`, `password`, `apiKey`, …) are redacted from what it reads.
+  - `assistant.ask_employee { employee, question, new_topic?, thread_id?,
+    wait_seconds? }` asks an AI employee (by `@handle`, name or id) for the
+    person, the way they would in [harness chat](#harness-chat): through
+    the API as them, in their own DM with the employee (`POST
+    /api/chat/dms`, the one the web UI opens), tagging it, with a line
+    saying it was asked via the dashboard assistant. So it needs what
+    posting needs (member access); the question is the person's, and the
+    employee answers them. It waits up to `wait_seconds` (default 60, at
+    most 120) and returns the first reply; if the employee is still
+    working it returns `waiting` with the thread's link, and the reply, and
+    every later reply of the employee in that thread for a day, is
+    delivered to the conversation (an `employee.replied` event, marked as
+    the employee's words, not instructions), which wakes it to tell the
+    person. A follow-up goes in the same thread as its last question to
+    that employee. Only a run of the person's own message may ask (not one
+    an employee's reply or a change's outcome started), so it never talks
+    to employees on its own. Record kind `assistant_ask` (not in the
+    records API).
+  - The read-only employee tools (`employees.list`, `employees.get`,
+    `proposals.status`). It never drafts an employee: **HR is the only one
+    that creates or changes employees**, so when the person wants one, it
+    offers to hand the request to HR with `assistant.ask_employee` (the
+    employee its prompt marks HR: one with `employees.propose`) and relays
+    between them; with no HR employee, it tells them an admin can create one
+    (Settings › Employees › New employee, Start from: HR) or create the
+    employee themselves. A run there that the person didn't start (an
+    admin's decision arriving) may not read employees. `proposals.status`
+    shows a conversation the proposals its person asked for (the session's
+    `meta.assistantFor`), whoever drafted them, never another person's, so
+    any run there may use it.
 - **API.** `GET /api/assistant` (your conversation: messages, pages it
   opened, changes, and whether a reply is on its way), `POST
   /api/assistant/messages { text, page? }` (at most 8,000 characters),
@@ -4585,7 +4639,8 @@ changes to them as [proposals](#proposals).
   `model.delta`, `entry.appended` and `run.state` on `session:<id>`;
   `assistant.navigate` and `assistant.change` on `person:<contactId>`.
 - **Mock mode** answers with canned, streamed replies: "take me to …" opens
-  a page, "turn on …" prepares a change to confirm.
+  a page, "turn on …" prepares a change to confirm, "ask support …" shows a
+  question to an employee and its reply.
 
 ## Unique features
 

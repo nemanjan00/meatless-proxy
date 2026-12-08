@@ -368,23 +368,22 @@ export function registerProposalTools(kit: Kit): void {
     {
       name: 'proposals.status',
       description:
-        "Where your proposals are: pending, approved (with the new employee) or rejected (with the admin's note). In a conversation with one person, only the ones they asked for. Give id for one; default: your latest 20.",
+        "Where your proposals are: pending, approved (with the new employee) or rejected (with the admin's note). In a conversation with one person, the ones they asked for (whoever drafted them). Give id for one; default: your latest 20.",
       effect: 'read',
       optIn: true,
       params: { properties: { id: { type: 'string', description: 'A proposal id (epr_…).' } } },
     },
     async (a, ctx) => {
-      // An employee sees the proposals it drafted; a shared session (an assistant conversation) only those
-      // of the person it works for, never another person's.
+      // An employee sees the proposals it drafted; a shared session (an assistant conversation) the ones the
+      // person it works for asked for, whoever drafted them (HR does, for the assistant), never another person's.
       const person = deps.sessionPersonFor
         ? await deps.sessionPersonFor({ employeeId: ctx.employeeId, sessionId: ctx.sessionId })
         : undefined
       if (person === null) return ok({ proposals: [] })
       // Proposals the harness drafted about this employee (dreaming, housekeeping) are not its own.
       const visible = (p: Proposal) =>
-        p.data.proposedBy.employeeId === ctx.employeeId &&
         !p.data.proposedBy.system &&
-        (person === undefined || p.data.requesterId === person)
+        (person === undefined ? p.data.proposedBy.employeeId === ctx.employeeId : p.data.requesterId === person)
       const id = str(a.id)?.trim()
       if (id) {
         const p = await records.get<ProposalData>(PROPOSAL_KIND, id)
@@ -392,7 +391,7 @@ export function registerProposalTools(kit: Kit): void {
         return ok(proposalView(p))
       }
       const page = await records.query<ProposalData>(PROPOSAL_KIND, {
-        where: { 'proposedBy.employeeId': ctx.employeeId, ...(person ? { requesterId: person } : {}) },
+        where: person ? { requesterId: person } : { 'proposedBy.employeeId': ctx.employeeId },
         orderBy: { field: 'createdAt', dir: 'desc' },
         limit: 200,
       })
