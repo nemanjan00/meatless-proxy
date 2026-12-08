@@ -164,7 +164,10 @@ The app is dense, like Linear's app. The layout follows its patterns:
   **Confirm** (primary) / **Cancel** (ghost). A field or section it points
   at gets a 2 px accent outline (4 px offset) for 2.5 s, after scrolling
   into view (no smooth scroll with reduced motion). Pages mark what it can
-  point at with `data-assistant-target`.
+  point at with `data-assistant-target`. Wherever an employee is shown
+  (Now, Sessions, Usage, proposals), the assistant is **Assistant** with
+  that sparkle mark instead of the employee avatar (`EmployeeAvatar` with
+  its `id`), and its rows don't link to an employee page.
 - **Command menu** (`⌘K` / `Ctrl K`) to jump anywhere and run any action. Every
   common action has a keyboard shortcut, shown in menus and tooltips as
   `<kbd>` hints.

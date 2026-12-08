@@ -208,7 +208,7 @@ function EnvironmentRow({ env, now, actions }: { env: Environment; now: number; 
           <Tooltip>
             <TooltipTrigger asChild>
               <span className="hidden w-4 sm:inline-flex">
-                <EmployeeAvatar name={env.employee.name} className="size-4" />
+                <EmployeeAvatar name={env.employee.name} id={env.employee.id} className="size-4" />
               </span>
             </TooltipTrigger>
             <TooltipContent>{env.employee.name}</TooltipContent>

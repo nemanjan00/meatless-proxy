@@ -161,7 +161,7 @@ function ScheduleRow({
           <span className="hidden xl:block xl:w-28" />
         )}
         <span className="flex items-center gap-1 whitespace-nowrap lg:w-28">
-          <EmployeeAvatar name={task.employee.name} className="size-3.5" />
+          <EmployeeAvatar name={task.employee.name} id={task.employee.id} className="size-3.5" />
           {task.employee.name}
         </span>
         {task.canManage && (

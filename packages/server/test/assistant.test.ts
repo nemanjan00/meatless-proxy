@@ -12,6 +12,7 @@ import {
   redactSecrets,
 } from '../src/assistant/index.ts'
 import { asContact } from '../src/auth/guard.ts'
+import { Views } from '../src/http/views.ts'
 import { beforeToolCall } from '@mp/runner'
 import { testApp, until, type TestApp } from './helpers.ts'
 
@@ -102,9 +103,9 @@ describe('dashboard assistant: tools are its own', () => {
     expect(theirs.filter((n) => n.startsWith('assistant.'))).toEqual([])
     const mine = s.tools.allowed(await s.toolListsFor(ASSISTANT_EMPLOYEE_ID)).map((x) => x.name)
     expect(mine.sort()).toEqual([...ASSISTANT_TOOLSET].sort())
-    // The opt-in employee-setup tools, but not proposals.status (it would list everyone's).
+    // The opt-in employee-setup tools, and proposals.status (scoped to the conversation's person).
     expect(mine).toContain('employees.propose')
-    expect(mine).not.toContain('proposals.status')
+    expect(mine).toContain('proposals.status')
     expect(theirs.filter((n) => n.startsWith('employees.'))).toEqual([])
   })
 
@@ -399,6 +400,69 @@ describe('dashboard assistant: proposals', () => {
     expect(await decide(adminId)).toMatchObject({ deny: expect.stringContaining('only the person') })
     expect(await decide(undefined)).toMatchObject({ deny: expect.any(String) })
     expect(await decide(adminId, 'assistant.pages')).toBeUndefined()
+    // Looking one up is scoped to the conversation anyway: open to such a run too.
+    expect(await decide(adminId, 'proposals.status')).toBeUndefined()
+  })
+
+  it("proposals.status shows a conversation only its person's proposals", async () => {
+    const s = t.a.services
+    const all = await s.records.query<any>('proposal', { limit: 100 })
+    const bos = all.items.find((p) => p.data.requesterId === bo && p.data.proposedBy.employeeId === ASSISTANT_EMPLOYEE_ID)!
+    expect(bos).toBeDefined()
+    // A proposal another person asked the assistant for, in their own conversation.
+    const anaSession = await t.a.assistant.service.ensure(ana)
+    const anas = await s.records.create<any>('proposal', {
+      ...bos.data,
+      title: 'New employee: Other Example',
+      requesterId: ana,
+      proposedBy: { employeeId: ASSISTANT_EMPLOYEE_ID, sessionId: anaSession.id, runId: 'run_other' },
+    })
+    const ids = (r: any) => (r.output.proposals as { id: string }[]).map((p) => p.id)
+
+    const forBo = await run('proposals.status', {}, await ctxFor(bo))
+    expect(ids(forBo)).toContain(bos.id)
+    expect(ids(forBo)).not.toContain(anas.id)
+    expect(ids(await run('proposals.status', {}, await ctxFor(ana)))).toEqual([anas.id])
+    // By id: another person's is not found.
+    expect((await run('proposals.status', { id: anas.id }, await ctxFor(bo))).isError).toBe(true)
+    expect((await run('proposals.status', { id: bos.id }, await ctxFor(bo))).output).toMatchObject({ id: bos.id })
+    // Vic never asked for anything: nothing, though the assistant drafted others.
+    expect(ids(await run('proposals.status', {}, await ctxFor(vic)))).toEqual([])
+    // An assistant session whose person is unknown sees none.
+    const orphan = await s.sessions.create({
+      employeeId: ASSISTANT_EMPLOYEE_ID,
+      title: 'orphan',
+      meta: { role: 'assistant' },
+      actor: { type: 'system', id: 'test' },
+    } as any)
+    expect(ids(await run('proposals.status', {}, await ctxFor(bo, { sessionId: orphan.id })))).toEqual([])
+  })
+
+  it('shows as "Assistant" wherever an employee is named, never as its bare id', async () => {
+    const admin = { 'x-mp-contact': adminId }
+    const list = (await t.req('GET', '/api/proposals', undefined, admin)).body.items as any[]
+    const drafted = list.find((p) => p.proposedBy.employee.id === ASSISTANT_EMPLOYEE_ID)
+    expect(drafted.proposedBy.employee).toEqual({ id: ASSISTANT_EMPLOYEE_ID, name: 'Assistant', assistant: true })
+    // Usage → Activity: the assistant's runs, by name, marked.
+    const activity = (await t.req('GET', '/api/usage/activity?range=24h', undefined, admin)).body
+    expect(activity.employees.find((e: any) => e.employeeId === ASSISTANT_EMPLOYEE_ID)).toMatchObject({
+      name: 'Assistant',
+      assistant: true,
+    })
+    // The views, directly: the summary, the name and a session's label.
+    const v = new Views(t.a.services)
+    expect(await v.employeeSummary(ASSISTANT_EMPLOYEE_ID)).toEqual({
+      id: ASSISTANT_EMPLOYEE_ID,
+      name: 'Assistant',
+      assistant: true,
+    })
+    expect(await v.employeeName(ASSISTANT_EMPLOYEE_ID)).toBe('Assistant')
+    expect(await v.employeeName('emp_unknown')).toBeUndefined()
+    const session = await t.a.assistant.service.ensure(bo)
+    expect(await v.sessionLabel(session)).toBe(`@assistant#${session.data.slug}`)
+    expect((await v.sessionListItem(session)).employee.name).toBe('Assistant')
+    // No employee record was made for it.
+    expect(await t.a.services.directory.employees.get(ASSISTANT_EMPLOYEE_ID)).toBeNull()
   })
 })
 

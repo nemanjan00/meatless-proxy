@@ -647,7 +647,7 @@ export function SessionDetailPage() {
               </Prop>
               <Prop label="Employee">
                 <span className="inline-flex items-center gap-1.5">
-                  <EmployeeAvatar name={d.employee.name} className="size-4" />
+                  <EmployeeAvatar name={d.employee.name} id={d.employee.id} className="size-4" />
                   {d.employee.name}
                 </span>
               </Prop>

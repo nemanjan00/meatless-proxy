@@ -8,7 +8,21 @@
 // read the API; a change it wants to make waits for the person's Confirm in the sidebar
 // (`assistant.change`).
 
-import type { Json } from './resources.ts'
+import type { EmployeeSummary, Json } from './resources.ts'
+
+/**
+ * The reserved employee id that owns the assistant's conversations. There is no employee record behind
+ * it: wherever the API names an employee (`EmployeeSummary`, usage rows, proposals) it shows as
+ * `ASSISTANT_NAME`, with `assistant: true`, and the web UI gives it its own icon and no employee page.
+ */
+export const ASSISTANT_EMPLOYEE_ID = 'emp_assistant'
+export const ASSISTANT_NAME = 'Assistant'
+
+/** Whether an employee id is the dashboard assistant's. */
+export const isAssistantEmployee = (id: string | null | undefined): boolean => id === ASSISTANT_EMPLOYEE_ID
+
+/** The assistant as an `EmployeeSummary`. */
+export const assistantSummary = (): EmployeeSummary => ({ id: ASSISTANT_EMPLOYEE_ID, name: ASSISTANT_NAME, assistant: true })
 
 /** Where the person is when they write: sent with every message, and given to the assistant as untrusted context. */
 export interface AssistantPageContext {

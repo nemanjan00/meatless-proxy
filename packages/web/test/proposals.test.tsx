@@ -1,9 +1,10 @@
-import type { Access } from '@mp/api'
+import { ASSISTANT_EMPLOYEE_ID, type Access } from '@mp/api'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { App } from '../src/app.tsx'
+import { EmployeeAvatar } from '../src/components/people.tsx'
 import { addHeld, cleanSetup, heldAdded, parseList } from '../src/lib/proposals.ts'
 import { CON, createMockDataLayer, PRO } from '../src/mock/index.ts'
 import { PRP } from '../src/mock/proposals.ts'
@@ -30,9 +31,42 @@ describe('proposals list', () => {
     await waitFor(() => expect(screen.getAllByTestId('proposal-row')).toHaveLength(4))
   })
 
-  it('is for admins only', async () => {
+  it('a member sees only what they asked for, as My requests', async () => {
     renderAt('/proposals', 'member')
-    expect(await screen.findByText('Only admins review proposals.')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'My requests' })).toBeInTheDocument()
+    // Ana asked for two; Bob's is not hers.
+    await waitFor(() => expect(screen.getAllByTestId('proposal-row')).toHaveLength(2))
+    expect(screen.queryByText('New employee: Standup Bot')).not.toBeInTheDocument()
+  })
+
+  it('an admin sees their own under ?mine=1', async () => {
+    renderAt('/proposals?mine=1')
+    expect(await screen.findByRole('heading', { name: 'My requests' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByTestId('proposal-row')).toHaveLength(2))
+    expect(screen.getByRole('link', { name: 'All proposals' })).toBeInTheDocument()
+  })
+
+  it('a viewer sees none', async () => {
+    renderAt('/proposals', 'viewer')
+    expect(await screen.findByText(/Members and admins see proposals/)).toBeInTheDocument()
+    expect(screen.queryAllByTestId('proposal-row')).toHaveLength(0)
+  })
+})
+
+describe('following your own proposal (members)', () => {
+  it('is read-only: no approve or reject, no adding held items, fields disabled', async () => {
+    renderAt(`/proposals/${PRP.goals}`, 'member')
+    expect(await screen.findByLabelText('Name')).toBeDisabled()
+    expect(screen.queryByTestId('approve-proposal')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
+    expect(within(screen.getByTestId('held-items')).queryByRole('button', { name: /^Add/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/You may not grant these yourself/)).toBeInTheDocument()
+    expect(screen.getByTestId('proposal-outcome')).toHaveTextContent('Waiting for an admin')
+  })
+
+  it("someone else's is not found", async () => {
+    renderAt(`/proposals/${PRP.standup}`, 'member')
+    expect(await screen.findByText(/not found/)).toBeInTheDocument()
   })
 })
 
@@ -107,5 +141,19 @@ describe('proposal helpers', () => {
     expect(addHeld({}, { field: 'model', value: 'big', reason: 'x' })).toEqual({ model: 'big' })
     expect(cleanSetup({ name: ' A ', role: '  ', toolAllow: [] })).toEqual({ name: 'A', toolAllow: [] })
     expect(parseList('chat.*\nmemory.*, chat.*\n')).toEqual(['chat.*', 'memory.*'])
+  })
+})
+
+describe('the dashboard assistant as an employee', () => {
+  it('gets its own mark, not the employee avatar', () => {
+    const { container } = render(
+      <>
+        <EmployeeAvatar name="Assistant" id={ASSISTANT_EMPLOYEE_ID} />
+        <EmployeeAvatar name="Billing Bot" id="emp_01TEST" />
+      </>,
+    )
+    expect(screen.getByRole('img', { name: 'Assistant' })).toHaveClass('bg-accent-tint')
+    expect(screen.getByTitle('Billing Bot')).not.toHaveClass('bg-accent-tint')
+    expect(container.querySelectorAll('.lucide-sparkles')).toHaveLength(1)
   })
 })

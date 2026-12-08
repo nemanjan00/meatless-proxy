@@ -27,6 +27,8 @@ export interface MockProposalsHelpers {
   delay<T>(v: T): Promise<T>
   get<T>(kind: string, id: string): ApiRecord<T> | undefined
   createEmployee(body: CreateEmployeeBody): Promise<CreatedEmployee>
+  /** Who is signed in, as the server's guard sees it: members see only the proposals they asked for. */
+  whoami?(): Promise<{ contactId: string; access: string }>
 }
 
 /** The HR employee that drafted them (no record of its own in the mock data). */
@@ -203,7 +205,7 @@ const cleanupEdit: MemoryCleanupEdit = {
   confidence: 'medium',
 }
 
-const fail = (status: number, code: 'not_found' | 'validation' | 'conflict', message: string) =>
+const fail = (status: number, code: 'not_found' | 'validation' | 'conflict' | 'denied', message: string) =>
   Promise.reject(new ApiRequestError(status, code, message))
 
 const summaryOf = (p: ProposalDetail): ProposalSummary => {
@@ -246,16 +248,28 @@ export function createMockProposalsApi(h: MockProposalsHelpers): ProposalsApi {
   }
 
   return {
-    proposals: (q: { state?: ProposalState } = {}) =>
-      h.delay({
+    async proposals(q: { state?: ProposalState; mine?: boolean } = {}) {
+      const who = await h.whoami?.()
+      const mine = !!who && (who.access !== 'admin' || q.mine)
+      if (who && who.access === 'viewer') return fail(403, 'denied', 'members and admins only')
+      return h.delay({
         items: [...items.values()]
           .filter((p) => !q.state || p.state === q.state)
+          .filter((p) => !mine || p.requester.id === who!.contactId)
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
           .map(summaryOf),
-      }),
+      })
+    },
     async proposal(id) {
       const p = require(id)
-      return p ? h.delay(structuredClone(p)) : fail(404, 'not_found', `proposal ${id} not found`)
+      const who = await h.whoami?.()
+      if (!p || (who && who.access !== 'admin' && p.requester.id !== who.contactId))
+        return fail(404, 'not_found', `proposal ${id} not found`)
+      if (who && who.access !== 'admin') {
+        const { error: _e, ...rest } = structuredClone(p)
+        return h.delay(rest)
+      }
+      return h.delay(structuredClone(p))
     },
     async approveProposal(id, body = {}) {
       const p = require(id)

@@ -756,7 +756,7 @@ function RecentRequests({ id }: { id: string }) {
                     {r.session.data.title}
                   </span>
                   {r.project && <Tag className="hidden max-w-32 truncate sm:inline-flex">{r.project.name}</Tag>}
-                  <EmployeeAvatar name={r.employee.name} className="size-4" />
+                  <EmployeeAvatar name={r.employee.name} id={r.employee.id} className="size-4" />
                   <time className="w-8 shrink-0 text-right text-micro text-fg-quaternary tabular-nums" dateTime={at}>
                     {timeAgo(at)}
                   </time>

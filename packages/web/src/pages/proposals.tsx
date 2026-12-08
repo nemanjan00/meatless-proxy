@@ -1,7 +1,7 @@
 import type { EmployeeSetup, ProposalSchedule, ProposalState, ProposalSummary } from '@mp/api'
 import { CircleCheck, CircleX, Loader, Plus, Stamp, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { MemoryCleanupProposal } from '@/components/memory-cleanup.tsx'
@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input.tsx'
 import { Textarea } from '@/components/ui/textarea.tsx'
 import { useApi, useLoad } from '@/lib/api.tsx'
-import { Can } from '@/lib/auth.tsx'
+import { Can, useAuth } from '@/lib/auth.tsx'
 import { timeAgo } from '@/lib/format.ts'
 import { SETUP_LABELS, addHeld, cleanSetup, heldAdded, heldText, listText, parseList, scheduleWhen } from '@/lib/proposals.ts'
 import { cn } from '@/lib/utils.ts'
@@ -47,13 +47,24 @@ const TYPE_LABELS: Record<string, string> = {
 }
 const typeLabel = (t: string) => TYPE_LABELS[t] ?? t
 
-/** `/proposals`: what employees drafted for people (new employees, changes), for admins to approve. */
+/**
+ * `/proposals`: what employees drafted for people (new employees, changes), for admins to approve.
+ * `/proposals?mine=1` ("My requests"), and the whole page for a member: the ones you asked for, read-only.
+ */
 export function ProposalsPage() {
-  const [filter, setFilter] = useState<'pending' | 'all'>('pending')
-  const list = useLoad((a) => a.proposals(filter === 'pending' ? { state: 'pending' } : {}), [filter])
+  const { can } = useAuth()
+  const admin = can('admin')
+  const [params] = useSearchParams()
+  const mine = !admin || params.get('mine') === '1'
+  const [filter, setFilter] = useState<'pending' | 'all'>(mine ? 'all' : 'pending')
+  const list = useLoad(
+    (a) =>
+      a.proposals({ ...(filter === 'pending' ? { state: 'pending' as const } : {}), ...(mine && admin ? { mine: true } : {}) }),
+    [filter, mine, admin],
+  )
   return (
     <Page
-      title="Proposals"
+      title={mine ? 'My requests' : 'Proposals'}
       icon={<Stamp />}
       filters={
         <div className="flex items-center gap-1" role="tablist" aria-label="Show">
@@ -75,17 +86,42 @@ export function ProposalsPage() {
         </div>
       }
     >
-      <Can need="admin" fallback={<EmptyState text="Only admins review proposals." />}>
+      <Can need="member" fallback={<EmptyState text="Members and admins see proposals; you can only read here." />}>
         <p className="border-b px-6 py-3 text-micro text-fg-tertiary" data-testid="proposals-explainer">
-          An HR employee interviews whoever asks for a new employee (or a change to one), drafts the setup and proposes it.
-          Nothing is set up until an admin approves; what the person may not grant is held for you to add or leave out.
+          {mine ? (
+            <>
+              New employees and changes an employee drafted for you. Nothing is set up until an admin approves; what you may not
+              grant yourself is held for the admin.
+              {admin && (
+                <>
+                  {' '}
+                  <Link to="/proposals" className="text-[#828fff] hover:underline">
+                    All proposals
+                  </Link>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              An HR employee interviews whoever asks for a new employee (or a change to one), drafts the setup and proposes it.
+              Nothing is set up until an admin approves; what the person may not grant is held for you to add or leave out.
+            </>
+          )}
         </p>
         {list.error ? (
           <ErrorState error={list.error} retry={list.reload} />
         ) : !list.data ? (
           <LoadingRows />
         ) : !list.data.items.length ? (
-          <EmptyState text={filter === 'pending' ? 'Nothing waiting for approval.' : 'No proposals yet.'} />
+          <EmptyState
+            text={
+              filter === 'pending'
+                ? 'Nothing waiting for approval.'
+                : mine
+                  ? 'You haven’t asked for anything yet. Ask an HR employee, or the assistant, for a new employee.'
+                  : 'No proposals yet.'
+            }
+          />
         ) : (
           <ul className="flex flex-col py-1">
             {list.data.items.map((p) => (
@@ -204,6 +240,8 @@ export function ProposalPage() {
   const { id = '' } = useParams()
   const api = useApi()
   const navigate = useNavigate()
+  const { can } = useAuth()
+  const admin = can('admin')
   const loaded = useLoad((a) => a.proposal(id), [id])
   const [draft, setDraft] = useState<EmployeeSetup | null>(null)
   const [busy, setBusy] = useState(false)
@@ -220,7 +258,8 @@ export function ProposalPage() {
   // Dreaming's memory edits have their own review (components/memory-cleanup.tsx).
   if (p.type === 'memory.cleanup') return <MemoryCleanupProposal p={p} reload={loaded.reload} />
 
-  const pending = p.state === 'pending'
+  // Only an admin edits and decides; the member who asked follows it, read-only.
+  const pending = p.state === 'pending' && admin
   const isNew = p.type === 'employee.new'
   const set = <K extends keyof EmployeeSetup>(k: K, v: EmployeeSetup[K] | undefined) => setDraft((d) => ({ ...d!, [k]: v }))
   const shown = (k: keyof EmployeeSetup) => isNew || k in draft || (p.current && k in p.current)
@@ -348,6 +387,13 @@ export function ProposalPage() {
       <div className="flex min-h-full flex-col md:flex-row">
         <div className="mx-auto flex w-full max-w-[720px] min-w-0 flex-1 flex-col gap-5 px-6 py-6">
           {p.summary && <p className="text-regular text-fg-secondary">{p.summary}</p>}
+          {!admin && (p.state === 'pending' || p.state === 'approving') && (
+            <div className="rounded-lg border px-3 py-2 text-mini" data-testid="proposal-outcome">
+              {p.state === 'pending'
+                ? `Waiting for an admin. ${p.proposedBy.employee.name} tells you when it is decided.`
+                : 'Approved; it is being set up.'}
+            </div>
+          )}
           {p.state === 'approved' && (
             <div className="rounded-lg border px-3 py-2 text-mini" data-testid="proposal-outcome">
               Approved by {p.decidedBy?.name ?? 'an admin'} {timeAgo(p.decidedAt)}.{' '}
@@ -373,7 +419,9 @@ export function ProposalPage() {
             <section className="flex flex-col gap-2" data-testid="held-items">
               <SectionTitle>Held for an admin</SectionTitle>
               <p className="text-micro text-fg-tertiary">
-                {p.requester.name} may not grant these. They are not in the setup unless you add them.
+                {admin
+                  ? `${p.requester.name} may not grant these. They are not in the setup unless you add them.`
+                  : 'You may not grant these yourself. An admin decides whether to add them.'}
               </p>
               {p.held.map((h) => {
                 const added = heldAdded(draft, h)
@@ -528,7 +576,7 @@ export function ProposalPage() {
             </Prop>
             <Prop label="Drafted by">
               <span className="inline-flex items-center gap-1.5">
-                <EmployeeAvatar name={p.proposedBy.employee.name} />
+                <EmployeeAvatar name={p.proposedBy.employee.name} id={p.proposedBy.employee.id} />
                 {p.proposedBy.system ? (
                   <Link to={`/employees/${p.proposedBy.employee.id}#housekeeping`} className="hover:underline">
                     {p.proposedBy.system === 'dreaming' ? 'Dreaming' : 'The housekeeping review'}, for{' '}

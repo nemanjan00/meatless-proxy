@@ -74,10 +74,12 @@ export function registerAssistant(s: Services, opts: AssistantOptions): Assistan
 /**
  * The proposal tools act for whoever asked for the run (`requesterId`): in an assistant conversation
  * that has to be the person it is for. A run started by something else there (an admin's decision on
- * a proposal, delivered back to the conversation) may not draft one in that admin's name.
+ * a proposal, delivered back to the conversation) may not draft one in that admin's name. Except
+ * `proposals.status`: it shows only the conversation's person's proposals anyway, so such a run may
+ * look one up.
  */
 export function guardProposals(s: Services): () => void {
-  const proposalTools = new Set<string>(ASSISTANT_PROPOSAL_TOOLS)
+  const proposalTools = new Set<string>(ASSISTANT_PROPOSAL_TOOLS.filter((t) => t !== 'proposals.status'))
   return s.hooks.on(beforeToolCall, async ({ run, session, tool }) => {
     if (!proposalTools.has(tool.name) || session.data.employeeId !== ASSISTANT_EMPLOYEE_ID) return undefined
     const person = session.data.meta?.assistantFor

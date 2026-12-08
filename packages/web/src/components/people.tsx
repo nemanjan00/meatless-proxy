@@ -1,4 +1,5 @@
-import { Bot } from 'lucide-react'
+import { isAssistantEmployee } from '@mp/api'
+import { Bot, Sparkles } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar.tsx'
 import { useAvatarUrl } from '@/lib/avatars.ts'
 import { initials } from '@/lib/format.ts'
@@ -46,8 +47,27 @@ export function PersonAvatar({
   )
 }
 
-/** An AI employee's avatar: a rounded square with a bot glyph (always recognisable as an AI). */
-export function EmployeeAvatar({ name, className }: { name: string; className?: string }) {
+/** The dashboard assistant's mark: a sparkle on the accent tint (it isn't an employee, so not the employee avatar). */
+export function AssistantMark({ className, title }: { className?: string; title?: string }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-accent-tint text-[#828fff]',
+        className,
+      )}
+      {...(title ? { title, role: 'img', 'aria-label': title } : { 'aria-hidden': true })}
+    >
+      <Sparkles className="size-[60%]" />
+    </span>
+  )
+}
+
+/**
+ * An AI employee's avatar: a rounded square with a bot glyph (always recognisable as an AI). Given the
+ * employee's `id`, the dashboard assistant (no employee record) gets its own mark instead.
+ */
+export function EmployeeAvatar({ name, id, className }: { name: string; id?: string; className?: string }) {
+  if (isAssistantEmployee(id)) return <AssistantMark className={className} title={name} />
   return (
     <span
       className={cn('inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] text-white', className)}

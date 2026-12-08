@@ -170,7 +170,7 @@ function RunningCard({ item, onChanged }: { item: NowItem; onChanged(): void }) 
         </span>
       </div>
       <div className="flex min-w-0 items-center gap-2 text-micro text-fg-tertiary">
-        <EmployeeAvatar name={item.employee.name} className="size-4" />
+        <EmployeeAvatar name={item.employee.name} id={item.employee.id} className="size-4" />
         <span className="truncate">
           {item.employee.name} · <span className="font-mono">#{s.slug}</span> · {item.run.data.mode} · started{' '}
           {timeAgo(item.run.data.startedAt)} ago
@@ -246,7 +246,7 @@ function IdleRow({ item, onChanged }: { item: NowItem; onChanged(): void }) {
         </span>
       )}
       <span className="flex shrink-0 items-center gap-1.5 text-micro text-fg-tertiary">
-        <EmployeeAvatar name={item.employee.name} className="size-4" />
+        <EmployeeAvatar name={item.employee.name} id={item.employee.id} className="size-4" />
       </span>
       <span className="w-10 shrink-0 text-right text-micro text-fg-quaternary">{timeAgo(item.step.since)}</span>
     </div>

@@ -2,7 +2,8 @@ import type { EmployeeSummary, Json } from './resources.ts'
 
 // ─── Proposals: changes an employee drafted, for an admin to approve ───────
 //
-// Served by packages/server/src/proposals (admins only). An employee with the employee-setup tools
+// Served by packages/server/src/proposals: admins review and decide; a member reads the ones they asked
+// for (read-only, "My requests"); viewers see none. An employee with the employee-setup tools
 // (an HR employee) drafts a new employee or a change to one; nothing happens until an admin approves.
 // See docs/spec.md#proposals.
 
@@ -73,7 +74,7 @@ export interface ProposalSummary {
   heldCount: number
 }
 
-/** `GET /api/proposals/:id`: everything an admin needs to review it. */
+/** `GET /api/proposals/:id`: everything an admin needs to review it (and the member who asked, to follow it). */
 export interface ProposalDetail extends ProposalSummary {
   payload: EmployeeSetup
   held: ProposalHeldItem[]
@@ -164,9 +165,12 @@ export const PROPOSAL_ROUTES = {
 
 /** The client methods of this section (part of `ApiClient`). */
 export interface ProposalsApi {
-  /** `GET /api/proposals?state=` → proposals, newest first (admins). Default: every state. */
-  proposals(query?: { state?: ProposalState }): Promise<{ items: ProposalSummary[] }>
-  /** `GET /api/proposals/:id` → one proposal, to review (admins). */
+  /**
+   * `GET /api/proposals?state=&mine=` → proposals, newest first. Default: every state. Admins see every
+   * proposal (only the ones they asked for with `mine`); members only ever the ones they asked for.
+   */
+  proposals(query?: { state?: ProposalState; mine?: boolean }): Promise<{ items: ProposalSummary[] }>
+  /** `GET /api/proposals/:id` → one proposal: to review (admins), or to follow (the member who asked; no `error`). */
   proposal(id: string): Promise<ProposalDetail>
   /**
    * `POST /api/proposals/:id/approve` → applies it (a new employee is created and provisioned) and tells the
@@ -189,7 +193,7 @@ type Call = <T>(
 /** The `ProposalsApi` half of `createApiClient`. */
 export function proposalsMethods(call: Call): ProposalsApi {
   return {
-    proposals: (q = {}) => call('proposals', undefined, { state: q.state }),
+    proposals: (q = {}) => call('proposals', undefined, { state: q.state, mine: q.mine || undefined }),
     proposal: (id) => call('proposal', { id }),
     approveProposal: (id, body = {}) => call('approveProposal', { id }, undefined, body),
     rejectProposal: (id, note) => call('rejectProposal', { id }, undefined, { note }),

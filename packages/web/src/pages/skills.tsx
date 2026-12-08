@@ -646,7 +646,7 @@ export function SkillPage() {
                 <ul className="flex flex-col gap-1.5">
                   {detail.usedBy.map((u) => (
                     <li key={u.employee.id} className="flex min-w-0 items-center gap-2 text-mini">
-                      <EmployeeAvatar name={u.employee.name} className="size-4" />
+                      <EmployeeAvatar name={u.employee.name} id={u.employee.id} className="size-4" />
                       <Link
                         to={`/employees/${u.employee.id}`}
                         className="min-w-0 truncate text-fg-secondary hover:text-foreground"

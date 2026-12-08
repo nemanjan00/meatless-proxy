@@ -6,6 +6,8 @@ import {
   type ApiEvent,
   type ApiRecord,
   ApiRequestError,
+  assistantSummary,
+  isAssistantEmployee,
   FILE_WRITE_MAX_BYTES,
   type ChannelData,
   type Checklist,
@@ -192,6 +194,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
   }
 
   const employeeSummary = (id: string): EmployeeSummary => {
+    if (isAssistantEmployee(id)) return assistantSummary()
     const e = get<EmployeeData>('employee', id)
     return { id, name: e?.data.name ?? id }
   }
@@ -1338,7 +1341,14 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
     ...createMockAssistantApi({ delay, emit, now: db.now, me: () => me.id }),
 
     // Proposals an HR employee drafted, and the employee presets (./proposals.ts).
-    ...createMockProposalsApi({ db, iso, delay, get, createEmployee: (b) => api.createEmployee(b) }),
+    ...createMockProposalsApi({
+      db,
+      iso,
+      delay,
+      get,
+      createEmployee: (b) => api.createEmployee(b),
+      whoami: () => api.me(),
+    }),
 
     // Dreaming and the housekeeping review (./housekeeping.ts).
     ...createMockHousekeepingApi({ db, iso, delay, get }),

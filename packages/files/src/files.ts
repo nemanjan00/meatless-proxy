@@ -553,7 +553,8 @@ export function createFiles({
       for (const f of await storage.walk(owner, TMP_DIR)) {
         if (!isTmpPath(f.path) || now < expiryOf(f, recs.get(f.path))) continue
         // A write since the walk renews the file: delete only the version that expired.
-        const cur = await storage.stat(owner, f.path)
+        // Another sweep may have deleted it, and the last delete prunes /tmp itself.
+        const cur = await storage.stat(owner, f.path).catch(() => null)
         if (cur?.type !== 'file' || versionOf(cur) !== versionOf(f)) continue
         try {
           await storage.delete(owner, f.path)
@@ -571,9 +572,14 @@ export function createFiles({
       }
       // Empty directories code left behind, once they are as old as a file would be. Deleting one
       // without `recursive` fails if anything was written into it meanwhile.
-      for (const d of await dirsUnder(owner, TMP_DIR)) {
+      // /tmp itself goes when its last file is deleted (here or by another sweep): nothing left to prune then.
+      const dirs = await dirsUnder(owner, TMP_DIR).catch((e) => {
+        if (e instanceof NotFoundError) return []
+        throw e
+      })
+      for (const d of dirs) {
         if (now < Math.floor(d.mtimeMs) + tmpTtlMs) continue
-        if ((await storage.list(owner, d.path)).length) continue
+        if ((await storage.list(owner, d.path).catch(() => [{}])).length) continue
         await storage.delete(owner, d.path).catch(() => undefined)
       }
     }
