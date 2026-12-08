@@ -432,6 +432,36 @@ export const configSchema = z.object({
   ALERT_PAUSED_MINUTES: z.coerce.number().min(0).default(30),
   ALERT_UNAVAILABLE_COUNT: z.coerce.number().int().min(1).default(3),
   ALERT_UNAVAILABLE_MINUTES: z.coerce.number().min(0.01).default(10),
+  /**
+   * The error-rate alert: when errors logged plus runs failed over ALERT_ERROR_MINUTES reach ALERT_ERROR_COUNT,
+   * one alert in #alerts (and in ALERT_ERROR_SLACK_CHANNEL, a Slack channel id, through the alerts employee's
+   * Slack app, when set), then none for ALERT_ERROR_COOLDOWN_MINUTES. 0 turns it off.
+   */
+  ALERT_ERROR_COUNT: z.coerce.number().int().min(0).default(25),
+  ALERT_ERROR_MINUTES: z.coerce.number().min(0.1).default(5),
+  ALERT_ERROR_COOLDOWN_MINUTES: z.coerce.number().min(1).default(60),
+  ALERT_ERROR_SLACK_CHANNEL: optStr,
+  /**
+   * The deep health check (`GET /api/health/deep`) a deploy guard polls: unhealthy over HEALTH_MAX_ERRORS errors
+   * logged in HEALTH_WINDOW_MINUTES, or when over HEALTH_MAX_RUN_FAILURE_RATE of the runs that finished failed
+   * (once HEALTH_MIN_RUNS finished).
+   */
+  /** The commit the image was built from (the Dockerfile sets it), shown by /api/health/deep. */
+  GIT_SHA: optStr,
+  HEALTH_WINDOW_MINUTES: z.coerce.number().min(0.1).default(5),
+  HEALTH_MAX_ERRORS: z.coerce.number().int().min(0).default(50),
+  HEALTH_MAX_RUN_FAILURE_RATE: z.coerce.number().min(0).max(1).default(0.5),
+  HEALTH_MIN_RUNS: z.coerce.number().int().min(1).default(4),
+  /**
+   * Feature flags that start off (Settings → Features overrides them at runtime), comma-separated, e.g.
+   * `assistant,integrations.telegram`. Every flag is on by default.
+   */
+  FEATURES_OFF: optStr.transform((v) =>
+    (v ?? '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean),
+  ),
   /** First-party integrations to enable (src/integrations): comma-separated, or `none`. Default all. */
   INTEGRATIONS: optStr.transform((v) => {
     if (v === undefined) return ['slack', 'linear', 'gitlab', 'github', 'telegram']

@@ -64,6 +64,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useIsMobile } from '@/hooks/use-mobile.ts'
 import { useData, useLiveStatus } from '@/lib/api.tsx'
 import { AssistantProvider, useAssistant } from '@/lib/assistant.tsx'
+import { FeaturesProvider } from '@/lib/features.tsx'
 import { useAuth } from '@/lib/auth.tsx'
 import { useEmployees } from '@/lib/employees.tsx'
 import { NotificationsProvider, useNotifications } from '@/lib/notifications.tsx'
@@ -412,15 +413,17 @@ export function AppShell() {
   }, [employees, setCurrentId])
   return (
     <NotificationsProvider>
-      <AssistantProvider>
-        <SidebarProvider>
-          <AppSidebar onSearch={() => setOpen(true)} />
-          <SidebarInset className="min-w-0">
-            <ShellBody />
-          </SidebarInset>
-          <CommandMenu open={open} onOpenChange={setOpen} onToggleTheme={toggle} />
-        </SidebarProvider>
-      </AssistantProvider>
+      <FeaturesProvider>
+        <AssistantProvider>
+          <SidebarProvider>
+            <AppSidebar onSearch={() => setOpen(true)} />
+            <SidebarInset className="min-w-0">
+              <ShellBody />
+            </SidebarInset>
+            <CommandMenu open={open} onOpenChange={setOpen} onToggleTheme={toggle} />
+          </SidebarProvider>
+        </AssistantProvider>
+      </FeaturesProvider>
     </NotificationsProvider>
   )
 }

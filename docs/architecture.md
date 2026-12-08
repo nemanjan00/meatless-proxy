@@ -218,7 +218,9 @@ loads the current state over HTTP, then applies changes from the socket.
 - The app waits for Postgres and Redis to be healthy (`depends_on` with
   `condition: service_healthy`).
 - Health checks: `GET /healthz` (the process is up) and `GET /readyz`
-  (database and queue reachable, migrations applied).
+  (database and queue reachable, migrations applied), and `GET /api/health/deep`
+  (those, the model provider and the recent error rate; what
+  `scripts/deploy-guard.sh` polls before it keeps or rolls back an update).
 - Graceful shutdown: on `SIGTERM` the server stops taking jobs, lets running
   steps reach a boundary, closes the queue and the database, then exits.
 - Configuration goes in `.env`, which compose reads. See `.env.example`.

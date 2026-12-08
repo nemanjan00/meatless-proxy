@@ -296,3 +296,62 @@ checked on the providers' pricing pages), `PRICING`, and **Settings →
 Pricing**, which wins over both. A model without a price costs $0 and the UI
 says "no pricing configured". See
 [spec.md](spec.md#configurable-limits).
+
+## Feature flags
+
+Newer features can be turned off at runtime in **Settings → Features**
+(admins), without a redeploy: the dashboard assistant, dreaming, dreaming
+applying changes on its own, the housekeeping review, Telegram, public skill
+sources and model-named scheduled tasks. Every flag is on by default;
+`FEATURES_OFF` (comma-separated names, e.g.
+`assistant,integrations.telegram`) starts some off, and an admin's choice in
+Settings wins over it. A change reaches every instance within 5 seconds. A
+feature that is off is hidden or refuses, and says it is turned off. See
+[spec.md](spec.md#feature-flags).
+
+## Health checks, alerts and deploys
+
+| Endpoint | What it says |
+|----------|--------------|
+| `GET /healthz` | the process is up (the image's `HEALTHCHECK`) |
+| `GET /readyz` | the database, queue and migrations are ready |
+| `GET /api/health/deep` | the same, the model provider's last answer, and this process's error rate: 503 when unhealthy. Public, counts only |
+
+| Variable | Default | What it does |
+|----------|---------|--------------|
+| `HEALTH_WINDOW_MINUTES` | 5 | the deep health check's window |
+| `HEALTH_MAX_ERRORS` | 50 | more errors logged than this in the window is unhealthy |
+| `HEALTH_MAX_RUN_FAILURE_RATE`, `HEALTH_MIN_RUNS` | 0.5, 4 | over this share of finished runs failed (once that many finished) is unhealthy |
+| `ALERT_ERROR_COUNT` | 25 | errors logged plus runs failed in `ALERT_ERROR_MINUTES` (default 5) that post an error-rate alert in `#alerts`, tagging the admins (`0`: off) |
+| `ALERT_ERROR_COOLDOWN_MINUTES` | 60 | at most one error-rate alert per this many minutes |
+| `ALERT_ERROR_SLACK_CHANNEL` | off | a Slack channel id that gets the error-rate alert too, posted by the `#alerts` employee's Slack app |
+
+### Deploying with a health guard
+
+`scripts/deploy-guard.sh` updates a Docker swarm service to a new image,
+waits until `/api/health/deep` reports the new commit (`GIT_SHA`, baked into
+the image), watches it for `WATCH_MINUTES` (default 10), and when it fails
+`MAX_FAILURES` polls in a row (default 3) runs `docker service rollback` and
+posts to a Slack incoming webhook. The top of the script lists every
+variable. It talks to whichever Docker daemon the CLI points at, so it runs
+on the swarm manager itself or anywhere with `DOCKER_HOST=ssh://user@manager`.
+Without `IMAGE` it only watches a service something else just updated, and
+still rolls it back.
+
+The **Deploy** workflow (`.github/workflows/deploy.yml`) runs it after every
+successful image build on `master`. It does nothing until you set the
+repository variable `DEPLOY_ENABLED=true`, and reads the target from secrets:
+
+| Secret | What it is |
+|--------|------------|
+| `DEPLOY_SSH_TARGET` | `user@host` of the swarm manager (a user that may run `docker`) |
+| `DEPLOY_SSH_KEY` | that user's private key |
+| `DEPLOY_SSH_KNOWN_HOSTS` | the manager's host key line(s), from `ssh-keyscan` |
+| `DEPLOY_SERVICE` | the service, e.g. `mystack_app` |
+| `DEPLOY_HEALTH_URL` | e.g. `https://mp.example.com/api/health/deep` |
+| `DEPLOY_SLACK_WEBHOOK_URL` | optional: a Slack incoming webhook for rollbacks |
+
+Optional variables: `DEPLOY_WATCH_MINUTES`, `DEPLOY_NOTIFY_SUCCESS=1`. If
+something on the host already pulls `:latest` (an auto-updater), turn that
+off when you enable the workflow, or keep it and run the guard on the host
+after it updates, without `IMAGE`.

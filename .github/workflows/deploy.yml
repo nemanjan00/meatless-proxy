@@ -1,0 +1,66 @@
+name: Deploy
+
+# Updates the swarm service to the image the Image workflow just published, watches /api/health/deep and rolls
+# back on failure (scripts/deploy-guard.sh). Off until the repository variable DEPLOY_ENABLED is `true`, and it
+# reads the target from secrets, so nothing about the deployment is in the repo. docs/setup.md "Deploying with a
+# health guard" lists the secrets.
+
+on:
+  workflow_run:
+    workflows: [Image]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Image tag to deploy (default: the short commit of the branch head)'
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Update the service and guard it
+    if: vars.DEPLOY_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - name: SSH to the swarm manager
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$DEPLOY_SSH_KNOWN_HOSTS" ]; then
+            echo "DEPLOY_SSH_KEY and DEPLOY_SSH_KNOWN_HOSTS secrets are required" >&2
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host *\n  IdentityFile ~/.ssh/id_deploy\n  IdentitiesOnly yes\n' > ~/.ssh/config
+      - name: Deploy and watch
+        env:
+          DOCKER_HOST: ssh://${{ secrets.DEPLOY_SSH_TARGET }}
+          SERVICE: ${{ secrets.DEPLOY_SERVICE }}
+          HEALTH_URL: ${{ secrets.DEPLOY_HEALTH_URL }}
+          SLACK_WEBHOOK_URL: ${{ secrets.DEPLOY_SLACK_WEBHOOK_URL }}
+          TAG: ${{ inputs.tag }}
+          WATCH_MINUTES: ${{ vars.DEPLOY_WATCH_MINUTES || '10' }}
+          NOTIFY_SUCCESS: ${{ vars.DEPLOY_NOTIFY_SUCCESS || '0' }}
+        run: |
+          short="${SHA:0:7}"
+          export IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG:-$short}"
+          # A tag given by hand may be an older build: only wait for the revision when deploying this commit.
+          if [ -z "$TAG" ]; then export EXPECT_REVISION="$SHA"; fi
+          bash scripts/deploy-guard.sh

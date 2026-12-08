@@ -38,7 +38,9 @@ function ScheduleLine({ type, s }: { type: HousekeepingType; s: HousekeepingSche
       <div className="min-w-0">
         <span className="text-fg-secondary">{t.label}</span> <span className="text-fg-tertiary">{t.about}.</span>
         <div className="text-micro text-fg-quaternary">
-          {s.enabled ? (
+          {s.featureOff ? (
+            <span data-testid="housekeeping-feature-off">Turned off in Settings → Features: no runs, scheduled or by hand.</span>
+          ) : s.enabled ? (
             <>
               <code className="font-mono">{s.cron}</code> ({s.timezone}) · next {s.nextAt ? formatDateTime(s.nextAt) : 'never'}
             </>
@@ -197,9 +199,15 @@ function ApplyMode({
   value,
   onChange,
 }: {
-  value: { mode: DreamingApply; default: DreamingApply; override: DreamingApply | null }
+  value: { mode: DreamingApply; default: DreamingApply; override: DreamingApply | null; featureOff?: boolean }
   onChange(mode: DreamingApply | null): void
 }) {
+  if (value.featureOff)
+    return (
+      <p className="text-mini text-fg-tertiary" data-testid="housekeeping-apply-off">
+        Dreaming only proposes: applying changes on its own is turned off in Settings → Features.
+      </p>
+    )
   return (
     <div className="flex flex-wrap items-center gap-2 text-mini">
       <span className="text-fg-tertiary">Dreaming</span>
@@ -277,7 +285,14 @@ export function HousekeepingSection({ employeeId }: { employeeId: string }) {
         actions={
           <span className="flex gap-1">
             {types.map((t) => (
-              <Button key={t} size="xs" variant="ghost" className="text-fg-tertiary" onClick={() => run(t)} disabled={!!starting}>
+              <Button
+                key={t}
+                size="xs"
+                variant="ghost"
+                className="text-fg-tertiary"
+                onClick={() => run(t)}
+                disabled={!!starting || !!o.data?.schedules[t]?.featureOff}
+              >
                 <Play />
                 {TYPE[t].label} now
               </Button>

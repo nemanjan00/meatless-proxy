@@ -346,6 +346,13 @@ export const APP_PAGES: AppPage[] = [
     targets: [{ id: 'settings-pricing', label: 'Pricing' }],
   },
   {
+    path: '/settings/features',
+    title: 'Settings › Features',
+    description: 'Turn newer features on or off without a redeploy: the assistant, dreaming, the review, Telegram, and more.',
+    admin: true,
+    targets: [{ id: 'settings-features', label: 'Features' }],
+  },
+  {
     path: '/settings/control',
     title: 'Settings › Kill switch',
     description: 'Pause or resume every employee at once.',

@@ -1,0 +1,67 @@
+import type { FeatureView } from '@mp/api'
+import { toast } from 'sonner'
+import { ErrorState, LoadingRows } from '@/components/empty.tsx'
+import { Button } from '@/components/ui/button.tsx'
+import { Switch } from '@/components/ui/switch.tsx'
+import { useApi, useLoad } from '@/lib/api.tsx'
+import { useFeatures } from '@/lib/features.tsx'
+
+/**
+ * Settings → Features (admins): a switch per feature flag (docs/spec.md "Feature flags"). A change applies at
+ * once, without a redeploy; "Reset" goes back to the deployment default (`FEATURES_OFF`).
+ */
+export function FeatureSettings() {
+  const api = useApi()
+  const shell = useFeatures()
+  const list = useLoad((a) => a.features(), [])
+
+  const set = async (f: FeatureView, enabled: boolean | null) => {
+    try {
+      const v = await api.setFeature(f.name, enabled)
+      toast(`${f.label} ${v.enabled ? 'on' : 'off'}`, { description: v.enabled ? f.description : f.whenOff })
+      list.reload()
+      shell?.reload()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  if (list.error && !list.data) return <ErrorState error={list.error} retry={list.reload} />
+  if (!list.data) return <LoadingRows />
+  return (
+    <div className="max-w-[760px]" data-testid="feature-settings">
+      <p className="mb-4 text-fg-tertiary">
+        Newer features can be turned off here without a redeploy. A feature that is off is hidden or refuses, and says it is
+        turned off. Defaults come from the deployment (FEATURES_OFF).
+      </p>
+      <div className="rounded-xl border">
+        {list.data.map((f) => (
+          <div key={f.name} className="flex items-start gap-3 border-b px-3 py-3 last:border-0" data-testid="feature-row">
+            <div className="min-w-0 flex-1">
+              <label htmlFor={`feature-${f.name}`} className="text-fg-secondary">
+                {f.label} <code className="ml-1 font-mono text-micro text-fg-quaternary">{f.name}</code>
+              </label>
+              <p className="text-mini text-fg-tertiary">{f.description}</p>
+              <p className="text-micro text-fg-quaternary">
+                {f.enabled ? 'When off: ' : 'Off: '}
+                {f.whenOff}
+                {f.override !== null && ` Default: ${f.default ? 'on' : 'off'}.`}
+              </p>
+            </div>
+            {f.override !== null && (
+              <Button size="xs" variant="ghost" className="text-fg-tertiary" onClick={() => set(f, null)}>
+                Reset
+              </Button>
+            )}
+            <Switch
+              id={`feature-${f.name}`}
+              checked={f.enabled}
+              aria-label={`${f.label} on`}
+              onCheckedChange={(v) => set(f, v)}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

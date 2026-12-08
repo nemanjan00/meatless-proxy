@@ -3,6 +3,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { useLocation, useNavigate } from 'react-router'
 import { useLive } from '@/lib/api.tsx'
 import { useAuth } from '@/lib/auth.tsx'
+import { useFeature } from '@/lib/features.tsx'
 
 /**
  * The dashboard assistant's state in the browser (docs/spec.md#the-dashboard-assistant): whether its
@@ -87,6 +88,8 @@ export function highlightTarget(id: string, opts: { timeoutMs?: number; holdMs?:
 }
 
 export interface AssistantState {
+  /** Whether the assistant is turned on (Settings → Features). While off it never opens. */
+  available: boolean
   open: boolean
   setOpen(open: boolean): void
   toggle(): void
@@ -114,7 +117,9 @@ export function usePageTitle(title: string | undefined) {
 }
 
 export function AssistantProvider({ children }: { children: ReactNode }) {
-  const [open, setOpenState] = useState(readOpen)
+  const available = useFeature('assistant')
+  const [openState, setOpenState] = useState(readOpen)
+  const open = openState && available
   const [title, setTitle] = useState<string | undefined>(undefined)
   const { pathname, search } = useLocation()
   const navigate = useNavigate()
@@ -127,7 +132,11 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setOpenState(next)
     writeOpen(next)
   }, [])
-  const toggle = useCallback(() => setOpen(!openRef.current), [setOpen])
+  const availableRef = useRef(available)
+  availableRef.current = available
+  const toggle = useCallback(() => {
+    if (availableRef.current) setOpen(!openRef.current)
+  }, [setOpen])
 
   // ⌘J / Ctrl+J opens and closes it, from anywhere.
   useEffect(() => {
@@ -165,6 +174,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     }
   }, [pathname, search, title])
 
-  const value = useMemo<AssistantState>(() => ({ open, setOpen, toggle, page, setTitle }), [open, setOpen, toggle, page])
+  const value = useMemo<AssistantState>(
+    () => ({ available, open, setOpen, toggle, page, setTitle }),
+    [available, open, setOpen, toggle, page],
+  )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

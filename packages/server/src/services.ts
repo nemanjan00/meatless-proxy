@@ -58,6 +58,8 @@ import { createControl, type Control } from './control.ts'
 import { wireMcpNotifications } from './mcp-in.ts'
 import { enqueueOnIngest, withJobDefaults, QUEUES } from './queues.ts'
 import { DEFAULT_SETTINGS, SettingNames, createSettings, type Settings } from './settings.ts'
+import { createFeatures, type Features, gatedSkillSources } from './features.ts'
+import { countingLogger, HealthMonitor } from './health.ts'
 import { limitDefaults, PricingStore, runLimitsFor } from './limits.ts'
 import { loadStdlib, type StdlibModule } from './stdlib.ts'
 import { employeeGit, type EmployeeGit } from './git-store.ts'
@@ -177,6 +179,10 @@ export interface Services {
   /** The pricing the ledger uses: Settings → Pricing, `PRICING`, the built-in table (src/limits.ts). */
   pricing: PricingStore
   settings: Settings
+  /** Feature flags: Settings → Features (src/features.ts). */
+  features: Features
+  /** Errors logged, runs finished and the model's state, lately (src/health.ts). */
+  health: HealthMonitor
   control: Control
   router: Router
   runner: Runner
@@ -231,9 +237,12 @@ function missingModel(): ModelClient {
 /** Wires every adapter and service. This is the only place that knows the concrete adapters. */
 export async function buildServices(config: Config, o: AppOverrides = {}): Promise<Services> {
   const clock = o.clock ?? systemClock
-  const logger = o.logger ?? jsonLogger(config.LOG_LEVEL, { service: 'vegan' })
+  // Every logged error counts towards the error rate (src/health.ts): the deep health check and the error alert.
+  const health = new HealthMonitor(clock)
+  const logger = countingLogger(o.logger ?? jsonLogger(config.LOG_LEVEL, { service: 'vegan' }), () => health.noteError())
   const bus = o.bus ?? createEventBus({ logger, now: () => clock.now() })
   const hooks = createHooks()
+  const offHealth = health.wire(bus, hooks)
 
   // ── Store ────────────────────────────────────────────────────────────────
   let pool: pg.Pool | null = null
@@ -403,18 +412,23 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         })
       : null
   const settings = createSettings(records)
+  // Feature flags (src/features.ts): Settings → Features, defaulting from FEATURES_OFF.
+  const features = createFeatures({ settings, clock, off: config.FEATURES_OFF })
   // Public skill sources: the admins' list (a setting), or the deployment default; read with an optional token.
-  const skillSources = createSkillSources({
-    skills,
-    fetcher:
-      o.skillFetcher ??
-      githubFetcher({
-        token: async () => (await secrets.resolve(['GITHUB_TOKEN'], {})).GITHUB_TOKEN ?? config.GITHUB_TOKEN,
-      }),
-    sources: async () => (await settings.get<string[]>(SettingNames.skillSources)) ?? config.SKILL_SOURCES,
-    clock,
-    logger: logger.child({ component: 'skill-sources' }),
-  })
+  const skillSources = gatedSkillSources(
+    features,
+    createSkillSources({
+      skills,
+      fetcher:
+        o.skillFetcher ??
+        githubFetcher({
+          token: async () => (await secrets.resolve(['GITHUB_TOKEN'], {})).GITHUB_TOKEN ?? config.GITHUB_TOKEN,
+        }),
+      sources: async () => (await settings.get<string[]>(SettingNames.skillSources)) ?? config.SKILL_SOURCES,
+      clock,
+      logger: logger.child({ component: 'skill-sources' }),
+    }),
+  )
   // Pricing and deployment limit defaults that work without configuration (src/limits.ts).
   const pricing = new PricingStore({ settings, env: config.PRICING, logger, now: () => clock.now() })
   await pricing.load()
@@ -788,6 +802,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     usage,
     pricing,
     settings,
+    features,
+    health,
     control,
     router,
     runner,
@@ -804,6 +820,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     routerSessionFor,
     toolListsFor,
     async close() {
+      offHealth()
       await queue.close().catch((e) => logger.warn('queue close failed', { err: errorMessage(e) }))
       await sandbox?.close().catch((e) => logger.warn('sandbox close failed', { err: errorMessage(e) }))
       await services.integrations?.close().catch((e) => logger.warn('integrations close failed', { err: errorMessage(e) }))
@@ -842,6 +859,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       ...(config.TASK_NAMES === 'model'
         ? {
             nameTask: taskNamer({
+              enabled: () => features.enabled('schedules.modelNames'),
               model,
               modelName: config.TASK_NAME_MODEL ?? config.ROUTER_MODEL,
               sessions,
@@ -942,7 +960,21 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       ...o.integrations?.baseUrls,
     }
     services.integrations = await createIntegrations(
-      { tools, hooks, bus, secrets, events, sessions, directory, records, files, clock, logger },
+      {
+        tools,
+        hooks,
+        bus,
+        secrets,
+        events,
+        sessions,
+        directory,
+        records,
+        files,
+        clock,
+        logger,
+        // Integrations behind a feature flag (src/features.ts): Telegram.
+        isEnabled: async (name) => (name === 'telegram' ? features.enabled('integrations.telegram') : true),
+      },
       { enabled: config.INTEGRATIONS, ...o.integrations, baseUrls },
     )
     integrationsForTools = services.integrations

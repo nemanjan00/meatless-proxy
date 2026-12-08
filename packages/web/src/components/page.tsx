@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils.ts'
 /** Opens and closes the assistant's sidebar (⌘J). Nothing outside the app shell. */
 function AssistantButton() {
   const assistant = useAssistant()
-  if (!assistant) return null
+  if (!assistant?.available) return null
   return (
     <Tooltip>
       <TooltipTrigger asChild>

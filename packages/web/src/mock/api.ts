@@ -68,6 +68,7 @@ import { createMockProposalsApi } from './proposals.ts'
 import { createMockHousekeepingApi } from './housekeeping.ts'
 import { createMockNotificationsApi } from './notifications.ts'
 import { createMockModelsApi } from './models.ts'
+import { createMockFeaturesApi } from './features.ts'
 import { createMockChatActivity } from './chat-activity.ts'
 import { mockListExtras, mockOutcome, mockQuerySessions } from './session-list.ts'
 
@@ -1397,6 +1398,9 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
 
     // Dreaming and the housekeeping review (./housekeeping.ts).
     ...createMockHousekeepingApi({ db, iso, delay, get }),
+
+    // Settings → Features and the deep health check (./features.ts).
+    ...createMockFeaturesApi({ delay }),
 
     // Who is working on chat threads, and a small simulation when you post (./chat-activity.ts).
     channelActivity: chatActivity.channelActivity,

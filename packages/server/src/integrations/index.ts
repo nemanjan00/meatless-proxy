@@ -65,6 +65,11 @@ export interface IntegrationsOptions {
 }
 
 export interface IntegrationsDeps {
+  /**
+   * Whether an enabled integration is on right now (feature flags, src/features.ts). While off, its webhooks
+   * answer 404, its tools are hidden from employees and refuse calls. Default: always on.
+   */
+  isEnabled?: (name: string) => Promise<boolean>
   tools: ToolRegistry
   hooks: Hooks
   bus: EventBus
@@ -147,6 +152,7 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
     else logger.warn('unknown integration, ignored', { integration: name })
   }
   defineInteractionKind(deps.records)
+  const isOn = (name: string) => deps.isEnabled?.(name) ?? Promise.resolve(true)
   const factoryDeps = (spec: IntegrationSpec) => ({
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     ...(opts.baseUrls?.[spec.name] ? { baseUrl: opts.baseUrls[spec.name] } : {}),
@@ -207,6 +213,13 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
       serverHandlers[`mcp.${specs.telegram.name}.upload_file`] = telegramUploadFileHandler({ ...tg, files: deps.files })
     }
   }
+  /** An integration that is off (feature flag) refuses its tools' calls. */
+  const gateTool =
+    (spec: IntegrationSpec, handler: ToolHandler): ToolHandler =>
+    async (args, ctx) =>
+      (await isOn(spec.name))
+        ? handler(args, ctx)
+        : { output: { error: `${spec.label} is turned off (Settings → Features)` }, isError: true }
   for (const spec of Object.values(specs)) {
     const definitions = createInstance(spec, undefined, {}, { clock: deps.clock, logger, ...factoryDeps(spec) })
     try {
@@ -223,17 +236,20 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
             // Declared so the runner redacts the values from outputs and records their use.
             secrets: [spec.tokenSecret],
           },
-          serverHandlers[name] ??
-            (async (args, ctx) => {
-              const instance = await instanceFor(spec, ctx.employeeId)
-              if (!instance.hasToken)
-                return {
-                  output: { error: `${spec.label} isn't set up for this employee: set the ${spec.tokenSecret} secret` },
-                  isError: true,
-                }
-              const r = await instance.callTool(t.name, (args ?? {}) as Record<string, unknown>, ctx.signal)
-              return r.isError ? { output: r.output, isError: true } : { output: r.output }
-            }),
+          gateTool(
+            spec,
+            serverHandlers[name] ??
+              (async (args, ctx) => {
+                const instance = await instanceFor(spec, ctx.employeeId)
+                if (!instance.hasToken)
+                  return {
+                    output: { error: `${spec.label} isn't set up for this employee: set the ${spec.tokenSecret} secret` },
+                    isError: true,
+                  }
+                const r = await instance.callTool(t.name, (args ?? {}) as Record<string, unknown>, ctx.signal)
+                return r.isError ? { output: r.output, isError: true } : { output: r.output }
+              }),
+          ),
           { replace: true },
         )
         toolNames.push(name)
@@ -251,7 +267,9 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
       all.map((spec) => spec.tokenSecret),
       { employeeId },
     )
-    return all.filter((spec) => !values[spec.tokenSecret]).map((spec) => `mcp.${spec.name}.*`)
+    const hidden: string[] = []
+    for (const spec of all) if (!values[spec.tokenSecret] || !(await isOn(spec.name))) hidden.push(`mcp.${spec.name}.*`)
+    return hidden
   }
 
   const offPolicies = registerIntegrationPolicies({
@@ -314,6 +332,7 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
   const handleWebhook: Integrations['handleWebhook'] = async (name, employeeRef, req) => {
     const spec = specs[name]
     if (!spec) return jsonResponse(404, { error: `no integration ${name}` })
+    if (!(await isOn(name))) return jsonResponse(404, { error: `${spec.label} is turned off (Settings → Features)` })
     let employeeId: string | undefined
     if (employeeRef !== undefined) {
       const employee = await resolveEmployee(employeeRef)

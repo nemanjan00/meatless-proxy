@@ -1,7 +1,6 @@
 import { errorMessage } from '@mp/core'
-import type { ContactData } from '@mp/directory'
 import { USAGE_RECORDED, type BudgetStatus, type UsageData } from '@mp/usage'
-import { contactTag, type Alerts } from './alerts.ts'
+import { adminTags, contactTag, type Alerts } from './alerts.ts'
 import type { Services } from './services.ts'
 
 /**
@@ -23,19 +22,6 @@ const fmtTokens = (n: number) =>
       ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, '')}k`
       : String(Math.round(n))
 const fmtUsd = (n: number) => `$${n.toFixed(2)}`
-
-/** Admins' tags (people with admin access who haven't left). */
-async function adminTags(s: Services): Promise<string[]> {
-  const admins = (
-    await s.records.query<ContactData>('contact', { where: { access: 'admin', kind: 'person' }, limit: 50 })
-  ).items.filter((c) => c.data.status !== 'left')
-  const tags: string[] = []
-  for (const a of admins) {
-    const t = await contactTag(s, a.id)
-    if (t && !tags.includes(t)) tags.push(t)
-  }
-  return tags
-}
 
 export interface BudgetAlertsOptions {
   /** Share of a budget (0–1) at which to warn; default: the usage defaults' `warnAt`, else 0.8. 0 turns warnings off. */

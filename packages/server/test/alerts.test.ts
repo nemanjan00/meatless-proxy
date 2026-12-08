@@ -184,6 +184,74 @@ describe('alerts', () => {
     expect(await s.records.query('alert', {})).toMatchObject({ total: 1 })
   })
 
+  it('the error rate: once over ALERT_ERROR_COUNT in the window, tagging admins, then quiet for the cooldown', async () => {
+    const clock = new ManualClock(Date.parse('2026-05-01T10:00:00Z'))
+    const { s, alertMessages } = await make({
+      workers: false,
+      overrides: { clock },
+      env: {
+        ALERT_ERROR_COUNT: '3',
+        ALERT_ERROR_MINUTES: '5',
+        ALERT_ERROR_COOLDOWN_MINUTES: '60',
+        ALERT_ERROR_SLACK_CHANNEL: 'C0TEST0001',
+        PUBLIC_URL: 'https://mp.example.com',
+      },
+    })
+    await s.directory.contacts.create({
+      name: 'Bo Admin',
+      kind: 'person',
+      status: 'active',
+      access: 'admin',
+      handles: [{ system: 'mp', id: 'bo' }],
+    } as Parameters<typeof s.directory.contacts.create>[0])
+    // Slack through the alerts employee's instance of the integration.
+    const slack: { tool: string; args: Record<string, unknown> }[] = []
+    s.integrations!.instanceFor = async () =>
+      ({
+        hasToken: true,
+        callTool: async (tool: string, args: Record<string, unknown>) => {
+          slack.push({ tool, args })
+          return { output: { ok: true }, isError: false }
+        },
+      }) as never
+    const alerts = startAlerts(s, { checkEveryMs: 3_600_000 })
+    try {
+      s.logger.error('one')
+      s.logger.child({ component: 'x' }).error('two')
+      expect(await alerts.checkErrorRate()).toBeNull()
+      s.health.noteRun(true)
+      const id = await alerts.checkErrorRate()
+      expect(id).toBeTruthy()
+      expect(await alerts.checkErrorRate()).toBeNull() // once per cooldown, though still over
+      const texts = (await alertMessages()).map((m) => m.data.text)
+      expect(texts).toHaveLength(1)
+      expect(texts[0]).toContain('Error rate is high: 2 errors logged and 1 of 1 runs failed in the last 5 minutes')
+      expect(texts[0]).toContain('https://mp.example.com/sessions')
+      expect(texts[0]).toContain('@bo')
+      expect(slack).toEqual([
+        { tool: 'post_message', args: { channel: 'C0TEST0001', text: expect.stringContaining('Error rate') } },
+      ])
+      // Old errors leave the window: under the threshold again, nothing more.
+      clock.advance(61 * 60_000)
+      expect(await alerts.checkErrorRate()).toBeNull()
+      for (const m of ['a', 'b', 'c']) s.logger.error(m)
+      expect(await alerts.checkErrorRate()).toBeTruthy() // the next cooldown period
+    } finally {
+      await alerts.close()
+    }
+  })
+
+  it('the error-rate alert is off with ALERT_ERROR_COUNT=0', async () => {
+    const { s } = await make({ workers: false, env: { ALERT_ERROR_COUNT: '0' } })
+    const alerts = startAlerts(s, { checkEveryMs: 3_600_000 })
+    try {
+      for (let i = 0; i < 100; i++) s.logger.error('x')
+      expect(await alerts.checkErrorRate()).toBeNull()
+    } finally {
+      await alerts.close()
+    }
+  })
+
   it('names the dependency of an error', () => {
     expect(dependencyOf(new UnavailableError('x', { server: 'github' }))).toBe('MCP server github')
     expect(dependencyOf(new UnavailableError('cannot connect to MCP server slack: refused'))).toBe('MCP server slack')

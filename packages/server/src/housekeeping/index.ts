@@ -13,6 +13,7 @@ import { BadRequestError, jsonBody } from '../http/util.ts'
 import type { Views } from '../http/views.ts'
 import { defineCorrectionField } from '../knowledge/memories.ts'
 import type { Services } from '../services.ts'
+import { type FeatureName, featureOffMessage } from '../features.ts'
 import { type DreamOwner, coverageOf, dream, dreamingState, memoriesOf, patchDreamingState } from './dreaming.ts'
 import { gatherSignals, missingTools, proposeTools, reportText, suggestionsFor, summarize } from './review.ts'
 import {
@@ -52,6 +53,8 @@ const DAY = 86_400_000
 const INBOX_DAYS = 8
 
 const TYPES: Api.HousekeepingType[] = ['dreaming', 'review']
+/** The feature flag of each type (src/features.ts): while off, no runs at all. */
+const FLAG: Record<Api.HousekeepingType, FeatureName> = { dreaming: 'dreaming', review: 'housekeeping.review' }
 
 export class Housekeeping {
   constructor(private s: Services) {
@@ -76,6 +79,11 @@ export class Housekeeping {
       : { enabled: c.REVIEW_ENABLED && c.REVIEW_CRON !== 'off', cron: c.REVIEW_CRON }
   }
 
+  /** Whether a type's feature flag is on (Settings → Features). */
+  featureOn(type: Api.HousekeepingType): Promise<boolean> {
+    return this.s.features.enabled(FLAG[type])
+  }
+
   /** Employees housekeeping looks after: all but the dashboard assistant and sunset ones. */
   async employees(): Promise<Employee[]> {
     return (await this.s.directory.employees.list()).items.filter(
@@ -94,6 +102,8 @@ export class Housekeeping {
   async applyMode(ownerId: string): Promise<Api.HousekeepingOverview['dreamingApply']> {
     const override = (await dreamingState(this.s, ownerId))?.data.apply ?? null
     const def = this.s.config.DREAMING_APPLY
+    // `dreaming.autoApply` off: dreaming only proposes, as with DREAMING_APPLY=none.
+    if (!(await this.s.features.enabled('dreaming.autoApply'))) return { mode: 'none', default: def, override, featureOff: true }
     return { mode: override ?? def, default: def, override }
   }
 
@@ -170,7 +180,7 @@ export class Housekeeping {
     const employees = await this.employees()
     for (const type of TYPES) {
       const sc = this.schedule(type)
-      if (!sc.enabled) continue
+      if (!sc.enabled || !(await this.featureOn(type))) continue
       const slotAt = latestFiring({ cron: sc.cron, timezone }, now)
       if (!slotAt) continue
       const slot = slotAt.toISOString()
@@ -213,6 +223,7 @@ export class Housekeeping {
     by: string,
   ): Promise<{ run: HousekeepingRunRecord; created: boolean }> {
     if (employeeId === SHARED_MEMORIES && type !== 'dreaming') throw new BadRequestError('the shared memories only have dreaming')
+    await this.s.features.require(FLAG[type])
     await this.owner(employeeId)
     for (const state of ['queued', 'running'] as const) {
       const [busy] = await this.runs(employeeId, { type, state, limit: 1 })
@@ -256,6 +267,11 @@ export class Housekeeping {
       )
     }
     try {
+      // Turned off since it was queued: it ends without doing anything, and says why.
+      if (!(await this.featureOn(r.data.type))) {
+        await save({ state: 'done', finishedAt: this.s.clock.iso(), note: `Skipped: ${featureOffMessage(FLAG[r.data.type])}.` })
+        return this.get(runId)
+      }
       const owner = await this.owner(r.data.employeeId)
       const patch =
         r.data.type === 'dreaming'
@@ -289,8 +305,10 @@ export class Housekeeping {
     return dream(
       this.s,
       {
-        // A resumed run keeps the mode it started with.
-        apply: r.data.apply ?? (await this.applyMode(owner.id)).mode,
+        // A resumed run keeps the mode it started with, unless auto-apply was turned off meanwhile.
+        apply: (await this.s.features.enabled('dreaming.autoApply'))
+          ? (r.data.apply ?? (await this.applyMode(owner.id)).mode)
+          : 'none',
         model: this.s.model,
         modelName: c.DREAMING_MODEL ?? c.TASK_NAME_MODEL ?? c.ROUTER_MODEL,
         maxMemories: (shared ? c.DREAMING_SHARED_MAX_MEMORIES : undefined) ?? c.DREAMING_MAX_MEMORIES,
@@ -376,8 +394,16 @@ export class Housekeeping {
     const schedules = {} as Api.HousekeepingOverview['schedules']
     for (const type of TYPES) {
       const sc = this.schedule(type)
-      const next = sc.enabled ? nextFirings({ cron: sc.cron, timezone }, now, now + 400 * DAY, 1)[0] : undefined
-      schedules[type] = { enabled: sc.enabled, cron: sc.cron, timezone, nextAt: next ? next.toISOString() : null }
+      const featureOff = !(await this.featureOn(type))
+      const enabled = sc.enabled && !featureOff
+      const next = enabled ? nextFirings({ cron: sc.cron, timezone }, now, now + 400 * DAY, 1)[0] : undefined
+      schedules[type] = {
+        enabled,
+        cron: sc.cron,
+        timezone,
+        nextAt: next ? next.toISOString() : null,
+        ...(featureOff ? { featureOff: true } : {}),
+      }
     }
     const records = await this.runs(employeeId)
     const runs = await Promise.all(records.map((r) => this.view(r)))

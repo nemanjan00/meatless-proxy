@@ -20,6 +20,7 @@ import { limitRoutes } from './http/limits.ts'
 import { usageActivityRoutes } from './http/usage-activity.ts'
 import { triggerFlowRoutes } from './http/trigger-flow.ts'
 import { modelRoutes } from './http/models.ts'
+import { featureRoutes, requireFeature } from './http/features.ts'
 import { sendError } from './http/util.ts'
 import { LiveHub, NowTracker } from './live.ts'
 import { ChatActivity, chatActivityRoutes } from './chat-activity.ts'
@@ -227,7 +228,11 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', scheduleRoutes(services, auth.visibility)) // scheduled tasks and follow-ups (src/schedules)
   app.route('/', knowledgeRoutes(services, auth.visibility)) // Memory, Skills and People (src/knowledge)
   app.route('/', notificationPrefsRoutes(services))
+  // The dashboard assistant is behind a feature flag (src/features.ts); /api/docs (the Docs page) is not.
+  app.use('/api/assistant', requireFeature(services, 'assistant'))
+  app.use('/api/assistant/*', requireFeature(services, 'assistant'))
   app.route('/', assistant.routes)
+  app.route('/', featureRoutes(services, { version: VERSION, migrationsReady })) // Settings → Features, /api/health/deep
   app.route('/', limitRoutes(services)) // Settings → Limits and Pricing (src/http/limits.ts)
   app.route('/', usageActivityRoutes(services)) // Usage → Activity (src/http/usage-activity.ts)
   app.route('/', triggerFlowRoutes(services, auth.visibility)) // the Triggers page's counts (src/http/trigger-flow.ts)

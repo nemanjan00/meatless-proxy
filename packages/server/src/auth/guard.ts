@@ -119,6 +119,8 @@ export const GUARD_RULES: GuardRule[] = [
   // Public: health, sign-in, webhooks (their signature is the auth), MCP (own bearer auth), metrics (own check).
   { method: 'GET', path: '/healthz', need: 'public' },
   { method: 'GET', path: '/readyz', need: 'public' },
+  // The deep health check a deploy guard polls (src/http/features.ts): counts only, no details.
+  { method: 'GET', path: '/api/health/deep', need: 'public' },
   { method: '*', path: '/auth/*', need: 'public' },
   { method: 'GET', path: '/api/auth/config', need: 'public' },
   { method: '*', path: '/webhooks/*', need: 'public' },

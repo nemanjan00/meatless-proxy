@@ -3289,10 +3289,46 @@ session later.
   - tool calls and errors by tool
   - events by source
   - environments
-- **Health:** `/healthz` and `/readyz` (built).
+- **Health:** `/healthz` and `/readyz` (built), and `/api/health/deep`:
+  the same checks, whether the model provider answered its last call, and
+  this process's error rate over a window (errors logged, runs failed of
+  runs finished). It answers 503 over the thresholds (`HEALTH_*`). It is
+  public and gives counts only, never messages or ids, and the commit the
+  image was built from, so a deploy guard can poll it.
 - **Alerts** through chat: failed runs, paused runs that wait longer than a
   threshold, and a provider or MCP server that keeps failing post to an
-  `#alerts` channel. The owner or the requester is tagged.
+  `#alerts` channel. The owner or the requester is tagged. When errors
+  logged plus runs failed over `ALERT_ERROR_MINUTES` reach
+  `ALERT_ERROR_COUNT`, one error-rate alert tags the admins (and goes to a
+  Slack channel too when `ALERT_ERROR_SLACK_CHANNEL` is set), at most once
+  per `ALERT_ERROR_COOLDOWN_MINUTES`, across instances.
+- **Deploys** (docs/setup.md): `scripts/deploy-guard.sh` updates the swarm
+  service, waits for the new commit to answer the deep health check, watches
+  it, and rolls the service back (`docker service rollback`) with a Slack
+  notice when it keeps failing. The Deploy workflow runs it after each image
+  build once it is enabled and given its secrets.
+
+### Feature flags
+
+Newer or riskier features sit behind flags an admin switches in
+**Settings → Features**, at runtime: no redeploy, and every instance sees a
+change within a few seconds. Each flag is on by default (the behaviour
+before flags existed); `FEATURES_OFF` starts some off; an admin's choice
+wins over the default and can be reset to it. Members read the flags (the
+UI hides what is off); only admins change them.
+
+| Flag | While off |
+|------|-----------|
+| `assistant` | The assistant's sidebar and button are hidden; `/api/assistant*` answers 403. The Docs page stays. |
+| `dreaming` | No dreaming runs, scheduled or by hand (403); a run queued before ends as skipped, with a note. Past runs and Undo stay. |
+| `dreaming.autoApply` | Dreaming only proposes, as with `DREAMING_APPLY=none`, whatever the per-employee override says. |
+| `housekeeping.review` | No review runs, scheduled or by hand. |
+| `integrations.telegram` | Telegram webhooks answer 404; employees don't see its tools, and a call is refused. |
+| `skills.publicSources` | The catalog, search, preview, installs and updates are refused; installed skills keep working, with their last known status. |
+| `schedules.modelNames` | No naming call: a task made without a name takes the start of its instruction. |
+
+A feature that is off says so: its API refuses with "… is turned off
+(Settings → Features)", and its page shows the same.
 
 ### Evals
 

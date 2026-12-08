@@ -48,6 +48,9 @@ COPY --from=web /app/packages/web/dist ./packages/web/dist
 COPY docs ./docs
 COPY CONTEXT.md README.md ./
 COPY docker/app-entrypoint.sh /usr/local/bin/app-entrypoint.sh
+# The commit, for /api/health/deep (a deploy guard checks the new image is the one answering).
+ARG GIT_SHA=dev
+ENV GIT_SHA=$GIT_SHA
 RUN mkdir -p /data /var/lib/meatless-proxy/files && chown 1000:1000 /data /var/lib/meatless-proxy/files
 # The container starts as root only long enough for the entrypoint to give the
 # `node` user (1000:1000) the Docker socket's group, whose gid differs per host;

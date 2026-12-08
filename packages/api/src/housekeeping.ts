@@ -140,6 +140,8 @@ export interface HousekeepingSchedule {
   timezone: string
   /** The next scheduled run; null when it is off. */
   nextAt: string | null
+  /** Turned off in Settings → Features: no runs at all, scheduled or by hand. */
+  featureOff?: boolean
 }
 
 /** Proposed memory edits admins decided: kept in an approval, or left out (dropped from it, or rejected). */
@@ -158,7 +160,13 @@ export interface HousekeepingOverview {
   types: HousekeepingType[]
   schedules: Record<HousekeepingType, HousekeepingSchedule>
   /** What dreaming changes on its own: the deployment default, this owner's override, and the result. */
-  dreamingApply: { mode: DreamingApply; default: DreamingApply; override: DreamingApply | null }
+  dreamingApply: {
+    mode: DreamingApply
+    default: DreamingApply
+    override: DreamingApply | null
+    /** `dreaming.autoApply` is turned off in Settings → Features: `mode` is `none` whatever the rest says. */
+    featureOff?: boolean
+  }
   /** Memories reviewed since they last changed, of all current ones (null before the first dreaming run). */
   coverage: { reviewed: number; total: number } | null
   /** Over the last 7 days of dreaming runs: proposed edits admins approved vs left out (a tuning signal). */

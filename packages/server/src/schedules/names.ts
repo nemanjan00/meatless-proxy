@@ -26,12 +26,15 @@ const PROMPT = [
  * tools. The stdlib cleans the answer and falls back to the start of the instruction on any failure.
  */
 export function taskNamer(d: {
+  /** `schedules.modelNames` (src/features.ts): while off, no call, and the stdlib takes the start of the instruction. */
+  enabled?: () => Promise<boolean>
   model: ModelClient
   modelName?: string | undefined
   sessions: Sessions
   usage: UsageService
 }): (input: TaskNameInput) => Promise<string> {
   return async (input) => {
+    if (d.enabled && !(await d.enabled())) return ''
     const res = await d.model.complete({
       ...(d.modelName ? { model: d.modelName } : {}),
       maxTokens: TASK_NAME_MAX_TOKENS,

@@ -15,6 +15,7 @@ import {
   Server,
   Settings,
   Ticket,
+  ToggleRight,
   Trash2,
   UserCog,
   Users,
@@ -48,6 +49,7 @@ import { ConnectAgent } from '@/components/connect-agent.tsx'
 import { NotificationSettings } from '@/components/notification-settings.tsx'
 import { LimitsSettings } from '@/components/limits-settings.tsx'
 import { PricingSettings } from '@/components/pricing-settings.tsx'
+import { FeatureSettings } from '@/components/feature-settings.tsx'
 
 /** Settings sections; `admin` ones are hidden from everyone else (the server refuses them anyway). */
 const SECTIONS = [
@@ -58,6 +60,7 @@ const SECTIONS = [
   { key: 'triggers', label: 'Triggers', icon: Zap, admin: true },
   { key: 'limits', label: 'Limits', icon: Gauge, admin: true },
   { key: 'pricing', label: 'Pricing', icon: CircleDollarSign, admin: true },
+  { key: 'features', label: 'Features', icon: ToggleRight, admin: true },
   { key: 'control', label: 'Kill switch', icon: Power, admin: true },
   { key: 'people', label: 'People and access', icon: UserCog, admin: true },
   { key: 'admin-agent', label: 'Admin agent', icon: ShieldCheck, admin: true },
@@ -850,6 +853,7 @@ export function SettingsPage() {
         {allowed && section === 'triggers' && <Triggers />}
         {allowed && section === 'limits' && <LimitsSettings />}
         {allowed && section === 'pricing' && <PricingSettings />}
+        {allowed && section === 'features' && <FeatureSettings />}
         {allowed && section === 'control' && <Control />}
         {allowed && section === 'people' && <People />}
         {allowed && section === 'agent' && <ConnectAgent />}

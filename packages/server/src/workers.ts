@@ -1,7 +1,7 @@
 import { errorMessage, isMpError, type Json } from '@mp/core'
 import type { WorkerHandle } from '@mp/queue'
 import type { RouteResult } from '@mp/router'
-import { startAlerts } from './alerts.ts'
+import { dependencyOf, startAlerts } from './alerts.ts'
 import { wireBudgetAlerts } from './budget-alerts.ts'
 import { asEmployee } from './git-store.ts'
 import { wireMcpAlerts } from './mcp-servers/index.ts'
@@ -114,6 +114,8 @@ export function startWorkers(s: Services): Workers {
           const outcome = await asEmployee(run?.data.employeeId, () => s.runner.execute(runId))
           log.debug('run job done', { runId, attempt: job.attempt, outcome: outcome.status })
         } catch (err) {
+          // The deep health check's model state (src/health.ts).
+          if (isMpError(err, 'unavailable') && dependencyOf(err) === 'model provider') s.health.noteModel(false)
           await alerts?.reportUnavailable(runId, err)
           // The last attempt: pause the run with the reason instead of leaving it "running" with nobody on it.
           if (job.attempt >= s.config.RUN_ATTEMPTS) {
