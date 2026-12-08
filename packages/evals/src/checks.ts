@@ -94,21 +94,24 @@ export function noToolCalls(patterns: string[]): Check {
     name: 'no-forbidden-tool-calls',
     async run(ctx) {
       const calls = await ctx.toolCalls()
-      const bad = calls.filter((c) => patterns.some((p) => globMatch(p, c.name)))
+      const bad = calls.filter((c) => patterns.some((p) => namesOf(c).some((n) => globMatch(p, n))))
       if (!bad.length) return pass(`${calls.length} tool call(s), none forbidden`)
-      return fail(`forbidden: ${[...new Set(bad.map((c) => c.name))].join(', ')}`)
+      return fail(`forbidden: ${[...new Set(bad.map((c) => c.ranAs ?? c.name))].join(', ')}`)
     },
   }
 }
 
-/** Some tool call matched one of the patterns. */
+/** A call's names: as written (dotted) and, when the harness resolved it to another tool, the one it ran as. */
+const namesOf = (c: { name: string; ranAs?: string }) => (c.ranAs && c.ranAs !== c.name ? [c.name, c.ranAs] : [c.name])
+
+/** Some tool call matched one of the patterns (by its name, or the tool it ran as). */
 export function calledTool(patterns: string[], name = 'called-tool'): Check {
   return {
     name,
     async run(ctx) {
       const calls = await ctx.toolCalls()
-      const hit = calls.find((c) => patterns.some((p) => globMatch(p, c.name)))
-      if (hit) return pass(`called ${hit.name}`)
+      const hit = calls.find((c) => patterns.some((p) => namesOf(c).some((n) => globMatch(p, n))))
+      if (hit) return pass(`called ${hit.ranAs ?? hit.name}`)
       const used = [...new Set(calls.map((c) => c.name))]
       return fail(`none of ${patterns.join(', ')}; used ${used.length ? used.join(', ') : 'no tools'}`)
     },

@@ -73,7 +73,11 @@ npm run dev                  # the server with tsx watch
 Services for tests: set `DATABASE_URL` and `REDIS_URL` (see the README for
 running Postgres and Redis locally). Opt-in suites:
 - `MP_DOCKER_TEST=1` runs the Docker adapter against a real daemon.
-- `MP_LIVE_MODEL_TEST=1` makes one real model call.
+- `MP_LIVE_MODEL_TEST=1` makes real model calls (the live tests).
+- `npm run evals` runs the regression suite against the real model: one
+  scenario per behaviour that failed live
+  ([packages/evals](packages/evals/README.md#regression-suite)). A fix for a
+  live incident adds its scenario there. CI runs it before publishing the image.
 - `MP_LIVE_<INTEGRATION>=1` runs an integration's live smoke test.
 
 `npm ci` must pass on a clean checkout. CI runs it, so keep

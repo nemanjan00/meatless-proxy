@@ -15,8 +15,63 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The regression suite against the real model (packages/evals/README.md#regression-suite), before the app image is
+  # published: a push to master whose employee behaviour regressed doesn't ship. It runs only when the model
+  # secrets are set (names in docs/setup.md#regression-suite-in-ci); without them it passes with a notice, so
+  # forks and repositories without a model key still publish. Tags and manual runs skip it.
+  evals:
+    name: Regression suite (real model)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      OPENAI_BASE_URL: ${{ secrets.EVALS_OPENAI_BASE_URL }}
+      OPENAI_API_KEY: ${{ secrets.EVALS_OPENAI_API_KEY }}
+      MODEL: ${{ secrets.EVALS_MODEL }}
+      EVAL_TEMPERATURE: ${{ vars.EVAL_TEMPERATURE }}
+      EVAL_CONCURRENCY: ${{ vars.EVAL_CONCURRENCY }}
+    steps:
+      - name: Model secrets
+        id: model
+        run: |
+          if [ -n "$OPENAI_BASE_URL" ] && [ -n "$OPENAI_API_KEY" ] && [ -n "$MODEL" ]; then
+            # The provider's host is part of a secret: keep it out of the logs too.
+            host=$(node -e 'try { console.log(new URL(process.env.OPENAI_BASE_URL).host) } catch {}')
+            [ -n "$host" ] && echo "::add-mask::$host"
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Regression suite skipped::Set the EVALS_OPENAI_BASE_URL, EVALS_OPENAI_API_KEY and EVALS_MODEL repository secrets to run it before every image (docs/setup.md)."
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.model.outputs.set == 'true'
+        uses: actions/checkout@v4
+      - if: steps.model.outputs.set == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .tool-versions
+          cache: npm
+      - if: steps.model.outputs.set == 'true'
+        run: npm ci
+      - if: steps.model.outputs.set == 'true'
+        name: Run the regression suite
+        run: npm run evals
+        env:
+          EVAL_RESULTS_DIR: ${{ runner.temp }}/eval-results
+      - if: always() && steps.model.outputs.set == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-suite-results
+          path: ${{ runner.temp }}/eval-results
+          if-no-files-found: ignore
+          retention-days: 14
+
   image:
     name: Build and publish to GHCR
+    # After the regression suite when it ran (a push to master); on its own for tags and manual runs.
+    needs: evals
+    if: ${{ !cancelled() && (needs.evals.result == 'success' || needs.evals.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

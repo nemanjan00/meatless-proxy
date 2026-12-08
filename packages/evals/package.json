@@ -16,8 +16,10 @@
     "@mp/checklists": "0.0.0",
     "@mp/core": "0.0.0",
     "@mp/directory": "0.0.0",
+    "@mp/events": "0.0.0",
     "@mp/git": "0.0.0",
     "@mp/model": "0.0.0",
+    "@mp/model-openai": "0.0.0",
     "@mp/server": "0.0.0",
     "@mp/sessions": "0.0.0",
     "@mp/usage": "0.0.0"

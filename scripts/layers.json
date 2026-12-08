@@ -56,7 +56,7 @@
     "@mp/sandbox"
   ],
   "adapterLayer": 2,
-  "adapterConsumers": ["@mp/server"],
+  "adapterConsumers": ["@mp/server", "@mp/evals"],
   "restricted": {
     "@mp/web": ["@mp/api"]
   }

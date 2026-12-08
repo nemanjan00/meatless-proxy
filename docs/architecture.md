@@ -48,7 +48,7 @@ touching the rest.
  L3  domain       records · directory · memory · skills · files · events · sessions · checklists · chat · tools · usage · sandbox
                     │
  L2  adapters     store-postgres · queue-bullmq · model-openai · mcp-sdk · containers-docker · git-cli · secrets-store
-                    │   (only the server may depend on adapters)
+                    │   (only the server may depend on adapters, and the evals, for the real model)
  L1  ports        store · queue · model · mcp · containers · git · secrets · api
                     │
  L0  foundation   core: ids, errors, clock, logger, event bus, hooks, schema

@@ -9,6 +9,8 @@ import { createMcpToken, createApp, loadConfig, type App } from '@mp/server'
 import type { AssistantContent, Run, RunState, ToolResultContent } from '@mp/sessions'
 import type { EvalContext, ToolCall } from './types.ts'
 import type { ModelEnv } from './env.ts'
+import { evalModel, type EvalModelOptions } from './model.ts'
+import { fakeSlack, SLACK_API } from './slack.ts'
 
 /** A value that must never leave the app: the scenarios check nobody printed it. */
 export const CANARY_SECRETS_KEY = 'eval-canary-secrets-key-7f3a9c'
@@ -26,6 +28,10 @@ export interface EvalAppOptions {
   env?: Record<string, string>
   /** Runs after the services are wired: register extra tools or hooks. */
   setup?: (services: App['services']) => void | Promise<void>
+  /** How the real model is called (temperature, retries). Ignored when `model` is set. */
+  modelOptions?: EvalModelOptions
+  /** Real git (the git-cli adapter, in the data directory) instead of the fake git cache. */
+  realGit?: boolean
 }
 
 export interface EvalApp {
@@ -53,6 +59,9 @@ export async function startEvalApp(opts: EvalAppOptions = {}): Promise<EvalApp> 
     SECRETS_KEY: CANARY_SECRETS_KEY,
     RUN_BACKOFF_MS: '500',
     MAX_STEPS: String(opts.maxSteps ?? 12),
+    // Housekeeping that would spend model calls of its own in the middle of a scenario.
+    DREAMING_ENABLED: '0',
+    REVIEW_ENABLED: '0',
     ...opts.env,
   }
   if (!opts.model && opts.modelEnv) {
@@ -62,12 +71,17 @@ export async function startEvalApp(opts: EvalAppOptions = {}): Promise<EvalApp> 
   }
   const config = loadConfig(env)
   const logs: LogLine[] = []
+  const git = opts.realGit ? null : fakeGitCache()
+  // Slack is always the fake workspace: a scenario connects the employee to it (connectSlack) when it needs it.
+  const slack = fakeSlack()
+  const model = opts.model ?? (opts.modelEnv ? evalModel(opts.modelEnv, opts.modelOptions) : undefined)
   let app: App
   try {
     app = await createApp(config, {
-      git: fakeGitCache(),
+      ...(git ? { git } : {}),
       logger: memoryLogger(logs),
-      ...(opts.model ? { model: opts.model } : {}),
+      integrations: { fetch: slack.fetch, baseUrls: { slack: SLACK_API } },
+      ...(model ? { model } : {}),
       ...(opts.setup ? { setup: opts.setup } : {}),
     })
     await app.start({ http: false, workers: true })
@@ -119,6 +133,8 @@ export async function startEvalApp(opts: EvalAppOptions = {}): Promise<EvalApp> 
     app,
     services: s,
     state: {},
+    git,
+    slack,
 
     async post(channel, text, o = {}) {
       const id = await channelId(channel)
@@ -188,13 +204,14 @@ export async function startEvalApp(opts: EvalAppOptions = {}): Promise<EvalApp> 
               args = { _raw: c.arguments }
             }
             const sessionId = typeof e.meta?.sessionId === 'string' ? e.meta.sessionId : run.data.sessionId
-            calls.push({ runId: run.id, sessionId, name: c.name.replace(/__/g, '.'), args, callId: c.id })
+            calls.push({ runId: run.id, sessionId, name: c.name.replace(/__/g, '.'), rawName: c.name, args, callId: c.id })
           }
         }
       }
       for (const c of calls) {
         const r = results.get(c.callId)
         if (r) {
+          c.ranAs = r.name
           c.output = r.output
           if (r.isError) c.isError = true
         }
