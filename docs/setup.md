@@ -102,7 +102,7 @@ an employee.
 | `REVIEW_SLOW_REPLY_MINUTES` | `15` | The review's struggle report counts a first reply after this long as slow |
 | `HOUSEKEEPING_TIMEZONE` | the company's time zone, else UTC | the time zone of both crons |
 | `HOUSEKEEPING_TICK_MINUTES` | `10` | how often due housekeeping runs are looked for |
-| `MODEL_CACHE_MARKERS` | `auto` | prompt cache breakpoints at the end of each run's starting history: `auto` is on for Claude models; `on` or `off` to say so |
+| `MODEL_CACHE_MARKERS` | `auto` | prompt cache breakpoints at the end of each run's starting history, the end of the previous step's prompt and the newest message: `auto` is on for Claude models; `on` or `off` to say so |
 | `MODEL_VISION` | `auto` | whether the model can see images: `auto` asks the provider's model list, then goes by the model's name; `true` or `false` to say so |
 | `MODEL_IMAGE_MAX_SIDE` | 1568 | images for the model are downscaled to this many pixels on the longest side (PNG; other types pass through) |
 | `MODEL_IMAGE_MAX_BYTES` | 5 MB | larger images aren't sent to the model |

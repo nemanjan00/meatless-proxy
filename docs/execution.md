@@ -420,7 +420,12 @@ stays the same across calls, runs and forks:
    ([tools on demand](spec.md#tools-on-demand)). Loading one changes the
    tool list from the next call on: a one-time cache miss in that session,
    in exchange for every call of every other session not carrying the
-   definitions of tools it never uses.
+   definitions of tools it never uses. The list is append-only within a run
+   and carried from run to run (`toolOrder` on the run): a loaded tool goes at
+   the end, the others keep their place.
+   Cache breakpoints: the end of the history the run started from, the end
+   of the previous step's prompt and the newest message (three at most), so
+   each step reads the whole previous prompt from the cache.
 3. **Session history**, from the root to `base`. It's shared with every fork
    and every earlier run.
 4. **Run entries**, from `base` to `tip`.

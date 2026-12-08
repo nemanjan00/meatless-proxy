@@ -92,6 +92,12 @@ export function timedOutResult(def: Pick<ToolDefinition, 'name' | 'effect'>, ms:
   return { output: { error: `${def.name} timed out after ${secs} s`, code: 'timeout', ...after }, isError: true }
 }
 
+/**
+ * How long after a model call the provider's prompt cache is surely gone (Anthropic keeps a prefix 5 minutes, or an
+ * hour at most): a run woken after longer re-reads its whole prompt anyway.
+ */
+export const COLD_CACHE_MS = 60 * 60_000
+
 /** How much more room the summary call of an automatic compaction gets when its first answer hit the limit. */
 const SUMMARY_RETRY_FACTOR = 2
 
@@ -469,7 +475,7 @@ export function createRunner(opts: RunnerOptions): Runner {
    * The tools offered at a model call: the session's toolset, registered, allowed and visible to the model,
    * minus on-demand tools it hasn't loaded. The session is read again for what it loaded (tools.load).
    */
-  const toolSpecsFor = async (session: Session, history: Entry[] = []): Promise<{ specs: ToolSpec[]; names: string[] }> => {
+  const toolNamesFor = async (session: Session, history: Entry[] = []): Promise<string[]> => {
     const lists = await opts.toolListsFor(session.data.employeeId)
     let names = session.data.toolset.filter((n) => {
       const t = tools.get(n)
@@ -481,7 +487,44 @@ export function createRunner(opts: RunnerOptions): Runner {
       const loaded = new Set([...loadedToolsOf(current.data.meta), ...calledIn(history)])
       names = names.filter((n) => !onDemand(n) || loaded.has(n))
     }
-    return { specs: names.length ? tools.specs(names) : [], names }
+    return names
+  }
+
+  /**
+   * The order the run's previous tools were offered in: the session's latest run that recorded one, else its parent
+   * session's (a fork starts with its parent's prefix).
+   */
+  const previousToolOrder = async (run: Run, session: Session): Promise<string[] | undefined> => {
+    for (const sessionId of [session.id, session.data.parent?.sessionId]) {
+      if (!sessionId) continue
+      const runs = await sessions.runs({ sessionId, newestFirst: true, limit: 5 })
+      const found = runs.find((r) => r.id !== run.id && Array.isArray(r.data.toolOrder))?.data.toolOrder
+      if (found) return found
+    }
+    return undefined
+  }
+
+  /**
+   * The tools offered at a model call, in an append-only order (`appendOnlyToolOrder`), recorded on the run so a
+   * resumed run and the next one keep it. Tools come first in the provider's prompt, so a tool landing mid-list (the
+   * registry sorts by name) changed the start of every request after a tools.load.
+   */
+  const offeredTools = async (run: Run, session: Session, history: Entry[]): Promise<{ run: Run; specs: ToolSpec[] }> => {
+    const names = await toolNamesFor(session, history)
+    const own = run.data.toolOrder
+    const seed = own ?? (await previousToolOrder(run, session))
+    const order = appendOnlyToolOrder(seed, names, (n) => {
+      // Within a run, a tool offered at an earlier step stays offered while it is registered: calls to it are still
+      // checked (toolset, lists) when made.
+      if (!own) return false
+      const t = tools.get(n)
+      return !!t && !blind(t.def)
+    })
+    if (!own || own.length !== order.length || own.some((n, i) => n !== order[i]))
+      run = await sessions.updateRun(run.id, { toolOrder: order })
+    if (!order.length) return { run, specs: [] }
+    const byName = new Map(tools.specs(order).map((s) => [s.function.name, s]))
+    return { run, specs: order.map((n) => byName.get(tools.providerName(n))!) }
   }
 
   /**
@@ -1153,6 +1196,15 @@ export function createRunner(opts: RunnerOptions): Runner {
     session = fresh.session
     const prompt = fresh.prompt
 
+    /**
+     * Whether the next model call starts the run's work afresh, for `compactBeforeRun`: its first, or its first after
+     * a wait long enough that the provider's prompt cache is surely cold (a scheduled task's run woken by the next
+     * firing re-reads everything anyway).
+     */
+    let freshStart =
+      run.data.steps === 0 ||
+      (!!run.data.wait && !resumed && !!run.data.context?.at && clock.now() - Date.parse(run.data.context.at) >= COLD_CACHE_MS)
+
     // Resuming after a wait: tell the model what it was waiting for.
     if (run.data.wait && !resumed) {
       const wait = run.data.wait
@@ -1273,12 +1325,17 @@ export function createRunner(opts: RunnerOptions): Runner {
           return { status: 'paused', runId, reason: 'wall clock' }
         }
 
-        const { specs } = await toolSpecsFor(session, history)
+        const offered = await offeredTools(run, session, history)
+        run = offered.run
+        const specs = offered.specs
         const modelName = session.data.model ?? (await opts.modelFor?.(session)) ?? model.defaultModel
         const window = windowOf(modelName)
         const base = run.data.base
         const render = (h: Entry[]) => {
-          const m = renderMessages(opts.viewHistory ? opts.viewHistory(session, h) : h, base ? { cacheAfter: base } : {})
+          const m = renderMessages(opts.viewHistory ? opts.viewHistory(session, h) : h, {
+            ...(base ? { cacheAfter: base } : {}),
+            cacheTail: true,
+          })
           if (prompt !== undefined && h[0]?.kind === 'system' && m[0]?.role === 'system') m[0] = { ...m[0], content: prompt }
           return m
         }
@@ -1294,7 +1351,7 @@ export function createRunner(opts: RunnerOptions): Runner {
         // The safety net: compact near the end of the window, or when the provider said the request is too long.
         let compactError: string | undefined
         // Before the first model call, a session every run re-reads may be compacted at a smaller size.
-        const startAt = stepNow === 0 ? (opts.compactBeforeRun?.(run, session) ?? 0) : 0
+        const startAt = freshStart ? (opts.compactBeforeRun?.(run, session) ?? 0) : 0
         const beforeRun = startAt > 0 && tokens >= startAt
         if (
           compactTried !== stepNow &&
@@ -1486,6 +1543,7 @@ export function createRunner(opts: RunnerOptions): Runner {
             compactAt > 0 ? ', even after automatic compaction' : ' (automatic compaction is off)',
           )
         }
+        freshStart = false
         const step = run.data.steps
         await hooks.decide(afterModelCall, { run, session, response, step, model: response.model || modelName })
         emit('usage.recorded', { runId, sessionId: session.id, usage: response.usage })
@@ -1598,6 +1656,24 @@ export function createRunner(opts: RunnerOptions): Runner {
 }
 
 /**
+ * The order to offer tools in: `previous` (the order offered so far) with the tools no longer offered left out, then
+ * the new ones, by name. Tools already offered never move, so a tool loaded mid-run changes only the end of the tool
+ * list. `keep` says which tools of `previous` stay offered though `names` no longer has them (within a run: until it
+ * ends, so taking a tool away doesn't change the list either).
+ */
+export function appendOnlyToolOrder(
+  previous: readonly string[] | undefined,
+  names: readonly string[],
+  keep: (name: string) => boolean = () => false,
+): string[] {
+  const prev = previous ?? []
+  const now = new Set(names)
+  const kept = prev.filter((n, i) => prev.indexOf(n) === i && (now.has(n) || keep(n)))
+  const had = new Set(kept)
+  return [...kept, ...[...now].filter((n) => !had.has(n)).sort()]
+}
+
+/**
  * The tool of a toolset that `asked` names with a stray prefix: its provider name (`git__edit_file`), or that name
  * without `mcp__` (`sentry__search_issues`), ends `asked` after an underscore. Live, models wrote real tool names
  * behind made-up prefixes (`mcp__orchard_git__edit_file`, `mcp__acme-mcp__loop_code__run`) and repeated the
@@ -1620,7 +1696,38 @@ export function strayPrefixTool(
     })
     .filter((m) => m.len > 0)
     .sort((a, b) => b.len - a.len)
-  if (!matches.length || matches[1]?.len === matches[0]!.len) return null
+  if (matches.length) return matches[1]?.len === matches[0]!.len ? null : matches[0]!.name
+  return looseToolName(asked, toolset)
+}
+
+/** A tool name with every run of `.`, `_` and `-` as one `_`, lower case: how loosely spelled names are compared. */
+const looseName = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[._-]+/g, '_')
+    .replace(/^_|_$/g, '')
+
+/**
+ * The tool of a toolset that `asked` spells loosely: the same name, or the end of it after an underscore, once
+ * separators are ignored (`.`, `_`, `__`, `-` all alike), with or without `mcp.`. Live, a model called
+ * `mcp_acme-crm_db__query` for `mcp.acme-crm.db.query`. Only namespaced tools count, and only one may match best.
+ */
+export function looseToolName(asked: string, toolset: readonly string[]): string | null {
+  const want = looseName(asked)
+  if (!want) return null
+  const matches = toolset
+    .map((name) => {
+      const score = [name, name.replace(/^mcp\./, '')]
+        .filter((n) => n.includes('.'))
+        .map(looseName)
+        // An exact match beats any match of the end.
+        .map((n) => (n === want ? Number.MAX_SAFE_INTEGER : want.endsWith(`_${n}`) ? n.length : 0))
+        .reduce((m, x) => Math.max(m, x), 0)
+      return { name, score }
+    })
+    .filter((m) => m.score > 0)
+    .sort((a, b) => b.score - a.score)
+  if (!matches.length || matches[1]?.score === matches[0]!.score) return null
   return matches[0]!.name
 }
 

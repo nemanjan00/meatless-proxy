@@ -343,7 +343,7 @@ export const configSchema = z.object({
    * else known vision model names), `true` or `false`.
    */
   /**
-   * Prompt cache breakpoints on requests (`cache_control` at the end of a session's committed history):
+   * Prompt cache breakpoints on requests (`cache_control` at the end of a run's starting history, of the previous step's prompt and on the newest message):
    * `auto` (default: on for Claude models), `on` or `off`. Providers that don't take the field may refuse it.
    */
   MODEL_CACHE_MARKERS: z

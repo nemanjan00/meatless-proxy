@@ -7,6 +7,8 @@ import {
   beforeFinish,
   beforeModelCall,
   beforeToolCall,
+  appendOnlyToolOrder,
+  looseToolName,
   renderMessages,
   similarTools,
   strayPrefixTool,
@@ -180,6 +182,53 @@ describe('runner', () => {
     expect(strayPrefixTool('mcp__stripe__stripe_api_read', toolset, pn)).toBeNull()
     // Two tools end it equally: no guess.
     expect(strayPrefixTool('x_a__run', ['a.run', 'mcp.a.run'], pn)).toBeNull()
+  })
+
+  it('runs the tool a loosely spelled name means: single or double underscores, hyphens or dots, only when one tool matches', () => {
+    const pn = (n: string) => n.replace(/\./g, '__').replace(/[^a-zA-Z0-9_-]/g, '_')
+    const toolset = ['mcp.acme-crm.db.query', 'mcp.acme-crm.db.list_tables', 'mcp.billing.invoices.list', 'chat.reply']
+    expect(strayPrefixTool('mcp_acme-crm_db__query', toolset, pn)).toBe('mcp.acme-crm.db.query')
+    expect(strayPrefixTool('mcp__acme_crm__db__query', toolset, pn)).toBe('mcp.acme-crm.db.query')
+    expect(strayPrefixTool('mcp.acme_crm.db.list-tables', toolset, pn)).toBe('mcp.acme-crm.db.list_tables')
+    expect(strayPrefixTool('acme-crm_db_query', toolset, pn)).toBe('mcp.acme-crm.db.query')
+    // Behind a stray prefix too.
+    expect(strayPrefixTool('mcp_orchard_billing-invoices_list', toolset, pn)).toBe('mcp.billing.invoices.list')
+    // Not a whole name, or nothing like it: no guess.
+    expect(strayPrefixTool('mcp_acme-crm_db__quer', toolset, pn)).toBeNull()
+    expect(strayPrefixTool('mcp_acme-crmdb_query', toolset, pn)).toBeNull()
+    expect(looseToolName('reply', toolset)).toBeNull()
+    // Two tools spelled alike: no guess (the model gets the candidates).
+    expect(looseToolName('mcp_acme-crm_db__query', [...toolset, 'mcp.acme_crm.db.query'])).toBeNull()
+  })
+
+  it('calls the tool behind a loosely spelled name, and lists candidates when it is ambiguous', async () => {
+    const h = harness([
+      callTools([
+        { name: 'mcp_acme-crm_db__query', id: 'c1' },
+        { name: 'mcp_acme_crm_db_ping', id: 'c2' },
+      ]),
+      reply('done'),
+    ])
+    h.tool({ name: 'mcp.acme-crm.db.query' }, async () => ({ output: 'rows' }))
+    h.tool({ name: 'mcp.acme-crm.db.ping' }, async () => ({ output: 'pong' }))
+    h.tool({ name: 'mcp.acme_crm.db.ping' }, async () => ({ output: 'pong too' }))
+    const s = await h.session(['mcp.acme-crm.db.query', 'mcp.acme-crm.db.ping', 'mcp.acme_crm.db.ping'])
+    await h.runner.execute((await h.start(s.id)).id)
+    const results = (await h.sessions.history(s.id))
+      .filter((x) => x.kind === 'tool_result')
+      .map((x) => x.content as unknown as ToolResultContent)
+    expect(results[0]).toMatchObject({ name: 'mcp.acme-crm.db.query', output: 'rows' })
+    expect(results[1]!.isError).toBe(true)
+    expect(JSON.stringify(results[1]!.output)).toContain('Did you mean')
+  })
+
+  it('orders tools append-only: offered ones keep their place, new ones go at the end', () => {
+    expect(appendOnlyToolOrder(undefined, ['c', 'a', 'b'])).toEqual(['a', 'b', 'c'])
+    expect(appendOnlyToolOrder(['b', 'c'], ['a', 'b', 'c', 'd'])).toEqual(['b', 'c', 'a', 'd'])
+    // Taken away: the rest keep their order; kept on request.
+    expect(appendOnlyToolOrder(['b', 'a', 'c'], ['c', 'b'])).toEqual(['b', 'c'])
+    expect(appendOnlyToolOrder(['b', 'a', 'c'], ['c', 'b'], (n) => n === 'a')).toEqual(['b', 'a', 'c'])
+    expect(appendOnlyToolOrder(['a', 'a', 'b'], ['a', 'b'])).toEqual(['a', 'b'])
   })
 
   it('calls the tool behind a stray prefix', async () => {
@@ -472,6 +521,36 @@ describe('renderMessages', () => {
     // A base that renders as an assistant turn: the marker goes on the last text message before it.
     const withCall = [entries[0], entries[1], base, e('tool_result', { toolCallId: 't1', name: 'x', output: 'ok' })] as any
     expect(renderMessages(withCall, { cacheAfter: base.id }).map((m) => !!m.cache)).toEqual([false, true, false, false])
+  })
+
+  it('puts moving cache breakpoints on the newest message and on the end of the previous step’s prompt, at most three in all', () => {
+    const call = (id: string) => e('assistant', { text: null, toolCalls: [{ id, name: 'x', arguments: '{}' }] })
+    const result = (id: string) => e('tool_result', { toolCallId: id, name: 'x', output: 'ok' })
+    const entries = [
+      e('system', { text: 'sys' }),
+      e('user', { text: 'earlier request' }),
+      e('assistant', { text: 'earlier answer' }),
+      e('user', { text: 'new request' }),
+      call('t1'),
+      result('t1'),
+      call('t2'),
+      result('t2'),
+      result('t2b'),
+    ] as any
+    const marks = (m: { cache?: boolean }[]) => m.flatMap((x, i) => (x.cache ? [i] : []))
+    // Base after the earlier answer; the previous step's prompt ended at t1's result; the newest message is t2b's.
+    const msgs = renderMessages(entries, { cacheAfter: entries[2].id, cacheTail: true })
+    expect(marks(msgs)).toEqual([1, 5, 8])
+    // The first step: base, the previous run's last prompt (before its answer), and the new request.
+    const first = renderMessages(entries.slice(0, 4), { cacheAfter: entries[2].id, cacheTail: true })
+    expect(marks(first)).toEqual([1, 3])
+    // Never on an assistant turn, never more than three, and none without the option.
+    for (let n = 1; n <= entries.length; n++) {
+      const m = renderMessages(entries.slice(0, n), { cacheAfter: entries[0].id, cacheTail: true })
+      expect(marks(m).length).toBeLessThanOrEqual(3)
+      expect(m.filter((x) => x.cache).every((x) => x.role !== 'assistant')).toBe(true)
+    }
+    expect(marks(renderMessages(entries, { cacheAfter: entries[2].id }))).toEqual([1])
   })
 
   it('is deterministic', () => {

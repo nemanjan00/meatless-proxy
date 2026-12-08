@@ -243,7 +243,11 @@ describe('the router prompt cache', () => {
     // The second request recalled a memory the first didn't.
     expect(second.messages.some((m) => (m.content ?? '').includes('Invoices are sent on Fridays'))).toBe(true)
     expect(routerCalls[0]!.messages.some((m) => (m.content ?? '').includes('Invoices are sent on Fridays'))).toBe(false)
-    expect(second.messages.filter((m) => m.cache)).toHaveLength(1)
+    // Besides it, the moving breakpoint on the newest message (and none on an assistant turn): three at most.
+    const marks = second.messages.flatMap((m, i) => (m.cache ? [i] : []))
+    expect(marks[0]).toBe(marked)
+    expect(marks.at(-1)).toBe(second.messages.length - 1)
+    expect(marks.length).toBeLessThanOrEqual(3)
     // The system messages (hoisted to the top of the prompt by Anthropic) are the same in both runs, though each
     // run has its own notes (here: a memory recalled for one request only).
     const system = (r: ModelRequest) => r.messages.filter((m) => m.role === 'system').map((m) => m.content)

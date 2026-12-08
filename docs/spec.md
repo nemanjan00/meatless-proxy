@@ -171,7 +171,18 @@ with a base URL, an API key and a model name.
   run reads that prefix from the cache. Without it, a proxy in front of
   Claude caches only the very start and the end of each prompt, and a
   router, whose decision log grows by a line before every new request, read
-  about half of each first call from the cache. System entries after that
+  about half of each first call from the cache. Two more breakpoints move
+  with the run: one on the newest message, so the next step reads this whole
+  prompt from the cache, and one where the previous step's prompt ended (the
+  last message before the latest assistant turn), an exact hit on what that
+  step wrote however many results the step added. Never on an assistant turn
+  (its tool calls aren't text parts) and three at most, so a proxy's own
+  breakpoint still fits in Anthropic's four. Live, without them a run whose
+  prefix was lost (a tool loaded mid-run) stayed uncached for about four
+  calls, and the cached prefix then trailed the prompt by several steps.
+  The tools go first in the provider's prompt, so their order is
+  append-only (see [tools on demand](#tools-on-demand)). System entries
+  after that
   point (memories recalled for the request, the projects list, context
   notes) are sent as user messages marked as harness notes: Anthropic moves
   every system message to the top of the prompt, so a per-request one
@@ -818,6 +829,24 @@ tools** from the start and loads the rest when it needs them
   session. Loaded tools are recorded in the session's meta (`loadedTools`,
   managed by the harness); forks and loop children inherit them, and a tool
   a session's history has called stays offered.
+- **The tool list only grows at its end.** Tools come first in the
+  provider's prompt, and the registry's order (by name) put a newly loaded
+  tool in the middle of the list. A run offers its tools in an append-only
+  order (`toolOrder` on the run): tools already offered keep their place, new
+  ones (loaded, or added to the toolset) go at the end, by name. A run starts
+  from the order of the session's previous run (a fork's first run, from its
+  parent's), so a resumed run and the next one send the same list. A tool
+  taken away while a run works (the employee's lists changed) stays offered
+  until the run ends, and calls to it are refused; the next run leaves it out
+  and the others keep their order. Any change to the tool list still costs
+  one uncached call on Anthropic (the cache is a prefix, and the tools come
+  first); the moving cache breakpoints
+  ([prompt cache markers](#model-calls)) make it only one.
+- **A loosely spelled tool name** (`mcp_acme-crm_db__query` for
+  `mcp.acme-crm.db.query`: single or double underscores, hyphens, dots, with
+  or without `mcp`, behind a stray prefix or not) runs that tool when it is
+  the only toolset tool that matches once separators are ignored; with two
+  alike it fails as an unknown tool, naming the candidates.
 - **Calling a tool that isn't loaded** but is in the session's toolset and
   allowed runs it and loads it: the call is valid. A tool outside the
   toolset, or not allowed, is refused as before.
@@ -4529,8 +4558,11 @@ session later.
   (estimated; default 50,000, `0` turns it off), with the runner's automatic
   compaction (its summary call, kept tail and the line in the session
   document; see [CONTEXT.md](../CONTEXT.md)), so a daily task's history
-  doesn't grow without end. A failed summary leaves the history as it was and
-  the run goes on.
+  doesn't grow without end. So is a run of it woken from a wait (a run that
+  waited for replies, woken by the next firing) when its last model call was
+  over an hour ago: the provider's prompt cache is cold by then, and it would
+  re-read everything at every call. A failed summary leaves the history as it
+  was and the run goes on.
 - **Model per task.** A task can pin the model its runs use (the API's and
   the edit dialog's **Model**, a [model picker](#model-calls); `null` unpins
   it); follow-ups run on their session's. An unpinned task runs on its

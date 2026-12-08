@@ -714,4 +714,27 @@ describe('prompt cache markers', () => {
     expect(JSON.stringify([on, off])).not.toContain('__from')
     expect(JSON.stringify(off)).not.toContain('cache')
   })
+
+  it('marks a tool result (the moving breakpoint at the end of a step) on its text, keeping the tool exchange whole', async () => {
+    handlers.push(json(completion({ content: 'ok' })))
+    const step = [
+      { role: 'system' as const, content: 'rules', cache: true },
+      { role: 'user' as const, content: 'the request' },
+      {
+        role: 'assistant' as const,
+        content: null,
+        tool_calls: [{ id: 'c1', type: 'function' as const, function: { name: 'read', arguments: '{}' } }],
+      },
+      { role: 'tool' as const, tool_call_id: 'c1', content: '[call c1] rows', cache: true },
+    ]
+    await make({ cacheMarkers: true }).complete({ messages: step })
+    const sent = seen[0]!.body.messages
+    expect(sent[3]).toEqual({
+      role: 'tool',
+      tool_call_id: 'c1',
+      content: [{ type: 'text', text: '[call c1] rows', cache_control: { type: 'ephemeral' } }],
+    })
+    expect(sent[2].content).toBeNull()
+    expect(JSON.stringify(sent).match(/cache_control/g)).toHaveLength(2)
+  })
 })
