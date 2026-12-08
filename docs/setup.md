@@ -96,7 +96,14 @@ DOTENV_PATH=.env npm run evals                         # the model from a .env f
 
 Live previews of what employees are building are served on their own origin:
 port 3001 by default (`PREVIEW_HOST_PORT`), or `<env>-<port>.<PREVIEW_DOMAIN>`
-with a wildcard DNS name and certificate for production. See
+with a wildcard DNS name and certificate for production. A wildcard
+certificate (`*.<PREVIEW_DOMAIN>`) can only come from an ACME **DNS-01**
+challenge, not HTTP-01: with Traefik, add a resolver with `dnsChallenge` and
+your DNS provider (e.g. `provider: cloudflare` with a token limited to DNS edit
+on that zone, given as `CF_DNS_API_TOKEN_FILE`), and on the preview router set
+`tls.certresolver` to it with `tls.domains[0].main=<PREVIEW_DOMAIN>` and
+`tls.domains[0].sans=*.<PREVIEW_DOMAIN>`. Without it, previews get the proxy's
+default certificate and browsers refuse them. See
 [packages/server/README.md](../packages/server/README.md#live-previews). An
 environment can also have a **desktop** (`env.up { desktop: true }`): a
 virtual screen for headed browsers and GUI apps that people watch live in the
