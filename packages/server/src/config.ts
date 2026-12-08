@@ -191,6 +191,13 @@ export const configSchema = z.object({
   /** The desktop sidecar of `env.up { desktop: true }` (docker/desktop/Dockerfile): Xvfb, x11vnc and websockify. */
   DESKTOP_IMAGE: optStr.transform((v) => v ?? 'ghcr.io/nemanjan00/meatless-proxy-desktop:latest'),
   /**
+   * Page thumbnails of artifacts and apps (docs/spec.md "Page thumbnails"): headless Chromium in a short-lived
+   * container with no network (docker/screenshot/Dockerfile). Needs DOCKER_ENABLED; Settings → Features turns it off.
+   */
+  SCREENSHOT_IMAGE: optStr.transform((v) => v ?? 'ghcr.io/nemanjan00/meatless-proxy-screenshot:latest'),
+  /** Thumbnail captures at a time, per instance. */
+  SCREENSHOT_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
+  /**
    * Hosts environments and code.run sandboxes may reach through the egress proxy when neither the employee's
    * network setting nor the session's project names any, comma-separated (e.g. `pypi.org,files.pythonhosted.org`).
    * Default: none, so no network.

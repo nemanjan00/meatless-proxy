@@ -9,6 +9,7 @@ import {
   prepareKit,
 } from '@mp/artifacts'
 import { DeniedError, NotFoundError, UnavailableError } from '@mp/core'
+import type { Thumbnail } from '@mp/screenshots'
 import type { ContactData } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
 import { Hono } from 'hono'
@@ -24,6 +25,7 @@ import type { Previews } from '../previews/index.ts'
 import type { Services } from '../services.ts'
 import {
   ARTIFACT_OPEN_PATH,
+  ARTIFACT_PREFIX,
   ARTIFACT_SANDBOX,
   artifactsHost,
   createArtifactHandler,
@@ -31,7 +33,7 @@ import {
   standalonePath,
 } from './serve.ts'
 import { createRuntimeGlue, isWriteOp } from './runtime.ts'
-import { ArtifactSigner } from './tokens.ts'
+import { ArtifactSigner, THUMBNAIL_VIEWER } from './tokens.ts'
 
 export * from './runtime.ts'
 export * from './serve.ts'
@@ -46,6 +48,28 @@ export type SlackChannelAudience = (channelId: string, contactIds: string[]) => 
 /** How long a viewer's access to an artifact is trusted on the artifact origin before it is checked again. */
 const ACCESS_CACHE_MS = 30_000
 
+/**
+ * What a thumbnail capture's page may call (docs/spec.md "Page thumbnails"): reads only. Nothing it does is seen by
+ * anyone (no writes, no questions, no presence on a whiteboard).
+ */
+const THUMBNAIL_OPS = new Set([
+  'hello',
+  'db.get',
+  'db.query',
+  'viewer.get',
+  'viewer.keys',
+  'files.list',
+  'files.get',
+  'ask.get',
+  'ask.list',
+  'board.open',
+  'board.pull',
+])
+
+/** The address of an artifact's picture on the harness (with the version it shows, so a new one isn't cached). */
+export const artifactThumbnailUrl = (id: string, version: number) =>
+  `/api/artifacts/${encodeURIComponent(id)}/thumbnail?v=${version}`
+
 export interface ArtifactServing {
   signer: ArtifactSigner
   /** The harness API (`/api/artifacts…`) and `/a/:id` for public links. */
@@ -56,6 +80,15 @@ export interface ArtifactServing {
   origin(host: string): string
   /** Replaces the check of the `slack_channel` audience (null: the Slack integration's channel membership again). */
   setSlackChannelAudience(check: SlackChannelAudience | null): void
+  /**
+   * Where the harness's thumbnail capture opens a version on the artifact origin (src/thumbnails): the path of its
+   * entry page and the Host to ask for it with. Valid until `release` (or a minute), read-only. Null when artifacts
+   * aren't served here.
+   */
+  thumbnailPage(
+    artifactId: string,
+    version: number,
+  ): Promise<{ base: string; path: string; host: string | null; release(): void } | null>
 }
 
 /**
@@ -136,6 +169,11 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
         secure: (req) => previews.secure(req),
         mayView,
         rpc: async (a, caller, call) => {
+          if (caller.kind === 'thumbnail') {
+            // The harness's own capture of the page for its picture: it reads what anyone it is shared with sees.
+            if (!THUMBNAIL_OPS.has(call.op)) throw new DeniedError('a thumbnail only reads')
+            return glue.call(a, { kind: 'contact', id: THUMBNAIL_VIEWER, name: 'Preview' }, call)
+          }
           const who: RuntimeCaller =
             caller.kind === 'public'
               ? caller
@@ -217,8 +255,12 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     }
   }
 
-  const summary = async (a: Artifact, host: string): Promise<Api.ArtifactSummary> => {
+  const thumbnailsOn = () => s.features.enabled('thumbnails').catch(() => false)
+  const thumbOf = (t: Thumbnail | null | undefined) => (t?.data.image ? { thumbnailVersion: t.data.image.version } : null)
+
+  const summary = async (a: Artifact, host: string, thumb?: Thumbnail | null): Promise<Api.ArtifactSummary> => {
     const d = a.data
+    const shown = thumbOf(thumb)
     const requesterName = d.requesterId ? await nameOf('contact', d.requesterId) : undefined
     return {
       id: a.id,
@@ -240,6 +282,9 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
       link: arts.link(a.id),
       url: `${origin(host)}${standalonePath(previews.mode, a.id)}`,
       ...(d.capabilities && Object.keys(d.capabilities).length ? { capabilities: d.capabilities } : {}),
+      ...(shown
+        ? { thumbnailUrl: artifactThumbnailUrl(a.id, shown.thumbnailVersion), thumbnailVersion: shown.thumbnailVersion }
+        : {}),
     }
   }
 
@@ -271,8 +316,9 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     }
     const pub = a.data.public ?? {}
     const data = manage ? await dataSummary(a) : undefined
+    const thumb = (await thumbnailsOn()) ? await s.thumbnails.get({ kind: 'artifact', id: a.id }) : null
     return {
-      ...(await summary(a, host)),
+      ...(await summary(a, host, thumb)),
       ...(data ? { data } : {}),
       versions: versions.map((x) => ({
         version: x.data.version,
@@ -329,9 +375,35 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
       ...(c.req.query('sessionId') ? { sessionId: c.req.query('sessionId')! } : {}),
       ...(c.req.query('q') ? { text: c.req.query('q')! } : {}),
     })
+    const seen: Artifact[] = []
+    for (const a of all) if (await arts.canView(a, v, facts)) seen.push(a)
+    const thumbs = (await thumbnailsOn())
+      ? await s.thumbnails.many(
+          'artifact',
+          seen.map((a) => a.id),
+        )
+      : new Map<string, Thumbnail>()
     const out: Api.ArtifactSummary[] = []
-    for (const a of all) if (await arts.canView(a, v, facts)) out.push(await summary(a, hostOf(c)))
+    for (const a of seen) out.push(await summary(a, hostOf(c), thumbs.get(a.id)))
     return c.json(out)
+  })
+
+  // Its picture (docs/spec.md "Page thumbnails"): for whoever may open it, like the artifact itself; 404 while there is
+  // none (the UI draws its placeholder). The harness made the image (WebP or PNG, checked by its bytes): never markup.
+  routes.get('/api/artifacts/:id/thumbnail', async (c) => {
+    const v = await viewerOfPrincipal(principalOf(c))
+    const a = await visible(c.req.param('id'), v)
+    if (!(await thumbnailsOn())) throw new NotFoundError('thumbnail', a.id)
+    const got = await s.thumbnails.read({ kind: 'artifact', id: a.id })
+    if (!got) throw new NotFoundError('thumbnail', a.id)
+    return c.body(Buffer.from(got.bytes), 200, {
+      'content-type': got.image.mime,
+      'content-length': String(got.bytes.length),
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; sandbox",
+      // Private (access can change), and the URL names the version it shows.
+      'cache-control': 'private, max-age=300',
+    })
   })
 
   routes.get('/api/artifacts/:id', async (c) => {
@@ -516,6 +588,15 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     setSlackChannelAudience(check) {
       slackAudience = check
       cache.clear()
+    },
+    async thumbnailPage(artifactId, version) {
+      if (!viewable) return null
+      const v = await arts.version(artifactId, version).catch(() => null)
+      if (!v) return null
+      const { path, release } = signer.thumbnailPath({ artifactId, version })
+      const entry = v.data.entry.split('/').map(encodeURIComponent).join('/')
+      const base = `${ARTIFACT_PREFIX}t/${path}/`
+      return { base, path: `${base}${entry}`, host: artifactsHost(previews.mode), release }
     },
   }
 }

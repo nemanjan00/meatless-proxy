@@ -23,6 +23,7 @@ import { createDirectory, watchesChannel, type Directory, type Employee } from '
 import { createEvents, createScheduledTasks, type Events, type MpEvent, type ScheduledTasks } from '@mp/events'
 import { createApps, type Apps } from '@mp/apps'
 import { createArtifacts, type Artifacts } from '@mp/artifacts'
+import { createThumbnails, type Screenshotter, type Thumbnails } from '@mp/screenshots'
 import { artifactOriginLinks } from './artifacts/serve.ts'
 import { createFiles, directoryStorage, migrateFileRecords, type FileStorage, type FilesService } from '@mp/files'
 import type { GitCache, LocalRepos } from '@mp/git'
@@ -136,6 +137,13 @@ const OWN_COPY_SECRETS: Record<string, string> = {
 
 /** Replacements for adapters and ambient services, mostly for tests. */
 export interface AppOverrides {
+  /**
+   * Page thumbnails' screenshots (src/thumbnails): null turns captures off; another one replaces the container's
+   * (tests). Default: headless Chromium through the container runtime, when it has one.
+   */
+  screenshotter?: Screenshotter | null
+  /** How long a thumbnail's subject waits for more changes before it is captured (ms). Default 5 s. */
+  thumbnailDebounceMs?: number
   store?: Store
   queue?: Queue
   model?: ModelClient
@@ -256,6 +264,8 @@ export interface Services {
   artifacts: Artifacts
   /** Apps (docs/spec.md "Apps"): deployed server apps with a stable address, releases and scale-to-zero (src/apps). */
   apps: Apps
+  /** Pictures of artifacts' and apps' pages (docs/spec.md "Page thumbnails"): bytes on the files volume under `thumbnails/`. */
+  thumbnails: Thumbnails
   /** Postgres pool, when the store is Postgres. */
   pool: pg.Pool | null
   /** The employee's router session, or the default router. */
@@ -1018,6 +1028,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     previewShares,
     artifacts,
     apps,
+    thumbnails: createThumbnails({ records, storage: fileStorage, clock, logger: logger.child({ component: 'thumbnails' }) }),
     pool,
     routerSessionFor,
     toolListsFor,

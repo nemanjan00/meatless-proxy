@@ -69,7 +69,14 @@ export async function testApp(opts: TestAppOptions = {}): Promise<TestApp & { po
   const logs: LogLine[] = []
   const script = typeof opts.script === 'function' && !(opts.script as any).raw ? routerAware(opts.script as any) : opts.script
   const model = scriptedModel(script ?? [])
-  const a = await createApp(config, { model, git: fakeGitCache(), logger: memoryLogger(logs), ...opts.overrides })
+  // Page thumbnails take a container per capture: off unless a test asks for them (src/thumbnails).
+  const a = await createApp(config, {
+    model,
+    git: fakeGitCache(),
+    logger: memoryLogger(logs),
+    screenshotter: null,
+    ...opts.overrides,
+  })
   // The preview listener (live previews, and artifacts even without a container runtime): on the port the test names,
   // else on a free one for tests with a runtime, else none (fewer listeners while test files run side by side).
   const { port } = await a.start({

@@ -45,6 +45,7 @@ import {
 import { createPreviews, type Previews } from './previews/index.ts'
 import { AppKeeper, createAppServing, type AppServing } from './apps/index.ts'
 import { createArtifactServing, type ArtifactServing } from './artifacts/index.ts'
+import { createThumbnailService, type ThumbnailService } from './thumbnails/index.ts'
 import { seedBuiltinSkills } from './builtin-skills.ts'
 import {
   EnvironmentKeeper,
@@ -111,6 +112,8 @@ export interface App {
   apps: AppServing
   /** Puts idle apps to sleep and starts always-on ones, where the workers run. */
   appKeeper: AppKeeper
+  /** Pictures of artifacts' and apps' pages for the galleries (src/thumbnails). */
+  thumbnails: ThumbnailService
   /** What runs in each environment, and its metrics while someone watches (src/environments). */
   environments: EnvironmentMonitor
   /** Stops environments nobody used for ENV_IDLE_STOP_MINUTES (src/environments). It starts with the workers. */
@@ -191,6 +194,15 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   // Apps are served by the preview listener too, each on its own origin <name>.<APPS_DOMAIN> (src/apps).
   const appServing = createAppServing(services, previews)
   const appKeeper = new AppKeeper(services)
+  // Pictures of artifacts' and apps' pages, in a headless browser with no network (src/thumbnails).
+  const thumbnails = createThumbnailService(
+    services,
+    { artifacts, previews },
+    {
+      ...(overrides.screenshotter !== undefined ? { screenshotter: overrides.screenshotter } : {}),
+      ...(overrides.thumbnailDebounceMs !== undefined ? { debounceMs: overrides.thumbnailDebounceMs } : {}),
+    },
+  )
   // The Environments page: what runs where, metrics while someone watches (src/environments).
   const environments = new EnvironmentMonitor(services, live)
 
@@ -323,6 +335,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
     artifacts,
     apps: appServing,
     appKeeper,
+    thumbnails,
     environments,
     idleStopper,
     keeper,
@@ -340,6 +353,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         idleStopper.start()
         keeper.start()
         appKeeper.start()
+        thumbnails.start({ backfill: true })
         // People's profile pictures from Slack: the ones missing or a week old, one lookup a second, then daily.
         stopAvatars = services.integrations?.avatars.start() ?? null
       }
@@ -371,6 +385,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         idleStopper.stop()
         keeper.stop()
         appKeeper.stop()
+        thumbnails.close()
         appServing.close()
         terminals.close()
         stopAvatars?.()

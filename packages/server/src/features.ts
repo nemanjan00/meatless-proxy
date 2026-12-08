@@ -63,6 +63,13 @@ export const FEATURE_LIST: readonly Api.FeatureInfo[] = [
     whenOff: 'Pasted keys reach the employee and the history as written. Keys caught earlier stay saved and masked.',
   },
   {
+    name: 'thumbnails',
+    label: 'Page thumbnails',
+    description:
+      'Pictures of artifacts and apps for the galleries, taken in a short-lived headless browser with no network after each new version or release.',
+    whenOff: 'No new pictures are taken and the galleries show the drawn placeholders.',
+  },
+  {
     name: 'schedules.modelNames',
     label: 'Model-named scheduled tasks',
     description: 'A short model call names a scheduled task or follow-up made without a name.',
@@ -79,6 +86,7 @@ export type FeatureName =
   | 'skills.publicSources'
   | 'schedules.modelNames'
   | 'secrets.capture'
+  | 'thumbnails'
 
 export const FEATURE_NAMES = FEATURE_LIST.map((f) => f.name) as FeatureName[]
 
