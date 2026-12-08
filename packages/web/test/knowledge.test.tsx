@@ -206,7 +206,8 @@ describe('skills page', () => {
     await waitFor(async () => expect((await data.api.skill(mockId('skl', 3))).skill.version).toBe(4))
     await user.click(within(section).getByRole('button', { name: /Versions/ }))
     const versions = await screen.findByTestId('skill-versions')
-    expect(within(versions).getByText(/v2 · Changed what it helps with, when to use it/)).toBeInTheDocument()
+    // The versions are their own query: wait for them.
+    expect(await within(versions).findByText(/v2 · Changed what it helps with, when to use it/)).toBeInTheDocument()
     await user.click(within(versions).getByText(/v1 · Created/))
     await user.click(within(versions).getByRole('button', { name: 'Restore this version' }))
     await waitFor(async () => {
@@ -214,7 +215,8 @@ describe('skills page', () => {
       expect(k.skill.version).toBe(5)
       expect(k.skill.data.whenToUse).toBeUndefined()
     })
-    await user.click(screen.getByRole('switch'))
+    // The page reloads the skill after the restore: click the switch once it is back.
+    await user.click(await screen.findByRole('switch'))
     await waitFor(async () => expect((await data.api.skill(mockId('skl', 3))).skill.data.enabled).toBe(false))
   })
 })
@@ -275,8 +277,9 @@ describe('people page', () => {
     renderAt('/contacts')
     await screen.findAllByTestId('person-row')
     expect(screen.queryAllByTestId('person-row').some((r) => r.textContent?.includes("Ana's Claude Code"))).toBe(false)
+    // The count comes from its own query: wait for it.
     const tab = screen.getByRole('tab', { name: /Agents online/ })
-    expect(tab).toHaveTextContent('1')
+    await waitFor(() => expect(tab).toHaveTextContent('1'))
     await user.click(tab)
     const row = await rowWith('person-row', "Ana's Claude Code")
     expect(row).toHaveTextContent(/for Ana Novak/)
