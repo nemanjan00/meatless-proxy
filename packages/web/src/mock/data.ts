@@ -123,6 +123,8 @@ export const SES = {
   pay131: mockId('ses', 7),
   pay140: mockId('ses', 8),
   pay140Repro: mockId('ses', 9),
+  /** A Slack DM and a #billing thread: the session page shows them as chat. */
+  slackRefunds: mockId('ses', 13),
   refundCtx: mockId('ses', 10),
   refund123: mockId('ses', 11),
   billingRouter: mockId('ses', 12),
@@ -1052,6 +1054,144 @@ Webhooks are retried with exponential backoff for 24 hours. See [[session:${SES.
     ),
   ])
 
+  // Slack: a DM from Ana and a #billing thread, answered in Slack (the session page shows them as chat).
+  const slackHead = (minutesAgo: number, type: string, subject: string) => {
+    const d = new Date(base - minutesAgo * 60_000)
+    const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getUTCDay()]
+    const when = `${day} ${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`
+    return `[integration:slack ${type} slack:${subject}; from a person; ${when}]\n`
+  }
+  const SLACK_DM = 'D0TEST0001'
+  const SLACK_BILLING = 'C0TEST0002'
+  const SLACK_RANDOM = 'C0TEST0003'
+  const dmTs = '1765100000.000100'
+  const answerTs = '1765100090.000110'
+  const threadTs = '1765100300.000200'
+  const [sl1] = chain(null, 60 * 24 * 3, [sys('You are Billing Bot. Slack conversations about refunds land here.')]) as [string]
+  const slackRefunds = chain(
+    sl1,
+    42,
+    [
+      ev(
+        EVT(18),
+        'integration:slack',
+        'message.direct',
+        `${slackHead(42, 'message.direct', `${SLACK_DM}/${dmTs}`)}Slack DM Ana Novak (slack U0ANA): hey, can you check why *INV-1002* was charged twice? :eyes:\nThe customer is _really_ upset. Payment page: <https://dashboard.example.com/payments/acct_example_4412|acct_example_4412>`,
+      ),
+      say(null, [tool('s1', 'mcp.slack.react', { channel: SLACK_DM, ts: dmTs, name: 'eyes' })], undefined, u(12_000, 60, 11_000)),
+      result('s1', 'mcp.slack.react', '{"ok":true}'),
+      say(
+        null,
+        [tool('s2', 'billing.list_charges', { account: 'acct_example_4412', invoice: 'INV-1002' })],
+        'Read the charges before answering.',
+        u(12_400, 80, 12_000),
+      ),
+      result('s2', 'billing.list_charges', {
+        charges: [
+          { id: 'ch_example_1', amount: 41200, status: 'succeeded' },
+          { id: 'ch_example_2', amount: 41200, status: 'succeeded' },
+        ],
+      }),
+      say(
+        null,
+        [
+          tool('s3', 'mcp.slack.post_message', {
+            channel: SLACK_DM,
+            text: 'Found it: *two* charges of $412.00 on INV-1002, 4 seconds apart.\n• `ch_example_1`: kept\n• `ch_example_2`: the duplicate\nThe retry ran without an idempotency key. I can refund `ch_example_2` once you approve :white_check_mark:',
+          }),
+        ],
+        undefined,
+        u(13_100, 190, 12_400),
+      ),
+      result('s3', 'mcp.slack.post_message', `{"channel":"${SLACK_DM}","ts":"${answerTs}"}`),
+      ev(
+        EVT(19),
+        'integration:slack',
+        'message.mentioned',
+        `${slackHead(36, 'message.mentioned', `${SLACK_BILLING}/${threadTs}`)}Slack #billing Bob Smith (slack U0BOB): @Billing Bot (slack U0BILL) is the retry job safe to re-run for ~INV-1001~ INV-1003? \`retry-invoices --dry-run\` says:\n\`\`\`\n3 invoices pending\n1 skipped (already paid)\n\`\`\``,
+      ),
+      say(
+        null,
+        [
+          tool('s4', 'mcp.slack.reply', {
+            channel: SLACK_BILLING,
+            thread_ts: threadTs,
+            text: "Yes, it's safe: the job skips paid invoices. One thing first: the skipped one is INV-1002, which <@U0ANA> asked about. Checking whether it was refunded.",
+          }),
+        ],
+        undefined,
+        u(13_800, 120, 13_100),
+      ),
+      result('s4', 'mcp.slack.reply', `{"channel":"${SLACK_BILLING}","ts":"1765100360.000210","thread_ts":"${threadTs}"}`),
+      ev(
+        EVT(20),
+        'integration:slack',
+        'message.replied',
+        `${slackHead(33, 'message.replied', `${SLACK_BILLING}/${threadTs}`)}Slack #billing (message ts 1765100420.000300, reply in thread ${threadTs}, started by @Bob Smith (slack U0BOB): "is the retry job safe to re-run for INV-1003?") Ana Novak (slack U0ANA): > 1 skipped (already paid)\nthat one was refunded by hand last week, fine to skip :+1: log attached [file: refund-log.csv, slack file F0TEST0001]`,
+      ),
+      say(
+        null,
+        [
+          tool('s5', 'mcp.slack.upload_file', {
+            path: '/exports/refunds-chart.png',
+            channel: SLACK_BILLING,
+            thread_ts: threadTs,
+            title: 'refunds-chart.png',
+            comment: "Thanks! Here are this week's refunds, INV-1002 included.",
+          }),
+        ],
+        undefined,
+        u(14_200, 110, 13_800),
+      ),
+      result('s5', 'mcp.slack.upload_file', {
+        fileId: 'F0TEST0002',
+        channel: SLACK_BILLING,
+        thread_ts: threadTs,
+        permalink: 'https://example.slack.com/files/U0BILL/F0TEST0002/refunds-chart.png',
+      }),
+      say(
+        null,
+        [tool('s6', 'mcp.slack.post_message', { channel: SLACK_RANDOM, text: 'Refunds are back to normal.' })],
+        undefined,
+        u(14_500, 70, 14_200),
+      ),
+      result(
+        's6',
+        'mcp.slack.post_message',
+        '{"error":"not_in_channel","message":"slack: not_in_channel","hint":"the app is not a member of this channel; ask someone to invite it (/invite @app)"}',
+        true,
+      ),
+      ev(
+        EVT(21),
+        'integration:slack',
+        'message.posted',
+        `${slackHead(25, 'message.posted', `${SLACK_RANDOM}/1765101000.000400`)}Slack #random Chen Li (slack U0CHEN): lunch anyone? :pizza:`,
+        false,
+        false,
+      ),
+      ev(
+        EVT(22),
+        'integration:slack',
+        'reaction.added',
+        `${slackHead(20, 'reaction.added', `${SLACK_DM}/${answerTs}`)}Slack DM Ana Novak (slack U0ANA) reacted :white_check_mark: to message ${answerTs}`,
+      ),
+      say(
+        null,
+        [
+          tool('s7', 'mcp.slack.update_message', {
+            channel: SLACK_DM,
+            ts: answerTs,
+            text: 'Refunded `ch_example_2` ($412.00) on INV-1002. The customer gets an email from the payment provider within a day. See <https://dashboard.example.com/refunds/re_example_9|the refund>.',
+          }),
+        ],
+        'Approved: refund and update the answer.',
+        u(15_000, 150, 14_500),
+      ),
+      result('s7', 'mcp.slack.update_message', `{"channel":"${SLACK_DM}","ts":"${answerTs}"}`),
+    ],
+    2,
+  )
+
   type SessionSpec = {
     id: string
     title: string
@@ -1381,6 +1521,21 @@ A customer was charged twice for INV-1002 on Sep 27. Find out why, refund the du
       updated: 60 * 19,
       meta: { createdByRun: RUN.r30 },
       document: '# SUP-91\n\nAnswered with the help centre steps.\n',
+    },
+    {
+      id: SES.slackRefunds,
+      title: 'Slack: INV-1002 double charge',
+      slug: 'slack-inv-1002',
+      emp: EMP.billing,
+      status: 'active',
+      head: slackRefunds.at(-1)!,
+      rootId: SES.slackRefunds,
+      depth: 0,
+      created: 42,
+      updated: 18,
+      document:
+        '# INV-1002 in Slack\n\nAna asked about a double charge in a DM; Bob asked in #billing whether the retry job is safe.\n',
+      links: [['contact', CON.ana, 'requested_by']],
     },
   ]
   const toolsets: Record<string, string[]> = {
@@ -2103,6 +2258,24 @@ A customer was charged twice for INV-1002 on Sep 27. Find out why, refund the du
       payload: { reaction: 'eyes' },
       ago: 5,
       matched: [],
+    },
+    {
+      n: 18,
+      source: 'integration:slack',
+      type: 'message.direct',
+      subject: { system: 'slack', ref: 'D0TEST0001/1765100000.000100' },
+      actor: CON.ana,
+      payload: {
+        team_id: 'T0TEST0001',
+        channel: 'D0TEST0001',
+        channel_type: 'im',
+        user: 'U0ANA',
+        text: 'hey, can you check why *INV-1002* was charged twice? :eyes:',
+        ts: '1765100000.000100',
+      },
+      ago: 42,
+      matched: ['subscription'],
+      deliveries: [{ session: SES.slackRefunds, rule: 'subscription' }],
     },
   ]
   let delN = 0
