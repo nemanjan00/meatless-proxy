@@ -13,7 +13,7 @@ import { type DataColumn, DataTable } from '@/components/data-table.tsx'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { FeedbackActivity } from '@/components/feedback.tsx'
 import { SectionTitle } from '@/components/page.tsx'
-import { AssistantMark } from '@/components/people.tsx'
+import { AssistantMark, PersonAvatar } from '@/components/people.tsx'
 import { RunCosts } from '@/components/run-costs.tsx'
 import { ResponseTimesSection } from '@/components/response-times.tsx'
 import { BreakdownBars, UsageArea } from '@/components/usage-charts.tsx'
@@ -204,7 +204,12 @@ export function ActivityView({ range }: { range: (typeof ACTIVITY_RANGES)[number
         id: 'name',
         header: 'Person',
         value: (r) => r.name,
-        cell: (r) => <span className="truncate text-foreground">{r.name}</span>,
+        cell: (r) => (
+          <span className="flex min-w-0 items-center gap-2">
+            <PersonAvatar name={r.name} contactId={r.contactId} className="size-5 shrink-0" />
+            <span className="truncate text-foreground">{r.name}</span>
+          </span>
+        ),
       },
       ...countColumns<ActivityPerson>().slice(0, 2),
       {

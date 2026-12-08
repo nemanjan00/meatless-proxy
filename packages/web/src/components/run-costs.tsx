@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router'
 import { type DataColumn, DataTable } from '@/components/data-table.tsx'
 import { EmptyState } from '@/components/empty.tsx'
 import { SectionTitle } from '@/components/page.tsx'
-import { AssistantMark } from '@/components/people.tsx'
+import { AssistantMark, PersonAvatar } from '@/components/people.tsx'
 import { formatCost, formatNumber, formatTokens, timeAgo } from '@/lib/format.ts'
 
 /**
@@ -126,7 +126,7 @@ function CostTable<T extends CostRow>({
 }
 
 /** The columns of the person and employee tables. */
-function groupColumns(header: string, median: number): DataColumn<ActivityRunCost>[] {
+function groupColumns(header: string, median: number, people = false): DataColumn<ActivityRunCost>[] {
   return [
     {
       id: 'name',
@@ -135,6 +135,7 @@ function groupColumns(header: string, median: number): DataColumn<ActivityRunCos
       cell: (r) => (
         <span className="flex min-w-0 flex-col gap-0.5 py-1">
           <span className="flex min-w-0 items-center gap-1.5 text-foreground">
+            {people && <PersonAvatar name={r.name} contactId={r.id} className="size-5 shrink-0" />}
             {r.assistant && <AssistantMark className="size-4" title="The dashboard assistant" />}
             <span className="truncate">{r.name}</span>
           </span>
@@ -185,7 +186,7 @@ export function RunCosts({ data }: { data: ActivityRunCosts | undefined }) {
     ],
     [median],
   )
-  const people = useMemo(() => groupColumns('Person', median), [median])
+  const people = useMemo(() => groupColumns('Person', median, true), [median])
   const employees = useMemo(() => groupColumns('Employee', median), [median])
 
   if (!data) return null
