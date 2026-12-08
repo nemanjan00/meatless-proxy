@@ -4213,7 +4213,8 @@ Built-in policies, each configurable per deployment, employee or project:
 
 - **Docs maintenance.** A run that changed a project's code (commits in its
   worktree) can't finish until the project's docs were updated in the same
-  run, or it states why no update is needed. Docs written with the docs or
+  run, or it states that none is needed ("no docs update needed", then a
+  reason after a colon, other punctuation or nothing). Docs written with the docs or
   file tools count, and so does a commit that includes a docs or markdown
   file (docs edited in an environment, then committed: `git.commit` lists
   the files it committed). A run can't finish without updating its session

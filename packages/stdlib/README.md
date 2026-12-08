@@ -298,8 +298,8 @@ Notes on behaviour:
 - **Policies.** The docs policy looks at the run's own entries (after
   `run.data.base`): a successful `git.commit` with a sha and no docs write
   (`docs.write`, `docs.write_chapter`, `git.write_file` on `docs/…` or
-  `*.md`) blocks unless the last assistant text says "no docs update needed:
-  <reason>". The allow/deny list check stays in the runner (no duplicate);
+  `*.md`) blocks unless the last assistant text says "no docs update needed"
+  followed by a colon and a reason, other punctuation or the end of the text. The allow/deny list check stays in the runner (no duplicate);
   `beforeToolCall` only adds the protected-branch gate.
 
 ## Tests

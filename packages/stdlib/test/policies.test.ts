@@ -88,6 +88,23 @@ describe('docs maintenance', () => {
     expect((await finish(t, 'Docs are needed later.'))?.block).toContain('updated no docs')
   })
 
+  it('accepts the no-docs statement followed by any punctuation or the end of the text, not without the phrase', async () => {
+    const t = await stack()
+    registerPolicies(t.hooks, t.deps)
+    await t.recordCall(t.run.id, 'git.commit', { sha: 'abc123' })
+    for (const text of [
+      'Fixed the date parsing. No docs update needed.',
+      'Fixed it (no docs update needed)',
+      'No docs update needed — only a test changed.',
+      'Fixed it, no docs update needed',
+      'No documentation updates are needed; the README covers it.',
+      'no docs update needed:only tests',
+    ])
+      expect(await finish(t, text)).toBeUndefined()
+    for (const text of ['Fixed it.', 'No docs update needed yet but later', 'Docs update needed: the API changed.'])
+      expect((await finish(t, text))?.block).toContain('updated no docs')
+  })
+
   it('accepts docs tools, ignores failed ones and commits with nothing to commit', async () => {
     const t = await stack()
     registerPolicies(t.hooks, t.deps)
