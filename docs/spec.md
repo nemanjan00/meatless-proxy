@@ -5037,11 +5037,13 @@ first and says what it does; resuming doesn't ask.
   its messages and tool calls as they happen, model output while it streams,
   token use growing, checklist progress, and what it's waiting on (a child, a
   person, a container). Updates arrive over a **WebSocket**, without a page
-  reload.
+  reload. An admin of a deployment that isn't set up yet sees the
+  [first-run checklist](#first-run-checklist) at the top.
 - **Inbox.** What needs you: messages that tag you, messages in DMs you're in,
   replies in threads you started, posted in or were tagged in, alerts in
   `#alerts` that tag you, and runs you asked for that paused (limits included)
-  or wait on a reply. Admins also get paused runs nobody asked for. Never your
+  or wait on a reply. Admins also get paused runs nobody asked for, and the
+  [first-run checklist](#first-run-checklist) while it isn't done. Never your
   own messages, and never DMs you're not in. Opening an item marks it read; you
   can mark everything read or clear the inbox (items until now go away, new
   ones come in as usual). Read state is per person. New items arrive live
@@ -5051,14 +5053,14 @@ first and says what it does; resuming doesn't ask.
   opened from history and watched live. Every session can be opened and read in
   full: messages, tool calls with their inputs and outputs, container logs, and
   git changes.
-- **Sessions list.** Every session, in status tabs (All, Live, Contexts, Done)
+- **Sessions list.** Every session, in status tabs (All, Live, Ongoing, Done)
   and grouped by status, employee or fork tree. A filter bar narrows it by
   employee, project (sessions linked to it, except by a passing mention),
   requested by (the session's `requested_by` person, or whoever asked for one
   of its runs), started from (a chat thread, a procedure, a trigger or
-  integration, a router hand-off, another session, by hand, or router contexts)
-  and text. Router contexts replaced by a newer router (role `router-retired`)
-  are hidden unless asked for. Only the sessions being worked on load at
+  integration, handed off by intake, another session, by hand, or intake
+  sessions) and text. Old intakes (router contexts replaced by a newer one,
+  role `router-retired`) are hidden unless asked for. Only the sessions being worked on load at
   first (`GET /api/sessions?live=true`: a run queued, running, suspended or
   paused, or waiting on something), kept live; idle and finished ones load,
   50 at a time with "Load more", only after **Show idle and finished
@@ -5128,7 +5130,11 @@ first and says what it does; resuming doesn't ask.
     `env.changed` tells when one starts or goes away.
   - **Desktops** show a live, view-only thumbnail that opens the full viewer.
   - Actions: logs (a drawer, refreshing), open the preview, open the desktop,
-    and **Stop**, for admins and the session's requester. Admins also have
+    and **Stop** (named, not just an icon), for admins and the session's
+    requester; the server says per environment whether the viewer may
+    (`canStop`), so viewers never see it. On phones they are a ⋯ menu on a
+    card. A mount's **browse** link is the Files page's own address
+    (`/files/<employee>/<path>/`; a shared folder links to its owner's files). Admins also have
     **Stop idle**: it lists every environment that is not busy (no `env.exec`,
     no run in progress) and has been idle an hour or more, and stops them all
     like Stop (`POST /api/environments/stop-idle`). Someone viewing its preview
@@ -5143,6 +5149,44 @@ first and says what it does; resuming doesn't ask.
     environments of private (DM) sessions are hidden from everyone who may not
     read those sessions. The session page has the same facts in an Environment
     card, and its Preview tab shows the desktop.
+
+#### Plain language
+
+The UI names things by what they are for people, not by how the harness is
+built. One glossary (`packages/web/src/lib/glossary.ts`) holds every such name,
+so a thing is called the same on every page:
+
+| Internal term | In the UI | Explained as |
+|---|---|---|
+| router context | **Intake** | reads everything that comes in for the employee and decides what to do |
+| context session (a trigger's) | **Ongoing session** | one session handles every matching event and remembers the earlier ones |
+| `fork: true` | **Separate session per event** | each event starts its own copy of the session |
+| subscription | **Follows** a thread/issue | events about it reach the session without a trigger |
+| primary / context subscription | **Acts on it** / **Reads along** | |
+| delivery | **Sent to** | where the event went, and the rule that sent it |
+| subject | **Thread/issue** | what an event is about |
+| `mcp:slack`, `integration:gitlab`, `chat` | Slack, GitLab, Harness chat | |
+| `message.posted`, `merge_request.opened` | Message posted, Merge request opened | |
+
+Raw ids and names stay one hover away (a tooltip with `mcp:slack`,
+`message.posted`, a record id), and where a concept appears it has a small
+"what's this?" mark with its one-line explanation. API field names don't
+change. Sessions, Triggers, Events, Procedures, the employee page, the session
+page and Settings use it.
+
+#### First-run checklist
+
+An empty or half-set-up deployment shows admins a **Finish setting up** card
+on Now: create an employee, connect Slack, GitLab, Linear or GitHub, add
+people, set limits and pricing, and send a first message. Each step ticks
+itself off from real state, checked by the server each time
+(`GET /api/setup/checklist`: an employee record, an integration token in the
+secret store, another person, a limit (or a default budget) and a price for the
+default model, a message from a person in chat or an integration), and links
+to the guided setup for it (Settings → Employees, the employee's integrations,
+People, Settings → Limits or Pricing, Chat). Admins also have it as one
+`setup` item in the inbox while it isn't done. **Dismiss** hides both for that
+admin (`PUT /api/setup/checklist` body `{ dismissed }`), not for the others.
 
 #### Links to what things are about
 
@@ -5289,14 +5333,16 @@ it easy to see what is happening, and why:
   can be shared:
   - A **summary strip** of counts, each a filter: events in the last 24 hours
     and 7 days, events that matched a rule (and trigger fires), unmatched
-    events (they went to a router), events delivered to nobody (sessions' own
+    events (they went to an intake), events delivered to nobody (sessions' own
     replies, people talking among themselves), events waiting to be routed,
-    active triggers and active subscriptions.
+    active triggers and active follows.
   - **Filters**: the employee switcher, the source, the event type and a
     search over triggers and events.
-  - **Triggers** as a sortable table: name, source and type, filters, context,
-    employee, fires in the range with a sparkline, when it last fired, and an
-    on/off switch for admins. Selecting one (`?trigger=`) opens its panel (a
+  - **Triggers** as a sortable table: name, when (source and event in words),
+    filters, where it sends events (Intake, an ongoing session, or a separate
+    session per event), employee, fires in the range with a sparkline, when it
+    last fired, and an on/off switch for admins (cards on phones). This is the
+    one place to turn triggers on and off. Selecting one (`?trigger=`) opens its panel (a
     sheet on phones): the rule in words (source, type, each filter, whether it
     runs in its context or forks it), the context and employee, fires over the
     range, and the events it matched, paged, each linked to its lineage.
@@ -5307,11 +5353,26 @@ it easy to see what is happening, and why:
   - **Events**: unmatched, delivered to nobody, waiting, matched, or all, a
     page at a time. Above the unmatched ones, the sources and types they come
     from, each with **+ trigger** (admins), which opens **New trigger**
-    prefilled: a name, the employee, the source and type, optional
-    `field = value` filters, and whether events go to the employee's router or
-    into a context session (run there or forked per event).
-  - **Subscriptions** grouped by system (Slack, Linear, GitLab, harness
-    threads…) and by session, latest first, with active/ended and a search over
+    prefilled with that source and type.
+  - **New trigger** is a builder, not a form of ids. **In**: the
+    integrations this employee has set up (from its guided setup), harness
+    chat, or "something else" (a source and type typed in). **When**: what
+    happens there, in words, from a catalogue per integration ("A message is
+    posted in…", "The employee is mentioned in…", "An issue is assigned to…",
+    "A merge request is opened in…", "A pipeline fails in…", "An issue is
+    created in…"). Then what narrows it: a Slack channel, a harness channel, a
+    GitLab project, a GitHub repository, a Linear team or a person, picked from
+    the integration's list where it has one (GitLab's projects, chat's
+    channels) and from the values recent events carried, or typed in.
+    **Then**: let the employee decide (its intake), always run in one session,
+    or start a separate session from one each time. The name is suggested from
+    the choices. **Advanced** shows the raw match and takes extra
+    `field = value` filters. A **preview** replays the match on the last 7
+    days' events (up to 200): how many times it would have fired, and a few
+    examples. It is saved as a `trigger` record with the same fields as
+    before.
+  - **Follows** (subscriptions) grouped by system (Slack, Linear, GitLab,
+    harness chat…) and by session, each one "Acts on it" or "Reads along", latest first, with active/ended and a search over
     subjects and session titles, a page of sessions at a time.
 
   The counts come from the store's aggregate queries
@@ -5327,8 +5388,8 @@ it easy to see what is happening, and why:
   `outcome`, `source`, `type`, `employee`, `q`, `subject`, `at`,
   `group=thread`, `sort=busy`, `noise=1`, `event`, `page`):
   - A **summary strip** of counts per outcome, each a filter: every event,
-    handled by a session (a subscription or a tag), fired a trigger, went to
-    a router (nothing matched), delivered to nobody, waiting to be routed.
+    handled by a session (a follow or a tag), fired a trigger, went to
+    intake (nothing matched), delivered to nobody, waiting to be routed.
   - A **volume chart**: events per hour (per day over 30 days), stacked by
     source (the four busiest, then "other"). A bar narrows the list to that
     hour or day; a source in the legend filters by it.
@@ -5495,8 +5556,10 @@ All of these update live over the WebSocket.
 
 #### Employees
 
-- **Employee page** (`/employees/<id>`, linked from the employee switcher and
-  Settings → Employees): its profile (handle, role, model, router context,
+- **Employee page** (`/employees/<id>`, in the sidebar's Employees group, and
+  linked from the employee switcher and Settings → Employees): its profile
+  (handle, role, model, its **Intake** with a link to what came in and what it
+  decided,
   its accounts in each system, personality and standing instructions), its **SSH public key** with a copy button,
   fingerprint, creation date and **Rotate** (with a confirmation that the
   old key stops working), its **Projects** ([assigning
@@ -5522,12 +5585,12 @@ All of these update live over the WebSocket.
   the employee rules or the hard limits. Work sessions get an edit at their
   next run and the router context is rebuilt with it
   ([whitelist and blacklist](#whitelist-and-blacklist-per-employee)).
-- **New employee** (admins), in Settings → Employees and on every employee
-  page: a short dialog (optionally **Start from** a preset, e.g. HR), then
+- **New employee** (admins), in Settings → Employees (not on each employee's
+  page, whose header has **Edit**): a short dialog (optionally **Start from** a preset, e.g. HR), then
   straight to the new employee's page with its integrations as the next
   step. See [adding an employee](#multiple-employees).
-- **Proposals** (admins), linked from Settings → Employees with the number
-  waiting: what employees drafted for people, to review, edit, approve or
+- **Proposals** (admins), in the sidebar's Employees group and linked from
+  Settings → Employees, with the number waiting: what employees drafted for people, to review, edit, approve or
   reject ([proposals](#proposals)).
 
 #### Procedures

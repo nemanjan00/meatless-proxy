@@ -186,6 +186,57 @@ The app is dense, like Linear's app. The layout follows its patterns:
 - **Empty states:** one line of text tertiary and one action, with no
   illustration.
 
+## Phone patterns
+
+Below 768 px (`useIsMobile`) every page uses the same three patterns instead
+of squeezing the desktop layout:
+
+- **Filters sheet** (`components/filter-bar.tsx`, `FilterBar`). A list page
+  passes its search, its filters and its trailing items (a count, a view
+  switch) to `FilterBar` as the page's `filters`. Wide, they sit in one bar
+  with **Clear filters** once anything is set. On a phone the bar keeps the
+  search and the trailing items, and the filters move into a bottom sheet
+  behind an outline **Filters** button with the number set (a `tiny` count on
+  bg level 3); the sheet stacks them full width, with **Clear filters** and
+  **Done**. Used by Sessions, Triggers, Events, Schedules, Memory, People and
+  Procedures.
+- **Row actions** (`components/row-actions.tsx`, `RowActions`). Wide: small
+  ghost buttons at the end of the row, an icon and a label each (an obvious
+  one, like logs or open, may be icon-only with its label as the tooltip),
+  aligned in a fixed-width column so rows line up. On a phone: one ⋯ button
+  (`MoreHorizontal`, 28 px) that opens a menu with all of them, destructive
+  ones last in red after a separator. A tap on the actions never opens the
+  row. Used by Environments, Schedules, Secrets and Triggers.
+- **Card rows** (`components/card-row.tsx`, `CardRow`; `DataTable`'s `card`).
+  A table wider than the screen becomes a list of cards (bg card, 12 px
+  radius, 8 px apart): an icon, the title and a trailing control (a switch,
+  the ⋯ menu) on the first line, then up to three lines of metadata in text
+  tertiary that may wrap. Used by Environments, Triggers, Secrets,
+  Integrations and Pricing.
+
+## Plain language
+
+Internal terms never reach the UI as they are: names come from one glossary
+(`lib/glossary.ts`, see [the spec](spec.md#plain-language)), sources and event
+types in words (`mcp:slack` → Slack, `message.posted` → Message posted), the
+routing concepts by what they do (Intake, Ongoing session, Separate session per
+event, Follows, Sent to). The raw id is the tooltip (`Raw`, `SourceName`,
+`EventName` in `components/term.tsx`), and a concept's name may carry a small
+"what's this?" mark (`TermHint`: `circle-help` at 12 px in text quaternary)
+with its one-line explanation.
+
+## Controls that look the same everywhere
+
+- **Dropdowns** are the shadcn `Select` (filter bars: `BarSelect`, 28 px;
+  forms: `FormSelect`, 32 px), never a native `<select>`.
+- **Ranges** read `24h · 7d · 30d` (and `90d`) in a segmented control
+  (`RangePicker`), with "Last 7 days" as the tooltip, on every page that has
+  one.
+- **New / Add** buttons in a page header or section are outline, small, with a
+  `plus` icon; the empty state's own button is the primary one.
+- **Confirm** what can't be undone or stops everyone (delete, Pause all) in a
+  dialog that says what happens, never the browser's `confirm()`.
+
 ## shadcn components
 
 | Need                          | shadcn component                               |
