@@ -398,3 +398,17 @@ describe('the housekeeping review', () => {
     expect(run.body.state).toBe('done')
   })
 })
+
+describe('over-broad rules', () => {
+  const mem = (summary: string, extra: Record<string, unknown> = {}) =>
+    ({ data: { kind: 'feedback', summary, ...extra } }) as never
+  it('flags a rule to go quiet, but not one that says the opposite or that a person corrected', async () => {
+    const { overbroadRule } = await import('../src/housekeeping/dreaming.ts')
+    expect(overbroadRule(mem('#lunch: stay silent in that thread (Bo said so)'))).toBe(true)
+    expect(overbroadRule(mem('Never answer questions about pricing'))).toBe(true)
+    expect(overbroadRule(mem('#lunch: blunt pushback means "shorter", not "stay silent" (Ana)'))).toBe(false)
+    expect(overbroadRule(mem('#lunch: shorter replies, not stay silent'))).toBe(false)
+    expect(overbroadRule(mem('An admin overrode "stay silent" in that thread: keep helping there'))).toBe(false)
+    expect(overbroadRule(mem('stay silent in #lunch', { correction: { note: 'narrowed', contactId: 'con_x' } }))).toBe(false)
+  })
+})
