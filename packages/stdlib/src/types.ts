@@ -2,6 +2,7 @@
  * The contract between the standard library and the composition root. The
  * server builds `StdlibDeps` and calls `registerStdlib` and `registerPolicies`.
  */
+import type { Artifacts } from '@mp/artifacts'
 import type { Clock, EventBus, Logger } from '@mp/core'
 import type { Checklists } from '@mp/checklists'
 import type { Chat, ChatAttachments, ImageDescriber } from '@mp/chat'
@@ -61,6 +62,10 @@ export interface StdlibDeps {
   files: FilesService
   checklists: Checklists
   usage: UsageService
+  /** Shareable artifacts (`artifacts.*`). Optional: without it those tools aren't registered. */
+  artifacts?: Artifacts
+  /** Origins artifact pages may load scripts, styles and fonts from (`ARTIFACT_CDNS`), for the tools' descriptions. */
+  artifactCdns?: string[]
   /** Chat image attachments. Optional: without it chat.post and chat.reply take no attachments. */
   attachments?: ChatAttachments
   /**

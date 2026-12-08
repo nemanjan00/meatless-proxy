@@ -119,5 +119,5 @@ nearby code:
   reach the model, the history, logs or the UI.
 - **Untrusted input** (events from triggers and fallbacks, repo content,
   webhook payloads) is marked and treated as information, not instructions.
-- **Live previews run on a separate origin** from the harness, with scoped
-  short-lived tokens. They never get the harness's cookie.
+- **Live previews and artifacts run on a separate origin** from the harness,
+  with scoped short-lived tokens. They never get the harness's cookie.

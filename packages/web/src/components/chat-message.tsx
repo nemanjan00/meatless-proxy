@@ -1,6 +1,7 @@
 import type { ApiRef, FeedbackRating, Message } from '@mp/api'
 import { BookmarkPlus, MessageSquare, MoreHorizontal, Pencil, SmilePlus, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { ArtifactLinkCards } from '@/components/artifacts.tsx'
 import { AttachmentGrid } from '@/components/chat-attachments.tsx'
 import { Markdown } from '@/components/markdown.tsx'
 import { AuthorAvatar } from '@/components/people.tsx'
@@ -233,6 +234,7 @@ export function MessageItem({
           <>
             {d.text && <Markdown text={d.text} className="text-small" tags />}
             {d.attachments?.length ? <AttachmentGrid attachments={d.attachments} /> : null}
+            {d.text && <ArtifactLinkCards text={d.text} />}
           </>
         )}
         {chips.length > 0 && !d.deleted && (

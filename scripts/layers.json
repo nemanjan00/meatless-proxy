@@ -39,7 +39,8 @@
     "@mp/integration-gitlab": 2,
     "@mp/integration-github": 2,
     "@mp/integration-telegram": 2,
-    "@mp/sandbox": 3
+    "@mp/sandbox": 3,
+    "@mp/artifacts": 3
   },
   "domainOrder": [
     "@mp/records",
@@ -53,7 +54,8 @@
     "@mp/chat",
     "@mp/tools",
     "@mp/usage",
-    "@mp/sandbox"
+    "@mp/sandbox",
+    "@mp/artifacts"
   ],
   "adapterLayer": 2,
   "adapterConsumers": ["@mp/server", "@mp/evals"],

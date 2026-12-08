@@ -569,6 +569,43 @@ export const configSchema = z.object({
   /** The live preview listener's port (src/previews). Without PREVIEW_DOMAIN it is also the previews' origin. */
   PREVIEW_PORT: z.coerce.number().int().min(0).max(65535).default(3001),
   /**
+   * Artifacts (src/artifacts): public links, which open without signing in. Off by default; with it on, an admin
+   * still approves each artifact's public link.
+   */
+  ARTIFACTS_PUBLIC_LINKS: bool(false),
+  /**
+   * Origins an artifact page may load scripts, styles, fonts and images from (comma-separated, e.g.
+   * `https://cdn.jsdelivr.net,https://cdnjs.cloudflare.com`). Default none: artifacts carry their own files, and they
+   * never reach the network (no fetch, no WebSocket) whatever this says.
+   */
+  ARTIFACT_CDNS: optStr.transform((v, ctx) => {
+    const out: string[] = []
+    for (const raw of (v ?? '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean)) {
+      let u: URL
+      try {
+        u = new URL(raw)
+      } catch {
+        ctx.addIssue({ code: 'custom', message: `${raw} is not an origin, e.g. https://cdn.jsdelivr.net` })
+        return z.NEVER
+      }
+      if (u.protocol !== 'https:' || u.pathname.replace(/\/$/, '') !== '' || u.search || u.hash || u.username) {
+        ctx.addIssue({ code: 'custom', message: `${raw} must be an https origin, e.g. https://cdn.jsdelivr.net` })
+        return z.NEVER
+      }
+      out.push(u.origin)
+    }
+    return out
+  }),
+  /** The most an artifact version may hold, all files together (bytes). Default 25 MB; one file at most 10 MB. */
+  ARTIFACT_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1024)
+    .default(25 * 1024 * 1024),
+  /**
    * The container the harness runs in (id or name), so it can join environments' preview networks.
    * Default: this host name when running in Docker (`/.dockerenv`), else none.
    */

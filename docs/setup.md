@@ -291,6 +291,18 @@ within two minutes is told so instead of posting it again.
 | `CHAT_ATTACHMENT_MAX_BYTES` | 10 MB | per attached file or image |
 | `CHAT_ATTACHMENTS_PER_MESSAGE` | 10 | attachments per message |
 
+Employees publish reports, dashboards and exports as **artifacts**, pages
+people open by link (`<PUBLIC_URL>/a/<id>`). They are served on the preview
+listener's origin (the preview port, or `artifacts.<PREVIEW_DOMAIN>`: add it
+to the wildcard DNS and proxy like the previews), never the harness's, and
+are private to the person the work was for and admins until shared.
+
+| Variable | Default | What it does |
+|----------|---------|--------------|
+| `ARTIFACTS_PUBLIC_LINKS` | `false` | allow public links (no sign-in); an admin still approves each one |
+| `ARTIFACT_CDNS` | | https origins artifact pages may load scripts, styles and fonts from, comma-separated (pages never reach the network otherwise) |
+| `ARTIFACT_MAX_BYTES` | 25 MB | per artifact version (10 MB per file, 200 files) |
+
 ## Context size
 
 Each run knows how full its model's context window is (shown on the session

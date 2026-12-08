@@ -62,6 +62,7 @@ import { createMockIdentityApi } from './identity.ts'
 import { createMockActivityApi } from './activity.ts'
 import { createMockResponseTimesApi } from './response-times.ts'
 import { createMockFeedbackApi } from './feedback.ts'
+import { createMockArtifactsApi } from './artifacts.ts'
 import { createMockTriggersApi, firedTriggers, mockOutcome as routedOutcome } from './triggers.ts'
 import { createMockLimitsApi } from './limits.ts'
 import { createMockEnvironmentsApi } from './environments.ts'
@@ -1374,6 +1375,15 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
     ...createMockResponseTimesApi({ delay, get, whoami: () => api.me() }),
     // Feedback on employees' messages: chat actions, the session's list, Activity's satisfaction (./feedback.ts).
     ...createMockFeedbackApi({ delay, get, iso, me, react }),
+    // Artifacts: a gallery, the viewer (a made-up page), sharing (./artifacts.ts).
+    ...createMockArtifactsApi({
+      delay,
+      me,
+      nameOf: (kind, id) => {
+        const name = (get<{ name?: string }>(kind, id)?.data as { name?: string } | undefined)?.name
+        return kind === 'channel' && name ? `#${name}` : name
+      },
+    }),
     // The Triggers page's counts: the flow and the subscription summary (./triggers.ts).
     ...createMockTriggersApi({ db, delay, get, all }),
     // The provider's models, for the model pickers (./models.ts).

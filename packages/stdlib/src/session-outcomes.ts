@@ -22,7 +22,7 @@ const MAX_PRODUCED = 30
 const LINE_CHARS = 200
 
 export interface ProducedItem {
-  kind: 'branch' | 'merge_request' | 'file'
+  kind: 'branch' | 'merge_request' | 'file' | 'artifact'
   /** What it is: `mp/fix-login in local:portal`, a merge request URL, `/reports/q3.csv shared with Ana`. */
   what: string
   url?: string
