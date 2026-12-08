@@ -170,8 +170,14 @@ export interface RunData extends Record<string, unknown> {
   base: string | null
   /** The run's latest entry (null until it appends one). */
   tip: string | null
-  /** What started it. */
-  cause: { type: 'event' | 'fork' | 'loop' | 'manual' | 'wake'; eventId?: string; parentRunId?: string; note?: string }
+  /** What started it. `source` is the source of the event that started it (`slack`, `chat`, …), set by the router. */
+  cause: {
+    type: 'event' | 'fork' | 'loop' | 'manual' | 'wake'
+    eventId?: string
+    source?: string
+    parentRunId?: string
+    note?: string
+  }
   /** The contact the work is for, if known: who asked for what started the run. */
   requesterId?: string
   /**

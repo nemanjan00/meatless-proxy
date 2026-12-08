@@ -1,5 +1,13 @@
 import { ValidationError } from '@mp/core'
-import { normalizeWhere, type Condition, type RecordQuery, type Where } from '@mp/store'
+import {
+  type AggregateQuery,
+  type AggregateRow,
+  type Condition,
+  groupFieldOf,
+  normalizeWhere,
+  type RecordQuery,
+  type Where,
+} from '@mp/store'
 
 /** Quotes an SQL identifier (schema or table name). */
 export function ident(name: string): string {
@@ -170,4 +178,58 @@ export function pageSql(q: RecordQuery, p: Params): string {
 export function numericSql(field: string, p: Params): string {
   const e = fieldExpr(field, p)
   return `(case when jsonb_typeof(${e}) = 'number' then (${e})::numeric end)`
+}
+
+/** A group value: JSON null and missing alike are SQL NULL; with a prefix, strings are cut to it. */
+function groupSql(g: { field: string; prefix?: number }, p: Params): string {
+  const e = fieldExpr(g.field, p)
+  const plain = `nullif(${e}, 'null'::jsonb)`
+  if (!g.prefix) return plain
+  return `(case when jsonb_typeof(${e}) = 'string' then to_jsonb(left(${e} #>> '{}', ${p.add(g.prefix)}::int)) else ${plain} end)`
+}
+
+/**
+ * One query for `records.aggregate`: columns `g<i>` (group values), `n` (count), `s<i>` (sums), `mn<i>`/`ms<i>` (the
+ * largest number and string) and `d<i>` (distinct counts), with `toAggregateRow` to read a row back.
+ */
+export function aggregateSql(table: string, kind: string, q: AggregateQuery, p: Params): string {
+  const groupBy = (q.groupBy ?? []).map(groupFieldOf)
+  const cols = groupBy.map((g, i) => `${groupSql(g, p)} as g${i}`)
+  cols.push('count(*)::int8 as n')
+  for (const [i, f] of (q.sum ?? []).entries()) cols.push(`coalesce(sum(${numericSql(f, p)}), 0)::float8 as s${i}`)
+  for (const [i, f] of (q.max ?? []).entries()) {
+    const e = fieldExpr(f, p)
+    cols.push(`max(case when jsonb_typeof(${e}) = 'number' then (${e})::numeric end)::float8 as mn${i}`)
+    cols.push(`max(case when jsonb_typeof(${e}) = 'string' then ${e} #>> '{}' end collate "C") as ms${i}`)
+  }
+  for (const [i, f] of (q.distinct ?? []).entries()) {
+    cols.push(`count(distinct nullif(${fieldExpr(f, p)}, 'null'::jsonb))::int8 as d${i}`)
+  }
+  const where = whereSql(kind, q.where, p)
+  const group = groupBy.length ? ` group by ${groupBy.map((_, i) => i + 1).join(', ')}` : ''
+  // Without groupBy, an aggregate over no rows still returns one row: `having` drops it, like the in-memory store.
+  return `select ${cols.join(', ')} from ${table} r where ${where}${group}${groupBy.length ? '' : ' having count(*) > 0'}`
+}
+
+/** Reads a row of `aggregateSql` back. */
+export function toAggregateRow(q: AggregateQuery, r: Record<string, unknown>): AggregateRow {
+  const groupBy = q.groupBy ?? []
+  const row: AggregateRow = {
+    group: groupBy.map((_, i) => (r[`g${i}`] ?? null) as AggregateRow['group'][number]),
+    count: Number(r.n),
+    sum: {},
+    max: {},
+    distinct: {},
+  }
+  ;(q.sum ?? []).forEach((f, i) => {
+    row.sum[f] = Number(r[`s${i}`])
+  })
+  ;(q.max ?? []).forEach((f, i) => {
+    const n = r[`mn${i}`]
+    row.max[f] = n !== null && n !== undefined ? Number(n) : ((r[`ms${i}`] as string | null) ?? null)
+  })
+  ;(q.distinct ?? []).forEach((f, i) => {
+    row.distinct[f] = Number(r[`d${i}`])
+  })
+  return row
 }

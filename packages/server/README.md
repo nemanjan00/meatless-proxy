@@ -854,6 +854,18 @@ and overrides for all), of each employee, and of each requester with an
 override, with each budget's usage, plus the models used in the last 30 days
 that have no price.
 
+`src/http/usage-activity.ts` serves `GET /api/usage/activity?range=24h|7d|30d|90d`
+(Usage → Activity), for admins only: runs started in the period (deliveries
+only noted into a session's history don't count) per person, employee, project
+and source, tokens and cost from the usage ledger, and events received per
+source. It's four `records.aggregate` queries (runs by requester, employee,
+session and source; runs per hour or day and source; usage by requester,
+employee and session; events by source and sender) plus the session → project
+links, so the store does the counting. A project counts the runs and tokens of
+the sessions linked to it (any role but `mentions`; a session on two projects
+counts for both). A run's source is `cause.source` (set by the router since it
+was added); other runs count under `cause:<type>` (`cause:fork` for subtasks).
+
 ## Projects and assignments
 
 `src/projects` (docs/spec.md#assigning-projects): an employee works on a project through a `contact -> project` link

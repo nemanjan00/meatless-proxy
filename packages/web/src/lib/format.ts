@@ -68,6 +68,18 @@ export function duration(fromIso: string | undefined, toIso?: string, now: numbe
   return `${h}h ${m % 60}m`
 }
 
+/** A length of time in ms, e.g. `45s`, `12m`, `3h 20m`, `2d 4h`. */
+export function formatMs(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60)
+  if (h < 24) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
+  const d = Math.floor(h / 24)
+  return h % 24 ? `${d}d ${h % 24}h` : `${d}d`
+}
+
 export function formatDateTime(iso: string): string {
   const d = new Date(iso)
   return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })

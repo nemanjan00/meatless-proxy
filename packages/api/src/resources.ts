@@ -335,7 +335,14 @@ export interface RunData extends Record<string, unknown> {
   state: RunState
   base: string | null
   tip: string | null
-  cause: { type: 'event' | 'fork' | 'loop' | 'manual' | 'wake'; eventId?: string; parentRunId?: string; note?: string }
+  cause: {
+    type: 'event' | 'fork' | 'loop' | 'manual' | 'wake'
+    eventId?: string
+    /** The source of the event that started it (`slack`, `chat`, …). */
+    source?: string
+    parentRunId?: string
+    note?: string
+  }
   requesterId?: string
   priority: number
   wait?: WaitCondition

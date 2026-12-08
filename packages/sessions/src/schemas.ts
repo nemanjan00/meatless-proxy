@@ -72,6 +72,7 @@ export const runSchema: KindSchema = {
       fields: [
         { name: 'type', type: 'enum', values: ['event', 'fork', 'loop', 'manual', 'wake'], required: true },
         { name: 'eventId', type: 'string' },
+        { name: 'source', type: 'string' },
         { name: 'parentRunId', type: 'string' },
         { name: 'note', type: 'string' },
       ],

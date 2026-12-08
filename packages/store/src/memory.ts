@@ -1,6 +1,6 @@
 import { ConflictError, NotFoundError, ValidationError, newId, systemClock, type Clock, type EventBus, type Json } from '@mp/core'
 import { contentHash } from './hash.ts'
-import { applyQuery, fieldValue, normalizeWhere, matches, searchWords } from './match.ts'
+import { aggregateRecords, applyQuery, fieldValue, matches, normalizeWhere, searchWords } from './match.ts'
 import {
   SYSTEM,
   StoreTopics,
@@ -229,6 +229,13 @@ export function memoryStore(opts: StoreOptions = {}): Store {
             if (typeof v === 'number') total += v
           }
           return total
+        },
+
+        async aggregate(kind, q) {
+          return aggregateRecords(
+            [...getState().records.values()].filter((r) => r.kind === kind),
+            q,
+          )
         },
 
         async revisions(kind, id) {

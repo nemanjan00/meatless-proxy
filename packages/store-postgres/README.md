@@ -41,6 +41,11 @@ pool can serve several schemas.
 - Conditions become SQL over `jsonb` paths (`data #> '{a,b}'`) and top-level
   fields. `contains` uses `@>` on an element, `like` uses `ILIKE`, and `text`
   is `data::text ILIKE`.
+- `aggregate` is one `select … group by` over the same conditions: group values
+  are `jsonb` (JSON null and missing both NULL; a `prefix` is `left()` of a
+  string), sums `sum()` of the numeric values, `max` the largest number, else
+  the largest string in byte order (`collate "C"`), and `distinct`
+  `count(distinct …)`.
 
 Known differences from the in-memory store:
 - `gt`/`gte`/`lt`/`lte` compare only values of the same type (a number field
@@ -58,8 +63,8 @@ Known differences from the in-memory store:
 `test/contract.test.ts` runs `storeContract` from `@mp/store/contract`, with a
 fresh schema for each test. `test/postgres.test.ts` covers migrations
 (idempotent, concurrent, failing ones roll back), setup and pool ownership,
-large and unusual JSON, revisions, concurrency and transactions, and a query
-parity check against `memoryStore`. Both skip when `DATABASE_URL` isn't set.
+large and unusual JSON, revisions, concurrency and transactions, and query and
+aggregate parity checks against `memoryStore`. Both skip when `DATABASE_URL` isn't set.
 `test/sql.test.ts` (the SQL builder and error mapping) always runs.
 
     DATABASE_URL=postgres://postgres@127.0.0.1:5432/meatless_proxy npx vitest run --project node packages/store-postgres

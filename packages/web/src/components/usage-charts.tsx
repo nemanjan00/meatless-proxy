@@ -51,12 +51,24 @@ const tick = { fill: 'var(--fg-quaternary)', fontSize: 11 }
  * Pass a filled series (see `fillSeries`): with a single bucket the areas
  * collapse to a point, so a lone bucket is drawn as bars instead.
  */
-export function UsageArea({ series, height = 240 }: { series: UsageSeries; height?: number }) {
+export function UsageArea({
+  series,
+  height = 240,
+  empty = 'No model calls in this range.',
+  format = formatTokens,
+}: {
+  series: UsageSeries
+  height?: number
+  /** Shown instead of the chart when there's no series. */
+  empty?: string
+  /** Y axis values (default: tokens). */
+  format?: (n: number) => string
+}) {
   const s = foldSeries(series)
   if (!s.keys.length)
     return (
       <div className="flex items-center justify-center text-fg-tertiary" style={{ height }}>
-        No model calls in this range.
+        {empty}
       </div>
     )
   const config: ChartConfig = Object.fromEntries(s.keys.map((k, i) => [k.key, { label: k.label, color: SERIES_COLORS[i]! }]))
@@ -72,7 +84,7 @@ export function UsageArea({ series, height = 240 }: { series: UsageSeries; heigh
       tickFormatter={(t: string) => bucketLabel(t, s.interval)}
     />
   )
-  const yAxis = <YAxis tickLine={false} axisLine={false} tick={tick} width={44} tickFormatter={(v: number) => formatTokens(v)} />
+  const yAxis = <YAxis tickLine={false} axisLine={false} tick={tick} width={44} tickFormatter={(v: number) => format(v)} />
   const tooltip = (cursor: object) => (
     <ChartTooltip
       cursor={cursor}
@@ -161,10 +173,20 @@ export function UsageBars({
   )
 }
 
-/** Horizontal bars for a breakdown (by employee, model, …), largest first. */
-export function BreakdownBars({ rows, height }: { rows: UsageRow[]; height?: number }) {
+/** Horizontal bars for a breakdown (by employee, model, …), largest first. Values are tokens unless `label`/`format` say otherwise. */
+export function BreakdownBars({
+  rows,
+  height,
+  label = 'Tokens',
+  format = formatTokens,
+}: {
+  rows: Pick<UsageRow, 'key' | 'label' | 'total'>[]
+  height?: number
+  label?: string
+  format?: (n: number) => string
+}) {
   const top = rows.slice(0, 8)
-  const config: ChartConfig = { total: { label: 'Tokens', color: 'var(--chart-1)' } }
+  const config: ChartConfig = { total: { label, color: 'var(--chart-1)' } }
   return (
     <ChartContainer config={config} className="w-full" style={{ height: height ?? Math.max(120, top.length * 30 + 20) }}>
       <BarChart data={top} layout="vertical" margin={{ left: 4, right: 48 }} barCategoryGap={4}>
@@ -182,7 +204,7 @@ export function BreakdownBars({ rows, height }: { rows: UsageRow[]; height?: num
           <LabelList
             dataKey="total"
             position="right"
-            formatter={(v: unknown) => formatTokens(Number(v))}
+            formatter={(v: unknown) => format(Number(v))}
             fill="var(--fg-tertiary)"
             fontSize={11}
           />

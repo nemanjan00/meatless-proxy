@@ -499,7 +499,7 @@ export function createRouter(opts: RouterOptions): Router {
       const noted = await opts.sessions.createRun({
         sessionId,
         mode: 'continuing',
-        cause: { type: 'event', eventId: event.id, note: `${d.reason}:noted` },
+        cause: { type: 'event', eventId: event.id, source: event.data.source, note: `${d.reason}:noted` },
         priority: d.priority,
       })
       await opts.sessions.transition(noted.id, 'queued', 'running')
@@ -514,7 +514,7 @@ export function createRouter(opts: RouterOptions): Router {
     const run = await opts.sessions.createRun({
       sessionId,
       mode,
-      cause: { type: 'event', eventId: event.id, note: d.reason },
+      cause: { type: 'event', eventId: event.id, source: event.data.source, note: d.reason },
       ...(event.data.actorContactId ? { requesterId: event.data.actorContactId } : {}),
       priority: d.priority,
       input: [...(await inputFor()), eventEntry(shown, d)],

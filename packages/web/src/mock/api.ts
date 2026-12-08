@@ -55,6 +55,7 @@ import { createMockProjectsApi } from './projects.ts'
 import { createMockProceduresApi } from './procedures.ts'
 import { createMockKnowledgeApi } from './knowledge.ts'
 import { createMockIdentityApi } from './identity.ts'
+import { createMockActivityApi } from './activity.ts'
 import { createMockLimitsApi } from './limits.ts'
 import { createMockEnvironmentsApi } from './environments.ts'
 import { createMockSchedulesApi } from './schedules.ts'
@@ -1306,6 +1307,9 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
 
     // Limits and pricing (./limits.ts).
     ...createMockLimitsApi({ db, iso, delay, write, get, all }),
+
+    // Usage → Activity: people, employees, projects and sources (./activity.ts).
+    ...createMockActivityApi({ db, delay, get, whoami: () => api.me() }),
 
     // Environments: live metrics, logs, processes, the desktop viewer (./environments.ts).
     ...createMockEnvironmentsApi({ db, delay, get, all, emit }),

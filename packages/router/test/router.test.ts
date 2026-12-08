@@ -485,6 +485,8 @@ describe('router', () => {
     const run = await t.sessions.requireRun(out.runId)
     expect(run.data.priority).toBe(10)
     expect(run.data.requesterId).toBe('con_ana')
+    // The event's source goes with the run, for usage by source.
+    expect(run.data.cause).toMatchObject({ type: 'event', eventId: ev.id, source: 'x' })
   })
 
   it('renders events with a size cap', async () => {

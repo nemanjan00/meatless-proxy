@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConflictError, ManualClock, UnavailableError, ValidationError, createEventBus, memoryLogger, type Json } from '@mp/core'
-import { StoreTopics, memoryStore, type Condition, type RecordQuery, type Store } from '@mp/store'
+import { StoreTopics, memoryStore, type AggregateQuery, type Condition, type RecordQuery, type Store } from '@mp/store'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -496,6 +496,28 @@ describe.skipIf(!url)('postgres store adapter', () => {
     it('compares only values of the same type (a documented difference from JS coercion)', async () => {
       expect(await pgStore.records.count('person', [{ field: 'code', op: 'gte', value: 30 }])).toBe(0)
       expect(await pgStore.records.count('person', [{ field: 'age', op: 'lte', value: '99' }])).toBe(0)
+    })
+
+    it('agrees on aggregates', async () => {
+      const sorted = (rows: Awaited<ReturnType<Store['records']['aggregate']>>) =>
+        [...rows].sort((a, b) => (JSON.stringify(a.group) < JSON.stringify(b.group) ? -1 : 1))
+      const queries: AggregateQuery[] = [
+        {},
+        { groupBy: ['status'], sum: ['age', 'score'], max: ['age', 'name', 'code'], distinct: ['team', 'status'] },
+        { groupBy: ['team.name', 'active'], sum: ['team.size'], distinct: ['name'] },
+        {
+          groupBy: [
+            { field: 'createdAt', prefix: 10 },
+            { field: 'name', prefix: 2 },
+          ],
+          max: ['createdAt'],
+        },
+        { where: [{ field: 'age', op: 'gte', value: 30 }], groupBy: ['tags'], sum: ['age'] },
+        { where: { name: 'nobody' }, sum: ['age'] },
+      ]
+      for (const q of queries) {
+        expect(sorted(await pgStore.records.aggregate('person', q))).toEqual(sorted(await mem.records.aggregate('person', q)))
+      }
     })
 
     it('agrees on sums and kinds', async () => {
