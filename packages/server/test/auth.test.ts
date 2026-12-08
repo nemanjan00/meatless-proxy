@@ -184,6 +184,10 @@ describe('sign-in links and sessions', () => {
     expect(await go('https://evil.example.com/')).toBe('/')
     expect(await go('//evil.example.com')).toBe('/')
     expect(await go('/auth/login')).toBe('/')
+    // Browsers drop tabs and newlines from a URL, and read a backslash as a slash: `/<tab>/host` is `//host`.
+    expect(await go('/\t/evil.example.com')).toBe('/')
+    expect(await go('/\n/evil.example.com')).toBe('/')
+    expect(await go('/.\\evil.example.com')).toBe('/')
   })
 
   it('sets Secure over https, or when configured', async () => {

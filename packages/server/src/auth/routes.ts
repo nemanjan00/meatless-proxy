@@ -41,7 +41,10 @@ export interface AuthRoutesOptions {
 
 /** A local path to go to after signing in (never another site). */
 export function safeNext(next: string | undefined): string {
-  if (!next?.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return '/'
+  if (!next?.startsWith('/') || next.startsWith('//') || next.includes('\\')) return '/'
+  // Browsers drop tabs and newlines from a URL (`/<tab>/host` is `//host`): no control characters at all.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
+  if (/[\u0000-\u001f\u007f]/.test(next)) return '/'
   if (next.startsWith('/auth/') || next.startsWith('/login')) return '/'
   return next
 }
