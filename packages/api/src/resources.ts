@@ -1140,6 +1140,32 @@ export interface SecretInfo {
   uses?: number
 }
 
+/**
+ * A key someone pasted into a message, taken out of it and saved as a secret (docs/spec.md "Keys pasted into
+ * messages"). Never its value. `pending`: usable only on the sender's behalf; `kept`: an employee secret.
+ */
+export interface CapturedSecretInfo {
+  id: string
+  name: string
+  status: 'pending' | 'kept' | 'deleted'
+  /** The employee it was sent to; null when it came with none (harness chat): any employee working for the sender. */
+  employeeId: string | null
+  employeeName?: string
+  /** Who sent it; null when unknown. */
+  contactId: string | null
+  contactName?: string
+  /** What it looked like: `openai`, `anthropic`, `github`, `generic`… */
+  detected: string
+  /** Where it came in: `integration:slack`, `chat`… */
+  source: string
+  /** Posted where others could read it: it should be rotated. */
+  shared: boolean
+  createdAt: string
+  keptAs?: string
+  keptFor?: string
+  decidedAt?: string
+}
+
 // ─── Control and health ─────────────────────────────────────────────────────
 
 export interface ControlState {

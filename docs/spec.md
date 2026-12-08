@@ -722,13 +722,75 @@ The **secrets module** holds credentials and other sensitive values as named
   `STAGING_DB_URL`). Values are resolved by the harness at call time, outside
   the model's context.
 - **Scoped.** Each secret variable is scoped to an employee, a project, or a
-  single tool or MCP server. A tool call gets only the secrets in scope for
-  that employee, project and tool.
+  single tool or MCP server, or to one person for one employee (a key they
+  pasted into a message, [below](#keys-pasted-into-messages)). A tool call gets
+  only the secrets in scope for that employee, project and tool, and the
+  person the work is for. The most specific wins: tool, person, project,
+  employee, everyone.
 - **Redacted.** Secret values are masked in tool outputs, container logs, the
   history, the database journal and the web UI, in case a tool echoes one back.
 - **Managed from the web UI** by people with the right permissions. Values can
   be written but not read back. Every use is recorded (which secret, which tool
   call, which session), and the value itself is never recorded.
+
+#### Keys pasted into messages
+
+People paste keys into messages ("here are the keys for the eval job: …").
+The harness takes them out before anything stores the message, so a key never
+reaches the history, the model, the logs or the UI as it was pasted.
+
+- **What counts.** Known providers' key shapes (`sk-ant-…`, `sk-proj-…`, a
+  bare `sk-…`, `xoxb-…`, `ghp_…`, `github_pat_…`, `glpat-…`, `AKIA…` with the
+  secret next to it, `AIza…`, `sk_live_…`, `lin_api_…`, `hf_…` and more),
+  private key blocks, values assigned to a secret-sounding name
+  (`DB_PASSWORD=…`), and long random tokens right after a word like "token",
+  "api key" or "password". Ids (ULIDs, `ses_…`, Slack ids), UUIDs, git shas and
+  other hashes, URLs and base64 (images) never count on their own: a false
+  positive hides part of someone's message.
+- **Where.** Every message from an integration (Slack, Telegram, Linear,
+  GitLab, GitHub: the event's text and its payload) and every harness chat post
+  and edit (people's and local agents'), before the event or the message is
+  stored.
+- **What happens.** Each key is saved as a **pending secret**: encrypted in
+  the secret store like any other, scoped to the person who sent it and the
+  employee it went to (any employee, for harness chat), with a name taken from
+  the message (`OPENAI_API_KEY` after "OpenAI:", `ANTHROPIC_API_KEY` for
+  `sk-ant-…`, the name it was assigned to). A name of the harness's own
+  credentials (`GITHUB_TOKEN`, `SLACK_BOT_TOKEN`…) gets `MY_` in front. The
+  text that is kept has a placeholder instead,
+  `[secret: OPENAI_API_KEY — saved, use it by name]`, and the event's text a
+  note for the model: the names, how to use them, and to tell the sender once
+  that the keys were saved and removed (and to rotate them when they were
+  posted where others can read them). The same key sent again keeps its name.
+- **Using one.** The employee names it, never sees it: `env.up { secrets:
+  ["OPENAI_API_KEY"] }` sets it in the environment, in runs for the person who
+  sent it, without an admin allowing the name ([Secrets in
+  environments](#secrets-in-environments)). For anyone else the name isn't
+  allowed.
+- **Masked everywhere.** Its value is replaced by its placeholder in every
+  tool result (a thread read back from Slack, a command's output, a file read),
+  in every history entry whatever wrote it, and in every log line.
+- **Keep or delete.** Settings → Secrets lists the keys pasted into messages
+  (names, who sent them, where, never values). An admin or the person who sent
+  one keeps it, as a secret of the employee (allowed in its environments; a
+  name that's taken for the employee or everyone, or one of the harness's own,
+  is refused), or deletes it. A deleted key's value is gone; a fingerprint
+  stays, so the key is still masked if it turns up again (a thread read back).
+  `GET /api/captured-secrets` (admins: all; others: the ones they sent),
+  `POST /api/captured-secrets/:id/keep { name?, employeeId? }`,
+  `DELETE /api/captured-secrets/:id`.
+- **When it can't save them** (the secret store is down), the keys are still
+  taken out, as `[secret: NAME — removed]`, and nothing is saved.
+- **Before this existed.** `npm run secrets:scrub -- --since <date>
+  [--dry-run] [--yes]` finds keys in what is already stored (history entries,
+  and events, chat messages, runs and sessions with their revisions), reports
+  how many per session and kind (never the values), and after a confirmation
+  replaces each with `[secret: NAME — removed]` in place, older copies of the
+  same key included. It doesn't save them: they were exposed, rotate them.
+- **Limits.** Masking only catches a key as it was pasted; a key split or
+  encoded (base64) gets past it. Files written inside an environment (e.g. a
+  config file in `/files` written by a command using the variable) hold the
+  value; reading them back through a tool masks it.
 
 Open questions:
 
@@ -2954,7 +3016,9 @@ screenshots.
 - **Admins allow them per employee.** Settings → Employees → *Secrets in
   environments* lists the secret names (e.g. `NPM_TOKEN`) the employee may
   set in its environments. Its prompt lists them under "Secrets for your
-  environments". Nothing is allowed by default.
+  environments". Nothing is allowed by default, except a key the person the
+  work is for pasted into a message themselves ([Keys pasted into
+  messages](#keys-pasted-into-messages)).
 - **The model names them, never sees them.** `env.up { secrets: ["NPM_TOKEN"] }`
   sets each as an environment variable of the environment's main container,
   resolved at call time in the employee's and the project's scope (tool
@@ -4748,6 +4812,7 @@ UI hides what is off); only admins change them.
 | `integrations.telegram` | Telegram webhooks answer 404; employees don't see its tools, and a call is refused. |
 | `skills.publicSources` | The catalog, search, preview, installs and updates are refused; installed skills keep working, with their last known status. |
 | `schedules.modelNames` | No naming call: a task made without a name takes the start of its instruction. |
+| `secrets.capture` | Messages aren't screened for pasted keys: they reach the employee, the history and the logs as written. Keys caught earlier stay saved, usable by name and masked. |
 
 A feature that is off says so: its API refuses with "… is turned off
 (Settings → Features)", and its page shows the same.

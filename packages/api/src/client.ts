@@ -37,6 +37,7 @@ import type {
   Page,
   Run,
   RunState,
+  CapturedSecretInfo,
   SecretInfo,
   SecretScope,
   Session,
@@ -182,6 +183,9 @@ export const ROUTES = {
   listSecrets: ['GET', '/api/secrets'],
   putSecret: ['PUT', '/api/secrets'],
   deleteSecret: ['DELETE', '/api/secrets'],
+  listCapturedSecrets: ['GET', '/api/captured-secrets'],
+  keepCapturedSecret: ['POST', '/api/captured-secrets/:id/keep'],
+  deleteCapturedSecret: ['DELETE', '/api/captured-secrets/:id'],
 
   control: ['GET', '/api/control'],
   pauseAll: ['POST', '/api/control/pause-all'],
@@ -634,6 +638,12 @@ export interface ApiClient
   putSecret(name: string, value: string, scope: SecretScope): Promise<SecretInfo>
   /** `DELETE /api/secrets?name=&scopeType=&scopeId=` → 204. */
   deleteSecret(name: string, scope: SecretScope): Promise<void>
+  /** `GET /api/captured-secrets` → keys pasted into messages, newest first (admins: all; others: the ones they sent). */
+  capturedSecrets(): Promise<CapturedSecretInfo[]>
+  /** `POST /api/captured-secrets/:id/keep` body `{ name?, employeeId? }` → kept as an employee secret, allowed in environments. */
+  keepCapturedSecret(id: string, body?: { name?: string; employeeId?: string }): Promise<CapturedSecretInfo>
+  /** `DELETE /api/captured-secrets/:id` → its value deleted (the record stays, so the key stays masked). */
+  deleteCapturedSecret(id: string): Promise<CapturedSecretInfo>
 
   // ── Control and health ───────────────────────────────────────────────────
 
@@ -815,6 +825,9 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     secrets: () => call('listSecrets'),
     putSecret: (name, value, scope) => call('putSecret', undefined, undefined, { name, value, scope }),
     deleteSecret: (name, scope) => call('deleteSecret', undefined, { name, scopeType: scope.type, scopeId: scope.id }),
+    capturedSecrets: () => call('listCapturedSecrets'),
+    keepCapturedSecret: (id, body = {}) => call('keepCapturedSecret', { id }, undefined, body),
+    deleteCapturedSecret: (id) => call('deleteCapturedSecret', { id }),
 
     control: () => call('control'),
     pauseAll: () => call('pauseAll', undefined, undefined, {}),

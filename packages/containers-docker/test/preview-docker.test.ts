@@ -120,6 +120,36 @@ describe('preview forwarder sidecar', () => {
     expect([...docker.containers.values()].filter((c) => !c.removed).map((c) => c.name)).toEqual(['harness-app'])
   })
 
+  it('removes the preview network while another harness container is still on it (a rolling deploy)', async () => {
+    await docker.createContainer({ name: 'harness-new', Image: 'app' })
+    await docker.createContainer({ name: 'harness-old', Image: 'app' })
+    const r = rt({ selfContainer: 'harness-new' })
+    const env = await r.createEnv(spec)
+    await r.previewTarget!(env.id, 5173)
+    // The previous harness container, still running during a start-first deploy, joined it too.
+    await rt({ selfContainer: 'harness-old' }).previewTarget!(env.id, 5173)
+    expect(docker.networks.get('mp-bot-web-preview')!.connected).toEqual(expect.arrayContaining(['harness-new', 'harness-old']))
+
+    await r.destroyEnv(env.id)
+    expect(docker.networks.has('mp-bot-web-preview')).toBe(false)
+    // And the environment comes back under the same name.
+    await expect(r.createEnv(spec)).resolves.toMatchObject({ id: env.id })
+  })
+
+  it("reuses this deployment's preview network left behind by a removal that couldn't finish", async () => {
+    const r = rt()
+    const env = await r.createEnv(spec)
+    // Simulate a removal that removed the containers but not the preview network.
+    const leftover = { ...docker.networks.get('mp-bot-web-preview')!, connected: [] }
+    await r.destroyEnv(env.id)
+    docker.networks.set('mp-bot-web-preview', leftover)
+    await expect(r.createEnv(spec)).resolves.toMatchObject({ id: env.id })
+    // Someone else's network of that name is not taken over.
+    await r.destroyEnv(env.id)
+    docker.networks.set('mp-bot-web-preview', { ...leftover, Labels: {} })
+    await expect(r.createEnv(spec)).rejects.toThrow()
+  })
+
   it('removes the forwarder and its network on destroy, and cleans up a failed create', async () => {
     const r = rt()
     const env = await r.createEnv(spec)

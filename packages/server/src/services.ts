@@ -81,6 +81,14 @@ import {
 import { createFeedback, type FeedbackService } from './feedback/index.ts'
 import { defineSshFields, ensureSshKey, sshPrivateKey } from './ssh.ts'
 import { envSecretValues } from './env-secrets.ts'
+import {
+  capturingEvents,
+  createCapturedSecrets,
+  maskingEntries,
+  maskingLogger,
+  stripKeys,
+  type CapturedSecrets,
+} from './captured-secrets.ts'
 import { appSecretResolver } from './apps/secrets.ts'
 import { gitAncestry, gitSourceReader } from './apps/source.ts'
 import { routerKeeps, routerToolset } from './provision.ts'
@@ -177,6 +185,8 @@ export interface Services {
   /** code.run's sandboxes, when containers are enabled and SANDBOX_ENABLED. */
   sandbox: Sandbox | null
   secrets: SecretStore
+  /** Keys people pasted into messages, saved as pending secrets (src/captured-secrets.ts). */
+  capturedSecrets: CapturedSecrets
   records: Records
   docs: Docs
   directory: Directory
@@ -273,7 +283,12 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
   const clock = o.clock ?? systemClock
   // Every logged error counts towards the error rate (src/health.ts): the deep health check and the error alert.
   const health = new HealthMonitor(clock)
-  const logger = countingLogger(o.logger ?? jsonLogger(config.LOG_LEVEL, { service: 'vegan' }), () => health.noteError())
+  // Keys people paste into messages (src/captured-secrets.ts): set once the secret store is up, masked in every log line.
+  let captured: CapturedSecrets | null = null
+  const logger = maskingLogger(
+    countingLogger(o.logger ?? jsonLogger(config.LOG_LEVEL, { service: 'vegan' }), () => health.noteError()),
+    <T>(x: T): T => (captured ? captured.redactNow(x) : x),
+  )
   const bus = o.bus ?? createEventBus({ logger, now: () => clock.now() })
   const hooks = createHooks()
   const offHealth = health.wire(bus, hooks)
@@ -290,6 +305,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     if (applied.length) logger.info('migrations applied', { applied })
     store = await postgresStore({ pool, schema, bus, clock, logger })
   } else store = memoryStore({ bus, clock })
+  // Histories never keep a pasted key's value, whatever wrote the entry.
+  store = maskingEntries(store, () => captured)
 
   // ── Queue ────────────────────────────────────────────────────────────────
   const baseQueue =
@@ -374,7 +391,29 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
   await migrateFileRecords({ records: store.records, storage: fileStorage, logger: logger.child({ component: 'files' }) })
   // Work from direct messages is private: marked when it happens (src/private-work.ts).
   const privacy = { records, logger: logger.child({ component: 'privacy' }) }
-  const rawEvents = privateEvents(createEvents({ records, clock, bus }), privacy)
+  captured = createCapturedSecrets({
+    records,
+    secrets,
+    key: secretsKey,
+    clock,
+    logger: logger.child({ component: 'captured-secrets' }),
+    async allowInEnvironments(employeeId, name) {
+      const e = await directory.employees.require(employeeId)
+      const allowed = e.data.envSecrets ?? []
+      if (!allowed.includes(name)) await directory.employees.update(employeeId, { envSecrets: [...allowed, name] })
+    },
+  })
+  const capturedSecrets = captured
+  // People's messages are screened before they're stored: pasted keys become pending secrets (src/captured-secrets.ts).
+  const rawEvents = privateEvents(
+    capturingEvents(createEvents({ records, clock, bus }), capturedSecrets, {
+      records,
+      logger: logger.child({ component: 'captured-secrets' }),
+      // Settings → Features "Catch keys pasted in chat" (`features` is made below; read only per message).
+      enabled: () => features.enabled('secrets.capture'),
+    }),
+    privacy,
+  )
   const events = enqueueOnIngest(rawEvents, queue, logger)
   const sessions = privateSessions(createSessions({ records, clock, bus }), privacy)
   const scheduledTasks = createScheduledTasks({ records, clock })
@@ -501,6 +540,21 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       return null
     },
     resolveSessionSlug: async (employeeId, slug) => (await sessions.bySlug(employeeId, slug))?.id ?? null,
+    // A key pasted into a harness chat message is saved for the person who sent it, for any employee working for them.
+    async screenText(text, { author, channelId }) {
+      if (author.kind !== 'contact') return text
+      if (!(await features.enabled('secrets.capture'))) return text
+      try {
+        const dm = (await records.get<{ dm?: boolean }>('channel', channelId))?.data.dm === true
+        return (await capturedSecrets.screen(text, { contactId: author.id, source: 'chat', shared: !dm })).value
+      } catch (err) {
+        logger.error('a chat message could not be screened for keys: they are removed without being saved', {
+          channelId,
+          err: errorMessage(err),
+        })
+        return stripKeys(text)
+      }
+    },
   })
   const tools = createToolRegistry()
   const sandbox =
@@ -930,6 +984,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     containers,
     sandbox,
     secrets,
+    capturedSecrets,
     records,
     docs,
     directory,
@@ -1065,7 +1120,11 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       previewUrl: (envId: string, port: number) => (previewsUp ? publicPreviewUrl(config, { envId, port }) : null),
       sshKeyFor: async (employeeId: string) => (await sshPrivateKey({ secrets }, employeeId)) ?? undefined,
       // env.up secrets: the ones an admin allowed for the employee, never the harness's own (src/env-secrets).
-      envSecrets: (names: string[], ctx: { employeeId: string; projectId?: string }) => envSecretValues(secrets, names, ctx),
+      envSecrets: (names: string[], ctx: { employeeId: string; projectId?: string; requesterId?: string }) =>
+        envSecretValues(secrets, names, ctx),
+      // Keys the person the work is for pasted into a message (src/captured-secrets.ts): theirs to use by name.
+      ownSecrets: (ctx: { employeeId: string; requesterId: string }) =>
+        capturedSecrets.usableNames(ctx.employeeId, ctx.requesterId),
       // projects.create_local: a project on a repository the harness hosts, the employee a member (src/local-projects).
       localProjects: {
         create: (input: Parameters<typeof createLocalProjectForEmployee>[1]) => createLocalProjectForEmployee(services, input),

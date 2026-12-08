@@ -75,6 +75,19 @@ describe('createEnv', () => {
     expect(docker.callsTo('container.start')).toHaveLength(2)
   })
 
+  it("gives fresh volumes' mount points to the container's user, as root, once at start", async () => {
+    await rt().createEnv({ ...spec, services: [], volumes: ['/data'] })
+    const own = docker.execs.filter((e) => e.opts.User === '0')
+    expect(own).toHaveLength(1)
+    expect(own[0]!.container).toBe('mp-ses-abc')
+    expect(own[0]!.opts.Cmd.slice(0, 2)).toEqual(['sh', '-c'])
+    expect(own[0]!.opts.Cmd.at(-1)).toBe('/data')
+    // Nothing to give away without volumes.
+    docker = new MockDocker()
+    await rt().createEnv({ ...spec, services: [], name: 'ses-def' })
+    expect(docker.execs.filter((e) => e.opts.User === '0')).toHaveLength(0)
+  })
+
   it('skips pulling present images, honours allowInternet and a custom command', async () => {
     docker.images.add('node:22')
     await rt().createEnv({ name: 'e1', image: 'node:22', allowInternet: true, command: ['node', 'server.js'] })

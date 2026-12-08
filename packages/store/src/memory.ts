@@ -245,6 +245,26 @@ export function memoryStore(opts: StoreOptions = {}): Store {
         async kinds() {
           return [...new Set([...getState().records.values()].map((r) => r.kind))].sort()
         },
+
+        scrub: (kind, id, fn) =>
+          write((s) => {
+            const r = s.records.get(id)
+            if (!r || r.kind !== kind) return 0
+            let changed = 0
+            const next = clone(fn(clone(r.data)))
+            if (JSON.stringify(next) !== JSON.stringify(r.data)) {
+              r.data = next
+              changed++
+            }
+            for (const rev of s.revisions.get(id) ?? []) {
+              if (rev.kind !== kind || rev.data === null) continue
+              const data = clone(fn(clone(rev.data)))
+              if (JSON.stringify(data) === JSON.stringify(rev.data)) continue
+              rev.data = data
+              changed++
+            }
+            return changed
+          }),
       },
 
       links: {
@@ -392,6 +412,19 @@ export function memoryStore(opts: StoreOptions = {}): Store {
           const b = getState().blobs.get(hash)
           return b === undefined ? null : (clone(b) as any)
         },
+
+        scrub: (id, content) =>
+          write((s) => {
+            const e = s.entries.get(id)
+            if (!e) throw new NotFoundError('entry', id)
+            const old = e.hash
+            const hash = contentHash(content)
+            if (!s.blobs.has(hash)) s.blobs.set(hash, clone(content))
+            const next = { ...e, hash }
+            s.entries.set(id, next)
+            if (old !== hash && ![...s.entries.values()].some((x) => x.hash === old)) s.blobs.delete(old)
+            return { ...clone(next), content: clone(content) } as any
+          }),
       },
 
       async transaction(fn) {

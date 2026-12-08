@@ -11,15 +11,26 @@ export const SECRET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 /** Throws `ValidationError` for a bad secret name or scope. Shared by every `SecretStore`. */
 export function checkSecret(name: string, scope: SecretScope): void {
   if (!SECRET_NAME_RE.test(name)) throw new ValidationError(`bad secret name: ${JSON.stringify(name)}`)
-  if (scope.type === 'tool' ? !scope.name : scope.type !== 'global' && !scope.id) {
+  const bad =
+    scope.type === 'tool'
+      ? !scope.name
+      : scope.type === 'requester'
+        ? !scope.employeeId || !scope.contactId || scope.employeeId.includes(':')
+        : scope.type !== 'global' && !scope.id
+  if (bad) {
     throw new ValidationError(`bad secret scope: ${JSON.stringify(scope)}`)
   }
 }
 
-/** The scopes that apply in a context, most specific first: tool, project, employee, global. */
+/** The scopes that apply in a context, most specific first: tool, requester (for this employee, then any), project, employee, global. */
 export function scopesFor(ctx: SecretContext): SecretScope[] {
   const out: SecretScope[] = []
   if (ctx.tool) out.push({ type: 'tool', name: ctx.tool })
+  if (ctx.requesterId) {
+    if (ctx.employeeId) out.push({ type: 'requester', employeeId: ctx.employeeId, contactId: ctx.requesterId })
+    // The person's own secrets for any employee (`*`): given where no one employee was addressed.
+    out.push({ type: 'requester', employeeId: '*', contactId: ctx.requesterId })
+  }
   if (ctx.projectId) out.push({ type: 'project', id: ctx.projectId })
   if (ctx.employeeId) out.push({ type: 'employee', id: ctx.employeeId })
   out.push({ type: 'global' })

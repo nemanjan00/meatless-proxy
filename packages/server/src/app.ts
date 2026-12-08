@@ -60,6 +60,7 @@ import { Housekeeping, housekeepingRoutes } from './housekeeping/index.ts'
 import { Views } from './http/views.ts'
 import { backfillTaskNames, scheduleRoutes, trackScheduledRuns } from './schedules/index.ts'
 import { knowledgeRoutes, registerKnowledgeUse } from './knowledge/index.ts'
+import { registerCapturedSecretMasking } from './captured-secrets.ts'
 import { projectRoutes } from './projects/index.ts'
 import { localProjectRoutes } from './local-projects/index.ts'
 import { registerSessionMemory } from './session-memory.ts'
@@ -139,6 +140,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   registerSessionProjects(services)
   registerSessionRequester(services)
   registerKnowledgeUse(services)
+  // Pasted keys never come back in a tool result (src/captured-secrets.ts).
+  registerCapturedSecretMasking(services)
   // Each scheduled task's last run follows its runs (src/schedules).
   trackScheduledRuns(services)
   if (config.MP_BOOTSTRAP && (await isEmpty(services))) {
