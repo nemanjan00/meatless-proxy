@@ -241,7 +241,7 @@ export function SessionsPage() {
   }
   const queryKey = JSON.stringify(query)
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new filter starts from the first page again
-  useEffect(() => setPages(1), [queryKey])
+  useEffect(() => setPages(1), [queryKey, filter])
   // The rest is needed outright for the filters that are about it.
   const restWanted = showRest || filter === 'done' || filter === 'contexts'
   // Sessions being worked on now: few, always loaded, kept live.
@@ -254,20 +254,31 @@ export function SessionsPage() {
         const head = await api.listSessions({ ...query, limit: 1 })
         return { items: [], total: head.total }
       }
+      // The tab's filter goes to the server, so each page is full of what the tab shows (filtering a mixed page
+      // here showed one done session, then none, then a few).
+      const tabQuery: SessionListQuery = {
+        ...query,
+        ...(filter === 'done' ? { status: 'done,abandoned' } : {}),
+        ...(filter === 'contexts' ? { contexts: true } : {}),
+      }
       const all = await Promise.all(
-        Array.from({ length: pages }, (_, i) => api.listSessions({ ...query, limit: SESSIONS_PAGE, offset: i * SESSIONS_PAGE })),
+        Array.from({ length: pages }, (_, i) =>
+          api.listSessions({ ...tabQuery, limit: SESSIONS_PAGE, offset: i * SESSIONS_PAGE }),
+        ),
       )
       const seen = new Set<string>()
       const items = all.flatMap((p) => p.items).filter((r) => !seen.has(r.session.id) && seen.add(r.session.id))
       return { items, total: all[0]?.total ?? 0 }
     },
-    [queryKey, pages, restWanted],
+    [queryKey, pages, restWanted, filter],
   )
   useLiveReload(['records:session'], rest.reload, ['record.changed'], 10_000)
   const list = {
     data:
       working.data && rest.data
         ? (() => {
+            // Done and Contexts are the server's lists as they are; the others put what's being worked on first.
+            if (filter === 'done' || filter === 'contexts') return { items: rest.data.items, total: rest.data.total, working: 0 }
             const live = new Set(working.data.items.map((r) => r.session.id))
             return {
               items: [...working.data.items, ...rest.data.items.filter((r) => !live.has(r.session.id))],
@@ -303,7 +314,7 @@ export function SessionsPage() {
     setText('')
     update({ ...Object.fromEntries(FILTER_PARAMS.map((k) => [k, null])), filter: null })
   }
-  const count = filter === 'all' ? total : rows.length
+  const count = filter === 'all' || filter === 'done' || filter === 'contexts' ? total : rows.length
 
   const projectOptions = [
     { value: ALL, label: 'All projects' },

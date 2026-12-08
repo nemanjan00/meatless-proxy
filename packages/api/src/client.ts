@@ -250,6 +250,8 @@ export interface SessionListQuery {
   requesterId?: string
   /** Only sessions being worked on now: a run queued, running, suspended or paused, or waiting on something. */
   live?: boolean
+  /** Only context sessions (`meta.context`: a router's or a scheduled task's standing session). */
+  contexts?: boolean
   /** Only sessions from this origin. */
   origin?: SessionStartedFrom
   /** Default `activity`. */

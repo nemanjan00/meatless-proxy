@@ -183,6 +183,14 @@ export async function querySessionList(
     ])
     narrow([...runs.items.map((r) => r.data.sessionId), ...waiting.items.map((x) => x.id)])
   } else if (q.live !== undefined && q.live !== 'false') throw new BadRequestError('live must be true or false')
+  // `contexts=true`: only context sessions (a router's or a scheduled task's standing session, `meta.context`).
+  if (q.contexts === 'true') {
+    const contexts = await s.records.query('session', {
+      where: [{ field: 'meta.context', op: 'eq', value: true }],
+      limit: ORIGIN_SCAN_LIMIT,
+    })
+    narrow(contexts.items.map((x) => x.id))
+  } else if (q.contexts !== undefined && q.contexts !== 'false') throw new BadRequestError('contexts must be true or false')
 
   const status = list(q.status) as NonNullable<SessionQuery['status']>
   const base: SessionQuery = {

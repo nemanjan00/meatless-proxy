@@ -116,6 +116,11 @@ function describeList(backend: Backend | null, skipReason: string) {
       expect(live).not.toContain(ids.procedure)
       expect((await get('live=false&limit=100')).total).toBe((await get('limit=100')).total)
       expect((await t.req('GET', '/api/sessions?live=maybe')).status).toBe(400)
+      // Context sessions only: the server filters, so a page is full of them.
+      const contexts = await get('contexts=true&excludeRoles=none&limit=100')
+      expect(idsOf(contexts)).toContain(ids.retired)
+      expect(idsOf(contexts)).not.toContain(ids.chat)
+      expect((await t.req('GET', '/api/sessions?contexts=maybe')).status).toBe(400)
     })
 
     it('derives where each session came from', async () => {

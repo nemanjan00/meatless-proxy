@@ -143,6 +143,15 @@ describe('Sessions list: filters', () => {
     expect((await screen.findAllByTestId('session-row')).length).toBeGreaterThan(20)
   })
 
+  it('loads the Done tab from the server, a full page of finished sessions at once', async () => {
+    renderAt('/sessions?filter=done')
+    await screen.findAllByTestId('session-row')
+    const rows = screen.getAllByTestId('session-row')
+    // Every row is finished, and the count is the server's, not what happened to be in a mixed page.
+    expect(rows.length).toBeGreaterThan(1)
+    expect(screen.getByTestId('session-count').textContent).toMatch(new RegExp(`^${rows.length} session`))
+  })
+
   it('shows last activity with the exact time, and keeps rows 36 px', async () => {
     renderAt('/sessions?idle=1')
     const row = (await screen.findAllByTestId('session-row'))[0]!

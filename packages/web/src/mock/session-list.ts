@@ -145,6 +145,7 @@ export function mockQuerySessions(db: MockDb, q: SessionListQuery): Session[] {
   const items = records<SessionData>(db, 'session').filter(
     (s) =>
       (!live || live.has(s.id)) &&
+      (!q.contexts || s.data.meta?.context === true) &&
       (!q.employeeId || s.data.employeeId === q.employeeId) &&
       (!statuses || statuses.includes(s.data.status)) &&
       (!q.rootId || s.data.rootId === q.rootId) &&
