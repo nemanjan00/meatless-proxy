@@ -41,6 +41,29 @@ export function secretStoreContract(name: string, make: (ctx: SecretContractCont
       expect(await r({})).toBe('global-value')
     })
 
+    it("resolves a requester's own secret only for that employee and that person", async () => {
+      await secrets.set('OPENAI_API_KEY', 'employee-value', { type: 'employee', id: 'emp_1' })
+      await secrets.set('OPENAI_API_KEY', 'ana-value', { type: 'requester', employeeId: 'emp_1', contactId: 'con_ana' })
+      const r = (ctx: object) => secrets.resolve(['OPENAI_API_KEY'], ctx).then((x) => x.OPENAI_API_KEY)
+      expect(await r({ employeeId: 'emp_1', requesterId: 'con_ana', projectId: 'p' })).toBe('ana-value')
+      expect(await r({ employeeId: 'emp_1', requesterId: 'con_bo' })).toBe('employee-value')
+      expect(await r({ employeeId: 'emp_1' })).toBe('employee-value')
+      expect(await r({ employeeId: 'emp_2', requesterId: 'con_ana' })).toBeUndefined()
+      expect(await r({ requesterId: 'con_ana' })).toBeUndefined()
+      // Given to no one employee: any employee working for Ana, after her own for that employee.
+      await secrets.set('ANY_KEY', 'ana-any', { type: 'requester', employeeId: '*', contactId: 'con_ana' })
+      expect(await secrets.resolve(['ANY_KEY'], { employeeId: 'emp_2', requesterId: 'con_ana' })).toEqual({ ANY_KEY: 'ana-any' })
+      expect(await secrets.resolve(['ANY_KEY'], { requesterId: 'con_ana' })).toEqual({ ANY_KEY: 'ana-any' })
+      expect(await secrets.resolve(['ANY_KEY'], { employeeId: 'emp_2', requesterId: 'con_bo' })).toEqual({})
+      await secrets.set('T', 'tool-value', { type: 'tool', name: 'env.up' })
+      await secrets.set('T', 'ana-value', { type: 'requester', employeeId: 'emp_1', contactId: 'con_ana' })
+      expect(await secrets.resolve(['T'], { employeeId: 'emp_1', requesterId: 'con_ana', tool: 'env.up' })).toEqual({
+        T: 'tool-value',
+      })
+      await secrets.delete('OPENAI_API_KEY', { type: 'requester', employeeId: 'emp_1', contactId: 'con_ana' })
+      expect(await r({ employeeId: 'emp_1', requesterId: 'con_ana' })).toBe('employee-value')
+    })
+
     it('never leaks secrets from scopes outside the context', async () => {
       await secrets.set('DB_URL', 'postgres://example.invalid/a', { type: 'project', id: 'prj_a' })
       await secrets.set('KEY', 'employee-b-key', { type: 'employee', id: 'emp_b' })
@@ -103,6 +126,9 @@ export function secretStoreContract(name: string, make: (ctx: SecretContractCont
       await expect(secrets.set('A:B', 'v', { type: 'global' })).rejects.toBeInstanceOf(ValidationError)
       await expect(secrets.set('OK', 'v', { type: 'project', id: '' })).rejects.toBeInstanceOf(ValidationError)
       await expect(secrets.set('OK', 'v', { type: 'tool', name: '' })).rejects.toBeInstanceOf(ValidationError)
+      await expect(secrets.set('OK', 'v', { type: 'requester', employeeId: 'e', contactId: '' })).rejects.toBeInstanceOf(
+        ValidationError,
+      )
       expect(await secrets.list()).toEqual([])
     })
 

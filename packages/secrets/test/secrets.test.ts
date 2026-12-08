@@ -10,11 +10,14 @@ describe('scopes', () => {
     expect(scopeKey({ type: 'employee', id: 'emp_1' })).toBe('employee:emp_1')
     expect(scopeKey({ type: 'project', id: 'prj_1' })).toBe('project:prj_1')
     expect(scopeKey({ type: 'tool', name: 'mcp.linear' })).toBe('tool:mcp.linear')
+    expect(scopeKey({ type: 'requester', employeeId: 'emp_1', contactId: 'con_1' })).toBe('requester:emp_1:con_1')
   })
 
   it('orders the scopes of a context from most to least specific', () => {
-    expect(scopesFor({ employeeId: 'e', projectId: 'p', tool: 't' }).map(scopeKey)).toEqual([
+    expect(scopesFor({ employeeId: 'e', projectId: 'p', tool: 't', requesterId: 'c' }).map(scopeKey)).toEqual([
       'tool:t',
+      'requester:e:c',
+      'requester:*:c',
       'project:p',
       'employee:e',
       'global',

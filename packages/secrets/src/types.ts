@@ -5,6 +5,11 @@ export type SecretScope =
   | { type: 'employee'; id: string }
   | { type: 'project'; id: string }
   | { type: 'tool'; name: string }
+  /**
+   * One person's secret for one employee: a key they pasted into a message to it. Used only on their behalf
+   * (in runs they asked for), until it is kept for the employee. `employeeId: '*'`: for any employee.
+   */
+  | { type: 'requester'; employeeId: string; contactId: string }
 
 export interface SecretMeta {
   name: string
@@ -19,6 +24,8 @@ export interface SecretContext {
   employeeId?: string
   projectId?: string
   tool?: string
+  /** The person the work is for: with `employeeId`, their own secrets for that employee apply. */
+  requesterId?: string
 }
 
 export interface SecretStore {
@@ -28,7 +35,7 @@ export interface SecretStore {
   list(): Promise<SecretMeta[]>
   /**
    * Values for the given names in this context. The most specific scope wins:
-   * tool, then project, then employee, then global. Missing names are left out.
+   * tool, then requester, then project, then employee, then global. Missing names are left out.
    */
   resolve(names: string[], ctx: SecretContext): Promise<Record<string, string>>
 }
@@ -56,5 +63,7 @@ export function scopeKey(scope: SecretScope): string {
       return `project:${scope.id}`
     case 'tool':
       return `tool:${scope.name}`
+    case 'requester':
+      return `requester:${scope.employeeId}:${scope.contactId}`
   }
 }
