@@ -5,6 +5,7 @@ import type { Services } from '../services.ts'
 import { clientAddress, principalOf } from '../auth/guard.ts'
 import { RateLimiter } from '../auth/rate-limit.ts'
 import { signInUrl } from '../auth/return-to.ts'
+import { noticePage, sentence } from '../http/notice-page.ts'
 import { jsonBody } from '../http/util.ts'
 import { RESOURCE_PATHS, RESOURCE_SCOPES, type OAuthResource } from './schema.ts'
 import {
@@ -43,9 +44,6 @@ const CORS = {
   'access-control-allow-headers': 'authorization, content-type, mcp-protocol-version',
   'access-control-max-age': '600',
 }
-
-const escapeHtml = (v: string) =>
-  v.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
 
 /**
  * vegan's OAuth authorization server for its MCP servers (docs/spec.md "Signing in apps with OAuth"):
@@ -179,7 +177,12 @@ export function oauthRoutes(s: Services, opts: OAuthRoutesOptions = {}): Hono {
     if (out.kind === 'redirect') return c.redirect(out.url, 302)
     if (out.kind === 'page')
       return c.html(
-        `<!doctype html><meta charset="utf-8"><title>Can't connect this app</title><body style="font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1>Can't connect this app</h1><p>${escapeHtml(out.message)}</p></body>`,
+        noticePage({
+          title: 'Can’t connect this app',
+          tone: 'warning',
+          body: [sentence(out.message), 'Go back to the app and try connecting again, or ask an admin.'],
+          actions: [{ label: 'Open vegan', href: '/' }],
+        }),
         400,
       )
     // Signed in or not, the sign-in route sends the person on to the consent screen (signing them in first).
