@@ -79,4 +79,9 @@ export interface ExternalUser {
    * or `external`, someone from another organisation (Slack Connect).
    */
   outside?: 'guest' | 'external'
+  /**
+   * Their profile picture: a public https URL of an image the user chose themselves (Slack's
+   * `image_192`), never the system's generated placeholder. Absent when they have none.
+   */
+  avatarUrl?: string
 }

@@ -1407,8 +1407,30 @@ When an event's actor handle (`slack:<id>`, `gitlab:<username>`,
   channel doesn't call the API on every message. An event waits at most 1.5 s;
   after that it goes on anonymous and the lookup finishes in the background for
   the next one.
-- **Privacy.** Only the name, the email and the handle are stored. Logs carry
-  ids, never emails. Names from other systems are cut to one short line.
+- **Pictures.** A person's Slack profile picture is their avatar everywhere in
+  the UI (the People page, chat, requesters, managers), initials otherwise.
+  The contact keeps `avatarUrl` (Slack's `image_192`, else `image_72`),
+  `avatarSource: slack` and `avatarFetchedAt`. Only a picture the person chose
+  counts: Slack's generated placeholder (`is_custom_image: false`, a Gravatar
+  fallback) is none, and only https links on Slack's image CDN
+  (`*.slack-edge.com`) are kept. It's filled when a Slack user is matched or
+  created, read again in the background when they show up and it's a week old
+  (one try an hour per person when Slack fails), and a backfill at start and
+  then daily reads the missing or week-old ones for everyone with a Slack
+  handle, one lookup a second, stopping after five failures in a row. The
+  lookups use `users.info` with the deployment's bot token, else an
+  employee's (the `users:read` scope). Systems without pictures (GitLab,
+  Linear) never touch it. The UI loads the image straight from Slack's CDN
+  with no referrer (the CSP allows `img-src https://*.slack-edge.com`) and
+  shows initials while it loads or if it fails. `GET /api/people/avatars`
+  gives every picture by contact id (anyone signed in). An admin can hide a
+  picture (`PATCH /api/people/:id { avatarUrl: null }`) or set another Slack
+  CDN link; either sets `avatarSource: admin`, which is never read from Slack
+  again, until `{ avatarSync: true }` goes back to Slack's (read at once). The
+  person's edit dialog has both.
+- **Privacy.** Only the name, the email, the handle and the profile picture's
+  link are stored. Logs carry ids, never emails. Names from other systems are
+  cut to one short line.
 - **Admins decide the rest** (API; the People page shows it):
   `GET /api/identity/unlinked` lists the users that are unknown or suggested
   (`?status=all` for every status: `unknown`, `suggested`, `created`, `linked`,

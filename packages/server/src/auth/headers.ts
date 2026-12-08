@@ -2,12 +2,16 @@ import type { MiddlewareHandler } from 'hono'
 import type { Config } from '../config.ts'
 import { previewFrameSources } from '../previews/origins.ts'
 
+/** Where people's profile pictures are loaded from: Slack's image CDN (`avatars.slack-edge.com`, `ca.slack-edge.com`). */
+export const AVATAR_IMAGE_SOURCES = ['https://*.slack-edge.com']
+
 type HeaderConfig = Pick<Config, 'PREVIEW_DOMAIN' | 'PREVIEW_PORT' | 'PUBLIC_URL'>
 
 /**
  * The Content-Security-Policy of the web UI: everything from our own origin
  * (the fonts are bundled, so no font CDN), inline styles (component
- * libraries set them), no framing of the UI anywhere, and frames only from
+ * libraries set them), people's profile pictures from Slack's image CDN
+ * (`AVATAR_IMAGE_SOURCES`), no framing of the UI anywhere, and frames only from
  * live previews: `https://*.<PREVIEW_DOMAIN>`, or the harness's host on
  * `PREVIEW_PORT` without a domain (from `PUBLIC_URL`, else the request's
  * `host` and scheme).
@@ -33,7 +37,7 @@ export function contentSecurityPolicy(
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self' data:",
-    "img-src 'self' data: blob:",
+    `img-src 'self' data: blob: ${AVATAR_IMAGE_SOURCES.join(' ')}`,
     `connect-src ${connect.join(' ')}`,
     `frame-src ${frames.join(' ')}`,
     "frame-ancestors 'none'",

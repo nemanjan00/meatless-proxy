@@ -7,6 +7,7 @@ import type { Records } from '@mp/records'
 import type { SecretStore } from '@mp/secrets'
 import type { Sessions } from '@mp/sessions'
 import type { ToolHandler, ToolRegistry } from '@mp/tools'
+import { type AvatarSync, createAvatarSync } from './avatars.ts'
 import { createIdentityResolver, defineIdentityKinds, type IdentityResolver } from './identity.ts'
 import type { IdentityLookup } from './identity-lookups.ts'
 import { createInstance, InstanceCache, type IntegrationInstance } from './instances.ts'
@@ -21,6 +22,7 @@ export { INTEGRATION_SPECS, type IntegrationSpec } from './specs.ts'
 export { identityRoutes } from './identity-routes.ts'
 export type { IdentityLookup } from './identity-lookups.ts'
 export type { IdentityResolver, ResolvedUser } from './identity.ts'
+export { ADMIN_AVATAR_SOURCE, type AvatarSync, defineAvatarFields } from './avatars.ts'
 export type { IntegrationInstance } from './instances.ts'
 export {
   createGithubHookProvisioning,
@@ -108,6 +110,8 @@ export interface Integrations {
   handleWebhook(name: string, employeeRef: string | undefined, req: WebhookRequest): Promise<WebhookResponse>
   /** Integration users to contacts: actors and mentions of incoming events (./identity.ts). */
   readonly identity: IdentityResolver
+  /** Contacts' profile pictures from the integrations' directories (Slack): backfill and refresh (./avatars.ts). */
+  readonly avatars: AvatarSync
   /** Resolves when every webhook ingest in progress has finished (tests, shutdown). */
   idle(): Promise<void>
   close(): Promise<void>
@@ -164,6 +168,14 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
   )
   const lookupOf = (spec: IntegrationSpec) => opts.identityLookups?.[spec.name] ?? spec.identity
   const instanceFor = (spec: IntegrationSpec, employeeId: string | undefined) => cache.get(spec, employeeId)
+  const avatars = createAvatarSync({
+    directory: deps.directory,
+    clock: deps.clock,
+    logger: logger.child({ component: 'avatars' }),
+    specs,
+    lookupOf,
+    instanceFor,
+  })
 
   // ── Tools: definitions from an instance with placeholder secrets, calls to the caller's instance ──
   const toolNames: string[] = []
@@ -356,6 +368,7 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
     },
     handleWebhook,
     identity,
+    avatars,
     async idle() {
       while (pending.size) await Promise.all([...pending])
       await identity.idle()

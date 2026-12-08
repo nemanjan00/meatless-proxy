@@ -41,6 +41,8 @@ export interface FakeUser {
   email?: string
   is_bot?: boolean
   tz?: string
+  /** Extra profile fields (`image_192`, `is_custom_image`), merged into `profile`. */
+  profile?: Record<string, unknown>
 }
 /** A file shared in the fake workspace; `url` overrides its download URL. */
 export interface FakeFile {
@@ -498,6 +500,7 @@ function userJson(u: FakeUser) {
       display_name: u.name,
       ...(u.email ? { email: u.email } : {}),
       title: '',
+      ...u.profile,
     },
   }
 }

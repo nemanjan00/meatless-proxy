@@ -131,8 +131,17 @@ export function seedKnowledge(db: MockDb, at: (minutesAgo: number) => string) {
       { system: 'gitlab', id: 'bsmith' },
     ],
   })
-  patch(CON.chen, { kind: 'person', access: 'member', handles: [{ system: 'slack', id: 'U0CHEN' }] })
-  patch(CON.dana, { kind: 'person', access: 'admin', handles: [{ system: 'slack', id: 'U0DANA' }] })
+  // Profile pictures from Slack: inline images in the mock, so nothing loads from the network.
+  const fetched = { avatarSource: 'slack', avatarFetchedAt: '2026-01-05T09:00:00.000Z' }
+  patch(CON.ana, { avatarUrl: mockAvatar('#5e6ad2', '#f0bf00'), ...fetched })
+  patch(CON.chen, {
+    kind: 'person',
+    access: 'member',
+    handles: [{ system: 'slack', id: 'U0CHEN' }],
+    avatarUrl: mockAvatar('#27a644', '#4ea7fc'),
+    ...fetched,
+  })
+  patch(CON.dana, { kind: 'person', access: 'admin', handles: [{ system: 'slack', id: 'U0DANA' }], ...fetched })
   patch(CON.eli, { kind: 'person', access: 'viewer' })
   for (const id of [CON.billingBot, CON.infraBot, CON.supportBot]) patch(id, { kind: 'ai' })
   put<PersonRecordData>('contact', CON.farah, [
@@ -584,4 +593,10 @@ export function seedKnowledge(db: MockDb, at: (minutesAgo: number) => string) {
     },
   )
   db.kinds = kinds
+}
+
+/** A made-up profile picture: a head and shoulders on a background, as an inline SVG (no network in the mock). */
+function mockAvatar(bg: string, fg: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${bg}"/><circle cx="32" cy="25" r="12" fill="${fg}"/><ellipse cx="32" cy="60" rx="22" ry="17" fill="${fg}"/></svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
 }
