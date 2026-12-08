@@ -185,6 +185,8 @@ its working directory, so a chart it saves is a file it can share.
 | `SANDBOX_IDLE_MINUTES` | 15 | idle kernels, then containers, are stopped |
 | `FILES_DIR` | `<DATA_DIR>/files` | where employee files live, one directory per employee |
 | `FILES_VOLUME` | none | the named volume mounted at `FILES_DIR` (`mp-files`); with it, sandboxes mount the employee's files instead of copying them |
+| `FILES_TMP_TTL_DAYS` | 7 | days a file under an employee's `/tmp` lives after its last change (unless `fs.write` gave it its own `expiresIn`) |
+| `FILES_TMP_SWEEP_MINUTES` | 10 | how often expired `/tmp` files are deleted |
 
 Network access follows each employee's **network** setting, on its page:
 

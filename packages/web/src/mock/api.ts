@@ -50,7 +50,7 @@ import { createMockSetupApi } from './setup.ts'
 import { createMockMcpApi } from './mcp.ts'
 import { createMockWebhooksApi } from './webhooks.ts'
 import { createMockAttachmentsApi } from './attachments.ts'
-import { mockFileUrl, mockSniff } from './files.ts'
+import { mockExpiry, mockFileUrl, mockSniff } from './files.ts'
 import { createMockProjectsApi } from './projects.ts'
 import { createMockProceduresApi } from './procedures.ts'
 import { createMockKnowledgeApi } from './knowledge.ts'
@@ -1223,6 +1223,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
             updatedAt: f.updatedAt,
             version: f.version,
             ...(p.startsWith('/shared/') ? { shared: { ownerEmployeeId: mockId('emp', 2), permission: 'read' as const } } : {}),
+            ...mockExpiry(f),
           })
       }
       return delay(
@@ -1231,7 +1232,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
     },
     readFile: (employeeId, p) => {
       const f = db.files.get(employeeId)?.get(p)
-      return f ? delay({ ...f, ...mockSniff(f) }) : fail(notFound('file'))
+      return f ? delay({ ...f, ...mockSniff(f), ...mockExpiry(f) }) : fail(notFound('file'))
     },
     fileUrl: (employeeId, p) => mockFileUrl(db.files.get(employeeId)?.get(p)),
     writeFile: (employeeId, p, content, version, opts = {}) => {
@@ -1253,7 +1254,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
         return fail(new ApiRequestError(409, 'conflict', `${p} changed`, prev ? { version: prev.version } : undefined))
       const next = { path: p, content, encoding, size, version: (prev?.version ?? 0) + 1, updatedAt: iso() }
       files.set(p, next)
-      return delay({ ...next, ...mockSniff(next) })
+      return delay({ ...next, ...mockSniff(next), ...mockExpiry(next) })
     },
 
     secrets: () => delay(db.secrets),

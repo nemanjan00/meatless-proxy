@@ -2583,6 +2583,24 @@ repository.
   deleting a path through the harness moves or removes its grants. A grant
   whose path no longer exists is dangling: it's ignored (in listings and in
   sandbox mounts) until the path is back.
+- **Expiring `/tmp`.** Files under `/tmp` are for what people need only
+  briefly: scratch output, exports, one-off files such as a CSV sent in a
+  thread. Each expires a set time after its last change (`FILES_TMP_TTL_DAYS`,
+  7 days by default), or at the time the write that made it asked for
+  (`fs.write { expiresIn: "2 hours" }`, a minute to 400 days; only under
+  `/tmp`). A later write without `expiresIn` puts the file back on the default.
+  The default needs no state (it is the modification time plus the TTL); a
+  lifetime of its own is an `fs_expiry` record for that file and that version,
+  so a file code rewrites falls back to the default. Lifetimes follow moves
+  within `/tmp`, a file moved into `/tmp` gets the default from the move, and
+  one moved out no longer expires. A sweep (a repeatable queue job every
+  `FILES_TMP_SWEEP_MINUTES`, 10 by default, so one instance sweeps at a time)
+  deletes expired files with their grants, publishing `file.changed` deletes,
+  and then empty directories under `/tmp` as old as the TTL. It never follows
+  symbolic links (a `/tmp` that is a link is skipped), keeps a file written
+  since it looked, and skips what another sweep deleted first. `fs.list`,
+  `fs.read` and `fs.write` show each tmp file's `expiresAt`, and so do the API
+  and the web UI's file browser ("expires in 3 days").
 - **Versions.** A file's version is its modification time, and a write can be
   made conditional on it (compare-and-swap), so two editors can't overwrite
   each other silently. There is no content history yet; it can come later, for
@@ -2622,7 +2640,7 @@ repository.
 |---------------|---------------------------------------------------------|
 | fs.list       | list a directory (own files and `/shared`)              |
 | fs.read       | read a file                                             |
-| fs.write      | write a file (binary files, e.g. a PNG, as base64 with `encoding: 'base64'`) |
+| fs.write      | write a file (binary files, e.g. a PNG, as base64 with `encoding: 'base64'`; `expiresIn` for a file under `/tmp`) |
 | fs.move / fs.delete | move or delete a file                             |
 | fs.share      | share a file or directory with an employee or person   |
 

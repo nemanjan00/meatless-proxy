@@ -300,7 +300,14 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
   const skills = createSkills({ records })
   // Employee files live on disk (the files volume); only sharing grants are records.
   const fileStorage = o.fileStorage ?? directoryStorage({ root: config.FILES_DIR })
-  const files = createFiles({ records, storage: fileStorage, bus })
+  const files = createFiles({
+    records,
+    storage: fileStorage,
+    bus,
+    clock,
+    tmpTtlMs: config.FILES_TMP_TTL_DAYS * 86_400_000,
+    logger: logger.child({ component: 'files' }),
+  })
   await migrateFileRecords({ records: store.records, storage: fileStorage, logger: logger.child({ component: 'files' }) })
   // Work from direct messages is private: marked when it happens (src/private-work.ts).
   const privacy = { records, logger: logger.child({ component: 'privacy' }) }

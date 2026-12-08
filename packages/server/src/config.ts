@@ -158,6 +158,10 @@ export const configSchema = z.object({
     ),
   /** Employee files: `<FILES_DIR>/<employeeId>/<path>`. Default `<DATA_DIR>/files`. */
   FILES_DIR: optStr,
+  /** Days a file under an employee's `/tmp` lives after its last change, unless a write asked otherwise (fs.write expiresIn). */
+  FILES_TMP_TTL_DAYS: numOr(7).refine((v) => v > 0, 'must be more than 0'),
+  /** Minutes between sweeps that delete expired files under `/tmp` (one instance sweeps at a time). */
+  FILES_TMP_SWEEP_MINUTES: numOr(10).refine((v) => v >= 1, 'must be at least 1'),
   /**
    * The named Docker volume mounted at FILES_DIR (compose: `mp-files`). With it, code.run sandboxes mount
    * each employee's directory of it (volume subpaths, Docker Engine 26+) instead of copying files.
@@ -540,7 +544,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
     docker: c.DOCKER_ENABLED ? { namePrefix: c.DOCKER_NAME_PREFIX } : false,
     defaultEgress: c.DEFAULT_EGRESS.length ? c.DEFAULT_EGRESS : 'none',
     directNetwork: c.DOCKER_DIRECT_NETWORK,
-    files: { dir: c.FILES_DIR, volume: c.FILES_VOLUME ?? null },
+    files: { dir: c.FILES_DIR, volume: c.FILES_VOLUME ?? null, tmpTtlDays: c.FILES_TMP_TTL_DAYS },
     vision: c.MODEL_VISION,
     cacheMarkers: cacheMarkersOn(c),
     context: {

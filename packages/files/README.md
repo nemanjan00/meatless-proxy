@@ -30,6 +30,21 @@ add it later.
   `storage` (the `FileStorage`).
 - `forEmployee(employeeId)` and `forContact(contactId)` (a person: only `/shared` paths) return the same operations bound to a reader.
 - Every write, move and delete publishes `FILE_CHANGED` (`file.changed`): `{ ownerEmployeeId, op, path, from?, actor? }`.
+- **Expiring `/tmp`** (`src/tmp.ts`): files under `/tmp` expire `tmpTtlMs` (deps, default `DEFAULT_TMP_TTL_MS`, 7 days)
+  after their last modification, and `DirEntry`/`FileView` carry `expiresAt`. `write(…, { expiresInMs })` (only under
+  `/tmp`, a minute to 400 days) gives that version of the file its own lifetime, kept as an `fs_expiry` (`fex_`) record
+  keyed `<owner>:<path>` with the file version it was set for: when the version differs (code rewrote the file) the
+  default applies again, and a write without `expiresInMs` removes it. Moves carry lifetimes within `/tmp`, give a file
+  moved in the default from the move (not from an old modification time), and drop them for a file moved out; deletes
+  drop them. `sweepTmp({ owners, now? })` deletes expired files with their grants and their records, publishing
+  `FILE_CHANGED` deletes (actor `system:files.tmp-sweep`), then empty directories under `/tmp` older than the TTL
+  (deleted without `recursive`, so one written into meanwhile stays), and records whose file is gone. It is safe to
+  run concurrently: each file is stat'ed again right before it is deleted and kept if its version changed, and what
+  another sweep deleted first (`NotFoundError`) is skipped. Storage never lists links, and a `/tmp` that is a link
+  isn't a directory, so a sweep never leaves the owner's `/tmp`.
+  Why a record and not a sidecar file: a sidecar would be read-modify-written by several instances (needing a lock),
+  show up in sandbox mounts, and could be edited by code; records are keyed, transactional, and only exist for files
+  with a lifetime of their own. Files on the default need nothing.
 - Path helpers: `normalizePath` (absolute POSIX, rejects `..`, backslashes, control characters), `isWithin`, `ancestors`, ...
 - **One path convention:** `employeePath(p)` maps how code.run names files to the fs tools' form: `/work/files/<p>`, `/<p>`
   and `<p>` are the same file (`/<p>`), and `/work/shared/<owner>/<p>` is `/shared/<owner>/<p>` (`SANDBOX_FILES_DIR`,
@@ -49,7 +64,7 @@ than the replaced file's), `list`, `walk`, `delete`, `move`, and optional `local
 (for mounting into containers). Paths are an owner's absolute paths; owners are single path segments.
 
 - `memoryStorage()`: in memory, for tests.
-- `directoryStorage({ root })`: `<root>/<owner>/<path>` on disk. `..` is refused and symbolic links are never followed:
+- `directoryStorage({ root })`: `<root>/<owner>/<path>` on disk. An empty directory is deleted without `recursive`. `..` is refused and symbolic links are never followed:
   a path through a link is `DeniedError`, links inside the tree are neither listed nor read, writing over one replaces
   the link. Writes go to a `.mp-tmp-*` file in the same directory (never listed) and are renamed into place. Empty
   directories left by deletes and moves are removed.
@@ -86,6 +101,8 @@ newer and kept). The server runs it at every start.
 
 ## Tests
 
+`test/tmp.test.ts` (`/tmp` expiry on both storages: the default TTL, lifetimes per file, rewrites by code, moves,
+deletes, grants, a write racing the sweep, concurrent sweeps, links out of `/tmp`, empty directories),
 `test/storage.test.ts` (the contract against both storages; links out of the root, an owner directory that is a link,
 temporary files, cleanup), `test/files.test.ts` (the service on both storages: own files, base64, compare-and-swap,
 files written by code, change events, moves, deletes, sharing and permissions, grants following moves and deletes,

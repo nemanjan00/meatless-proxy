@@ -56,6 +56,19 @@ export function agoPhrase(iso: string | null | undefined, now: number = Date.now
   return t === '—' ? t : `on ${t}`
 }
 
+/** When something expires, as a phrase: "expires in 3 days", "expires in 5 hours", "expires in a minute", "expires soon". */
+export function expiresPhrase(iso: string | null | undefined, now: number = Date.now()): string {
+  const t = iso ? Date.parse(iso) : Number.NaN
+  if (Number.isNaN(t)) return ''
+  const m = Math.round((t - now) / 60_000)
+  if (m < 1) return 'expires soon'
+  const unit = (n: number, one: string) => (n === 1 ? `${one === 'hour' ? 'an' : 'a'} ${one}` : `${n} ${one}s`)
+  if (m < 60) return `expires in ${unit(m, 'minute')}`
+  const h = Math.round(m / 60)
+  if (h < 48) return `expires in ${unit(h, 'hour')}`
+  return `expires in ${unit(Math.round(h / 24), 'day')}`
+}
+
 /** Duration between two timestamps, e.g. `1m 20s`. */
 export function duration(fromIso: string | undefined, toIso?: string, now: number = Date.now()): string {
   if (!fromIso) return '—'

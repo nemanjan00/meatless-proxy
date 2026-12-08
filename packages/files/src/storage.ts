@@ -35,7 +35,10 @@ export interface FileStorage {
   list(owner: string, dir: string): Promise<StoredStat[]>
   /** Every file under `dir` (default `/`), recursively, sorted by path. Directories aren't listed. */
   walk(owner: string, dir?: string): Promise<StoredStat[]>
-  /** Deletes a file, or a directory with `recursive`. `NotFoundError` when missing, `ValidationError` for a directory without it. */
+  /**
+   * Deletes a file, or a directory with `recursive` (an empty directory goes without it). `NotFoundError` when
+   * missing, `ValidationError` for a directory with something in it and no `recursive`.
+   */
   delete(owner: string, path: string, opts?: { recursive?: boolean }): Promise<void>
   /**
    * Moves a file or a directory within one owner. `NotFoundError` when `from` is missing,
