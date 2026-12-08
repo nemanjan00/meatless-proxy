@@ -13,7 +13,7 @@ import {
 import { LABEL_SANDBOX } from '@mp/sandbox'
 import { createRedactor } from '@mp/secrets'
 import type { Run, Session } from '@mp/sessions'
-import { DEFAULT_ENV_PROFILES, type EnvProfile } from '@mp/stdlib'
+import { DEFAULT_ENV_PROFILES, type EnvProfile, filesLink } from '@mp/stdlib'
 import type { Actor } from '@mp/store'
 import { Hono, type MiddlewareHandler } from 'hono'
 import type { UpgradeWebSocket } from 'hono/ws'
@@ -421,7 +421,7 @@ export class EnvironmentViews {
         source: `${employee?.data.name ?? 'the employee'}'s files`,
         mode: 'rw',
         persists: true,
-        browse: `/files?employee=${encodeURIComponent(employeeId)}&path=/`,
+        browse: filesLink(employeeId, '/', true),
       })
     for (const sh of Array.isArray(meta.shared) ? meta.shared : []) {
       if (typeof sh?.owner !== 'string' || typeof sh.path !== 'string') continue
@@ -435,7 +435,7 @@ export class EnvironmentViews {
         persists: true,
         ...(employeeId
           ? {
-              browse: `/files?employee=${encodeURIComponent(employeeId)}&path=${encodeURIComponent(`/shared/${sh.owner}${sub}`)}`,
+              browse: filesLink(employeeId, `/shared/${sh.owner}${sub}`, true),
             }
           : {}),
         ...(owner ? { owner: { id: owner.id, name: owner.data.name } } : {}),

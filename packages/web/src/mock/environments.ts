@@ -16,6 +16,7 @@ import {
   type SessionData,
 } from '@mp/api'
 import { CON, EMP, type MockDb, SES } from './data.ts'
+import { filesHref } from '../lib/files.ts'
 
 /** What the environments mock borrows from the mock API. */
 export interface MockEnvironmentsHelpers {
@@ -513,7 +514,7 @@ function mountsOf(
       source: `${employee.name}'s files`,
       mode: 'rw',
       persists: true,
-      browse: `/files?employee=${encodeURIComponent(employee.id)}&path=/`,
+      browse: filesHref(employee.id, '/', true),
     })
   for (const sh of e.shared ?? []) {
     const name = nameOf(sh.owner) ?? sh.owner
@@ -523,7 +524,7 @@ function mountsOf(
       source: `${name}'s ${sh.path}`,
       mode: sh.writable ? 'rw' : 'ro',
       persists: true,
-      ...(employee ? { browse: `/files?employee=${encodeURIComponent(employee.id)}&path=/shared/${sh.owner}${sh.path}` } : {}),
+      ...(employee ? { browse: filesHref(sh.owner, sh.path, true) } : {}),
       owner: { id: sh.owner, name },
     })
   }

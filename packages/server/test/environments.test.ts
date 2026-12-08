@@ -149,6 +149,9 @@ describe('GET /api/environments', () => {
     })
     const [o] = (await t.req('GET', '/api/environments')).body.items.filter((x: any) => x.envId === orphanEnv)
     expect(o).toMatchObject({ session: null, canStop: true })
+    // A viewer reads the environment but gets no Stop: only admins and the session's requester (a member) do.
+    const [v] = (await t.req('GET', `/api/environments?sessionId=${deskSession}`, undefined, vic.headers)).body.items
+    expect(v).toMatchObject({ envId: deskEnv, canStop: false, canControl: false })
   })
 
   it('filters by employee, session and desktop', async () => {
