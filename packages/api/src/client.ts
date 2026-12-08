@@ -814,7 +814,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...limitsMethods(call),
     ...activityMethods(call),
     ...feedbackMethods(call),
-    ...artifactsMethods(call),
+    ...artifactsMethods(call, base),
     ...modelsMethods(call),
     ...knowledgeMethods(call),
     ...environmentsMethods(call),
