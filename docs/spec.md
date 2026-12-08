@@ -4988,8 +4988,11 @@ All of these update live over the WebSocket.
   (admins and themselves), **Sign-in link**, and **Deactivate** / **Reactivate**
   (admins, with a confirmation).
 - Everyone reads the directory; members edit people's profiles (not AI
-  employees or agents); admins add people, change access, send sign-in links
-  and deactivate; admins and the person decide on suggestions about them. The
+  employees or agents), but not someone else's email or handles: those are
+  how a person signs in and who they are in integrations, so only admins and
+  the person themself change them (on the generic records API, admins only,
+  and only admins add or delete contacts there); admins add people, change
+  access, send sign-in links and deactivate; admins and the person decide on suggestions about them. The
   API is `GET/POST /api/people`, `GET/PATCH /api/people/:id`, `POST
   /api/people/:id/{sign-in-link,deactivate,reactivate}` and `POST
   /api/people/:id/suggestions/:suggestionId/{accept,reject}`.

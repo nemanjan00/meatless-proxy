@@ -185,6 +185,10 @@ export const GUARD_RULES: GuardRule[] = [
   // Knowledge edits: members for knowledge kinds; employees, triggers, limits, settings: admins.
   // A session's document and title are knowledge too (its other fields, e.g. its tools, are not: see api.ts).
   { method: 'PATCH', path: '/api/records/session/:id', need: 'member' },
+  // Adding and removing people is for admins (as on /api/people): a contact is who signs in and who is heard in
+  // integrations. Members edit people's profiles, not their email or handles (checked by the handler, src/http/api.ts).
+  { method: 'POST', path: '/api/records/contact', need: 'admin' },
+  { method: 'DELETE', path: '/api/records/contact/:id', need: 'admin' },
   { method: 'POST', path: '/api/records/:kind', need: knowledge },
   { method: 'PATCH', path: '/api/records/:kind/:id', need: knowledge },
   { method: 'DELETE', path: '/api/records/:kind/:id', need: knowledge },

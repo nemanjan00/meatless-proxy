@@ -166,6 +166,29 @@ export function apiRoutes(deps: ApiDeps): Hono {
       throw new DeniedError("members can edit a session's document and title only")
   }
 
+  /**
+   * A contact's identity through the generic records API: how they sign in (email), who they are in integrations
+   * (handles) and what kind of contact they are. A member who changed another's would sign in or be heard as them, and
+   * this path skips the directory's checks, so only admins change them here (people change their own on /api/people).
+   * Members edit people's other fields, never AI employees' or agents' contacts. The form sends every field: unchanged
+   * ones pass.
+   */
+  const guardContactIdentity = (c: Context, current: StoredRecord | null, data: Record<string, unknown>) => {
+    if (principalOf(c).access === 'admin' || current?.kind !== 'contact') return
+    const d = current.data as { kind?: string; email?: string; handles?: { system: string; id: string }[] }
+    if ((d.kind ?? 'person') !== 'person') throw new DeniedError('only admins edit AI employees and agents')
+    const handleKey = (v: unknown) =>
+      (Array.isArray(v) ? v : [])
+        .map((h) => `${(h as { system?: unknown })?.system}\0${(h as { id?: unknown })?.id}`)
+        .sort()
+        .join('\n')
+    const changed =
+      ('email' in data && String(data.email ?? '').toLowerCase() !== String(d.email ?? '').toLowerCase()) ||
+      ('handles' in data && handleKey(data.handles) !== handleKey(d.handles)) ||
+      ('kind' in data && (data.kind ?? 'person') !== (d.kind ?? 'person'))
+    if (changed) throw new DeniedError("only admins change a contact's email, handles or kind (how they sign in)")
+  }
+
   /** An employee's network setting is checked here too: the generic records API bypasses the directory. */
   const checkNetwork = (kind: string, data: Record<string, unknown>) => {
     // A project's branch pattern must keep whose a branch is provable (the push policy depends on it).
@@ -236,7 +259,7 @@ export function apiRoutes(deps: ApiDeps): Hono {
     // Who merges into a local project follows from it (src/local-projects/access.ts): admins only re-point it.
     if (kind === 'project' && 'repositories' in body.data)
       await assertLocalReposUnchanged(s, principalOf(c), id, (body.data as Record<string, unknown>).repositories)
-    await requireVisible(c, await s.records.get(kind, id))
+    guardContactIdentity(c, await requireVisible(c, await s.records.get(kind, id)), body.data as Record<string, unknown>)
     const patch: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(body.data as Record<string, unknown>)) patch[k] = v === null ? undefined : v
     try {
