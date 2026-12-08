@@ -6,6 +6,7 @@ import { wireBudgetAlerts } from './budget-alerts.ts'
 import { asEmployee } from './git-store.ts'
 import { wireMcpAlerts } from './mcp-servers/index.ts'
 import { startScheduler } from './scheduler.ts'
+import { startHousekeeping } from './housekeeping/index.ts'
 import { startAttachmentCleanup } from './attachments.ts'
 import { startTmpSweeper } from './files-tmp.ts'
 import { startDescribeWorker } from './image-descriptions.ts'
@@ -77,6 +78,8 @@ export function startWorkers(s: Services): Workers {
   handles.push(startScheduler(s), ...(alerts ? [alerts] : []))
   handles.push(startAttachmentCleanup(s.attachments, log))
   handles.push(startTmpSweeper(s))
+  // Dreaming and the review (src/housekeeping): the tick runs even when both are off, for runs started by hand.
+  handles.push(startHousekeeping(s))
   handles.push(startDescribeWorker(s.queue, s.attachments, s.describer, log))
   // A runtime MCP server that needs a new sign-in is an alert too (src/mcp-servers/alerts.ts).
   if (alerts) {

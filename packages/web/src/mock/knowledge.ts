@@ -385,12 +385,17 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
     ...skillSources,
     // ── Memory ──
     memories: (q = {}) => {
-      const rows = all<MemoryRecordData>('memory')
+      const everything = all<MemoryRecordData>('memory')
         .map((m) => ({ m, item: memItem(m), about: aboutOf(m) }))
         .filter((r) => canSee(peopleOf(r.about)))
+      // Archived memories (dreaming's merges) are left out of the facets, and of the list unless asked for.
+      const rows = everything.filter((r) => !r.m.data.archived)
       const words = (q.text ?? '').toLowerCase().split(/\s+/).filter(Boolean)
-      const shown = rows.filter(({ m, item }) => {
+      const archived = q.archived ?? 'exclude'
+      const shown = everything.filter(({ m, item }) => {
         const d = m.data
+        if (archived === 'exclude' && d.archived) return false
+        if (archived === 'only' && !d.archived) return false
         if (q.employeeId === 'shared' ? !!d.employeeId : q.employeeId && d.employeeId !== q.employeeId) return false
         if (q.kind && d.kind !== q.kind) return false
         if (q.about && !item.about.some((a) => a.id === q.about)) return false
@@ -428,6 +433,7 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
             .map(([id, n]) => ({ ...person(id)!, count: n }))
             .filter((t) => t.kind === 'person')
             .sort(byName),
+          archived: everything.length - rows.length,
         },
       })
     },
@@ -481,6 +487,17 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
       const m = visibleMemory(id)
       if (!m) return fail(404, 'not_found', `memory ${id} not found`)
       return delay(memDetail(write<MemoryRecordData>('memory', id, { ...m.data, verified: iso() })))
+    },
+    restoreMemory: (id) => {
+      const m = visibleMemory(id)
+      if (!m) return fail(404, 'not_found', `memory ${id} not found`)
+      if (!canChange(peopleOf(aboutOf(m)))) return fail(403, 'denied', 'members change memories')
+      if (!m.data.archived) return delay(memDetail(m))
+      const { archived, ...rest } = m.data
+      const note = `Restored from the archive (it was archived: ${archived.reason})`
+      return delay(
+        memDetail(write<MemoryRecordData>('memory', id, { ...rest, correction: { note, contactId: me.id, at: iso() } })),
+      )
     },
     forgetMemory: (id) => {
       const m = visibleMemory(id)

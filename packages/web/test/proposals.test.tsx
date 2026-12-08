@@ -24,11 +24,11 @@ describe('proposals list', () => {
   it('shows what waits for approval, with held items, and everything under All', async () => {
     renderAt('/proposals')
     const rows = await screen.findAllByTestId('proposal-row')
-    expect(rows).toHaveLength(3)
+    expect(rows).toHaveLength(4)
     expect(within(rows[0]!).getByText('New employee: Goal Coach')).toBeInTheDocument()
     expect(within(rows[0]!).getByText('3 held')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: 'All' }))
-    await waitFor(() => expect(screen.getAllByTestId('proposal-row')).toHaveLength(4))
+    await waitFor(() => expect(screen.getAllByTestId('proposal-row')).toHaveLength(5))
   })
 
   it('a member sees only what they asked for, as My requests', async () => {

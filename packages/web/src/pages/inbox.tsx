@@ -10,6 +10,7 @@ import {
   MessageSquareReply,
   ShieldCheck,
   Siren,
+  Sparkles,
   Stamp,
   X,
 } from 'lucide-react'
@@ -33,6 +34,7 @@ const TYPE: Record<InboxItem['type'], { icon: typeof Inbox; label: string; color
   waiting: { icon: CirclePause, label: 'Waiting', color: 'var(--status-waiting)' },
   review: { icon: ShieldCheck, label: 'Review', color: 'var(--indigo)' },
   limit: { icon: Gauge, label: 'Limit', color: 'var(--orange)' },
+  housekeeping: { icon: Sparkles, label: 'Housekeeping', color: 'var(--indigo)' },
 }
 
 export { inboxHref }

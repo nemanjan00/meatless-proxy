@@ -178,7 +178,8 @@ describe('pages against the mock API', () => {
 
   it('Inbox lists items', async () => {
     renderAt('/inbox')
-    expect((await screen.findAllByTestId('inbox-item')).length).toBe(9) // 6, and 3 proposals waiting for approval (mock/proposals.ts)
+    // 6, 4 proposals waiting for approval (mock/proposals.ts) and a housekeeping review (mock/housekeeping.ts)
+    expect((await screen.findAllByTestId('inbox-item')).length).toBe(11)
   })
 
   it('Inbox marks everything read, and clears', async () => {

@@ -7,6 +7,7 @@ import { CopyButton } from '@/components/copy.tsx'
 import { ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { EmployeeProjects } from '@/components/employee-projects.tsx'
 import { EmployeeIntegrationsSection } from '@/components/integration-setup.tsx'
+import { HousekeepingSection } from '@/components/housekeeping.tsx'
 import { HandleLink } from '@/components/links.tsx'
 import { McpServers } from '@/components/mcp-servers.tsx'
 import { Webhooks } from '@/components/webhooks.tsx'
@@ -294,6 +295,10 @@ export function EmployeePage() {
           <McpServers employeeId={e.id} />
           {/* Its own webhooks (admins; nothing for others). */}
           <Webhooks employeeId={e.id} />
+          {/* Dreaming and the review, what they did and the proposals they left (admins; nothing for others). */}
+          <div data-assistant-target="employee-housekeeping">
+            <HousekeepingSection employeeId={e.id} />
+          </div>
         </div>
       )}
     </Page>

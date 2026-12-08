@@ -5,6 +5,8 @@ import {
   type CreateEmployeeBody,
   type EmployeePresetInfo,
   type EmployeeSetup,
+  type MemoryCleanupEdit,
+  type MemoryCleanupPayload,
   type InstallSkillBody,
   type ProposalDetail,
   type ProposalsApi,
@@ -13,6 +15,8 @@ import {
   type SkillDetail,
 } from '@mp/api'
 import { CHN, CON, EMP, type MockDb, mockId, PRO } from './data.ts'
+import { MOCK_HK_RUN } from './housekeeping.ts'
+import { MOCK_MEM } from './data.ts'
 
 /**
  * Proposals for the mock API (the server: packages/server/src/proposals): a pending new employee an HR
@@ -38,6 +42,7 @@ export const PRP = {
   billingChange: mockId('prp', 2),
   standup: mockId('prp', 3),
   lunchSkill: mockId('prp', 4),
+  cleanup: mockId('prp', 5),
 }
 
 /** The built-in presets, as the server lists them (packages/stdlib/src/employee-presets.ts). */
@@ -186,7 +191,48 @@ function seed(db: MockDb): ProposalDetail[] {
       held: [],
       heldCount: 0,
     },
+    // Dreaming's cleanup for Support Bot: an over-broad rule it won't archive without an admin.
+    {
+      id: PRP.cleanup,
+      type: 'memory.cleanup',
+      state: 'pending',
+      title: 'Memory cleanup for Support Bot: 1 change',
+      summary:
+        'Dreaming reviewed Support Bot’s memories and found 1 thing it won’t change without an admin: rules that limit what it does, conflicts and calls it isn’t sure of. Keep the edits you agree with and approve.',
+      createdAt: ago(db, 9 * 60),
+      updatedAt: ago(db, 9 * 60),
+      requester: { id: CON.supportBot, name: 'Support Bot' },
+      requesterAccess: 'admin',
+      proposedBy: { employee: { id: EMP.support, name: 'Support Bot' }, sessionId: '', system: 'dreaming' },
+      target: { kind: 'employee', id: EMP.support, name: 'Support Bot' },
+      payload: { employeeId: EMP.support, runId: MOCK_HK_RUN.dreaming, edits: [cleanupEdit] } as unknown as EmployeeSetup,
+      memoryCleanup: {
+        edits: [cleanupEdit],
+        memories: {
+          [MOCK_MEM.overbroad]: {
+            summary: 'Never answer billing questions in #support.',
+            content: 'Someone said “billing has its own channel” once in a thread.',
+            kind: 'feedback',
+            archived: false,
+            updatedAt: ago(db, 5 * 24 * 60),
+          },
+        },
+      },
+      held: [],
+      heldCount: 0,
+      names: {},
+    },
   ]
+}
+
+/** The one edit of the mock cleanup proposal. */
+const cleanupEdit: MemoryCleanupEdit = {
+  op: 'archive',
+  memoryId: MOCK_MEM.overbroad,
+  finding: 'overbroad',
+  reason:
+    'reads as a standing rule to stay silent or drop part of the role; feedback is kept as what was said, where and by whom, and only standing instructions set the role',
+  confidence: 'medium',
 }
 
 const fail = (status: number, code: 'not_found' | 'validation' | 'conflict' | 'denied', message: string) =>
@@ -203,6 +249,7 @@ const summaryOf = (p: ProposalDetail): ProposalSummary => {
     error: _e,
     names: _x,
     current: _c,
+    memoryCleanup: _m,
     skill: _s,
     ...rest
   } = p
@@ -218,7 +265,9 @@ export function createMockProposalsApi(h: MockProposalsHelpers): ProposalsApi {
         id: `proposal:${p.id}`,
         type: 'approval',
         title: `Approve: ${p.title}`,
-        detail: `${p.requester.name} asked ${p.proposedBy.employee.name}${p.held.length ? `; ${p.held.length} items held for you` : ''}`,
+        detail: p.proposedBy.system
+          ? `Dreaming drafted it for ${p.proposedBy.employee.name}`
+          : `${p.requester.name} asked ${p.proposedBy.employee.name}${p.held.length ? `; ${p.held.length} items held for you` : ''}`,
         at: p.createdAt,
         read: false,
         employee: p.proposedBy.employee,
@@ -258,7 +307,30 @@ export function createMockProposalsApi(h: MockProposalsHelpers): ProposalsApi {
       if (!p) return fail(404, 'not_found', `proposal ${id} not found`)
       if (p.state === 'approved') return h.delay({ proposal: structuredClone(p), applied: false })
       if (p.state === 'rejected') return fail(409, 'conflict', 'this proposal was rejected')
-      const payload: EmployeeSetup = body.payload ?? p.payload
+      if (p.type === 'memory.cleanup') {
+        const c = (body.payload ?? p.payload) as unknown as MemoryCleanupPayload
+        if (!c.edits?.length) return fail(422, 'validation', 'there are no edits left to apply')
+        for (const e of c.edits) {
+          const m = h.get<Record<string, unknown>>('memory', e.memoryId)
+          if (m && e.op === 'archive')
+            m.data.archived = {
+              at: h.iso(),
+              reason: e.reason,
+              by: CON.ana,
+              ...(e.replacedBy ? { replacedBy: e.replacedBy } : {}),
+            }
+          if (p.memoryCleanup?.memories[e.memoryId]) p.memoryCleanup.memories[e.memoryId]!.archived = e.op === 'archive'
+        }
+        p.payload = c as unknown as EmployeeSetup
+        p.result = { done: c.edits.length, applied: c.edits.map((e) => e.memoryId), skipped: [] }
+        p.state = 'approved'
+        p.decidedBy = { id: CON.ana, name: 'Ana Novak' }
+        p.decidedAt = h.iso()
+        p.updatedAt = p.decidedAt
+        decided(p)
+        return h.delay({ proposal: structuredClone(p), applied: true })
+      }
+      const payload = (body.payload ?? p.payload) as EmployeeSetup
       if (p.type === 'skill.install' && p.skill) {
         const d = await h.installSkill({
           ref: p.skill.id,

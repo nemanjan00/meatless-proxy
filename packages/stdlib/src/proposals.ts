@@ -166,9 +166,18 @@ export interface HeldItem extends Record<string, unknown> {
 /** Who drafted a proposal: the employee, its session and run. */
 export interface ProposedBy extends Record<string, unknown> {
   employeeId: string
+  /** Empty for a harness proposal (`system`): no session drafted it. */
   sessionId: string
   runId?: string
+  /**
+   * Set when the harness itself drafted it about the employee (`dreaming`, `housekeeping`), not the employee
+   * through a tool. Nobody hears the decision as an event, and no tool can set it.
+   */
+  system?: 'dreaming' | 'housekeeping'
 }
+
+/** The proposal type dreaming drafts: memory edits (archive, update) for an admin to approve. */
+export const MEMORY_CLEANUP = 'memory.cleanup'
 
 export interface ProposalData extends Record<string, unknown> {
   /** What it proposes, e.g. `employee.new`; the server has a handler per type. */

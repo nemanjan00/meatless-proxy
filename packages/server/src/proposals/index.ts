@@ -6,6 +6,7 @@ import {
   EMPLOYEE_CHANGE,
   EMPLOYEE_NEW,
   EMPLOYEE_PRESETS,
+  MEMORY_CLEANUP,
   PROPOSAL_APPROVED,
   PROPOSAL_EVENT_SOURCE,
   PROPOSAL_KIND,
@@ -21,6 +22,7 @@ import { type Context, Hono } from 'hono'
 import { principalOf } from '../auth/guard.ts'
 import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import { actorOf, type Views } from '../http/views.ts'
+import { cleanupView, memoryCleanupHandler } from '../housekeeping/cleanup.ts'
 import { createEmployee, provisionEmployee } from '../provision.ts'
 import type { Services } from '../services.ts'
 import { skillProposalHandlers, skillProposalView } from './skills.ts'
@@ -207,8 +209,10 @@ export function employeeHandlers(s: Services): Record<string, ProposalHandler> {
       async check(payload, p) {
         const target = p.data.target?.kind === 'employee' ? await s.directory.employees.get(p.data.target.id) : null
         if (!target) throw new NotFoundError('employee', p.data.target?.id ?? '?')
-        // The proposer never changes itself, whatever the payload says (the tools refuse it too).
-        if (target.id === p.data.proposedBy.employeeId) throw new DeniedError("an employee can't propose changes to itself")
+        // The proposer never changes itself, whatever the payload says (the tools refuse it too). The harness's own
+        // proposals about an employee (the housekeeping review) are not the employee's: no tool can draft one.
+        if (target.id === p.data.proposedBy.employeeId && !p.data.proposedBy.system)
+          throw new DeniedError("an employee can't propose changes to itself")
         const setup = parseEmployeeSetup(payload, 'change')
         if (!Object.keys(setup).length) throw new ValidationError('the change is empty')
         await checkRefs(setup)
@@ -265,7 +269,11 @@ export class Proposals {
     handlers?: Record<string, ProposalHandler>,
   ) {
     if (!s.records.kinds.has(PROPOSAL_KIND)) s.records.kinds.define(proposalSchema)
-    this.handlers = handlers ?? { ...employeeHandlers(s), ...skillProposalHandlers(s) }
+    this.handlers = handlers ?? {
+      ...employeeHandlers(s),
+      ...skillProposalHandlers(s),
+      [MEMORY_CLEANUP]: memoryCleanupHandler(s),
+    }
   }
 
   get(id: string) {
@@ -380,6 +388,8 @@ export class Proposals {
 
   /** The decision, as an event on the proposal's subject: the proposing session is subscribed, and wakes. */
   private async tellProposer(p: Proposal, by: string, what: string) {
+    // The harness drafted it (dreaming, the review): no session waits to hear.
+    if (p.data.proposedBy.system) return
     const admin = await this.s.directory.contacts.get(by)
     const requester = await this.s.directory.contacts.get(p.data.requesterId)
     const approved = p.data.state === 'approved'
@@ -429,7 +439,11 @@ export class Proposals {
       updatedAt: p.updatedAt,
       requester: { id: p.data.requesterId, name: requester?.data.name ?? p.data.requesterId },
       requesterAccess: p.data.requesterAccess,
-      proposedBy: { employee: await v.employeeSummary(p.data.proposedBy.employeeId), sessionId: p.data.proposedBy.sessionId },
+      proposedBy: {
+        employee: await v.employeeSummary(p.data.proposedBy.employeeId),
+        sessionId: p.data.proposedBy.sessionId,
+        ...(p.data.proposedBy.system ? { system: p.data.proposedBy.system } : {}),
+      },
       ...(target ? { target } : {}),
       heldCount: p.data.held.length,
     }
@@ -480,6 +494,7 @@ export class Proposals {
       ...(p.data.error ? { error: p.data.error } : {}),
       names,
       ...(current ? { current } : {}),
+      ...(p.data.type === MEMORY_CLEANUP ? { memoryCleanup: await cleanupView(this.s, p.data.payload) } : {}),
       ...(p.data.type === SKILL_INSTALL ? { skill: await skillProposalView(this.s, p) } : {}),
     }
   }
@@ -490,11 +505,14 @@ export class Proposals {
     const requester = await this.s.directory.contacts.get(p.data.requesterId)
     const employee = await v.employeeSummary(p.data.proposedBy.employeeId)
     const held = p.data.held.length
+    const system = p.data.proposedBy.system
     return {
       id: `proposal:${p.id}`,
       type: 'approval',
       title: `Approve: ${p.data.title}`,
-      detail: `${requester?.data.name ?? 'Someone'} asked ${employee.name}${held ? `; ${held} item${held === 1 ? '' : 's'} held for you` : ''}`,
+      detail: system
+        ? `${system === 'dreaming' ? 'Dreaming' : 'The housekeeping review'} drafted it for ${employee.name}`
+        : `${requester?.data.name ?? 'Someone'} asked ${employee.name}${held ? `; ${held} item${held === 1 ? '' : 's'} held for you` : ''}`,
       at: p.createdAt,
       employee,
       proposalId: p.id,

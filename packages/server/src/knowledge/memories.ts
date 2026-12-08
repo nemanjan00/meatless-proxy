@@ -198,8 +198,12 @@ export class MemoryViews {
 export function filterRows(rows: Row[], q: Record<string, string | undefined>, viewer: MemoryViewer): Row[] {
   const words = (q.text ?? '').toLowerCase().split(/\s+/).filter(Boolean)
   const mine = q.mine === 'true' || q.mine === '1'
+  const archived = q.archived ?? 'exclude'
   return rows.filter((r) => {
     const d = r.memory.data
+    // Archived memories (dreaming's merges, superseded facts) show only when asked for.
+    if (archived === 'exclude' && d.archived) return false
+    if (archived === 'only' && !d.archived) return false
     if (q.employeeId === 'shared' ? !!d.employeeId : q.employeeId && d.employeeId !== q.employeeId) return false
     if (q.kind && d.kind !== q.kind) return false
     if (q.about && !r.about.some((a) => a.id === q.about) && d.scope?.id !== q.about) return false
@@ -214,7 +218,8 @@ export function filterRows(rows: Row[], q: Record<string, string | undefined>, v
   })
 }
 
-function facets(rows: Row[], views: MemoryViews): Api.MemoryFacets {
+function facets(all: Row[], views: MemoryViews): Api.MemoryFacets {
+  const rows = all.filter((r) => !r.memory.data.archived)
   const employees = new Map<string, number>()
   const kinds = new Map<MemoryKind, number>()
   const subjects = new Map<string, { ref: Api.KnowledgeRef; count: number }>()
@@ -239,6 +244,7 @@ function facets(rows: Row[], views: MemoryViews): Api.MemoryFacets {
       .map(([id, count]) => ({ ...views.names.person(id)!, count }))
       .filter((t) => t.kind === 'person')
       .sort(byName),
+    archived: all.length - rows.length,
   }
 }
 
@@ -298,6 +304,8 @@ export function memoryRoutes(s: Services, vis: ChatVisibility): Hono {
 
   app.get('/api/memories', async (c) => {
     const q = c.req.query()
+    if (q.archived && !['exclude', 'only', 'include'].includes(q.archived))
+      throw new BadRequestError('archived must be exclude, only or include')
     const v = await load(c)
     const rows = await v.visibleRows()
     const shown = filterRows(rows, q, v.viewer)
@@ -410,6 +418,27 @@ export function memoryRoutes(s: Services, vis: ChatVisibility): Hono {
   app.post('/api/memories/:id/verify', async (c) => {
     const { r } = await changeable(c)
     const m = await s.memory.verify(r.memory.id, { actor: actorOf(viewer(c).contactId) })
+    const v = await load(c)
+    return c.json(await v.detail(v.row(m, r.links)))
+  })
+
+  /** Brings an archived memory back (undoes a dreaming merge or archive), with a note in its history. */
+  app.post('/api/memories/:id/restore', async (c) => {
+    const { r } = await changeable(c)
+    const me = viewer(c)
+    const at = s.clock.iso()
+    const m = r.memory.data.archived
+      ? await s.memory.restore(r.memory.id, {
+          actor: actorOf(me.contactId),
+          patch: {
+            correction: {
+              note: `Restored from the archive (it was archived: ${r.memory.data.archived.reason})`.slice(0, MAX_NOTE),
+              contactId: me.contactId,
+              at,
+            },
+          } as Partial<MemoryData>,
+        })
+      : r.memory
     const v = await load(c)
     return c.json(await v.detail(v.row(m, r.links)))
   })

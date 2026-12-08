@@ -59,6 +59,9 @@ export async function testApp(opts: TestAppOptions = {}): Promise<TestApp & { po
     HOST: '127.0.0.1',
     // Scripted models answer every call: naming a scheduled task would take a step meant for a run.
     TASK_NAMES: 'off',
+    // Likewise dreaming and the review: tests of housekeeping turn them on or run them directly.
+    DREAMING_ENABLED: '0',
+    REVIEW_ENABLED: '0',
     ...opts.env,
   })
   const logs: LogLine[] = []

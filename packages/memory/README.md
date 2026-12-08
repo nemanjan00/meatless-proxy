@@ -16,6 +16,9 @@ Memory that lasts beyond a session: one fact per `memory` record (`mem_`), scope
   contactIds }` only visible memories come back: shared or the employee's own, company-scoped or scoped to one of the given
   projects/contacts. Without `context` nothing is filtered (for admin tools and the UI).
 - `visible(memory, context)`, `link(memoryId, ref, role = 'about')`, `unlink`, `links`, `forget` (deletes with links), `verify`.
+- `archive(id, { reason, replacedBy?, by? })` and `restore(id)`: an archived memory (`data.archived`) keeps its record,
+  history and links but is never recalled; remembering the same summary again brings it back. Dreaming (the server's
+  memory maintenance) archives duplicates and superseded facts this way instead of deleting them.
 
 ## Tests
 

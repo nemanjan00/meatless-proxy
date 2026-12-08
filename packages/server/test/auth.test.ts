@@ -97,6 +97,9 @@ describe('nobody is trusted on their word', () => {
           'proposals',
           'proposal',
           'employeePresets',
+          // Housekeeping (src/housekeeping): runs name memories and failing work, for admins.
+          'housekeeping',
+          'housekeepingRun',
           // Public skill sources: looking up a repository or previewing a skill reads GitHub, so members do it.
           'inspectSkillSource',
           'previewCatalogSkill',

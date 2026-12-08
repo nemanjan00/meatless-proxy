@@ -56,8 +56,10 @@ export interface MemoryRecordData extends Record<string, unknown> {
   verified?: string
   /** The employee workspace it belongs to; unset means every employee shares it. */
   employeeId?: string
-  /** The last correction a person made, and why. */
-  correction?: { note: string; contactId: string; at: string }
+  /** The last correction a person made (or dreaming, without a contact), and why. */
+  correction?: { note: string; contactId?: string; at: string }
+  /** Set while it is archived (merged, superseded or cleaned up): never recalled, restorable. */
+  archived?: { at: string; reason: string; replacedBy?: string; by?: string }
 }
 
 /** Where a memory came from: the session it was learned in (and its message) and who said it. */
@@ -117,6 +119,8 @@ export interface MemoryFacets {
   subjects: (KnowledgeRef & { count: number })[]
   /** People who taught memories. */
   teachers: (KnowledgePerson & { count: number })[]
+  /** Archived memories (hidden from the list unless `archived` asks for them). */
+  archived: number
 }
 
 /** `GET /api/memories` → a page of rows (most recently learned first), with facets. */
@@ -138,6 +142,8 @@ export interface MemoryListQuery {
   sessionId?: string
   /** Only memories about the viewer. */
   mine?: boolean
+  /** `exclude` (default): current memories only; `only`: archived ones; `include`: both. */
+  archived?: 'exclude' | 'only' | 'include'
   /** `learned` (default, newest first), `used` (last recalled first) or `updated`. */
   sort?: 'learned' | 'used' | 'updated'
   /** Default 100, at most 500. */
@@ -684,6 +690,7 @@ export const KNOWLEDGE_ROUTES = {
   updateMemory: ['PATCH', '/api/memories/:id'],
   verifyMemory: ['POST', '/api/memories/:id/verify'],
   forgetMemory: ['DELETE', '/api/memories/:id'],
+  restoreMemory: ['POST', '/api/memories/:id/restore'],
   listSkills: ['GET', '/api/skills'],
   getSkill: ['GET', '/api/skills/:id'],
   createSkill: ['POST', '/api/skills'],
@@ -726,6 +733,8 @@ export interface KnowledgeApi {
   verifyMemory(id: string): Promise<MemoryDetail>
   /** `DELETE /api/memories/:id` → 204: forgotten, for good. */
   forgetMemory(id: string): Promise<void>
+  /** `POST /api/memories/:id/restore` → the memory, back in recall after it was archived (e.g. by dreaming). */
+  restoreMemory(id: string): Promise<MemoryDetail>
 
   /** `GET /api/skills?text=&disabled=` → every skill, company ones first, then by project and name. */
   skills(q?: { text?: string; disabled?: boolean }): Promise<SkillListItem[]>
@@ -798,6 +807,7 @@ export function knowledgeMethods(call: Call): KnowledgeApi {
     updateMemory: (id, body) => call('updateMemory', { id }, undefined, body),
     verifyMemory: (id) => call('verifyMemory', { id }, undefined, {}),
     forgetMemory: (id) => call('forgetMemory', { id }),
+    restoreMemory: (id) => call('restoreMemory', { id }, undefined, {}),
     skills: (q = {}) => call('listSkills', undefined, { ...q }),
     skill: (id) => call('getSkill', { id }),
     createSkill: (body) => call('createSkill', undefined, undefined, body),

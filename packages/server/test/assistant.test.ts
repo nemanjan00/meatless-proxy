@@ -438,6 +438,27 @@ describe('dashboard assistant: proposals', () => {
     expect(ids(await run('proposals.status', {}, await ctxFor(bo, { sessionId: orphan.id })))).toEqual([])
   })
 
+  it('proposals.status never lists what the harness drafted, even for the right person', async () => {
+    const s = t.a.services
+    const all = await s.records.query<any>('proposal', { limit: 100 })
+    const bos = all.items.find((p) => p.data.requesterId === bo && p.data.proposedBy.employeeId === ASSISTANT_EMPLOYEE_ID)!
+    // Housekeeping drafted one about the same employee, with Bo as its requester: still not the employee's own.
+    const harness = await s.records.create<any>('proposal', {
+      ...bos.data,
+      title: 'Memory cleanup: 1 change',
+      type: 'memory.cleanup',
+      payload: { employeeId: ASSISTANT_EMPLOYEE_ID, runId: 'hkr_test', edits: [] },
+      requesterId: bo,
+      proposedBy: { employeeId: ASSISTANT_EMPLOYEE_ID, sessionId: '', system: 'dreaming' },
+    })
+    const ids = (r: any) => (r.output.proposals as { id: string }[]).map((p) => p.id)
+    const forBo = await run('proposals.status', {}, await ctxFor(bo))
+    expect(ids(forBo)).toContain(bos.id)
+    expect(ids(forBo)).not.toContain(harness.id)
+    expect((await run('proposals.status', { id: harness.id }, await ctxFor(bo))).isError).toBe(true)
+    expect(ids(await run('proposals.status', {}, await ctxFor(ana)))).not.toContain(harness.id)
+  })
+
   it('shows as "Assistant" wherever an employee is named, never as its bare id', async () => {
     const admin = { 'x-mp-contact': adminId }
     const list = (await t.req('GET', '/api/proposals', undefined, admin)).body.items as any[]

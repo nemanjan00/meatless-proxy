@@ -45,6 +45,13 @@ an employee.
 | `GITHUB_TOKEN` | — | a GitHub token for reading public skill sources with a higher rate limit (a global `GITHUB_TOKEN` secret works too) |
 | `TASK_NAMES` | `model` | scheduled tasks and follow-ups made without a name: `model` names them with one short call, `off` takes the instruction's first line (also the fallback when the call fails) |
 | `TASK_NAME_MODEL` | `ROUTER_MODEL`, else `MODEL` | the model that names scheduled tasks, on the same provider |
+| `DREAMING_ENABLED` / `DREAMING_CRON` | `true` / `0 3 * * *` | dreaming: nightly memory maintenance per employee ([spec](spec.md#dreaming)) |
+| `DREAMING_MODEL` | `TASK_NAME_MODEL`, else `ROUTER_MODEL`, else `MODEL` | the model of dreaming's review calls (and of the review summary) |
+| `DREAMING_MAX_MEMORIES` / `DREAMING_MAX_TOKENS` / `DREAMING_BATCH_SIZE` | `400` / `150000` / `40` | caps of one dreaming run, and memories per call |
+| `REVIEW_ENABLED` / `REVIEW_CRON` | `true` / `0 4 * * 1` | the weekly housekeeping review per employee ([spec](spec.md#housekeeping)) |
+| `REVIEW_SUMMARY` | `off` | `model` adds a model-written summary to each review |
+| `HOUSEKEEPING_TIMEZONE` | the company's time zone, else UTC | the time zone of both crons |
+| `HOUSEKEEPING_TICK_MINUTES` | `10` | how often due housekeeping runs are looked for |
 | `MODEL_CACHE_MARKERS` | `auto` | prompt cache breakpoints at the end of each run's starting history: `auto` is on for Claude models; `on` or `off` to say so |
 | `MODEL_VISION` | `auto` | whether the model can see images: `auto` asks the provider's model list, then goes by the model's name; `true` or `false` to say so |
 | `MODEL_IMAGE_MAX_SIDE` | 1568 | images for the model are downscaled to this many pixels on the longest side (PNG; other types pass through) |

@@ -380,8 +380,11 @@ export function registerProposalTools(kit: Kit): void {
         ? await deps.sessionPersonFor({ employeeId: ctx.employeeId, sessionId: ctx.sessionId })
         : undefined
       if (person === null) return ok({ proposals: [] })
+      // Proposals the harness drafted about this employee (dreaming, housekeeping) are not its own.
       const visible = (p: Proposal) =>
-        p.data.proposedBy.employeeId === ctx.employeeId && (person === undefined || p.data.requesterId === person)
+        p.data.proposedBy.employeeId === ctx.employeeId &&
+        !p.data.proposedBy.system &&
+        (person === undefined || p.data.requesterId === person)
       const id = str(a.id)?.trim()
       if (id) {
         const p = await records.get<ProposalData>(PROPOSAL_KIND, id)
