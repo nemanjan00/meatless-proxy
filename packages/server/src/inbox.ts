@@ -4,6 +4,7 @@ import { ConflictError, type KindSchema } from '@mp/core'
 import type { Run } from '@mp/sessions'
 import type { Condition, StoredRecord } from '@mp/store'
 import { ALERTS_CHANNEL } from './alerts.ts'
+import { type Proposal, Proposals } from './proposals/index.ts'
 import type { ChatVisibility } from './auth/visibility.ts'
 import type { Views } from './http/views.ts'
 import type { Services } from './services.ts'
@@ -92,11 +93,14 @@ export function runItemType(run: Run, viewer: InboxViewer): Api.InboxItem['type'
  * answer the same question for one new message or run, for the live stream.
  */
 export class PersonInbox {
+  private proposals: Proposals
+
   constructor(
     private s: Services,
     private vis: ChatVisibility,
   ) {
     if (!s.records.kinds.has('inbox_state')) s.records.kinds.define(inboxStateSchema)
+    this.proposals = new Proposals(s)
   }
 
   private state(contactId: string) {
@@ -132,6 +136,9 @@ export class PersonInbox {
       // Work from a DM someone isn't in never shows in their inbox (src/auth/visibility.ts).
       if (type && (await this.vis.canReadRun(viewer, run))) push(await this.runItem(run, type, v))
     }
+
+    // Admins: proposals waiting for their approval (src/proposals).
+    if (viewer.admin) for (const i of await this.proposals.inboxItems(v)) push(i)
 
     const dms = await this.vis.dmChannels(contactId)
     const hidden = [...dms.hidden]
@@ -206,6 +213,13 @@ export class PersonInbox {
     const type = runItemType(run, viewer)
     if (!type || !(await this.vis.canReadRun(viewer, run))) return null
     return this.withState(await this.runItem(run, type, v), await this.state(viewer.contactId))
+  }
+
+  /** The item a new proposal is for this person (admins: `approval` while it is pending), or null. */
+  async itemForProposal(p: Proposal, viewer: InboxViewer, v: Views): Promise<Api.InboxItem | null> {
+    if (!viewer.admin) return null
+    const i = await this.proposals.inboxItem(p, v)
+    return i ? this.withState(i, await this.state(viewer.contactId)) : null
   }
 
   /** When the person first posted in, or was tagged in, a thread (its root counts), or null. */

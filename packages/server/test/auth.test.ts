@@ -93,6 +93,10 @@ describe('nobody is trusted on their word', () => {
           'gitlabProjectProtection',
           'integrationsStatus',
           'identityLinks',
+          // Proposals (src/proposals): what a person asked for and who drafted it are for the admins who decide.
+          'proposals',
+          'proposal',
+          'employeePresets',
         ].includes(name)
       )
         expect(['viewer', 'public'], name).toContain(need)

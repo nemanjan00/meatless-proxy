@@ -58,6 +58,8 @@ HIDDEN_KINDS.add('identity_link')
 HIDDEN_KINDS.add('scheduled_task')
 // Webhooks have their own admin API (src/webhooks), which checks their auth and rules.
 HIDDEN_KINDS.add('webhook')
+// Proposals have their own admin API (src/proposals): a member must not approve one by editing its record.
+HIDDEN_KINDS.add('proposal')
 /** Kinds whose records can belong to a DM (and are then visible to its members only). */
 const CHAT_KINDS = new Set(['channel', 'message', 'event'])
 

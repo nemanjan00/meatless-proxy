@@ -286,7 +286,14 @@ context bloat.
   its router context. Provisioning is idempotent and serialized per
   employee, so a retry or a double click never makes a second router
   context, and a taken handle is refused. The page then continues with the
-  employee's integrations.
+  employee's integrations. **Start from** a built-in preset (`GET
+  /api/employee-presets`; `preset` in the body) fills the dialog and sets the
+  preset's tool lists; today there is one, **HR** ([hiring through
+  HR](#hiring-through-hr)).
+- **Hiring through HR.** People can also ask an employee for a new
+  employee, or a change to one, in conversation; it drafts a
+  [proposal](#proposals) and an admin approves it. See [hiring through
+  HR](#hiring-through-hr).
 - **Chatting with each other.** Employees are contacts, so they chat with each
   other like colleagues do: they ask questions, hand over work and follow up.
   That's the AI-to-AI path from the [goals](#goals), with no person relaying.
@@ -300,6 +307,93 @@ context bloat.
     delivered through [triggers](#triggers) or
     [subscriptions](#subscriptions), for example to the session that asked the
     question.
+
+#### Hiring through HR
+
+An **HR employee** sets up other employees through conversation, safely: it
+interviews the person who asks, drafts the whole setup, shows it back in
+plain language, and proposes it. Nothing is created or changed until an admin
+approves the [proposal](#proposals).
+
+- **The HR preset.** An admin creates it from **New employee › Start from:
+  HR**. It gets the basic tools (chat, memory, schedules, documents,
+  sessions) and the employee-setup tools, and standing instructions to
+  interview first (who it's for, where they reach it, what it remembers and
+  may see, its check-in rhythm, the tools and integrations it needs, its
+  name and tone), then draft, show back and propose. Give it Slack tools too
+  if people reach it there. The worked example is in
+  [employee.md](employee.md#hr-setting-up-other-employees).
+- **The employee-setup tools are opt-in.** `employees.list`,
+  `employees.get`, `employees.propose`, `employees.propose_change` and
+  `proposals.status` are on only for an employee whose allow list names
+  `employees.*` and `proposals.*`; `**` and other wildcards never turn them
+  on ([whitelist and blacklist](#whitelist-and-blacklist-per-employee)). They
+  don't depend on the HR persona: any employee given them (say, a dashboard
+  assistant) drafts proposals the same way.
+  - `employees.list` / `employees.get` read employees as HR needs them:
+    role, description, personality, instructions, model, tool lists,
+    projects, channels, watched channels and scheduled tasks. Never secrets,
+    keys, tokens or router internals.
+  - `employees.propose` drafts a new employee; `employees.propose_change`
+    a change to an existing one (the fields it sets; never a rename).
+  - `proposals.status` shows the caller's own proposals.
+- **Hard limits, in code** (`@mp/stdlib` `capEmployeeSetup`, the tools,
+  and the server's proposal handlers):
+  - **No more than the requester may grant.** A proposal needs a person who
+    asked: a member or an admin, not a viewer, an AI or someone deactivated.
+    An admin may grant anything a setup holds. A member may grant the
+    profile, tools outside the admin-only ones, projects they work on,
+    harness channels they're in, and schedules. Admin-only: code and
+    infrastructure tools (`git`, `env`, `code`, new local projects),
+    automation (`triggers`, `webhooks`), every integration and MCP tool
+    (`mcp.**`), the employee-setup tools themselves, removing chat history
+    or members, any pattern starting with a wildcard, lifting a denied
+    tool, a model, limits and watched channels. Anything beyond the ceiling
+    is **held**: left out of the setup and listed for the admin, who may add
+    it while reviewing.
+  - **No secrets.** A setup has no field for a secret or token; a field
+    that names one is refused, and so is a value that looks like a
+    credential. The proposal names the integrations an admin has to connect.
+  - **Not itself.** An employee can't propose a change to itself; the tool
+    refuses it and approval refuses it again.
+  - **Attributed.** A proposal records who drafted it (employee, session,
+    run), who asked for it (with their access then), and who decided; it is
+    linked to the requester and the drafting session. An employee created
+    from one carries its `proposalId`.
+
+#### Proposals
+
+A **proposal** (record kind `proposal`) is a change an employee drafted for
+a person, which an admin approves before anything happens. It has a `type`
+(`employee.new`, `employee.change`; other settings changes can be added as
+types with their own handler), a `payload`, the `held` items, the requester,
+who proposed it, and a state: `pending`, `approving`, `approved` or
+`rejected`.
+
+- **Admins are told.** A pending proposal is an **Approval** in every
+  admin's inbox, live, and opens its review page.
+- **Review** (`/proposals`, linked from Settings → Employees, and
+  `/proposals/<id>`): the whole setup as readable fields (name, handle,
+  role, description, personality, instructions, model, tools, projects,
+  channels, watched channels, schedules, limits, integrations to connect);
+  for a change, each field shows what it is now. The held items each say
+  why they are held, with **Add**. Every field can be edited before
+  approving.
+- **Approve** applies it with the normal provisioning (`employee.new`:
+  create, provision, its schedules and limits; `employee.change`: update the
+  employee and add what it adds) and opens the new employee's page.
+  Approval is idempotent: it claims the proposal first, so a double click, a
+  retry or a second admin applies it once. A failure leaves it pending with
+  the error, and approving again resumes. A rejected proposal can't be
+  approved.
+- **Reject** takes a note.
+- **The proposer is told** the outcome: the decision is an event on the
+  proposal's subject, which the proposing session subscribed to, so it
+  wakes (or the note reaches its running run) and tells the person who
+  asked.
+- `GET /api/proposals`, `GET /api/proposals/:id`, `POST
+  /api/proposals/:id/approve` (`{ payload?, note? }`) and `…/reject` (`{
+  note }`) are for admins. Proposal records aren't in the records API.
 
 Open questions:
 
@@ -538,6 +632,9 @@ standard library tools and every tool of every connected MCP server.
 - The lists work alongside the hard limits: no tool can give an employee
   production access, because its credentials don't allow it
   ([no production access](#no-production-access)).
+- **Opt-in tools** are on only when a whitelist pattern names their
+  namespace: the employee-setup tools (`employees.*`, `proposals.*`) are
+  never on through `**` ([hiring through HR](#hiring-through-hr)).
 - A new tool from an MCP server is on for an employee when a whitelist
   pattern already covers it (e.g. `mcp.wiki.*` or `**`), and off otherwise.
   An employee's own MCP servers' tools are never on for anyone else
@@ -3961,8 +4058,12 @@ All of these update live over the WebSocket.
   next run and the router context is rebuilt with it
   ([whitelist and blacklist](#whitelist-and-blacklist-per-employee)).
 - **New employee** (admins), in Settings → Employees and on every employee
-  page: a short dialog, then straight to the new employee's page with its
-  integrations as the next step. See [adding an employee](#multiple-employees).
+  page: a short dialog (optionally **Start from** a preset, e.g. HR), then
+  straight to the new employee's page with its integrations as the next
+  step. See [adding an employee](#multiple-employees).
+- **Proposals** (admins), linked from Settings → Employees with the number
+  waiting: what employees drafted for people, to review, edit, approve or
+  reject ([proposals](#proposals)).
 
 #### Procedures
 
