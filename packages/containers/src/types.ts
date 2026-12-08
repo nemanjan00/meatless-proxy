@@ -276,6 +276,29 @@ export interface Process {
   kill(): Promise<void>
 }
 
+/** Options for an interactive terminal started with `terminal`. */
+export interface TerminalOptions {
+  /** Columns and rows of the pseudo-terminal. Default 80x24. */
+  cols?: number
+  rows?: number
+  env?: Record<string, string>
+  workdir?: string
+  /** Output as it arrives (a TTY merges stdout and stderr). Chunks are text (UTF-8, split on character boundaries). */
+  onOutput?: (text: string) => void
+}
+
+/** A process on a pseudo-terminal in an environment (a shell), as `docker exec -it` gives one. */
+export interface TerminalProcess extends Process {
+  /** Resizes the pseudo-terminal. Ignored once the process has ended. */
+  resize(cols: number, rows: number): Promise<void>
+}
+
+/** Terminal sizes `terminal` and `resize` accept: 1-1000 columns, 1-500 rows. */
+export function invalidTerminalSize(cols: unknown, rows: unknown): string | null {
+  const ok = (v: unknown, max: number) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= max
+  return ok(cols, 1000) && ok(rows, 500) ? null : 'cols must be 1-1000 and rows 1-500'
+}
+
 /** A file or directory copied into or out of an environment. */
 export interface FileEntry {
   /** Relative POSIX path (no leading slash, no `..`), under the directory given to `copyIn` or `copyOut`. */
@@ -312,6 +335,17 @@ export interface ContainerRuntime {
    * (e.g. a REPL). Optional: runtimes without it can't host interactive processes.
    */
   spawn?(envId: string, cmd: string[], opts?: SpawnOptions): Promise<Process>
+  /**
+   * Starts a process on a pseudo-terminal in the main container, as the container's own user (an
+   * interactive shell for a person). Optional: runtimes without it have no web terminal.
+   */
+  terminal?(envId: string, cmd: string[], opts?: TerminalOptions): Promise<TerminalProcess>
+  /**
+   * Starts a stopped environment's containers again (after a host reboot or a Docker restart), with
+   * the mounts, variables and networks it was created with. A running one is left as it is.
+   * `NotFoundError` when it's gone. Optional: without it, a stopped environment can only be made anew.
+   */
+  startEnv?(envId: string): Promise<EnvInfo>
   /**
    * Copies files and directories into the main container under the absolute directory `dir`, which
    * must exist. Missing parent directories are created (owned by root) unless listed. Existing files

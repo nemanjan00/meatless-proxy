@@ -63,6 +63,7 @@ import { createMockActivityApi } from './activity.ts'
 import { createMockResponseTimesApi } from './response-times.ts'
 import { createMockFeedbackApi } from './feedback.ts'
 import { createMockPreviewSharesApi } from './preview-shares.ts'
+import { createMockOAuthApi } from './oauth.ts'
 import { createMockArtifactsApi } from './artifacts.ts'
 import { createMockTriggersApi, firedTriggers, mockOutcome as routedOutcome } from './triggers.ts'
 import { createMockLimitsApi } from './limits.ts'
@@ -1174,6 +1175,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
       }),
 
     authConfig: () => delay({ oidc: false }),
+    sharedWithMe: () => delay({ sessions: [] }),
     logout: () => delay(undefined),
     listTokens: (q = {}) =>
       delay(
@@ -1385,6 +1387,8 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
       me,
       admin: async () => (await api.me()).access === 'admin',
     }),
+    // Apps signed in with OAuth: the consent screen and Connected apps (./oauth.ts).
+    ...createMockOAuthApi({ delay, iso, me }),
     // Artifacts: a gallery, the viewer (a made-up page), sharing (./artifacts.ts).
     ...createMockArtifactsApi({
       delay,

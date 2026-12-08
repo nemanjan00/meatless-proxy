@@ -2,10 +2,10 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { errorMessage } from '@mp/core'
 import { z } from 'zod'
-import { GUARD_RULES, compileRules, matchRule } from './auth/guard.ts'
+import { GUARD_RULES, asContact, compileRules, matchRule } from './auth/guard.ts'
 import { accessOf } from './auth/access.ts'
 import type { Services } from './services.ts'
-import { contactForToken } from './tokens.ts'
+import { contactForBearer, wwwAuthenticate } from './oauth/index.ts'
 
 /** A response body longer than this (characters) is cut, with a note. */
 export const ADMIN_MCP_MAX_TEXT = 200_000
@@ -86,13 +86,16 @@ export class AdminMcpServer {
   async handle(req: Request): Promise<Response> {
     const m = /^Bearer\s+(.+)$/i.exec(req.headers.get('authorization') ?? '')
     const token = m?.[1]?.trim()
-    const contactId = token ? await contactForToken(this.s.records, token) : null
+    // An API token, or an OAuth access token for this resource (src/oauth): a token for /mcp doesn't open /mcp/admin.
+    const contactId = token ? await contactForBearer(this.s, token, 'admin') : null
     const access = contactId ? accessOf(await this.s.directory.contacts.get(contactId)) : null
     if (!token || !contactId || !access)
-      return rpcError(401, -32001, 'unauthorized: send Authorization: Bearer <token>', { 'www-authenticate': 'Bearer' })
+      return rpcError(401, -32001, 'unauthorized: sign in with OAuth, or send Authorization: Bearer <token>', {
+        'www-authenticate': wwwAuthenticate(this.s.config, req.url, 'admin', !!token),
+      })
     if (access !== 'admin') return rpcError(403, -32001, `admins only: you are signed in as a ${access}`)
     if (req.method !== 'POST') return rpcError(405, -32000, 'stateless server: POST JSON-RPC requests only')
-    const server = this.buildServer(req, token)
+    const server = this.buildServer(req, contactId)
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     await server.connect(transport)
     try {
@@ -107,7 +110,7 @@ export class AdminMcpServer {
     return apiRouteList(this.routes(), filter, this.rules)
   }
 
-  private buildServer(incoming: Request, token: string): McpServer {
+  private buildServer(incoming: Request, contactId: string): McpServer {
     const server = new McpServer({ name: 'vegan-admin', version: '0.0.0' }, { instructions: INSTRUCTIONS })
 
     server.registerTool(
@@ -141,7 +144,7 @@ export class AdminMcpServer {
       },
       async ({ method, path, query, body }) => {
         try {
-          return await this.call(incoming, token, { method, path, ...(query ? { query } : {}), body })
+          return await this.call(incoming, contactId, { method, path, ...(query ? { query } : {}), body })
         } catch (e) {
           return fail(errorMessage(e))
         }
@@ -152,7 +155,7 @@ export class AdminMcpServer {
 
   private async call(
     incoming: Request,
-    token: string,
+    contactId: string,
     r: { method: string; path: string; query?: Record<string, string | number | boolean>; body?: unknown },
   ) {
     const url = new URL(r.path, incoming.url)
@@ -160,7 +163,8 @@ export class AdminMcpServer {
     if (url.origin !== new URL(incoming.url).origin || !url.pathname.startsWith('/api/'))
       return fail(`only /api/ paths: ${r.path}`)
     for (const [k, v] of Object.entries(r.query ?? {})) url.searchParams.set(k, String(v))
-    const headers = new Headers({ authorization: `Bearer ${token}`, accept: 'application/json' })
+    // As the admin, in-process: an OAuth token is for /mcp/admin only, never the API, so the request carries none.
+    const headers = new Headers({ accept: 'application/json' })
     for (const h of ['host', 'x-forwarded-for', 'x-forwarded-proto', 'user-agent']) {
       const v = incoming.headers.get(h)
       if (v) headers.set(h, v)
@@ -168,7 +172,10 @@ export class AdminMcpServer {
     const withBody = r.body !== undefined && r.method !== 'GET'
     if (withBody) headers.set('content-type', 'application/json')
     const res = await this.fetch(
-      new Request(url, { method: r.method, headers, ...(withBody ? { body: JSON.stringify(r.body) } : {}) }),
+      asContact(
+        new Request(url, { method: r.method, headers, ...(withBody ? { body: JSON.stringify(r.body) } : {}) }),
+        contactId,
+      ),
     )
     const type = res.headers.get('content-type') ?? ''
     const status = res.status

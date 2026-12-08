@@ -1,8 +1,10 @@
-import type { EnvContainerProcesses, Environment, EnvironmentExec, EnvironmentStats, LiveEvent } from '@mp/api'
+import type { EnvContainerProcesses, Environment, EnvironmentExec, EnvironmentMount, EnvironmentStats, LiveEvent } from '@mp/api'
 import {
   ArrowDown,
   ArrowUp,
+  FolderOpen,
   Globe,
+  HeartPulse,
   Monitor,
   RotateCw,
   ScrollText as ScrollTextIcon,
@@ -12,9 +14,10 @@ import {
   Terminal,
   TimerOff,
 } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
+import { DesktopViewer } from '@/components/desktop-viewer.tsx'
 import { ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
@@ -35,6 +38,9 @@ import {
 } from '@/lib/environments.ts'
 import { duration, formatDateTime } from '@/lib/format.ts'
 import { cn } from '@/lib/utils.ts'
+
+/** The web terminal (xterm.js), loaded only when its tab opens. */
+const EnvTerminal = lazy(() => import('@/components/env-terminal.tsx'))
 
 /** The current time, ticking every `ms` (for uptimes and elapsed times). */
 export function useNow(ms = 1000): number {
@@ -241,18 +247,34 @@ export function EnvironmentFacts({ env, now, showSession = true }: { env: Enviro
           )}
         </span>
       </Fact>
-      <Fact label="Checkouts">
-        {env.checkouts.length ? (
-          <span className="flex flex-col">
-            {env.checkouts.map((c) => (
-              <span key={c.path} className="truncate font-mono text-micro">
-                {c.path} <span className="text-fg-quaternary">← {c.key}</span>
-              </span>
-            ))}
+      <Fact label="Mounts">
+        {env.mounts.length ? (
+          <span className="flex flex-col" data-testid="env-facts-mounts">
+            {env.mounts
+              .filter((m) => m.kind !== 'git')
+              .map((m) => (
+                <span key={m.target} className="truncate font-mono text-micro">
+                  {m.target}{' '}
+                  {m.browse ? (
+                    <Link to={m.browse} className="text-fg-quaternary hover:text-foreground hover:underline">
+                      ← {m.source}
+                    </Link>
+                  ) : (
+                    <span className="text-fg-quaternary">← {m.source}</span>
+                  )}
+                  {m.mode === 'ro' && <span className="text-fg-quaternary"> · read-only</span>}
+                </span>
+              ))}
           </span>
         ) : (
           <span className="text-fg-quaternary">none</span>
         )}
+      </Fact>
+      <Fact label="Keep alive">
+        <span data-testid="env-facts-keepalive">
+          {env.keepAlive ? 'Yes: not stopped when idle' : 'No'}
+          {env.keepAliveNote && <span className="text-fg-tertiary"> · {env.keepAliveNote}</span>}
+        </span>
       </Fact>
       <Fact label="Network">
         <span className="flex flex-col gap-0.5">
@@ -288,7 +310,20 @@ export function EnvironmentFacts({ env, now, showSession = true }: { env: Enviro
           <span className="text-fg-quaternary">none</span>
         )}
       </Fact>
-      <Fact label="Desktop">{env.desktop ? 'Yes (Xvfb :99, VNC)' : 'No'}</Fact>
+      <Fact label="Desktop">
+        <span data-testid="env-desktop-state">
+          {env.desktop ? (
+            <>
+              Yes (Xvfb :99, VNC)
+              <span className="text-fg-tertiary"> · {env.canControl ? 'you can take control' : 'view only for you'}</span>
+            </>
+          ) : (
+            <>
+              No <span className="text-fg-tertiary">· the employee starts one with env.up {'{ desktop: true }'}</span>
+            </>
+          )}
+        </span>
+      </Fact>
       <Fact label="Limits">
         <span data-testid="env-limits">{limitsLabel(env)}</span>
       </Fact>
@@ -499,6 +534,222 @@ function ProcessesView({ envId }: { envId: string }) {
   )
 }
 
+/** "kept alive": the environment isn't stopped when idle. */
+export function KeptAliveBadge({ className }: { className?: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          className={cn('inline-flex shrink-0 items-center gap-1 rounded-sm border px-1 text-tiny text-fg-tertiary', className)}
+          data-testid="env-kept-alive"
+        >
+          <HeartPulse className="size-3 text-[var(--green)]" />
+          kept alive
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-72">
+        Not stopped when idle, and started again with its start commands after a restart of the host.
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-1.5">
+      <h3 className="text-micro font-medium text-fg-tertiary">{title}</h3>
+      {children}
+    </section>
+  )
+}
+
+/** One mount: target ← source, read-write or read-only, and whether it persists. */
+function MountRow({ m }: { m: EnvironmentMount }) {
+  return (
+    <li className="flex min-h-8 items-center gap-2 border-t px-2 py-1 first:border-t-0" data-testid="env-mount">
+      <span className="min-w-0 flex-1 truncate font-mono text-micro text-fg-secondary" title={`${m.target} ← ${m.source}`}>
+        {m.target} <span className="text-fg-quaternary">← {m.source}</span>
+      </span>
+      {m.browse && (
+        <Link
+          to={m.browse}
+          className="inline-flex shrink-0 items-center gap-1 text-micro text-fg-tertiary hover:text-foreground"
+          aria-label={`Browse ${m.target}`}
+        >
+          <FolderOpen className="size-3.5" /> Browse
+        </Link>
+      )}
+      {m.persists && <span className="shrink-0 text-tiny text-fg-quaternary">persists</span>}
+      <span
+        className={cn(
+          'w-7 shrink-0 rounded-sm border text-center font-mono text-tiny',
+          m.mode === 'rw' ? 'text-fg-secondary' : 'text-fg-quaternary',
+        )}
+        title={m.mode === 'rw' ? 'Writable' : 'Read-only'}
+      >
+        {m.mode}
+      </span>
+    </li>
+  )
+}
+
+/** Every mount, the secrets set as variables (names only), what survives a restart, start commands and keep-alive. */
+function MountsView({ env }: { env: Environment }) {
+  const api = useApi()
+  const [busy, setBusy] = useState(false)
+  const toggle = async () => {
+    setBusy(true)
+    try {
+      const r = await api.setEnvironmentKeepAlive(env.envId, !env.keepAlive)
+      toast(r.keepAlive ? 'Kept alive' : 'Keep-alive off', {
+        description: r.keepAlive ? 'It is no longer stopped when idle.' : 'It is stopped when idle again.',
+      })
+    } catch (e) {
+      toast.error("Couldn't change keep-alive", { description: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="flex flex-col gap-5 text-mini" data-testid="env-mounts">
+      <Section title="Mounts">
+        {env.mounts.length ? (
+          <ul className="rounded-md border">
+            {env.mounts.map((m) => (
+              <MountRow key={m.target} m={m} />
+            ))}
+          </ul>
+        ) : (
+          <p className="text-fg-quaternary">Nothing is mounted.</p>
+        )}
+      </Section>
+      <Section title="Secrets as environment variables">
+        {env.secretNames.length ? (
+          <span className="flex flex-wrap gap-1" data-testid="env-secret-names">
+            {env.secretNames.map((n) => (
+              <span key={n} className="rounded-sm border px-1 font-mono text-micro text-fg-secondary">
+                ${n}
+              </span>
+            ))}
+          </span>
+        ) : (
+          <p className="text-fg-quaternary">None.</p>
+        )}
+        <p className="text-micro text-fg-quaternary">Names only: values are never shown, and masked in logs.</p>
+      </Section>
+      <Section title="What survives a restart">
+        <p className="text-fg-secondary">
+          The repositories (commit and push them) and <span className="font-mono text-micro">/files</span>
+          {env.mounts.some((m) => m.kind === 'shared') ? ', and shared files,' : ''} are kept. Everything else is lost when it
+          restarts, stops or is stopped for being idle: packages installed elsewhere, files outside those mounts, and running
+          processes. Start commands bring the app back after a restart.
+        </p>
+      </Section>
+      <Section title="Start commands">
+        {env.start.length ? (
+          <ul className="flex flex-col gap-1" data-testid="env-start">
+            {env.start.map((c) => (
+              <li key={c} className="rounded-md border bg-level-2 px-2 py-1 font-mono text-micro break-all text-fg-secondary">
+                {c}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-fg-quaternary">None.</p>
+        )}
+        <p className="text-micro text-fg-quaternary">
+          Run after it starts and after every restart, restarted with a backoff when they exit. Their output is in Logs.
+        </p>
+      </Section>
+      <Section title="Keep alive">
+        <div className="flex items-center gap-2">
+          <span className="text-fg-secondary">
+            {env.keepAlive ? 'Kept alive: not stopped when idle.' : 'Stopped when nobody uses it.'}
+            {env.keepAliveNote && <span className="text-fg-tertiary"> ({env.keepAliveNote})</span>}
+          </span>
+          {env.canKeepAlive && (
+            <Button variant="secondary" size="sm" className="ml-auto h-7" onClick={toggle} disabled={busy}>
+              <HeartPulse /> {env.keepAlive ? 'Turn off' : 'Keep alive'}
+            </Button>
+          )}
+        </div>
+      </Section>
+    </div>
+  )
+}
+
+/** The web terminal, or why the viewer can't open one; who opened one lately, for admins. */
+function TerminalView({ env }: { env: Environment }) {
+  const t = env.terminal
+  return (
+    <div className="flex flex-col gap-3 text-mini" data-testid="env-terminal-tab">
+      {t.allowed && env.status === 'running' ? (
+        <Suspense fallback={<LoadingRows rows={4} />}>
+          <EnvTerminal envId={env.envId} />
+        </Suspense>
+      ) : (
+        <p className="rounded-md border bg-level-2 px-3 py-2 text-fg-tertiary" data-testid="env-terminal-denied">
+          {env.status !== 'running' ? 'The environment is not running.' : (t.reason ?? 'You can’t open a terminal here.')}
+        </p>
+      )}
+      <p className="text-micro text-fg-quaternary">
+        Runs as the container's user. Secrets set in this environment are its environment variables, so a shell can read them.
+        Closed after {t.idleMinutes} minutes without input; sessions are recorded (who, when, how long).{' '}
+        <span className="tabular-nums">
+          {t.open} of {t.max} open now.
+        </span>
+      </p>
+      {t.recent && t.recent.length > 0 && (
+        <Section title="Recent terminal sessions">
+          <div className="overflow-x-auto rounded-md border">
+            <table className="w-full text-micro" data-testid="env-terminal-recent">
+              <thead>
+                <tr className="h-7 bg-level-2 text-left text-fg-tertiary">
+                  <th className="px-2 font-normal">Who</th>
+                  <th className="px-2 font-normal">Started</th>
+                  <th className="px-2 text-right font-normal">Duration</th>
+                  <th className="px-2 font-normal">Ended</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...t.recent].reverse().map((r) => (
+                  <tr key={`${r.by}-${r.startedAt}`} className="h-7 border-t text-fg-secondary">
+                    <td className="px-2">{r.name}</td>
+                    <td className="px-2 whitespace-nowrap">{formatDateTime(r.startedAt)}</td>
+                    <td className="px-2 text-right tabular-nums">
+                      {r.durationMs !== undefined ? shortDuration(r.durationMs) : 'open'}
+                    </td>
+                    <td className="px-2 text-fg-tertiary">{r.reason ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The environment's desktop: the noVNC viewer on the preview origin (view-only, or control for admins and
+ * the session's requester), or how to get one.
+ */
+function DesktopTab({ env }: { env: Environment }) {
+  if (!env.desktop)
+    return (
+      <div className="flex flex-col gap-1 text-mini text-fg-tertiary" data-testid="env-no-desktop">
+        <p>This environment has no desktop.</p>
+        <p>
+          The employee starts one with <span className="font-mono text-micro">env.up {'{ desktop: true }'}</span> (on a running
+          environment: env.down first, or restart). People then watch it here, live.
+        </p>
+      </div>
+    )
+  if (env.status !== 'running') return <p className="text-mini text-fg-tertiary">The environment is not running.</p>
+  return <DesktopViewer env={env} />
+}
+
 /** The details drawer: logs (live), processes (on demand), metrics per container, and the facts. */
 export function EnvironmentSheet({
   env,
@@ -530,8 +781,17 @@ export function EnvironmentSheet({
                 <TabsTrigger value="logs" className="flex-none px-0">
                   Logs
                 </TabsTrigger>
+                <TabsTrigger value="mounts" className="flex-none px-0">
+                  Mounts
+                </TabsTrigger>
                 <TabsTrigger value="processes" className="flex-none px-0">
                   Processes
+                </TabsTrigger>
+                <TabsTrigger value="terminal" className="flex-none px-0">
+                  Terminal
+                </TabsTrigger>
+                <TabsTrigger value="desktop" className="flex-none px-0">
+                  Desktop
                 </TabsTrigger>
                 <TabsTrigger value="metrics" className="flex-none px-0">
                   Metrics
@@ -546,8 +806,17 @@ export function EnvironmentSheet({
               <TabsContent value="logs" className="pt-3">
                 {tab === 'logs' && <LogsView envId={env.envId} />}
               </TabsContent>
+              <TabsContent value="mounts" className="pt-3">
+                <MountsView env={env} />
+              </TabsContent>
               <TabsContent value="processes" className="pt-3">
                 {tab === 'processes' && <ProcessesView envId={env.envId} />}
+              </TabsContent>
+              <TabsContent value="terminal" className="pt-3">
+                {tab === 'terminal' && <TerminalView env={env} />}
+              </TabsContent>
+              <TabsContent value="desktop" className="pt-3">
+                {tab === 'desktop' && <DesktopTab env={env} />}
               </TabsContent>
               <TabsContent value="metrics" className="pt-3">
                 <ContainerMetrics stats={env.stats} />
@@ -764,6 +1033,7 @@ export function EnvironmentCard({
           <span className="font-mono text-micro text-fg-tertiary">{env.ports.map((p) => `:${p}`).join(' ')}</span>
         )}
         {env.desktop && <span className="text-micro text-fg-tertiary">desktop</span>}
+        {env.keepAlive && <KeptAliveBadge />}
       </div>
       {env.checkouts.length > 0 && (
         <div

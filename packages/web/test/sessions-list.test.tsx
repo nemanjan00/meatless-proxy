@@ -34,7 +34,7 @@ const pick = async (combobox: string, option: string | RegExp) => {
 
 describe('Sessions list: sort', () => {
   it('sorts rows inside every group, and keeps the sort in the URL', async () => {
-    renderAt('/sessions?group=employee')
+    renderAt('/sessions?idle=1&group=employee')
     await screen.findAllByTestId('session-row')
     const byActivity = titles()
     await pick('Sort', 'Title A–Z')
@@ -59,7 +59,7 @@ describe('Sessions list: sort', () => {
   })
 
   it('reads the sort from the URL: oldest first', async () => {
-    renderAt('/sessions?group=employee&employee=' + EMP.infra + '&sort=oldest')
+    renderAt('/sessions?idle=1&group=employee&employee=' + EMP.infra + '&sort=oldest')
     await screen.findAllByTestId('session-row')
     expect(screen.getByRole('combobox', { name: 'Sort' })).toHaveTextContent('Oldest')
     const newestLast = titles()
@@ -93,7 +93,7 @@ describe('Sessions list: sort', () => {
 
 describe('Sessions list: filters', () => {
   it('filters by project and origin through the URL, then clears them', async () => {
-    renderAt('/sessions')
+    renderAt('/sessions?idle=1')
     const all = (await screen.findAllByTestId('session-row')).length
     await pick('Project', 'Support Portal')
     await waitFor(() => expect(search().get('project')).toBe(PRO.portal))
@@ -111,7 +111,7 @@ describe('Sessions list: filters', () => {
   })
 
   it('filters by requester and employee from the URL', async () => {
-    renderAt(`/sessions?requester=${CON.ana}&employee=${EMP.billing}`)
+    renderAt(`/sessions?idle=1&requester=${CON.ana}&employee=${EMP.billing}`)
     await screen.findAllByTestId('session-row')
     expect(await screen.findByRole('button', { name: 'Clear requested by' })).toBeInTheDocument()
     expect(screen.getByTestId('session-filters')).toHaveTextContent('Ana Novak')
@@ -127,7 +127,7 @@ describe('Sessions list: filters', () => {
   })
 
   it('hides finished router contexts unless asked', async () => {
-    renderAt('/sessions?origin=router')
+    renderAt('/sessions?idle=1&origin=router')
     await screen.findAllByTestId('session-row')
     expect(titles()).not.toContain('Router (before instructions v2)')
     await userEvent.click(screen.getByRole('checkbox', { name: 'Hide finished router contexts' }))
@@ -136,7 +136,7 @@ describe('Sessions list: filters', () => {
   })
 
   it('shows an empty state with Clear filters when nothing matches', async () => {
-    renderAt(`/sessions?origin=router&project=${PRO.portal}`)
+    renderAt(`/sessions?idle=1&origin=router&project=${PRO.portal}`)
     expect(await screen.findByText('No sessions match these filters.')).toBeInTheDocument()
     const clear = screen.getAllByRole('button', { name: 'Clear filters' })
     await userEvent.click(clear.at(-1)!)
@@ -144,7 +144,7 @@ describe('Sessions list: filters', () => {
   })
 
   it('shows last activity with the exact time, and keeps rows 36 px', async () => {
-    renderAt('/sessions')
+    renderAt('/sessions?idle=1')
     const row = (await screen.findAllByTestId('session-row'))[0]!
     expect(row.className).toContain('h-9')
     expect(row.querySelector('time')?.getAttribute('dateTime')).toMatch(/^\d{4}-/)

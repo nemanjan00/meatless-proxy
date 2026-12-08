@@ -62,6 +62,8 @@ export interface ContainerStatsLike {
 export interface ExecLike {
   start(opts: Record<string, any>): Promise<NodeJS.ReadableStream & { destroy?(): void }>
   inspect(): Promise<{ ExitCode: number | null; Running: boolean; Pid?: number }>
+  /** Resizes the exec's TTY. Optional in fakes. */
+  resize?(opts: { h: number; w: number }): Promise<unknown>
 }
 
 export interface ContainerInspectLike {

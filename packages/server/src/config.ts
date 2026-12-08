@@ -228,6 +228,22 @@ export const configSchema = z.object({
     .min(0)
     .default(120)
     .refine((v) => v === 0 || v >= 5, 'must be 0 (off) or at least 5'),
+  /**
+   * The most environments one employee may keep alive at once (env.up `keepAlive`: exempt from the idle stop,
+   * started again after a host reboot). 0 turns keepAlive off. Default 3.
+   */
+  ENV_KEEP_ALIVE_MAX: z.coerce.number().int().min(0).default(3),
+  /**
+   * Who may open a web terminal (a shell in an environment's main container) from the Environment page:
+   * `admins` (default), `requesters` (also the person the session's work is for), or `off`. A shell can read
+   * the secrets set in the environment (they are its environment variables), which is why it's admins only
+   * unless said otherwise.
+   */
+  ENV_TERMINAL: z.enum(['admins', 'requesters', 'off']).default('admins'),
+  /** Minutes a web terminal may go without input before it's closed. Default 15. */
+  ENV_TERMINAL_IDLE_MINUTES: z.coerce.number().positive().default(15),
+  /** The most web terminals open to one environment at once. Default 2. */
+  ENV_TERMINAL_MAX_SESSIONS: z.coerce.number().int().min(1).default(2),
   /** The sandbox user, `uid:gid`: the same as the app's, so both can write the files volume. */
   SANDBOX_USER: optStr.transform((v) => v ?? '1000:1000').refine((v) => /^\d+:\d+$/.test(v), 'must be uid:gid'),
   SANDBOX_CPUS: z.coerce.number().positive().default(1),
@@ -554,6 +570,20 @@ export const configSchema = z.object({
       'must be a bare domain, e.g. example.com (no scheme, @ or path)',
     )
     .transform((v) => v?.toLowerCase()),
+  /**
+   * Optional "Sign in with Slack" (OpenID Connect): a Slack app's client id and secret, and the workspace's team id
+   * (`T…`, or `E…` for an Enterprise Grid org). All three, or none; needs PUBLIC_URL (the redirect URL is
+   * `<PUBLIC_URL>/auth/slack/callback`). People sign in as the contact with their Slack user id, else their email;
+   * people without an access sign in as guests (docs/spec.md "Guests").
+   */
+  SLACK_SIGNIN_CLIENT_ID: optStr,
+  SLACK_SIGNIN_CLIENT_SECRET: optStr,
+  SLACK_SIGNIN_TEAM_ID: optStr.refine(
+    (v) => v === undefined || /^[TE][A-Z0-9]{2,}$/.test(v),
+    'must be a Slack team id, e.g. T0TEST0001',
+  ),
+  /** Slack's OpenID issuer (default https://slack.com): only for testing against a stand-in. */
+  SLACK_SIGNIN_ISSUER: url(['http:', 'https:']),
   /** A bearer token that may read `/metrics` (besides admins). */
   METRICS_TOKEN: optStr.refine((v) => v === undefined || v.length >= 16, 'must be at least 16 characters'),
   /** Domain of live previews (`<env>-<port>.<PREVIEW_DOMAIN>`): the only origins the UI may frame. */
@@ -635,6 +665,7 @@ export const SECRET_VARS = [
   'DATABASE_URL',
   'REDIS_URL',
   'OIDC_CLIENT_SECRET',
+  'SLACK_SIGNIN_CLIENT_SECRET',
   'METRICS_TOKEN',
 ] as const
 
@@ -673,6 +704,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (oidc.some((k) => c[k]) && !oidc.every((k) => c[k]))
     issues.push(`OIDC: set all of ${oidc.join(', ')}, or none (missing ${oidc.filter((k) => !c[k]).join(', ')})`)
   if (c.OIDC_HOSTED_DOMAIN && !oidc.every((k) => c[k])) issues.push(`OIDC_HOSTED_DOMAIN: needs ${oidc.join(', ')}`)
+  const slack = ['SLACK_SIGNIN_CLIENT_ID', 'SLACK_SIGNIN_CLIENT_SECRET', 'SLACK_SIGNIN_TEAM_ID'] as const
+  if (slack.some((k) => c[k]) && !slack.every((k) => c[k]))
+    issues.push(`Sign in with Slack: set all of ${slack.join(', ')}, or none (missing ${slack.filter((k) => !c[k]).join(', ')})`)
+  if (slack.every((k) => c[k]) && !c.PUBLIC_URL)
+    issues.push('Sign in with Slack: needs PUBLIC_URL (its redirect URL is <PUBLIC_URL>/auth/slack/callback)')
   const badEgress = c.DEFAULT_EGRESS.filter((e) => !parseEgressEntry(e))
   if (badEgress.length) issues.push(`DEFAULT_EGRESS: not hostname globs: ${badEgress.join(', ')}`)
   if (c.PREVIEW_PUBLIC_URL && c.PUBLIC_URL && new URL(c.PREVIEW_PUBLIC_URL).hostname === new URL(c.PUBLIC_URL).hostname)
@@ -748,6 +784,11 @@ export function describeConfig(c: Config): Record<string, unknown> {
         ? { image: c.SANDBOX_IMAGE, codeToolCalls: { perCell: c.CODE_MAX_TOOL_CALLS, perRun: c.CODE_MAX_TOOL_CALLS_PER_RUN } }
         : 'off',
     envIdleStopMinutes: c.ENV_IDLE_STOP_MINUTES || 'off',
+    envKeepAliveMax: c.ENV_KEEP_ALIVE_MAX || 'off',
+    envTerminal:
+      c.ENV_TERMINAL === 'off'
+        ? 'off'
+        : { who: c.ENV_TERMINAL, idleMinutes: c.ENV_TERMINAL_IDLE_MINUTES, maxPerEnv: c.ENV_TERMINAL_MAX_SESSIONS },
     mcpServers: c.MCP_SERVERS.map((s) => s.name),
     skillSources: { defaults: c.SKILL_SOURCES, githubToken: c.GITHUB_TOKEN ? 'set' : 'unset' },
     bootstrap: c.MP_BOOTSTRAP,
@@ -756,6 +797,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
     oidc: c.OIDC_ISSUER
       ? { issuer: c.OIDC_ISSUER, clientId: c.OIDC_CLIENT_ID, hostedDomain: c.OIDC_HOSTED_DOMAIN ?? null }
       : 'off',
+    slackSignIn: c.SLACK_SIGNIN_CLIENT_ID ? { clientId: c.SLACK_SIGNIN_CLIENT_ID, teamId: c.SLACK_SIGNIN_TEAM_ID } : 'off',
     metricsToken: c.METRICS_TOKEN ? 'set' : 'unset',
     previews: c.PREVIEW_DOMAIN ? { domain: c.PREVIEW_DOMAIN, port: c.PREVIEW_PORT } : { port: c.PREVIEW_PORT },
     publicShares: c.PREVIEW_PUBLIC_SHARES,

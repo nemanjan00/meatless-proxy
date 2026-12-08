@@ -42,7 +42,7 @@ import { Textarea } from '@/components/ui/textarea.tsx'
 import { useApi, useLiveReload, useLoad } from '@/lib/api.tsx'
 import { useAuth } from '@/lib/auth.tsx'
 import { useEmployees } from '@/lib/employees.tsx'
-import { timeAgo } from '@/lib/format.ts'
+import { agoPhrase, timeAgo } from '@/lib/format.ts'
 import { cn } from '@/lib/utils.ts'
 import { McpServers } from '@/components/mcp-servers.tsx'
 import { AdminAgent } from '@/components/admin-agent.tsx'
@@ -736,6 +736,61 @@ function Tokens() {
         <Button size="sm" onClick={create}>
           Create token
         </Button>
+      </div>
+      <ConnectedApps />
+    </div>
+  )
+}
+
+/** Apps you signed in with OAuth (Claude.ai, ChatGPT, Cursor, Claude Code…): last use and Disconnect. Admins: everyone's. */
+function ConnectedApps() {
+  const api = useApi()
+  const { can } = useAuth()
+  const admin = can('admin')
+  const [all, setAll] = useState(false)
+  const list = useLoad((a) => a.connectedApps(all ? { all: true } : {}), [all])
+  const apps = list.data ?? []
+  return (
+    <div className="mt-8" data-testid="connected-apps">
+      <div className="mb-2 flex items-center gap-3">
+        <SectionTitle>Connected apps</SectionTitle>
+        {admin && (
+          <div className="ml-auto flex items-center gap-2 text-micro text-fg-tertiary">
+            <Switch checked={all} onCheckedChange={setAll} aria-label="Everyone's apps" />
+            Everyone's
+          </div>
+        )}
+      </div>
+      <p className="mb-3 text-fg-tertiary">
+        Apps that signed in with OAuth to act as {all ? 'people' : 'you'} on the MCP server. Disconnecting one stops it at once;
+        it can sign in again only if {all ? 'its person approves' : 'you approve'} it again.
+      </p>
+      <div className="rounded-xl border">
+        {!list.loading && !apps.length && <div className="px-3 py-4 text-fg-tertiary">No apps connected.</div>}
+        {apps.map((x) => (
+          <div key={x.id} className="flex h-10 items-center gap-3 border-b px-3 last:border-0">
+            <Bot className="size-3.5 text-fg-tertiary" />
+            <span className="min-w-0 truncate text-fg-secondary">{x.clientName}</span>
+            <span className="font-mono text-micro text-fg-quaternary">{x.redirectHost}</span>
+            {x.resource === 'admin' && <span className="text-micro text-fg-tertiary">admin</span>}
+            {all && <span className="text-micro text-fg-tertiary">{x.contactName ?? x.contactId}</span>}
+            <span className="ml-auto text-micro text-fg-quaternary">
+              {x.lastUsedAt ? `used ${agoPhrase(x.lastUsedAt)}` : 'not used yet'}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Disconnect ${x.clientName}`}
+              onClick={async () => {
+                await api.revokeConnectedApp(x.id)
+                toast(`${x.clientName} disconnected`, { description: 'Its tokens stop working right away.' })
+                list.reload()
+              }}
+            >
+              Disconnect
+            </Button>
+          </div>
+        ))}
       </div>
     </div>
   )

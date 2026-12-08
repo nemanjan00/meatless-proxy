@@ -79,6 +79,67 @@ export interface EnvironmentLimits {
   pids: number | null
 }
 
+/**
+ * One mount of an environment: a checkout (`/workspace`, `/repos/<name>`), a read-only copy of a ref, the
+ * employee's files (`/files`), files shared with the employee (`/shared/<owner>/…`), or the repositories'
+ * git history (read-only).
+ */
+export interface EnvironmentMount {
+  /** Where it is inside the environment. */
+  target: string
+  kind: 'checkout' | 'ref' | 'files' | 'shared' | 'git'
+  /** What is mounted, for people: a repository key and branch or ref, "Ana's files", "git history". */
+  source: string
+  mode: 'rw' | 'ro'
+  /** Whether what's written there survives a restart, env.down and the idle stop. */
+  persists: boolean
+  /** Where to browse it in the web UI (the Files page), for files and shared files. */
+  browse?: string
+  /** For shared files: whose they are. */
+  owner?: EmployeeSummary
+}
+
+/** A web terminal opened to an environment: who, when, and for how long (its audit record). */
+export interface EnvironmentTerminalRecord {
+  /** The contact who opened it. */
+  by: string
+  name: string
+  startedAt: string
+  /** Missing while it's open. */
+  endedAt?: string
+  durationMs?: number
+  /** Why it ended: `closed`, `idle`, `env stopped`, `exited`, `server stopping`. */
+  reason?: string
+}
+
+/** The web terminal of an environment, as the viewer may use it. */
+export interface EnvironmentTerminal {
+  /** Whether the viewer may open one now. */
+  allowed: boolean
+  /** Why not, when not allowed. */
+  reason?: string
+  /** Terminals open to it now, and the most allowed. */
+  open: number
+  max: number
+  /** Minutes without input before a terminal is closed. */
+  idleMinutes: number
+  /** Admins: the latest terminal sessions, newest last. */
+  recent?: EnvironmentTerminalRecord[]
+}
+
+/** The WebSocket path of an environment's web terminal (same origin as the API; never on a preview origin). */
+export const environmentTerminalPath = (envId: string) => `/api/environments/${encodeURIComponent(envId)}/terminal`
+
+/**
+ * Messages on the terminal socket, as JSON text frames. The client sends `input` (keystrokes) and `resize`;
+ * the server sends `ready` once the shell runs, `output`, and `exit` before it closes the socket.
+ */
+export type TerminalClientMessage = { type: 'input'; data: string } | { type: 'resize'; cols: number; rows: number }
+export type TerminalServerMessage =
+  | { type: 'ready'; envId: string; idleMinutes: number }
+  | { type: 'output'; data: string }
+  | { type: 'exit'; code: number | null; reason: string }
+
 /** A running (or stopped, not yet removed) environment, joined with its session. */
 export interface Environment {
   envId: string
@@ -126,6 +187,20 @@ export interface Environment {
   canStop: boolean
   /** Whether the viewer may take control of its desktop: admins, and the session's requester. */
   canControl: boolean
+  /** Every mount, checkouts first, then /files, /shared and the git history. */
+  mounts: EnvironmentMount[]
+  /** The secrets set as its environment variables, by name (never their values). */
+  secretNames: string[]
+  /** Start commands: run after it starts and after every restart, supervised (env.up `start`). */
+  start: string[]
+  /** Kept alive: exempt from the idle stop and started again after a host reboot (env.up `keepAlive`). */
+  keepAlive: boolean
+  /** Set when keep-alive was asked for but doesn't apply now (its session is abandoned). */
+  keepAliveNote?: string
+  /** Whether the viewer may change keep-alive: admins turn it on or off, the session's requester only off. */
+  canKeepAlive: boolean
+  /** The web terminal, as the viewer may use it. */
+  terminal: EnvironmentTerminal
 }
 
 export interface EnvironmentQuery {
@@ -174,6 +249,7 @@ export const ENVIRONMENT_ROUTES = {
   environmentLogs: ['GET', '/api/environments/:id/logs'],
   environmentProcesses: ['GET', '/api/environments/:id/processes'],
   desktopToken: ['POST', '/api/environments/:id/desktop'],
+  setEnvironmentKeepAlive: ['POST', '/api/environments/:id/keep-alive'],
 } as const
 
 /** The client methods of this section (part of `ApiClient`). */
@@ -200,6 +276,12 @@ export interface EnvironmentsApi {
    * admins and the session's requester (403 otherwise).
    */
   desktopToken(envId: string, opts?: { control?: boolean; thumbnail?: boolean }): Promise<DesktopToken>
+  /**
+   * `POST /api/environments/:id/keep-alive` body `{ keepAlive }` → turns keep-alive on (admins) or off (admins
+   * and the session's requester). Off, the idle stop applies again and the session's next env.up doesn't ask
+   * for it by itself.
+   */
+  setEnvironmentKeepAlive(envId: string, keepAlive: boolean): Promise<{ envId: string; keepAlive: boolean }>
 }
 
 type Call = <T>(
@@ -218,5 +300,6 @@ export function environmentsMethods(call: Call): EnvironmentsApi {
     environmentLogs: (id, tail) => call('environmentLogs', { id }, { tail }),
     environmentProcesses: (id) => call('environmentProcesses', { id }),
     desktopToken: (id, o = {}) => call('desktopToken', { id }, undefined, o),
+    setEnvironmentKeepAlive: (id, keepAlive) => call('setEnvironmentKeepAlive', { id }, undefined, { keepAlive }),
   }
 }

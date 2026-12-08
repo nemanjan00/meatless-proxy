@@ -28,7 +28,7 @@ const FILTERS: { key: string; label: string; statuses?: StatusKey[] }[] = [
 ]
 
 /** Rows per request; "Load more" asks for the next page. */
-export const SESSIONS_PAGE = 100
+export const SESSIONS_PAGE = 50
 /** URL parameters the filter bar owns ("Clear filters" removes them). */
 const FILTER_PARAMS = ['employee', 'project', 'requester', 'origin', 'retired', 'q']
 const ALL = 'all'
@@ -207,6 +207,10 @@ export function SessionsPage() {
   const employeeValue = params.get('employee') ?? currentId ?? ALL
   const employeeId = employeeValue === ALL ? undefined : employeeValue
   const [pages, setPages] = useState(1)
+  // Idle and finished sessions load only when asked: most of the list, and rarely what someone opens Sessions for.
+  // In the URL (?idle=1), so a link or a reload keeps them shown.
+  const showRest = params.get('idle') === '1'
+  const setShowRest = (on: boolean) => update({ idle: on ? '1' : null })
 
   const update = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params)
@@ -238,8 +242,18 @@ export function SessionsPage() {
   const queryKey = JSON.stringify(query)
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new filter starts from the first page again
   useEffect(() => setPages(1), [queryKey])
-  const list = useLoad(
+  // The rest is needed outright for the filters that are about it.
+  const restWanted = showRest || filter === 'done' || filter === 'contexts'
+  // Sessions being worked on now: few, always loaded, kept live.
+  const working = useLoad((api) => api.listSessions({ ...query, live: true, limit: 200 }), [queryKey])
+  useLiveReload(['now', 'records:session'], working.reload, ['run.state', 'record.changed'], 600)
+  // Everything else, a page at a time and only once asked for; its count alone otherwise.
+  const rest = useLoad(
     async (api) => {
+      if (!restWanted) {
+        const head = await api.listSessions({ ...query, limit: 1 })
+        return { items: [], total: head.total }
+      }
       const all = await Promise.all(
         Array.from({ length: pages }, (_, i) => api.listSessions({ ...query, limit: SESSIONS_PAGE, offset: i * SESSIONS_PAGE })),
       )
@@ -247,9 +261,28 @@ export function SessionsPage() {
       const items = all.flatMap((p) => p.items).filter((r) => !seen.has(r.session.id) && seen.add(r.session.id))
       return { items, total: all[0]?.total ?? 0 }
     },
-    [queryKey, pages],
+    [queryKey, pages, restWanted],
   )
-  useLiveReload(['now', 'records:session'], list.reload, ['run.state', 'record.changed'], 600)
+  useLiveReload(['records:session'], rest.reload, ['record.changed'], 10_000)
+  const list = {
+    data:
+      working.data && rest.data
+        ? (() => {
+            const live = new Set(working.data.items.map((r) => r.session.id))
+            return {
+              items: [...working.data.items, ...rest.data.items.filter((r) => !live.has(r.session.id))],
+              total: rest.data.total,
+              working: working.data.items.length,
+            }
+          })()
+        : undefined,
+    error: working.error ?? rest.error,
+    loading: working.loading || rest.loading,
+    reload: () => {
+      working.reload()
+      rest.reload()
+    },
+  }
   const projects = useLoad((api) => api.listRecords<ProjectData>('project', { orderBy: 'name', dir: 'asc', limit: 200 }), [])
 
   const rows = useMemo(() => {
@@ -263,7 +296,8 @@ export function SessionsPage() {
   const groups = useMemo(() => groupSessions(rows, groupBy, sort), [rows, groupBy, sort])
   const loaded = list.data?.items.length ?? 0
   const total = list.data?.total ?? 0
-  const hasMore = loaded < total
+  const hasMore = restWanted && loaded < total
+  const hiddenRest = restWanted ? 0 : Math.max(0, total - (list.data?.working ?? 0))
   const filtersSet = FILTER_PARAMS.some((k) => params.has(k)) || !!text
   const clearFilters = () => {
     setText('')
@@ -394,7 +428,7 @@ export function SessionsPage() {
         <ErrorState error={list.error} retry={list.reload} />
       ) : !list.data ? (
         <LoadingRows />
-      ) : rows.length === 0 && !hasMore ? (
+      ) : rows.length === 0 && !hasMore && !hiddenRest ? (
         filtersSet || filter !== 'all' ? (
           <EmptyState
             text="No sessions match these filters."
@@ -427,6 +461,18 @@ export function SessionsPage() {
               ))}
             </section>
           ))}
+          {hiddenRest > 0 && filter !== 'live' && (
+            <div className="flex justify-center py-3">
+              <button
+                type="button"
+                onClick={() => setShowRest(true)}
+                className="h-7 rounded-md border px-3 text-mini text-fg-secondary transition-quick hover:bg-secondary hover:text-foreground"
+                data-testid="show-idle-sessions"
+              >
+                {rows.length === 0 ? 'Nothing is being worked on now. ' : ''}Show idle and finished sessions ({hiddenRest})
+              </button>
+            </div>
+          )}
           {hasMore && (
             <div className="flex justify-center py-3">
               <button

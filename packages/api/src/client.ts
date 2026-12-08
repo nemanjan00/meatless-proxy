@@ -5,6 +5,7 @@ import type {
   ApiEvent,
   ApiToken,
   AuthConfig,
+  SharedWithMe,
   CreatedApiToken,
   LoginLink,
   PreviewToken,
@@ -61,6 +62,7 @@ import { NOTIFICATION_ROUTES, type NotificationsApi, notificationsMethods } from
 import { ACTIVITY_ROUTES, type ActivityApi, activityMethods } from './activity.ts'
 import { FEEDBACK_ROUTES, type FeedbackApi, feedbackMethods } from './feedback.ts'
 import { PREVIEW_SHARE_ROUTES, type PreviewSharesApi, previewSharesMethods } from './preview-shares.ts'
+import { OAUTH_ROUTES, type OAuthApi, oauthMethods } from './oauth.ts'
 import { ARTIFACTS_ROUTES, type ArtifactsApi, artifactsMethods } from './artifacts.ts'
 import { LIMIT_ROUTES, type LimitsApi, limitsMethods } from './limits.ts'
 import { MODEL_ROUTES, type ModelsApi, modelsMethods } from './models.ts'
@@ -144,6 +146,7 @@ export const ROUTES = {
   me: ['GET', '/api/me'],
 
   authConfig: ['GET', '/api/auth/config'],
+  sharedWithMe: ['GET', '/api/shared'],
   logout: ['POST', '/api/auth/logout'],
   listTokens: ['GET', '/api/auth/tokens'],
   createToken: ['POST', '/api/auth/tokens'],
@@ -193,6 +196,7 @@ export const ROUTES = {
   ...ACTIVITY_ROUTES,
   ...FEEDBACK_ROUTES,
   ...PREVIEW_SHARE_ROUTES,
+  ...OAUTH_ROUTES,
   ...ARTIFACTS_ROUTES,
   ...MODEL_ROUTES,
   ...KNOWLEDGE_ROUTES,
@@ -242,6 +246,8 @@ export interface SessionListQuery {
   projectId?: string
   /** Only sessions for this person (a `requested_by` link, or a run they requested). */
   requesterId?: string
+  /** Only sessions being worked on now: a run queued, running, suspended or paused, or waiting on something. */
+  live?: boolean
   /** Only sessions from this origin. */
   origin?: SessionStartedFrom
   /** Default `activity`. */
@@ -334,6 +340,7 @@ export interface ApiClient
     ActivityApi,
     FeedbackApi,
     PreviewSharesApi,
+    OAuthApi,
     ArtifactsApi,
     ModelsApi,
     KnowledgeApi,
@@ -527,6 +534,8 @@ export interface ApiClient
 
   /** `GET /api/auth/config` (no sign-in needed) → what the login page offers, e.g. OIDC. */
   authConfig(): Promise<AuthConfig>
+  /** `GET /api/shared` → what was shared with you (a guest's home page): your DMs' sessions, for now. */
+  sharedWithMe(): Promise<SharedWithMe>
   /** `POST /api/auth/logout` → 204. Ends the web session and clears its cookie. */
   logout(): Promise<void>
   /** `GET /api/auth/tokens?contactId=&all=` → API tokens, newest first: yours; anyone's (or `all`) for admins. */
@@ -754,6 +763,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     me: () => call('me'),
 
     authConfig: () => call('authConfig'),
+    sharedWithMe: () => call('sharedWithMe'),
     logout: () => call('logout', undefined, undefined, {}),
     listTokens: (q = {}) => call('listTokens', undefined, { ...q }),
     createToken: (body = {}) => call('createToken', undefined, undefined, body),
@@ -818,6 +828,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...activityMethods(call),
     ...feedbackMethods(call),
     ...previewSharesMethods(call),
+    ...oauthMethods(call),
     ...artifactsMethods(call),
     ...modelsMethods(call),
     ...knowledgeMethods(call),

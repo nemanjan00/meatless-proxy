@@ -9,6 +9,7 @@ import { bootstrap, isEmpty, migrateEmployees } from './bootstrap.ts'
 import { addStdlibToolsToRouters } from './router-tools.ts'
 import type { Config } from './config.ts'
 import { createAuth, ensureAdmin, principalOf } from './auth/index.ts'
+import { oauthRoutes } from './oauth/index.ts'
 import { apiRoutes } from './http/api.ts'
 import { chatAttachmentRoutes } from './http/chat-attachments.ts'
 import { Metrics, metricsRoutes } from './http/metrics.ts'
@@ -39,7 +40,14 @@ import {
 } from './integrations/index.ts'
 import { createPreviews, type Previews } from './previews/index.ts'
 import { createArtifactServing, type ArtifactServing } from './artifacts/index.ts'
-import { EnvironmentMonitor, EnvironmentViews, IdleEnvironmentStopper, environmentRoutes } from './environments/index.ts'
+import {
+  EnvironmentKeeper,
+  EnvironmentMonitor,
+  EnvironmentViews,
+  IdleEnvironmentStopper,
+  TerminalSessions,
+  environmentRoutes,
+} from './environments/index.ts'
 import { procedureRoutes } from './procedures/index.ts'
 import { Proposals, proposalRoutes } from './proposals/index.ts'
 import { Housekeeping, housekeepingRoutes } from './housekeeping/index.ts'
@@ -94,6 +102,10 @@ export interface App {
   environments: EnvironmentMonitor
   /** Stops environments nobody used for ENV_IDLE_STOP_MINUTES (src/environments). It starts with the workers. */
   idleStopper: IdleEnvironmentStopper
+  /** Starts kept-alive environments again and their start commands (src/environments/keeper.ts). It starts with the workers. */
+  keeper: EnvironmentKeeper
+  /** Web terminals into environments (src/environments/terminal.ts). */
+  terminals: TerminalSessions
   /** GitLab webhook self-provisioning (src/integrations/provisioning.ts), null when GitLab is disabled. It starts with the workers. */
   hookProvisioning: HookProvisioning | null
   /** GitHub's webhook self-provisioning, the same over the GitHub API; null when GitHub is disabled. */
@@ -209,11 +221,20 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', customWebhookRoutes(services))
   app.route('/', webhookRoutes(services))
   app.route('/', auth.routes)
+  // Apps that sign in with OAuth for /mcp and /mcp/admin: vegan is their authorization server (src/oauth).
+  app.route('/', oauthRoutes(services, overrides.oauth))
   app.route('/', metricsRoutes(services, metrics))
   app.route('/', previews.routes)
   app.route('/', artifacts.routes)
-  const environmentViews = new EnvironmentViews(services, auth.visibility, environments)
-  app.route('/', environmentRoutes(services, environmentViews))
+  // Web terminals into environments (src/environments/terminal.ts), and the keeper that starts kept-alive ones again.
+  const terminals = new TerminalSessions(services, {
+    who: config.ENV_TERMINAL,
+    idleMs: config.ENV_TERMINAL_IDLE_MINUTES * 60_000,
+    maxPerEnv: config.ENV_TERMINAL_MAX_SESSIONS,
+  })
+  const keeper = new EnvironmentKeeper(services)
+  const environmentViews = new EnvironmentViews(services, auth.visibility, environments, terminals)
+  app.route('/', environmentRoutes(services, environmentViews, { sessions: terminals, upgrade: ws.upgradeWebSocket }))
   // Environments nobody used for ENV_IDLE_STOP_MINUTES are stopped, where the workers run.
   const idleStopper = new IdleEnvironmentStopper(services, environmentViews, config.ENV_IDLE_STOP_MINUTES)
   app.route(
@@ -273,6 +294,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
     artifacts,
     environments,
     idleStopper,
+    keeper,
+    terminals,
     hookProvisioning,
     githubHookProvisioning: githubProvisioning,
     setup,
@@ -284,6 +307,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         hookProvisioning?.start()
         githubProvisioning?.start()
         idleStopper.start()
+        keeper.start()
         // People's profile pictures from Slack: the ones missing or a week old, one lookup a second, then daily.
         stopAvatars = services.integrations?.avatars.start() ?? null
       }
@@ -310,6 +334,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         log.info('shutting down')
         live.close()
         idleStopper.stop()
+        keeper.stop()
+        terminals.close()
         stopAvatars?.()
         environments.close()
         metrics.close()

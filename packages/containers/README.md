@@ -5,6 +5,14 @@ The containers port (L1): isolated project environments and commands run in them
 ## API
 
 - `ContainerRuntime`: `createEnv`, `getEnv`, `listEnvs(labels?)`, `exec(envId, cmd, opts)`, `logs`, `destroyEnv` (idempotent).
+- `terminal?(envId, cmd, { cols, rows, env, workdir, onOutput })`: a process on a pseudo-terminal (`docker exec -it`), as the
+  container's user, with `write`, `end`, `kill`, `exited` and `resize(cols, rows)` (`invalidTerminalSize`). The fake plays it
+  through its spawn handlers (echoing input, ending on `exit`) and records sizes and resizes in `terminals`.
+- `startEnv?(envId)`: starts a stopped environment's containers again with what they were created with (after a host
+  reboot). The fake sets it running with a new `startedAt`.
+- Start commands (`start.ts`): `startArgv(commands, opts)` / `launchStart(rt, envId, commands)` run each command under a
+  POSIX `sh` supervisor in the main container (restart with a doubling backoff, logs in `START_DIR`, a new launch stops
+  the previous one); `startLogs(rt, envId, lines)`; `invalidStart(list)`; `shQuote`.
 - `EnvSpec`, `EnvInfo`, `ExecOptions`, `ExecResult`, `Mount`: the shapes above.
 - `EnvSpec.egress?: { allow: string[] }`: network access only through an allowlisting egress proxy. Entries are hostname
   globs with optional ports (`registry.npmjs.org`, `*.github.com`, `host:443`); `*` matches any run of characters (so

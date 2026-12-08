@@ -6,7 +6,7 @@ import { PageErrorBoundary } from '@/components/page-error.tsx'
 import { Toaster } from '@/components/ui/sonner.tsx'
 import { TooltipProvider } from '@/components/ui/tooltip.tsx'
 import { type DataLayer, DataProvider } from '@/lib/api.tsx'
-import { AuthProvider, RequireAuth } from '@/lib/auth.tsx'
+import { AuthProvider, isGuest, RequireAuth, useAuth } from '@/lib/auth.tsx'
 import { EmployeesProvider } from '@/lib/employees.tsx'
 import { ThemeProvider } from '@/lib/theme.tsx'
 
@@ -21,11 +21,14 @@ const DocsPage = page(() => import('@/pages/docs.tsx'), 'DocsPage')
 const EmployeePage = page(() => import('@/pages/employee.tsx'), 'EmployeePage')
 const EnvironmentsPage = page(() => import('@/pages/environments.tsx'), 'EnvironmentsPage')
 const EventsPage = page(() => import('@/pages/events.tsx'), 'EventsPage')
+const GuestHomePage = page(() => import('@/pages/guest.tsx'), 'GuestHomePage')
+const GuestSessionPage = page(() => import('@/pages/guest.tsx'), 'GuestSessionPage')
 const FilesPage = page(() => import('@/pages/files.tsx'), 'FilesPage')
 const InboxPage = page(() => import('@/pages/inbox.tsx'), 'InboxPage')
 const LineagePage = page(() => import('@/pages/lineage.tsx'), 'LineagePage')
 const LoginPage = page(() => import('@/pages/login.tsx'), 'LoginPage')
 const MemoryPage = page(() => import('@/pages/memory.tsx'), 'MemoryPage')
+const OAuthConsentPage = page(() => import('@/pages/oauth-consent.tsx'), 'OAuthConsentPage')
 const PeoplePage = page(() => import('@/pages/people.tsx'), 'PeoplePage')
 const PersonPage = page(() => import('@/pages/people.tsx'), 'PersonPage')
 const SkillPage = page(() => import('@/pages/skills.tsx'), 'SkillPage')
@@ -68,7 +71,30 @@ function ShareLink() {
   )
 }
 
+/**
+ * A guest (signed in with Slack, no access: docs/spec.md "Guests") gets only these: what was shared with them,
+ * and their own DMs' sessions. The server refuses them everything else anyway.
+ */
+function GuestRoutes() {
+  return (
+    <PageErrorBoundary>
+      <Suspense fallback={null}>
+        <Routes>
+          <Route path="login" element={<LoginPage />} />
+          <Route index element={<GuestHomePage />} />
+          <Route path="sessions/:id" element={<GuestSessionPage />} />
+          {/* An app signing in with OAuth: the page tells a guest they can't connect apps. */}
+          <Route path="oauth/consent" element={<OAuthConsentPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+    </PageErrorBoundary>
+  )
+}
+
 export function AppRoutes() {
+  const { me } = useAuth()
+  if (isGuest(me)) return <GuestRoutes />
   return (
     <Routes>
       <Route path="p/:id" element={<ShareLink />} />
@@ -82,6 +108,19 @@ export function AppRoutes() {
               <LoginPage />
             </Suspense>
           </PageErrorBoundary>
+        }
+      />
+      {/* An app signing in with OAuth (docs/spec.md "Signing in apps with OAuth"): its own page, after signing in. */}
+      <Route
+        path="oauth/consent"
+        element={
+          <RequireAuth>
+            <PageErrorBoundary>
+              <Suspense fallback={null}>
+                <OAuthConsentPage />
+              </Suspense>
+            </PageErrorBoundary>
+          </RequireAuth>
         }
       />
       <Route

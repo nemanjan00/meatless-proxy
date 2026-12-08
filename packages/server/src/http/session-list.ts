@@ -171,6 +171,19 @@ export async function querySessionList(
     narrow([...links.map((l) => l.from.id), ...runs.items.map((r) => r.data.sessionId)])
   }
 
+  // `live=true`: only sessions being worked on now (a run queued, running, suspended or paused, or the
+  // session waiting on something), so a list can show those at once and load idle ones only when asked.
+  if (q.live === 'true') {
+    const [runs, waiting] = await Promise.all([
+      s.records.query<Run['data']>('run', {
+        where: [{ field: 'state', op: 'in', value: ['queued', 'running', 'suspended', 'paused'] }],
+        limit: ORIGIN_SCAN_LIMIT,
+      }),
+      s.sessions.query({ status: ['waiting'], limit: ORIGIN_SCAN_LIMIT }),
+    ])
+    narrow([...runs.items.map((r) => r.data.sessionId), ...waiting.items.map((x) => x.id)])
+  } else if (q.live !== undefined && q.live !== 'false') throw new BadRequestError('live must be true or false')
+
   const status = list(q.status) as NonNullable<SessionQuery['status']>
   const base: SessionQuery = {
     ...(q.employeeId ? { employeeId: q.employeeId } : {}),

@@ -1,4 +1,4 @@
-import type { Access, DeploymentNetwork, Me } from '@mp/api'
+import type { Access, DeploymentNetwork, Guest, Me } from '@mp/api'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { Navigate, useLocation } from 'react-router'
 import { useData } from '@/lib/api.tsx'
@@ -6,10 +6,13 @@ import { useData } from '@/lib/api.tsx'
 /** Fired by the data layer on every 401: the sign-in is gone, show the login page. */
 export const UNAUTHORIZED_EVENT = 'mp:unauthorized'
 
-const RANK: Record<Access, number> = { viewer: 0, member: 1, admin: 2 }
+const RANK: Record<Access | Guest, number> = { guest: -1, viewer: 0, member: 1, admin: 2 }
 
-/** Whether `have` is at least `need` (viewer < member < admin). */
-export const atLeast = (have: Access | undefined, need: Access) => !!have && RANK[have] >= RANK[need]
+/** Whether `have` is at least `need` (guest < viewer < member < admin). */
+export const atLeast = (have: Access | Guest | undefined, need: Access) => !!have && RANK[have] >= RANK[need]
+
+/** Whether the signed-in person is a guest (signed in with Slack, no access): they get the guest pages only. */
+export const isGuest = (me: Me | null | undefined) => me?.access === 'guest'
 
 export interface AuthState {
   /** Who is signed in; null when nobody is (or not loaded yet). */

@@ -265,6 +265,11 @@ export interface StdlibConfig {
    */
   filesDir?: string
   /**
+   * The most kept-alive environments (env.up `keepAlive`) one employee may have running
+   * (`ENV_KEEP_ALIVE_MAX`). Default 3; 0 turns keepAlive off.
+   */
+  envKeepAliveMax?: number
+  /**
    * Fork limits used when neither the usage service's defaults nor a limit record sets them. The
    * server passes its defaults to `@mp/usage` instead. `maxConcurrentSessions` is enforced by the runner.
    */
