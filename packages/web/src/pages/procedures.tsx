@@ -1364,7 +1364,8 @@ export function ProcedurePage() {
               </span>
               {detail.context.employee && (
                 <span className="inline-flex items-center gap-1.5">
-                  Runs as <EmployeeAvatar name={detail.context.employee.name} className="size-4" />
+                  Runs as{' '}
+                  <EmployeeAvatar name={detail.context.employee.name} id={detail.context.employee.id} className="size-4" />
                   <span className="text-fg-secondary">{detail.context.employee.name}</span>
                 </span>
               )}

@@ -121,7 +121,7 @@ function WorkerRow({ item }: { item: ChatActivityItem }) {
       ) : (
         <Spinner className={item.state === 'queued' ? 'text-fg-quaternary' : undefined} />
       )}
-      <EmployeeAvatar name={item.employee.name} className="size-4" />
+      <EmployeeAvatar name={item.employee.name} id={item.employee.id} className="size-4" />
       <span className="shrink-0 font-medium text-fg-secondary">{item.employee.name}</span>
       {slug && <span className="min-w-0 truncate font-mono text-fg-quaternary">{slug}</span>}
       <span className="shrink-0">{stateText(item)}</span>
@@ -137,7 +137,7 @@ function NoticeRow({ n }: { n: ActivityNotice }) {
       {error ? (
         <CircleX className="size-3 shrink-0 text-[var(--status-failed)]" />
       ) : (
-        n.employee && <EmployeeAvatar name={n.employee.name} className="size-4 opacity-70" />
+        n.employee && <EmployeeAvatar name={n.employee.name} id={n.employee.id} className="size-4 opacity-70" />
       )}
       <span className={cn('min-w-0 truncate', error ? 'text-fg-secondary' : 'text-fg-quaternary')}>{n.text}</span>
       {n.hint && <span className="min-w-0 truncate text-fg-quaternary">· {n.hint}</span>}

@@ -21,6 +21,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Stamp,
   Sun,
   Users,
   Workflow,
@@ -239,6 +240,14 @@ function UserMenu() {
           <div className="truncate text-micro text-fg-tertiary">{me.email ?? `Signed in as a ${me.access}`}</div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {me.access !== 'viewer' && (
+          <DropdownMenuItem asChild>
+            <NavLink to="/proposals?mine=1">
+              <Stamp className="size-4" />
+              My requests
+            </NavLink>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild>
           <NavLink to="/settings/tokens">
             <KeyRound className="size-4" />

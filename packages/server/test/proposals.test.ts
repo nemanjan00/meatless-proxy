@@ -98,7 +98,7 @@ describe('the HR preset and tools', () => {
 })
 
 describe('proposals', () => {
-  it('a proposal creates nothing, shows to admins only (list, detail, inbox), and never through the records API', async () => {
+  it('a proposal creates nothing, shows to admins (list, detail, inbox), and never through the records API', async () => {
     const { t, s, ana, propose } = await setup()
     const before = (await s.directory.employees.list({ limit: 100 })).items.length
     const p = await propose()
@@ -118,12 +118,59 @@ describe('proposals', () => {
       ]),
     )
     const asAna = { 'x-mp-contact': ana.id }
-    expect((await t.req('GET', '/api/proposals', undefined, asAna)).status).toBe(403)
     expect((await t.req('POST', `/api/proposals/${p.id}/approve`, {}, asAna)).status).toBe(403)
     expect((await t.req('GET', `/api/records/${PROPOSAL_KIND}/${p.id}`, undefined, asAna)).status).toBe(404)
     expect((await t.req('PATCH', `/api/records/${PROPOSAL_KIND}/${p.id}`, { data: { state: 'approved' } })).status).toBe(404)
     const ana_inbox = await t.req('GET', '/api/inbox', undefined, asAna)
     expect(JSON.stringify(ana_inbox.body)).not.toContain(p.id)
+  })
+
+  it('a member reads only the proposals they asked for, read-only; a viewer reads none', async () => {
+    const { t, s, ana, propose } = await setup()
+    const bo = await s.directory.contacts.create({ name: 'Bo Reyes', kind: 'person', access: 'member' })
+    const vic = await s.directory.contacts.create({ name: 'Vic Example', kind: 'person', access: 'viewer' })
+    const anas = await propose()
+    const bos = await propose({ ...goals, name: 'Lunch Planner', summary: 'Plans lunch.' }, bo.id)
+    // An approval that failed leaves an error for the admins, not for the member.
+    await s.records.update<ProposalData>(PROPOSAL_KIND, anas.id, { error: 'provisioning failed: internal detail' })
+    const asAna = { 'x-mp-contact': ana.id }
+
+    const list = await t.req('GET', '/api/proposals', undefined, asAna)
+    expect(list.status).toBe(200)
+    expect(list.body.items.map((p: { id: string }) => p.id)).toEqual([anas.id])
+    expect((await t.req('GET', '/api/proposals?state=pending', undefined, asAna)).body.items).toHaveLength(1)
+    expect((await t.req('GET', '/api/proposals?state=rejected', undefined, asAna)).body.items).toEqual([])
+    // `mine=0` changes nothing for a member.
+    expect((await t.req('GET', '/api/proposals?mine=0', undefined, asAna)).body.items).toHaveLength(1)
+
+    const detail = await t.req('GET', `/api/proposals/${anas.id}`, undefined, asAna)
+    expect(detail.status).toBe(200)
+    expect(detail.body).toMatchObject({ id: anas.id, state: 'pending', held: expect.any(Array) })
+    expect(detail.body.error).toBeUndefined()
+    expect((await t.req('GET', `/api/proposals/${anas.id}`)).body.error).toContain('provisioning failed')
+    // Someone else's: not found, as if it didn't exist.
+    expect((await t.req('GET', `/api/proposals/${bos.id}`, undefined, asAna)).status).toBe(404)
+    // Read-only: no deciding.
+    expect((await t.req('POST', `/api/proposals/${anas.id}/approve`, {}, asAna)).status).toBe(403)
+    expect((await t.req('POST', `/api/proposals/${anas.id}/reject`, { note: 'no' }, asAna)).status).toBe(403)
+    expect((await s.records.require<ProposalData>(PROPOSAL_KIND, anas.id)).data.state).toBe('pending')
+
+    // The decision note shows once an admin rejects it.
+    await t.req('POST', `/api/proposals/${anas.id}/reject`, { note: 'We have one already.' })
+    expect((await t.req('GET', `/api/proposals/${anas.id}`, undefined, asAna)).body).toMatchObject({
+      state: 'rejected',
+      note: 'We have one already.',
+      decidedBy: { name: expect.any(String) },
+    })
+
+    // Viewers: nothing.
+    const asVic = { 'x-mp-contact': vic.id }
+    expect((await t.req('GET', '/api/proposals', undefined, asVic)).status).toBe(403)
+    expect((await t.req('GET', `/api/proposals/${anas.id}`, undefined, asVic)).status).toBe(403)
+
+    // Admins see every proposal, and only theirs with `mine`.
+    expect((await t.req('GET', '/api/proposals')).body.items).toHaveLength(2)
+    expect((await t.req('GET', '/api/proposals?mine=1')).body.items).toEqual([])
   })
 
   it('approving twice at once provisions exactly once, and the proposing session hears it', async () => {

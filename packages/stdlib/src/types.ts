@@ -40,6 +40,13 @@ export interface StdlibDeps {
    * session can't find and load a tool it would never be offered. Optional: without it, `toolsetFor`.
    */
   offeredToolsetFor?: (employeeId: string) => Promise<string[]>
+  /**
+   * The one person a shared session works for: the dashboard assistant's conversations (one per person, all
+   * owned by one id). `proposals.status` then shows only the proposals that person asked for; `null` (a shared
+   * session whose person is unknown) shows none. Undefined, or without it: the session isn't shared, and it
+   * sees every proposal its employee drafted.
+   */
+  sessionPersonFor?: (ctx: { employeeId: string; sessionId: string }) => Promise<string | null | undefined>
   records: Records
   docs: Docs
   sessions: Sessions

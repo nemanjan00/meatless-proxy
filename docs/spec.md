@@ -336,7 +336,10 @@ approves the [proposal](#proposals).
     keys, tokens or router internals.
   - `employees.propose` drafts a new employee; `employees.propose_change`
     a change to an existing one (the fields it sets; never a rename).
-  - `proposals.status` shows the caller's own proposals.
+  - `proposals.status` shows the caller's own proposals. In a session
+    shared by many people (a [dashboard assistant](#the-dashboard-assistant)
+    conversation), only those the session's person asked for; a shared
+    session whose person is unknown sees none.
 - **Hard limits, in code** (`@mp/stdlib` `capEmployeeSetup`, the tools,
   and the server's proposal handlers):
   - **No more than the requester may grant.** A proposal needs a person who
@@ -379,6 +382,12 @@ who proposed it, and a state: `pending`, `approving`, `approved` or
   for a change, each field shows what it is now. The held items each say
   why they are held, with **Add**. Every field can be edited before
   approving.
+- **My requests** (`/proposals?mine=1`, in the account menu; for a member,
+  `/proposals` itself): a member sees the proposals they asked for, and
+  only those, read-only: the setup, its state, the held items and, once
+  decided, who decided and the note. Someone else's is a 404 to them. No
+  editing, approving or rejecting, and not the error of a failed approval
+  (that is the admins' to fix). Viewers see none.
 - **Approve** applies it with the normal provisioning (`employee.new`:
   create, provision, its schedules and limits; `employee.change`: update the
   employee and add what it adds) and opens the new employee's page.
@@ -391,9 +400,11 @@ who proposed it, and a state: `pending`, `approving`, `approved` or
   proposal's subject, which the proposing session subscribed to, so it
   wakes (or the note reaches its running run) and tells the person who
   asked.
-- `GET /api/proposals`, `GET /api/proposals/:id`, `POST
-  /api/proposals/:id/approve` (`{ payload?, note? }`) and `…/reject` (`{
-  note }`) are for admins. Proposal records aren't in the records API.
+- `GET /api/proposals` (`?state=`, `?mine=1`) and `GET /api/proposals/:id`
+  are for members (a member only ever gets their own) and admins (all;
+  their own with `mine`). `POST /api/proposals/:id/approve` (`{ payload?,
+  note? }`) and `…/reject` (`{ note }`) are for admins. Proposal records
+  aren't in the records API.
 
 Open questions:
 
@@ -4215,7 +4226,11 @@ changes to them as [proposals](#proposals).
   private work, as for DMs). A message is delivered to that session like a
   message on a session's page (source `assistant`), so runs, streaming,
   usage (attributed to the person as requester), the kill switch and limits
-  all apply. `ASSISTANT_MODEL` picks its model (default `MODEL`).
+  all apply. `ASSISTANT_MODEL` picks its model (default `MODEL`). Wherever
+  the UI and API name an employee (Now, Sessions, Usage and its Activity,
+  proposals, the inbox), it shows as **Assistant** (`EmployeeSummary`
+  `assistant: true`) with its own sparkle mark and no employee page, never
+  as the bare id; no employee record is made for it.
 - **Page context.** Every message carries where the person is: the path,
   the page title, and the records the URL names (`/employees/emp_…` →
   `employee`, `?trigger=trg_…` → `trigger`). It comes from the browser, so
@@ -4265,12 +4280,14 @@ changes to them as [proposals](#proposals).
     (`token`, `password`, `apiKey`, …) are redacted from what it reads, and
     answers are cut at 30,000 characters.
   - The opt-in employee-setup tools (`employees.list`, `employees.get`,
-    `employees.propose`, `employees.propose_change`): it drafts new
-    employees and changes as [proposals](#proposals), filed in the person's
-    name with what they may grant, for an admin to approve; the decision
-    comes back to the conversation. A run there that the person didn't start
-    (an admin's decision arriving) may not draft one. Not `proposals.status`:
-    it would list everyone's proposals made through the assistant.
+    `employees.propose`, `employees.propose_change`, `proposals.status`): it
+    drafts new employees and changes as [proposals](#proposals), filed in
+    the person's name with what they may grant, for an admin to approve; the
+    decision comes back to the conversation. A run there that the person
+    didn't start (an admin's decision arriving) may not draft one, nor read
+    employees. `proposals.status` shows a conversation only the proposals
+    its person asked for (the session's `meta.assistantFor`), never another
+    person's made through the assistant, so any run there may use it.
 - **API.** `GET /api/assistant` (your conversation: messages, pages it
   opened, changes, and whether a reply is on its way), `POST
   /api/assistant/messages { text, page? }` (at most 8,000 characters),

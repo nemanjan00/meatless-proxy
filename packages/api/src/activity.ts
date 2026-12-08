@@ -40,6 +40,8 @@ export interface ActivityPerson extends ActivityCounts {
 export interface ActivityEmployee extends ActivityCounts {
   employeeId: string
   name: string
+  /** The dashboard assistant (`ASSISTANT_EMPLOYEE_ID`, "Assistant"): no employee page. */
+  assistant?: true
   /** Distinct people the runs were for. */
   people: number
   /** Runs per source key (see `ActivitySource.key`). */

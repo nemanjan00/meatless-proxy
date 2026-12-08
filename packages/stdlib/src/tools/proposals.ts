@@ -368,24 +368,32 @@ export function registerProposalTools(kit: Kit): void {
     {
       name: 'proposals.status',
       description:
-        "Where your proposals are: pending, approved (with the new employee) or rejected (with the admin's note). Give id for one; default: your latest 20.",
+        "Where your proposals are: pending, approved (with the new employee) or rejected (with the admin's note). In a conversation with one person, only the ones they asked for. Give id for one; default: your latest 20.",
       effect: 'read',
       optIn: true,
       params: { properties: { id: { type: 'string', description: 'A proposal id (epr_…).' } } },
     },
     async (a, ctx) => {
+      // An employee sees the proposals it drafted; a shared session (an assistant conversation) only those
+      // of the person it works for, never another person's.
+      const person = deps.sessionPersonFor
+        ? await deps.sessionPersonFor({ employeeId: ctx.employeeId, sessionId: ctx.sessionId })
+        : undefined
+      if (person === null) return ok({ proposals: [] })
+      const visible = (p: Proposal) =>
+        p.data.proposedBy.employeeId === ctx.employeeId && (person === undefined || p.data.requesterId === person)
       const id = str(a.id)?.trim()
       if (id) {
         const p = await records.get<ProposalData>(PROPOSAL_KIND, id)
-        if (!p || p.data.proposedBy.employeeId !== ctx.employeeId) return fail(`proposal ${id} not found`)
+        if (!p || !visible(p)) return fail(`proposal ${id} not found`)
         return ok(proposalView(p))
       }
       const page = await records.query<ProposalData>(PROPOSAL_KIND, {
+        where: { 'proposedBy.employeeId': ctx.employeeId, ...(person ? { requesterId: person } : {}) },
         orderBy: { field: 'createdAt', dir: 'desc' },
         limit: 200,
       })
-      const mine = page.items.filter((p) => p.data.proposedBy.employeeId === ctx.employeeId).slice(0, 20)
-      return ok({ proposals: mine.map(proposalView) })
+      return ok({ proposals: page.items.filter(visible).slice(0, 20).map(proposalView) })
     },
   )
 }

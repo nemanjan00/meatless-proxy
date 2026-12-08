@@ -276,9 +276,14 @@ export class Proposals {
     return p
   }
 
-  async list(q: { state?: Api.ProposalState } = {}): Promise<Proposal[]> {
+  /** Proposals, newest first (at most 200); `requesterId`: only those that person asked for. */
+  async list(q: { state?: Api.ProposalState; requesterId?: string } = {}): Promise<Proposal[]> {
+    const where = {
+      ...(q.state ? { state: q.state } : {}),
+      ...(q.requesterId ? { requesterId: q.requesterId } : {}),
+    }
     const page = await this.s.records.query<ProposalData>(PROPOSAL_KIND, {
-      ...(q.state ? { where: { state: q.state } } : {}),
+      ...(Object.keys(where).length ? { where } : {}),
       orderBy: { field: 'createdAt', dir: 'desc' },
       limit: 200,
     })
@@ -504,21 +509,41 @@ export class Proposals {
   }
 }
 
-/** The proposals API (admins, see `GUARD_RULES`) and the employee presets. */
+/**
+ * The proposals API (see `GUARD_RULES`): admins review and decide every proposal; a member reads the ones
+ * they asked for (`GET`, read-only); viewers get nothing. Someone else's proposal is a 404 to a member.
+ */
 export function proposalRoutes(proposals: Proposals, views: () => Views): Hono {
   const app = new Hono()
   const me = (c: Context) => principalOf(c).contactId
+  const isAdmin = (c: Context) => principalOf(c).access === 'admin'
   const STATES = new Set(['pending', 'approving', 'approved', 'rejected'])
+
+  /** A proposal as a member who asked for it sees it: no approval error (that is the admin's to fix). */
+  const forViewer = (c: Context, d: Api.ProposalDetail): Api.ProposalDetail => {
+    if (isAdmin(c)) return d
+    const { error: _e, ...rest } = d
+    return rest
+  }
 
   app.get('/api/proposals', async (c) => {
     const state = c.req.query('state')
     if (state && !STATES.has(state)) throw new BadRequestError('state must be pending, approving, approved or rejected')
+    // Members only ever see their own; an admin asks for theirs with `mine`.
+    const mine = !isAdmin(c) || ['1', 'true'].includes(c.req.query('mine') ?? '')
     const v = views()
-    const items = await proposals.list(state ? { state: state as Api.ProposalState } : {})
+    const items = await proposals.list({
+      ...(state ? { state: state as Api.ProposalState } : {}),
+      ...(mine ? { requesterId: me(c) } : {}),
+    })
     return c.json({ items: await Promise.all(items.map((p) => proposals.summary(p, v))) })
   })
 
-  app.get('/api/proposals/:id', async (c) => c.json(await proposals.detail(await proposals.require(c.req.param('id')), views())))
+  app.get('/api/proposals/:id', async (c) => {
+    const p = await proposals.require(c.req.param('id'))
+    if (!isAdmin(c) && p.data.requesterId !== me(c)) throw new NotFoundError('proposal', p.id)
+    return c.json(forViewer(c, await proposals.detail(p, views())))
+  })
 
   app.post('/api/proposals/:id/approve', async (c) => {
     const body = await jsonBody<{ payload?: unknown; note?: unknown }>(c)

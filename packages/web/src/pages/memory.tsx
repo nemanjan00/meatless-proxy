@@ -67,7 +67,7 @@ function Owner({ item, withName = false }: { item: MemoryItem; withName?: boolea
     )
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5" title={item.employee.name}>
-      <EmployeeAvatar name={item.employee.name} className="size-4" />
+      <EmployeeAvatar name={item.employee.name} id={item.employee.id} className="size-4" />
       {withName && <span className="truncate text-fg-secondary">{item.employee.name}</span>}
     </span>
   )

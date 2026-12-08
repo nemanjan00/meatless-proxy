@@ -13,6 +13,7 @@ import type { MpEvent, Subscription as DomainSubscription, Trigger as DomainTrig
 import type { Run, RunState, Session } from '@mp/sessions'
 import type { Actor, Ref, StoredRecord } from '@mp/store'
 import type { UsageFilter as DomainUsageFilter, UsageTotals } from '@mp/usage'
+import { ASSISTANT_NAME, assistantSummary, isAssistantEmployee } from '../assistant/constants.ts'
 import type { Services } from '../services.ts'
 import type { StoredRouting } from '../workers.ts'
 
@@ -176,9 +177,17 @@ export class Views {
     return this.ses.get(id)!
   }
 
+  /** An employee's id and name; the dashboard assistant (no employee record) as "Assistant". */
   async employeeSummary(id: string): Promise<Api.EmployeeSummary> {
+    if (isAssistantEmployee(id)) return assistantSummary()
     const e = await this.employee(id)
     return { id, name: e?.data.name ?? id }
+  }
+
+  /** An employee's display name, or undefined for an unknown id; the assistant is "Assistant". */
+  async employeeName(id: string): Promise<string | undefined> {
+    if (isAssistantEmployee(id)) return ASSISTANT_NAME
+    return (await this.employee(id))?.data.name
   }
 
   async tokens(filter: DomainUsageFilter): Promise<Api.TokenTotals> {
@@ -245,6 +254,7 @@ export class Views {
   }
 
   async sessionLabel(session: Session): Promise<string> {
+    if (isAssistantEmployee(session.data.employeeId)) return `@assistant#${session.data.slug}`
     const e = await this.employee(session.data.employeeId)
     return `@${e?.key ?? e?.data.name ?? 'employee'}#${session.data.slug}`
   }

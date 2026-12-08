@@ -817,6 +817,13 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       toolsetFor: async (employeeId: string) => tools.allowed(await toolListsFor(employeeId)).map((t) => t.name),
       // tools.find and tools.load: not an integration's tools while the employee has no token for it (they can only fail).
       offeredToolsetFor: async (employeeId: string) => tools.allowed(await offeredToolListsFor(employeeId)).map((t) => t.name),
+      // The dashboard assistant is one id shared by everyone's conversations: proposals.status shows a
+      // conversation only its person's proposals (src/assistant).
+      sessionPersonFor: async ({ employeeId, sessionId }: { employeeId: string; sessionId: string }) => {
+        if (employeeId !== ASSISTANT_EMPLOYEE_ID) return undefined
+        const person = (await sessions.get(sessionId))?.data.meta?.assistantFor
+        return typeof person === 'string' ? person : null
+      },
       webhooks: {
         list: (employeeId: string) => webhooks.list(employeeId),
         create: (body: Record<string, unknown>, actor: Actor) => webhooks.create(body, actor),

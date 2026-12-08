@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router'
 import { type DataColumn, DataTable } from '@/components/data-table.tsx'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { SectionTitle } from '@/components/page.tsx'
+import { AssistantMark } from '@/components/people.tsx'
 import { BreakdownBars, UsageArea } from '@/components/usage-charts.tsx'
 import { useLiveReload, useLoad } from '@/lib/api.tsx'
 import { formatCost, formatMs, formatNumber, formatTokens, timeAgo } from '@/lib/format.ts'
@@ -224,7 +225,10 @@ export function ActivityView({ range }: { range: (typeof ACTIVITY_RANGES)[number
         value: (r) => r.name,
         cell: (r) => (
           <span className="flex min-w-0 flex-col">
-            <span className="truncate text-foreground">{r.name}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-foreground">
+              {r.assistant && <AssistantMark className="size-4" title="The dashboard assistant" />}
+              <span className="truncate">{r.name}</span>
+            </span>
             <span className="truncate text-micro text-fg-tertiary">
               {Object.entries(r.bySource)
                 .sort((x, y) => y[1] - x[1])
@@ -339,7 +343,10 @@ export function ActivityView({ range }: { range: (typeof ACTIVITY_RANGES)[number
         rows={a.employees}
         columns={employees}
         rowKey={(r) => r.employeeId}
-        onRowClick={(r) => navigate(`/employees/${r.employeeId}`)}
+        // The dashboard assistant has no employee page.
+        onRowClick={(r) => {
+          if (!r.assistant) navigate(`/employees/${r.employeeId}`)
+        }}
       />
       <TopTable
         title="Projects"
