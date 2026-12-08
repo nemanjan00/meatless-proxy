@@ -1,4 +1,11 @@
-import { ARTIFACT_BRIDGE_VERSION, ARTIFACT_RPC_OPS, ARTIFACT_RUNTIME_LIMITS, type ArtifactRpc, type ArtifactRpcOp } from '@mp/api'
+import {
+  ARTIFACT_BRIDGE_VERSION,
+  ARTIFACT_RPC_OPS,
+  ARTIFACT_RUNTIME_LIMITS,
+  type ArtifactRpc,
+  type ArtifactRpcOp,
+  BOARD_RPC_OPS,
+} from '@mp/api'
 
 /**
  * The host side of the artifact runtime bridge (docs/spec.md#artifact-runtime). An artifact page (an opaque origin in a
@@ -141,8 +148,42 @@ function checkArgs(op: ArtifactRpcOp, a: Record<string, unknown>) {
     case 'ask.create':
       str(a, 'question', ARTIFACT_RUNTIME_LIMITS.questionChars)
       return
+    // A whiteboard's calls: shapes the server checks against tldraw's schema; here only their shape and size.
+    case 'board.open':
+      if (a.session !== undefined) str(a, 'session', 64, ID_RE)
+      return
+    case 'board.push': {
+      str(a, 'session', 64, ID_RE)
+      for (const k of ['put', 'patch', 'remove'] as const)
+        if (a[k] !== undefined && (!Array.isArray(a[k]) || (a[k] as unknown[]).length > BOARD_PUSH_MAX))
+          bad(`${k} is a list of at most ${BOARD_PUSH_MAX}`)
+      if (jsonBytes(a) > BOARD_PUSH_BYTES) bad(`a push is at most ${BOARD_PUSH_BYTES} bytes`)
+      return
+    }
+    case 'board.pull':
+      if (a.since !== undefined && !Number.isInteger(a.since)) bad('since is a clock')
+      if (a.epoch !== undefined) str(a, 'epoch', 64)
+      if (a.wait !== undefined && (typeof a.wait !== 'number' || a.wait < 0 || a.wait > 30_000)) bad('wait is 0 to 30000 ms')
+      return
+    case 'board.presence':
+      str(a, 'session', 64, ID_RE)
+      if (jsonBytes(a) > 8 * 1024) bad('presence is at most 8 KB')
+      return
+    case 'board.ask':
+      if (a.text !== undefined && (typeof a.text !== 'string' || a.text.length > ARTIFACT_RUNTIME_LIMITS.questionChars))
+        bad(`text is at most ${ARTIFACT_RUNTIME_LIMITS.questionChars} characters`)
+      if (a.selection !== undefined && (!Array.isArray(a.selection) || a.selection.length > 100))
+        bad('selection is at most 100 ids')
+      return
+    case 'board.undo':
+      if (a.change !== undefined) str(a, 'change', 64)
+      return
   }
 }
+
+/** A whiteboard push: records at most, and bytes at most (an image pasted inline is the big one). */
+const BOARD_PUSH_MAX = 2000
+const BOARD_PUSH_BYTES = 4 * 1024 * 1024
 
 /** Checks a message from an artifact page. Only well-formed requests for known ops pass. */
 export function parseBridgeRequest(data: unknown): BridgeParse {
@@ -184,24 +225,37 @@ export interface RateLimits {
 }
 
 export const BRIDGE_RATE_LIMITS: RateLimits = { requests: 30, writes: 10, windowMs: 10_000 }
+/** A whiteboard's calls (cursors, edits as they happen): a budget of their own. */
+export const BOARD_RATE_LIMITS: RateLimits = { requests: 250, writes: 120, windowMs: 10_000 }
 
 /** A sliding-window limiter for one frame: `take(op)` is false when the page is over its budget. */
-export function createRateLimiter(limits: RateLimits = BRIDGE_RATE_LIMITS, now: () => number = Date.now) {
-  const all: number[] = []
-  const writes: number[] = []
-  const prune = (xs: number[], t: number) => {
-    while (xs.length && xs[0]! <= t - limits.windowMs) xs.shift()
-  }
-  return {
-    take(op: ArtifactRpcOp): boolean {
+export function createRateLimiter(
+  limits: RateLimits = BRIDGE_RATE_LIMITS,
+  now: () => number = Date.now,
+  boardLimits: RateLimits = BOARD_RATE_LIMITS,
+) {
+  const bucket = (l: RateLimits) => {
+    const all: number[] = []
+    const writes: number[] = []
+    const prune = (xs: number[], t: number) => {
+      while (xs.length && xs[0]! <= t - l.windowMs) xs.shift()
+    }
+    return (write: boolean) => {
       const t = now()
       prune(all, t)
       prune(writes, t)
-      const write = WRITE_OPS.includes(op)
-      if (all.length >= limits.requests || (write && writes.length >= limits.writes)) return false
+      if (all.length >= l.requests || (write && writes.length >= l.writes)) return false
       all.push(t)
       if (write) writes.push(t)
       return true
+    }
+  }
+  const page = bucket(limits)
+  const board = bucket(boardLimits)
+  return {
+    take(op: ArtifactRpcOp): boolean {
+      if (BOARD_RPC_OPS.includes(op)) return board(op === 'board.push' || op === 'board.ask' || op === 'board.undo')
+      return page(WRITE_OPS.includes(op))
     },
   }
 }

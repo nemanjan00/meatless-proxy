@@ -7,15 +7,22 @@ import { deriveKey } from '../previews/tokens.ts'
  *
  * - A **token** lives about 5 minutes and works once: the UI mints it for the signed-in viewer, and the artifact
  *   origin exchanges it for a path.
- * - A **path** (`/__mp_preview/artifacts/v/<path token>/…`) lives a few hours. It is the viewer's access to that
- *   version: the page and its files resolve under it, so nothing needs a cookie. An artifact page runs as an opaque
- *   origin (CSP `sandbox`), where cookies wouldn't be sent anyway, and its CSP only allows loading from this path.
+ * - A **path** (`/__mp_preview/artifacts/v/<path token>/…`) lives 30 minutes (the harness frame re-mints it while
+ *   open). It is the viewer's access to that version for the page's files: they resolve under it, so the frame's
+ *   requests need no cookie (an artifact page runs as an opaque origin, CSP `sandbox`).
+ * - A **browser cookie** (`mpa_<artifact id>`, HttpOnly, 8 hours, sliding) binds a top-level tab to the browser the
+ *   harness handed the artifact to: opening a path as a page, or writing through a standalone page's runtime, needs
+ *   it, so a copied link is no use in another browser. It names the artifact, the viewer, and the binding id that
+ *   paths minted with it carry (`b`).
  *
- * The two use different keys, so one can never stand in for the other.
+ * Each uses a key of its own, so none can stand in for another.
  */
 
 export const ARTIFACT_TOKEN_TTL_MS = 5 * 60_000
-export const ARTIFACT_PATH_TTL_MS = 4 * 3600_000
+export const ARTIFACT_PATH_TTL_MS = 30 * 60_000
+export const ARTIFACT_COOKIE_TTL_MS = 8 * 3600_000
+/** The cookie of an artifact's browser binding (one per artifact, so tabs of different artifacts don't clash). */
+export const artifactCookieName = (artifactId: string) => `mpa_${artifactId}`
 
 export interface ArtifactScope {
   artifactId: string
@@ -30,11 +37,13 @@ export interface ArtifactGrant extends ArtifactScope {
   /** Tokens: makes each one single-use; and whether it opens a download. */
   nonce?: string
   download?: boolean
+  /** Paths and cookies: the browser binding they belong to (a path without one was minted for a frame). */
+  binding?: string
 }
 
 export type ArtifactVerify =
   | { ok: true; grant: ArtifactGrant }
-  | { ok: false; reason: 'malformed' | 'signature' | 'expired' | 'used' }
+  | { ok: false; reason: 'malformed' | 'signature' | 'expired' | 'used'; grant?: ArtifactGrant }
 
 const TOKEN_PREFIX = 'mpa_'
 const b64 = (s: string) => Buffer.from(s).toString('base64url')
@@ -47,6 +56,7 @@ interface Wire {
   x: number
   o?: string
   d?: 1
+  b?: string
 }
 
 function sign(key: Buffer, g: ArtifactGrant): string {
@@ -58,12 +68,13 @@ function sign(key: Buffer, g: ArtifactGrant): string {
     x: g.expiresAt,
     ...(g.nonce ? { o: g.nonce } : {}),
     ...(g.download ? { d: 1 as const } : {}),
+    ...(g.binding ? { b: g.binding } : {}),
   }
   const body = b64(JSON.stringify(wire))
   return `${body}.${createHmac('sha256', key).update(body).digest('base64url')}`
 }
 
-function open(key: Buffer, value: string, now: number): ArtifactVerify {
+function open(key: Buffer, value: string, now: number, allowExpired = false): ArtifactVerify {
   const [body, mac, extra] = value.split('.')
   if (!body || !mac || extra !== undefined) return { ok: false, reason: 'malformed' }
   const want = createHmac('sha256', key).update(body).digest()
@@ -86,19 +97,18 @@ function open(key: Buffer, value: string, now: number): ArtifactVerify {
     typeof w.x !== 'number'
   )
     return { ok: false, reason: 'malformed' }
-  if (now >= w.x) return { ok: false, reason: 'expired' }
-  return {
-    ok: true,
-    grant: {
-      artifactId: w.a,
-      version: w.n,
-      contactId: w.c,
-      issuedAt: w.i,
-      expiresAt: w.x,
-      ...(w.o ? { nonce: w.o } : {}),
-      ...(w.d === 1 ? { download: true } : {}),
-    },
+  const grant: ArtifactGrant = {
+    artifactId: w.a,
+    version: w.n,
+    contactId: w.c,
+    issuedAt: w.i,
+    expiresAt: w.x,
+    ...(w.o ? { nonce: w.o } : {}),
+    ...(w.d === 1 ? { download: true } : {}),
+    ...(typeof w.b === 'string' && w.b ? { binding: w.b } : {}),
   }
+  if (now >= w.x) return allowExpired ? { ok: false, reason: 'expired', grant } : { ok: false, reason: 'expired' }
+  return { ok: true, grant }
 }
 
 export interface ArtifactSignerOptions {
@@ -107,22 +117,27 @@ export interface ArtifactSignerOptions {
   now: () => number
   tokenTtlMs?: number
   pathTtlMs?: number
+  cookieTtlMs?: number
 }
 
 /** Mints and checks artifact tokens and paths. */
 export class ArtifactSigner {
   private tokenKey: Buffer
   private pathKey: Buffer
+  private cookieKey: Buffer
   private used = new Map<string, number>()
   readonly tokenTtlMs: number
   readonly pathTtlMs: number
+  readonly cookieTtlMs: number
 
   constructor(private opts: ArtifactSignerOptions) {
     const base = opts.secretsKey ?? randomBytes(32).toString('hex')
     this.tokenKey = deriveKey(base, 'artifact token')
     this.pathKey = deriveKey(base, 'artifact path')
+    this.cookieKey = deriveKey(base, 'artifact cookie')
     this.tokenTtlMs = opts.tokenTtlMs ?? ARTIFACT_TOKEN_TTL_MS
     this.pathTtlMs = opts.pathTtlMs ?? ARTIFACT_PATH_TTL_MS
+    this.cookieTtlMs = opts.cookieTtlMs ?? ARTIFACT_COOKIE_TTL_MS
   }
 
   /** A short-lived, single-use token for one version, to one viewer. */
@@ -152,8 +167,11 @@ export class ArtifactSigner {
     return r
   }
 
-  /** The path segment that grants `scope` for `pathTtlMs` from now. URL-safe (base64url and a dot). */
-  path(scope: ArtifactScope): string {
+  /**
+   * The path segment that grants `scope` for `pathTtlMs` from now, for a browser binding when it is opened in a tab of
+   * its own. URL-safe (base64url and a dot).
+   */
+  path(scope: ArtifactScope & { binding?: string }): string {
     const now = this.opts.now()
     return sign(this.pathKey, {
       artifactId: scope.artifactId,
@@ -161,10 +179,33 @@ export class ArtifactSigner {
       contactId: scope.contactId,
       issuedAt: now,
       expiresAt: now + this.pathTtlMs,
+      ...(scope.binding ? { binding: scope.binding } : {}),
     })
   }
 
-  checkPath(value: string): ArtifactVerify {
-    return open(this.pathKey, value, this.opts.now())
+  /** Checks a path; with `allowExpired`, an expired one's grant comes back too (to mint it anew for its browser). */
+  checkPath(value: string, opts: { allowExpired?: boolean } = {}): ArtifactVerify {
+    return open(this.pathKey, value, this.opts.now(), opts.allowExpired)
+  }
+
+  /** The browser cookie's value for a viewer of an artifact, with its binding; valid `cookieTtlMs`. */
+  cookie(scope: { artifactId: string; contactId: string; binding: string }): { value: string; maxAgeS: number } {
+    const now = this.opts.now()
+    return {
+      value: sign(this.cookieKey, {
+        artifactId: scope.artifactId,
+        version: 1,
+        contactId: scope.contactId,
+        issuedAt: now,
+        expiresAt: now + this.cookieTtlMs,
+        binding: scope.binding,
+      }),
+      maxAgeS: Math.floor(this.cookieTtlMs / 1000),
+    }
+  }
+
+  checkCookie(value: string): ArtifactVerify {
+    const r = open(this.cookieKey, value, this.opts.now())
+    return r.ok && !r.grant.binding ? { ok: false, reason: 'malformed' } : r
   }
 }

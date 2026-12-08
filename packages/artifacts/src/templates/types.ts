@@ -1,6 +1,6 @@
 import type { ArtifactCapabilities } from '@mp/api'
 
-export type TemplateType = 'data' | 'doc' | 'sheet' | 'slides' | 'form'
+export type TemplateType = 'data' | 'doc' | 'sheet' | 'slides' | 'form' | 'whiteboard'
 
 /** What the employee gave for a type. */
 export interface TemplateInput {
@@ -37,6 +37,8 @@ export interface RenderContext {
   capabilities?: ArtifactCapabilities
   /** A relative link that downloads the entry file. */
   downloadHref?: string
+  /** The tldraw license key for whiteboards (`TLDRAW_LICENSE_KEY`), when the deployment has one. */
+  boardLicenseKey?: string
 }
 
 export const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)

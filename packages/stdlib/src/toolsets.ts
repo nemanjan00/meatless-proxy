@@ -140,6 +140,8 @@ export const DEFAULT_TOOLSET: readonly string[] = [
   'webhooks.create',
   'webhooks.list',
   'webhooks.update',
+  'whiteboard.apply',
+  'whiteboard.read',
 ]
 
 /** A fresh-context reviewer: read-only tools plus recording its verdict. */
@@ -163,6 +165,7 @@ export const ROUTER_EXCLUDED_TOOLS: readonly string[] = [
   // Publishing and sharing artifacts, and deploying apps, is work for the session the router starts.
   'artifacts.**',
   'apps.**',
+  'whiteboard.**',
   'git.**',
   'env.**',
   'fs.**',

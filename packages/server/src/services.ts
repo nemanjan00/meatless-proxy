@@ -23,6 +23,7 @@ import { createDirectory, watchesChannel, type Directory, type Employee } from '
 import { createEvents, createScheduledTasks, type Events, type MpEvent, type ScheduledTasks } from '@mp/events'
 import { createApps, type Apps } from '@mp/apps'
 import { createArtifacts, type Artifacts } from '@mp/artifacts'
+import { artifactOriginLinks } from './artifacts/serve.ts'
 import { createFiles, directoryStorage, migrateFileRecords, type FileStorage, type FilesService } from '@mp/files'
 import type { GitCache, LocalRepos } from '@mp/git'
 import { gitCliLocalRepos } from '@mp/git-cli'
@@ -440,6 +441,14 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     bus,
     logger: logger.child({ component: 'artifacts' }),
     publicLinks: config.ARTIFACTS_PUBLIC_LINKS,
+    publicApproval: config.ARTIFACTS_PUBLIC_APPROVAL,
+    // Who a whiteboard's notes @mention: its employee's handle (and name, without spaces).
+    boardOwner: async (employeeId) => {
+      const e = await directory.employees.get(employeeId).catch(() => null)
+      const handles = [e?.data.handle, e?.data.name?.split(/\s+/)[0]].filter((h): h is string => !!h)
+      return { ...(e?.data.name ? { name: e.data.name } : {}), handles: [...new Set(handles)] }
+    },
+    ...(config.PREVIEW_PORT || config.PREVIEW_DOMAIN ? { originLinks: artifactOriginLinks(config) } : {}),
     limits: { maxBytes: config.ARTIFACT_MAX_BYTES },
     ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
   })

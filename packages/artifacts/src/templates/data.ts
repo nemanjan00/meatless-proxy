@@ -291,12 +291,17 @@ function chartHtml(c: DataChart, i: number): string {
   return `<figure class="kit-card"><h3>${escapeHtml(c.title)}</h3>${c.subtitle ? `<p class="kit-card-sub">${escapeHtml(c.subtitle)}</p>` : ''}<div data-kit-chart="${i}" class="kit-chart-host"><div class="kit-chart${round ? ' kit-round' : ''}"></div></div>${fallback}${sourceHtml(c.source)}</figure>`
 }
 
-function tableHtml(t: DataTable): string {
+/** Tables with more rows than this become a grid in the page (AG Grid: sort, filter, search); the first rows are HTML. */
+export const GRID_FROM_ROWS = 50
+
+function tableHtml(t: DataTable, index: number): string {
   const head = t.columns.map((c) => `<th scope="col"${numeric(c) ? ' class="kit-n"' : ''}>${escapeHtml(c.label)}</th>`).join('')
+  const big = t.rows.length > GRID_FROM_ROWS
   const body = t.rows
+    .slice(0, big ? GRID_FROM_ROWS : undefined)
     .map((r) => `<tr>${t.columns.map((c, k) => `<td${numeric(c) ? ' class="kit-n"' : ''}>${cell(r[k], c)}</td>`).join('')}</tr>`)
     .join('')
-  return `<div class="kit-card kit-table-card">${t.title ? `<h3>${escapeHtml(t.title)}</h3>` : ''}<div class="kit-scroll"><table class="kit-table"${t.id ? ` data-kit-table="${escapeHtml(t.id)}"` : ''}><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${sourceHtml(t.source)}</div>`
+  return `<div class="kit-card kit-table-card"${big ? ` data-kit-grid="${index}"` : ''}>${t.title ? `<h3>${escapeHtml(t.title)}</h3>` : ''}<div class="kit-scroll"><table class="kit-table"${t.id ? ` data-kit-table="${escapeHtml(t.id)}"` : ''}><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${big ? `<p class="kit-status">${t.rows.length.toLocaleString('en-US')} rows</p>` : ''}${sourceHtml(t.source)}</div>`
 }
 
 /** A dashboard or report page. */
@@ -314,7 +319,9 @@ export function renderData(json: string, ctx: RenderContext): string {
     parts.push(
       `<section class="kit-section" aria-label="Charts"><div class="kit-grid ${spec.charts.length > 1 ? 'kit-2' : 'kit-1'}">${spec.charts.map(chartHtml).join('')}</div></section>`,
     )
-  for (const t of spec.tables) parts.push(`<section class="kit-section">${tableHtml(t)}</section>`)
+  spec.tables.forEach((t, i) => {
+    parts.push(`<section class="kit-section">${tableHtml(t, i)}</section>`)
+  })
   for (const s of spec.sections)
     parts.push(
       `<section class="kit-section">${s.title ? `<h2>${escapeHtml(s.title)}</h2>` : ''}<div class="kit-prose">${renderMarkdown(s.markdown, { anchors: false }).html}</div></section>`,
@@ -348,6 +355,10 @@ ${parts.join('\n')}
       ...(c.height ? { height: c.height } : {}),
     })),
     tables: spec.tables.filter((t) => t.id).map((t) => ({ id: t.id, columns: t.columns })),
+    // Big tables, whole: the page shows them as grids.
+    grids: spec.tables
+      .map((t, index) => ({ index, columns: t.columns, rows: t.rows }))
+      .filter((g) => g.rows.length > GRID_FROM_ROWS),
   }
   return shell({
     title,

@@ -19,7 +19,8 @@
   const LIMITS = { docBytes: 64 * 1024, fileBytes: 10 * 1024 * 1024, questionChars: 4000 }
   const HELLO_TIMEOUT_MS = 1500
   const CALL_TIMEOUT_MS = 30000
-  const CAPS = ['db', 'viewer', 'files', 'ask']
+  const CAPS = ['db', 'viewer', 'files', 'ask', 'board']
+  const BOARD_OPS = ['board.open', 'board.push', 'board.pull', 'board.presence', 'board.ask', 'board.undo']
 
   const randomId = () => {
     const c = root.crypto
@@ -49,6 +50,10 @@
   const pending = new Map()
   let snapshotFn = null
   const hotListeners = []
+  // A whiteboard's pushes from the harness (its live channel), and whether they come.
+  const boardListeners = new Set()
+  const liveListeners = new Set()
+  let boardLive = false
 
   const post = (msg) => root.parent.postMessage(msg, '*')
 
@@ -68,6 +73,15 @@
           data = null
         }
         post({ vegan: VERSION, id: m.id, op: 'hot.snapshot', args: { data: data ?? null } })
+      } else if (m.event === 'board' && typeof m.topic === 'string' && m.payload && typeof m.payload === 'object') {
+        boardListeners.forEach((fn) => {
+          fn({ topic: m.topic, payload: m.payload })
+        })
+      } else if (m.event === 'board.live') {
+        boardLive = m.on === true
+        liveListeners.forEach((fn) => {
+          fn(boardLive)
+        })
       } else if (m.event === 'hot.data') {
         hot.data = m.data ?? undefined
         hotListeners.splice(0).forEach((fn) => {
@@ -110,7 +124,8 @@
         method: 'POST',
         headers: { 'content-type': 'text/plain;charset=UTF-8' },
         body: JSON.stringify({ op, args: args ?? {} }),
-        credentials: 'omit',
+        // The artifact's cookie: a tab the harness handed it to may write; a copied link only reads.
+        credentials: 'include',
         cache: 'no-store',
       })
       .then((res) =>
@@ -381,7 +396,28 @@
     },
   }
 
-  const caps = { db, viewer, files, ask }
+  // ── board (whiteboards) ──────────────────────────────────────────────────
+  const board = {
+    /** A board call: `board.open`, `board.push`, `board.pull` (`wait` long-polls), `board.presence`, `board.ask`, `board.undo`. */
+    call: guarded('board', (op, args) => {
+      if (!BOARD_OPS.includes(op)) throw fail('validation', `not a board call: ${op}`)
+      return call(op, args ?? {})
+    }),
+    /** Changes and cursors pushed by the harness, when the page is framed by it. Returns a function that stops it. */
+    onEvent: (fn) => {
+      boardListeners.add(fn)
+      return () => boardListeners.delete(fn)
+    },
+    /** Whether the harness pushes changes (else the board long-polls). */
+    get live() {
+      return boardLive
+    },
+    onLive: (fn) => {
+      liveListeners.add(fn)
+    },
+  }
+
+  const caps = { db, viewer, files, ask, board }
   const vegan = {
     version: VERSION,
     ready,
@@ -390,7 +426,7 @@
     ask,
     /** Whether the artifact declared a capability (after `ready`). */
     has: (name) => declared(name),
-    /** A capability the artifact declared at publishing: `db`, `viewer`, `files` or `ask`. */
+    /** A capability the artifact declared at publishing: `db`, `viewer`, `files`, `ask` or `board` (whiteboards). */
     use: (name) => {
       if (!CAPS.includes(name)) throw fail('validation', `no capability ${name}: one of ${CAPS.join(', ')}`)
       if (state.hello && !declared(name)) throw fail('denied', `this artifact did not declare the ${name} capability`)

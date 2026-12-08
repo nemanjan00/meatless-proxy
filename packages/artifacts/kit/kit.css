@@ -1756,3 +1756,316 @@ legend.kit-label {
   width: 17px;
   height: 17px;
 }
+
+/* ── Library adapters (kit 2): sheets in Univer, tables in AG Grid, decks in reveal.js ── */
+.kit-univer-host {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kit-univer {
+  position: relative;
+  height: max(420px, calc(100dvh - 240px));
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--bg);
+}
+.kit-grid-wrap {
+  margin-top: 10px;
+}
+.kit-aggrid {
+  height: min(640px, max(360px, calc(100dvh - 260px)));
+  width: 100%;
+}
+.kit-aggrid.kit-aggrid-auto {
+  height: auto;
+}
+.kit-table-card > .kit-sheet-bar {
+  margin-top: 4px;
+}
+
+/* reveal.js: the slides on one card, the kit's type inside (body-scoped: reveal.css loads after the kit) */
+body.kit-reveal-body,
+body.kit-reveal-body.reveal-viewport {
+  background: var(--bg-1);
+}
+body.kit-reveal-body .kit-reveal {
+  font-family: var(--font);
+  color: var(--fg-2);
+}
+body.kit-reveal-body .kit-reveal .slides {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-med);
+  text-align: left;
+}
+body.kit-reveal-body .kit-reveal .slides > section.kit-slide {
+  left: 0;
+  width: 100%;
+  height: auto;
+  transform: none;
+  padding: 48px 88px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  box-sizing: border-box;
+  overflow: visible;
+}
+body.kit-reveal-body .kit-reveal .controls,
+body.kit-reveal-body .kit-reveal .progress {
+  color: var(--brand);
+}
+body.kit-reveal-body .kit-reveal .slide-number {
+  background: transparent;
+  color: var(--fg-4);
+  font-family: var(--font);
+  font-size: 13px;
+  right: 16px;
+  bottom: 14px;
+}
+/* Marp's slides lay out as flex columns (a lead slide centered); reveal.js shows the present one as a block */
+body.kit-reveal-body .kit-reveal .marpit > section.present {
+  display: flex !important;
+}
+body.kit-reveal-body .kit-reveal .slides > section .notes {
+  display: none;
+}
+
+/* Whiteboards: the board fills the page */
+body.kit-board-body {
+  margin: 0;
+  overflow: hidden;
+  height: 100vh;
+  /* biome-ignore lint/suspicious/noDuplicateProperties: dvh where supported, vh before */
+  height: 100dvh;
+  background: var(--bg);
+}
+.kit-board,
+.kit-board-stage {
+  position: fixed;
+  inset: 0;
+}
+.kit-board-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--fg-3);
+  padding: var(--gutter);
+  text-align: center;
+}
+.kit-spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--border-2);
+  border-top-color: var(--brand);
+  animation: kit-spin 800ms linear infinite;
+}
+@keyframes kit-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.vb-panel {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 8px 0 0;
+  font-family: var(--font);
+  font-size: 13px;
+  pointer-events: all;
+}
+.vb-people {
+  display: flex;
+  padding-left: 6px;
+}
+.vb-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  margin-left: -6px;
+  border: 2px solid var(--bg);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.vb-avatar.vb-employee {
+  box-shadow: 0 0 0 2px var(--brand);
+}
+.vb-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-2);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  box-shadow: var(--shadow-low);
+}
+.vb-btn:hover {
+  background: var(--bg-hover);
+}
+.vb-btn.vb-primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--on-brand);
+}
+.vb-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.vb-menu {
+  position: relative;
+}
+.vb-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-med);
+  z-index: 10;
+}
+.vb-pop button {
+  text-align: left;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.vb-pop button:hover {
+  background: var(--bg-hover);
+}
+.vb-ask {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: min(340px, calc(100vw - 32px));
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-med);
+  z-index: 10;
+}
+.vb-ask p {
+  margin: 0 0 8px;
+  color: var(--fg-3);
+  font-size: 12px;
+}
+.vb-ask textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 16px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: var(--fg);
+  resize: vertical;
+}
+.vb-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* Toasts */
+.kit-toasts {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 1000;
+  width: min(440px, calc(100vw - 32px));
+}
+.kit-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-lg);
+  background: var(--fg);
+  color: var(--bg);
+  font-family: var(--font);
+  font-size: 13px;
+  box-shadow: var(--shadow-med);
+}
+.kit-toast .kit-btn {
+  color: var(--bg);
+  border-color: transparent;
+}
+
+@media print {
+  .kit-reveal-body .reveal,
+  .kit-reveal-body .reveal .slides {
+    position: static !important;
+    transform: none !important;
+    zoom: 1 !important;
+    width: auto !important;
+    height: auto !important;
+    inset: auto !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+  }
+  html.reveal-full-page,
+  body.kit-reveal-body {
+    overflow: visible !important;
+    height: auto !important;
+  }
+  .kit-reveal-body .reveal .slides > section {
+    position: relative !important;
+    display: block !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    transform: none !important;
+    inset: auto !important;
+    width: var(--kit-sw, 1280px) !important;
+    height: var(--kit-sh, 720px) !important;
+    page: wide;
+    break-after: page;
+  }
+  .kit-ar-43.kit-reveal-body .reveal .slides > section {
+    page: standard;
+  }
+  .kit-reveal .controls,
+  .kit-reveal .progress,
+  .kit-reveal .slide-number,
+  .kit-reveal-bar,
+  .kit-toasts,
+  .kit-reveal .backgrounds {
+    display: none !important;
+  }
+}

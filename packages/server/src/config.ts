@@ -632,10 +632,18 @@ export const configSchema = z.object({
    */
   PREVIEW_PUBLIC_SHARES: bool(false),
   /**
-   * Artifacts (src/artifacts): public links, which open without signing in. Off by default; with it on, an admin
-   * still approves each artifact's public link.
+   * Artifacts (src/artifacts): public links, which open without signing in (anyone with the link views it; its secret
+   * is 192 random bits). Off by default: the master switch. With it on, whoever may share an artifact makes its link.
    */
   ARTIFACTS_PUBLIC_LINKS: bool(false),
+  /** Stricter deployments: a public link needs an admin's approval (admins' own don't). Default off. */
+  ARTIFACTS_PUBLIC_APPROVAL: bool(false),
+  /**
+   * The tldraw license key for whiteboard artifacts (tldraw.dev). Without one, tldraw runs on http and localhost but
+   * hides the board after a few seconds on an https origin (its licence check), so production needs it; the key must
+   * cover the artifact origin's domain.
+   */
+  TLDRAW_LICENSE_KEY: optStr,
   /**
    * Apps (src/apps, docs/spec.md "Apps"): their domain, each app at `<name>.<APPS_DOMAIN>` (wildcard DNS and a wildcard
    * certificate, pointed at the preview listener). Without it apps still run, but have no address.

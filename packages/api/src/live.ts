@@ -18,6 +18,7 @@ import type { ApiActor, ApiEntry, ApiEvent, Checklist, InboxItem, Json, Message,
  * - `events`: newly ingested events
  * - `person:<contactId>`: your new inbox items and read marks, and what your assistant does in the UI (only you may subscribe to yours)
  * - `environments`: every environment's live metrics and changes (`env.stats`, `env.changed`), filtered by who may read its session
+ * - `artifact:<artifactId>`: a whiteboard's changes and cursors (`artifact.board`, `artifact.board.presence`), for people it is shared with
  */
 export type LiveChannel =
   | 'now'
@@ -28,6 +29,7 @@ export type LiveChannel =
   | `chat:${string}`
   | `records:${string}`
   | `person:${string}`
+  | `artifact:${string}`
 
 /** Channel name helpers. */
 export const channels = {
@@ -39,6 +41,7 @@ export const channels = {
   chat: (channelId: string) => `chat:${channelId}` as const,
   records: (kind: string) => `records:${kind}` as const,
   person: (contactId: string) => `person:${contactId}` as const,
+  artifact: (artifactId: string) => `artifact:${artifactId}` as const,
 }
 
 /** Payload per topic. Every run-related payload carries `runId` and `sessionId`. */
@@ -98,6 +101,30 @@ export interface LiveTopics {
   'assistant.navigate': { contactId: string; sessionId: string; runId?: string; path: string; highlight?: string }
   /** A change your assistant prepared was added, confirmed, cancelled, applied or failed. */
   'assistant.change': { contactId: string; sessionId: string; change: AssistantChange }
+  /**
+   * A whiteboard changed (docs/spec.md#whiteboards): tldraw records put and removed at the board's clock `clock` (the
+   * one before was `prev`: a page that missed one pulls), by whom, from which page (`session`).
+   */
+  'artifact.board': {
+    artifactId: string
+    epoch: string
+    clock: number
+    prev: number
+    put: Record<string, unknown>[]
+    remove: string[]
+    by: { kind: string; id: string; name?: string }
+    session: string
+    change?: {
+      id: string
+      clock: number
+      by: { kind: string; id: string; name?: string }
+      at: string
+      summary: string
+      records: number
+    }
+  }
+  /** Cursors on a whiteboard moved, or left (`gone`: their sessions). */
+  'artifact.board.presence': { artifactId: string; presence: Record<string, unknown>[]; gone: string[] }
 }
 
 export type LiveTopic = keyof LiveTopics
@@ -156,6 +183,9 @@ export function channelsFor<T extends LiveTopic>(topic: T, payload: LiveTopics[T
     case 'assistant.navigate':
     case 'assistant.change':
       return [channels.person((p as LiveTopics['inbox.read']).contactId)]
+    case 'artifact.board':
+    case 'artifact.board.presence':
+      return [channels.artifact((p as LiveTopics['artifact.board']).artifactId)]
     case 'entry.appended':
     case 'session.head':
       if (sessionId) out.push(channels.session(sessionId))

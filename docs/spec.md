@@ -3545,16 +3545,28 @@ Open questions:
 
 An employee turns work people will open again or pass on into an
 **artifact**: a page opened by link, like a document, a dashboard, a
-spreadsheet, a deck, a form, or a small interactive tool. The link is
-`<PUBLIC_URL>/a/<id>`; it opens the artifact page of the web UI, which shows
-the artifact in a sandboxed frame.
+spreadsheet, a deck, a form, or a small interactive tool. It has two links:
+
+- **Its own link**, `<artifact origin>/<id>` (`artifacts.<PREVIEW_DOMAIN>/<id>`
+  in domain mode, `…:<PREVIEW_PORT>/__mp_preview/artifacts/s/<id>` in port
+  mode; `?v=<n>` pins a version): the artifact alone, full screen, nothing of
+  the harness around it. This is what the employee posts and what the share
+  dialog copies. A browser that holds the artifact's cookie (below) gets a
+  small host page on the artifact origin that frames the page in a sandbox
+  and relays its runtime; any other browser goes through the harness's
+  hand-off once (sign-in if needed, the access check, the cookie) and comes
+  back to it. Nothing of the harness shows except the sign-in page.
+- **Its dashboard link**, `<PUBLIC_URL>/a/<id>`: the artifact page of the web
+  UI (title bar, versions, sharing, data), which shows it in a sandboxed
+  frame. A harness chat message with either link gets the preview card.
 
 - **Types.** For most work the employee picks a **type** and gives data, not
   HTML; the harness supplies the page, in the house style
   ([artifact types](#artifact-types)): `doc` (Markdown), `data` (a dashboard
   or report from a JSON spec), `sheet` (a spreadsheet from CSV or rows),
-  `slides` (a deck from Markdown) and `form` (fields whose answers go to the
-  artifact's database). Its own pages are the other kinds: `html` (a page with
+  `slides` (a deck from Markdown), `form` (fields whose answers go to the
+  artifact's database) and `whiteboard` (a board people and the employee
+  edit together, live: [whiteboards](#whiteboards)). Its own pages are the other kinds: `html` (a page with
   its scripts, styles and files, sandboxed, with the [design kit](#design-kit)
   and the [runtime](#artifact-runtime) available), `markdown` (a Markdown file,
   shown like a doc) and `file` (a CSV or TSV shown as a read-only sheet, an
@@ -3598,15 +3610,22 @@ the artifact in a sandboxed frame.
   doesn't let you share further. Everyone else gets 404, in lists too. Every
   change is recorded as an `artifact_sharing` record (who, what, when) and
   shown in the artifact's sharing history.
-- **Public links** (no sign-in) only when the deployment allows them
-  (`ARTIFACTS_PUBLIC_LINKS`, off by default), and then only once an **admin
-  approves** that artifact's link; the employee or the person it was for may
-  ask. The link carries a random secret; turning it off (admins and the
-  person it was for) clears the secret, and turning the deployment flag off
-  closes every public link at once. Someone not signed in who follows
-  `/a/<id>` of a public artifact is sent to its public address; anyone else
-  not signed in is sent to sign in (with Slack when it is set up) and comes
-  back to the artifact.
+- **Public links**: anyone with the link can view it, without signing in,
+  only when the deployment allows public links (`ARTIFACTS_PUBLIC_LINKS`, off
+  by default: the master switch). Whoever may share the artifact makes it at
+  once (the person it was for and admins in the share dialog, the employee
+  with `artifacts.share { with: 'public' }`); a stricter deployment
+  (`ARTIFACTS_PUBLIC_APPROVAL`) has an admin approve each one (admins' own
+  are made at once). The link is `<artifact origin>/p/<secret>/` (prefixed
+  in port mode), the secret 192 random bits: the link is the key. It is
+  read-only, except for collections a page opens to the public (rate
+  limited per address and per artifact), counts its page's loads (shown in
+  the share dialog), and turning it off clears the secret; making it again
+  makes a new one, and turning the deployment flag off closes every public
+  link at once. Someone not signed in who follows `/a/<id>` of a public
+  artifact is sent to its public address; anyone else not signed in is sent
+  to sign in (the deployment's one-click way) and comes back to the
+  artifact.
 - **Served on the untrusted origin, never the harness's.** Artifacts run code
   an employee wrote, so they are served only by the [preview
   listener](#live-previews), under its reserved prefix
@@ -3618,16 +3637,39 @@ the artifact in a sandboxed frame.
   live previews are off (no container runtime); `PREVIEW_PORT=0` turns both
   off, and artifacts then can't be opened. The harness never serves artifact
   bytes, and refuses requests from or to that origin like any preview's.
-- **Access by token, then by path, never by cookie.** The UI asks
+- **Access by token, then by path; a tab also by its browser.** The UI asks
   `POST /api/artifacts/:id/open` for a short-lived (5 minutes), single-use
   token, signed with a key derived from `SECRETS_KEY` and scoped to one
   version and one viewer who may see the artifact. The artifact origin
   exchanges it for a path, `/__mp_preview/artifacts/v/<signed path>/…`, valid
-  4 hours for that version and viewer, and redirects to the entry file there.
-  Every request under it checks the signature and the viewer's access again
-  (cached 30 s, dropped when the sharing changes). Relative links resolve
-  under the path, so pages, images, scripts and data need no cookie; nothing
-  on the artifact origin reads or sets one.
+  30 minutes for that version and viewer (the harness's frame opens it again,
+  keeping the page's state, before it runs out), and redirects to the entry
+  file there. Every request under it checks the signature and the viewer's
+  access again (cached 30 s, dropped when the sharing changes). Relative links
+  resolve under the path, so the frame's pages, images, scripts and data need
+  no cookie.
+- **A copied link is no use in another browser.** A path opened as a page
+  (`Sec-Fetch-Dest: document`, or no fetch metadata at all), rather than in
+  the harness's frame or as one of a page's files, needs the artifact's
+  **browser cookie** (`mpa_<artifact id>`: HttpOnly, `SameSite=Lax`, `Secure`
+  over https, 8 hours, renewed while used; signed with a key of its own, it
+  names the artifact, the viewer and a binding id the tab's paths carry).
+  Without it the tab goes to the harness's **hand-off**,
+  `<PUBLIC_URL>/a/<id>?open=1` (`&v=<n>` for a version): signed in (else
+  sign-in first, and back) and allowed, it mints a token for that browser,
+  which the artifact origin exchanges for the cookie, landing on the
+  artifact's own link (a download gets its file). A path opened as a page
+  with the cookie goes to the artifact's own link too; anything else opens
+  through the hand-off again. **Open in new tab** and downloads go through
+  the hand-off, never a raw token. On its own link, the host page relays the
+  page's runtime calls to `<own link>/_mp/rpc` (same-origin, by the cookie)
+  and fetches a fresh frame path from `<own link>/_mp/frame` before the old
+  one runs out, keeping the page's state. A path's own runtime endpoint
+  (`_mp/rpc`) reads with the path alone, but writes (database writes, viewer
+  stores, uploads, questions) need the cookie, so someone holding a copied
+  link only reads; through the harness's frame they go by the signed-in
+  session as before. Every response of the artifact origin carries
+  `Referrer-Policy: no-referrer`.
 - **A strict CSP on every response.** `default-src 'none'`; an HTML page may
   load scripts, styles, images, fonts and media only from its own version's
   path and the origins in `ARTIFACT_CDNS` (none by default), and may fetch
@@ -3651,9 +3693,11 @@ the artifact in a sandboxed frame.
   `/a/<id>`: the frame
   (`sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox
   allow-downloads allow-modals"`, never `allow-same-origin`), the version
-  picker, **Share** (people, channels, everyone signed in, the public link),
-  **Open** in a new tab and **Download** (each with a fresh token), the link
-  to copy, its files, the sharing history, the session that made it, what
+  picker, **Share** (people, channels, everyone signed in; **Copy link** with
+  a "Show vegan around it" switch, off by default, remembered per viewer: off
+  copies its own link, on the dashboard link; "Anyone with the link" with its
+  own copy button, its views and Turn off), **Open** in a new tab (its own
+  link, through the hand-off) and **Download**, its files, the sharing history, the session that made it, what
   its page may do (capability chips) and, for admins and the person it was
   for, its **data** (each collection as a table with who wrote what and
   when, and a CSV download with spreadsheet formulas defused; questions and
@@ -3662,20 +3706,22 @@ the artifact in a sandboxed frame.
   state when it hands one over (`vegan.hot`).
   The session page lists the artifacts it published, and a harness chat
   message with an artifact link shows a preview card (title, owner, version,
-  who can see it) to whoever may open it. In Slack the employee posts the
-  link with its title; in a channel it shares the artifact with that channel
+  who can see it) to whoever may open it. In Slack the employee posts its
+  own link with its title; in a channel it shares the artifact with that channel
   first (`slack_channel:C…`), and Slack shows a preview card only when everyone
   there may open it ([Slack as a home](#slack-as-a-home)).
 
 | Tool | What it does |
 |------|--------------|
-| artifacts.publish | `{ id?, title, description?, type?, content? \| html? \| markdown? \| path?, options?, capabilities?, files?, entry? }` → a new artifact, or a new version of one of yours (`id`), and its link. `type` is `doc`, `data`, `sheet`, `slides`, `form` (filled from `content`, `markdown` or the file at `path`) or `html`; `path` is a file or directory of the employee's filesystem (a directory needs `index.html` or `index.md`, or `entry`); `files` adds supporting files (`path`, or `{ path, as }`) next to the page so relative links resolve; `capabilities` declares the [runtime](#artifact-runtime). `_kit/` and `_mp/` are reserved. Paths follow the [one path convention](#employee-filesystem), so files `code.run` wrote under `/work/files` publish as they are. |
+| artifacts.publish | `{ id?, title, description?, type?, content? \| html? \| markdown? \| path?, options?, capabilities?, files?, entry? }` → a new artifact, or a new version of one of yours (`id`), with `url` (its own link: what to post) and `dashboardUrl`. `type` is `doc`, `data`, `sheet`, `slides`, `form` (filled from `content`, `markdown` or the file at `path`) or `html`; `path` is a file or directory of the employee's filesystem (a directory needs `index.html` or `index.md`, or `entry`); `files` adds supporting files (`path`, or `{ path, as }`) next to the page so relative links resolve; `capabilities` declares the [runtime](#artifact-runtime). `_kit/` and `_mp/` are reserved. Paths follow the [one path convention](#employee-filesystem), so files `code.run` wrote under `/work/files` publish as they are. |
 | artifacts.list | `{ query? }` → the employee's artifacts, newest first, with links and sharing |
 | artifacts.get | `{ id, version? }` → versions, files, sharing and the entry page's text (to change it and publish again) |
-| artifacts.share | `{ id, with, unshare? }`: people (contact ids, @handles, emails, `slack:U…`), `#channels` the employee can see, `company`, or `public` (asks an admin) |
+| artifacts.share | `{ id, with, unshare? }`: people (contact ids, @handles, emails, `slack:U…`), `#channels` the employee can see, `company`, or `public` (a link anyone views without signing in; asks an admin with `ARTIFACTS_PUBLIC_APPROVAL`) |
 | artifacts.data | `{ id, op, … }`: the artifact's database as the employee: `collections`, `get`, `query` (`where`, `orderBy`, `limit`, `after`, `since`), `set`, `update`, `delete` (`ifVersion`: compare-and-swap), `batch`; `viewers` (viewers' own stores), `files` and `file { fileId, saveTo }` (uploads, copied to its filesystem), `asks`. What it reads was written by people: marked as their input, not instructions |
 | artifacts.answer | `{ id, askId, answer }`: answers a question a page asked (`ask`); the page gets it |
-| artifacts.guide | `{ topic }`: the page rules (`html`), the runtime (`sdk`), or a type's input with an example |
+| artifacts.guide | `{ topic }`: the page rules (`html`), the runtime (`sdk`), or a type's input with an example (`whiteboard` too) |
+| whiteboard.read | `{ id }` → one of its whiteboards as it is now: shapes `{ id, type, text, x, y, w, h, color, geo, fill, parent }` (page coordinates), arrows `{ from, to, text }`, frames and groups with their children, the bounds, recent changes. People's text is marked as their input |
+| whiteboard.apply | `{ id, ops }`: changes it as itself, live, as one change people can undo; `{ ops: [{ op: 'undo', change? }] }` undoes its own ([whiteboards](#whiteboards)) |
 
 The employee prompt says when to publish one and which type: a doc for a
 write-up, data for a dashboard or report, a sheet for a table people sort,
@@ -3696,13 +3742,24 @@ kit does. Each type checks its input at publishing and says what to fix.
 |------|------------------------------------------------------|-------|----------|
 | `doc` | Markdown | `index.md` | A long-form document: title, byline (employee, date, version), lede from the description, a contents list for three or more headings, GitHub callouts (`> [!NOTE]`), tables in their own scroll box, code, images |
 | `data` (`dashboard`, `report`) | JSON `{ title?, subtitle?, intro?, stats: [{ id?, label, value, unit?, delta?, tone?, source? }], charts: [{ id?, title, type, labels, series: [{ name, values }], source? }], tables: [{ id?, title, columns, rows, source? }], sections: [{ title?, markdown }] }` | `data.json` | Stat tiles, charts, tables and sections; every number shows its source. `options.live` declares a read-only `data` collection: the page lays the document `data/spec` (stats, charts and tables by `id`) over the published numbers and follows it, so the employee updates numbers with `artifacts.data` |
-| `sheet` (`spreadsheet`, `table`) | CSV or TSV text, rows (objects, or arrays with a header), or `{ columns, rows }`; `.xlsx` files where the kit reads them; `options { columns, key, editable }` | `sheet.json` | A spreadsheet: frozen header, column types, sort, filter, search, formulas, column totals, CSV and `.xlsx` download. `editable` declares a `cells` collection: viewers' edits are saved, attributed and shown to everyone |
-| `slides` (`deck`) | Markdown, a slide per `---` line (outside code), speaker notes after `Note:`; `options { aspect: '16:9' \| '4:3' }` | `slides.md` | A deck: keyboard and touch navigation, overview, speaker notes, print to PDF (one slide a page) |
+| `sheet` (`spreadsheet`, `table`) | CSV or TSV text, rows (objects, or arrays with a header), or `{ columns, rows }`; an `.xlsx`, `.xls` or `.ods` file by its `path` (read with SheetJS: its first sheet or `options.sheet`, values, dates and formulas, references moved past the header); `options { columns, key, editable, sheet }` | `sheet.json` | A spreadsheet in Univer (formula engine, toolbar when editable, frozen header, resizable columns; the kit's own grid when Univer doesn't load: sort, filter, search, formulas, column totals), CSV and `.xlsx` download (SheetJS, with formulas and their values). `editable` declares a `cells` collection: viewers' edits are saved, attributed and shown to everyone |
+| `slides` (`deck`) | Markdown, a slide per `---` line (outside code), speaker notes after `Note:`; `options { aspect: '16:9' \| '4:3' }`; a front matter with `marp: true` renders it with Marp (its directives: `paginate`, `class`, `header`, `footer`, `theme`, `<!-- _class: lead -->`…; notes from `Note:` and its comments; no raw HTML) in the kit's `vegan` theme | `slides.md` | A deck in reveal.js: keyboard and swipe, overview (O), speaker notes (N), full screen (F), slide numbers, print to PDF (one slide a page); the kit's own deck when reveal.js doesn't load |
 | `form` (`survey`) | JSON `{ title?, intro?, fields: [{ name, label?, type, required?, options?, min?, max?, help? }], submitLabel?, thanks?, once?, public?, notify? }` (types: text, textarea, email, url, number, date, select, multiselect, checkbox, rating) | `form.json` | A form whose answers go to the `submissions` collection: checked against the fields on the server, attributed, one per person by default (`once`: they can change it), visible to the person who sent it, and each one wakes the publishing session (`submission.created`, `submission.updated`) |
+| `whiteboard` (`board`, `canvas`) | Optional: the ops it starts with (`whiteboard.apply`'s, `{ ops }` or the list), checked at publishing; `options { editors: 'everyone' \| 'managers' }` | `board.json` | A tldraw board, live for everyone it is shared with and the employee ([whiteboards](#whiteboards)) |
+
+A `data` page's tables of more than 50 rows are grids (AG Grid: sort,
+filter per column, search, resize; the first 50 rows are HTML in the page,
+all of them its data), and so is a CSV or TSV `file` (read-only, with a CSV
+download).
 
 The pages are built from the kit and the libraries it bundles, each behind
-a small adapter so it can be replaced; the artifacts package's README and
-`_kit/LICENSES.txt` list them with their licences.
+a small adapter so it can be replaced, loaded only by the type that uses it,
+and each but tldraw with the kit's own fallback when it doesn't load (a page
+never fails for a library): Univer (sheets), SheetJS (`.xlsx`), AG Grid
+(big tables), reveal.js and Marp (decks), Apache ECharts (charts), tldraw
+(whiteboards). They are themed from the kit's tokens, light and dark. The
+artifacts package's README, `THIRD_PARTY/README.md` and `_kit/LICENSES.txt`
+list them with their licences.
 
 #### Design kit
 
@@ -3714,8 +3771,14 @@ web UI's theme when framed by it; Inter and JetBrains Mono served as files;
 layout primitives: page, header, section, grid, cards, stat tiles, callouts,
 badges, tables with a sticky header and right-aligned numbers, code, forms;
 16 px gutters and no horizontal page scroll on phones; print styles),
-`kit.js` (`window.kit`: theme, charts, the types' pages), `sdk.js` (the
-runtime), the libraries the types load on demand, and `LICENSES.txt`. The
+`kit.js` (`window.kit`: theme, charts, the types' pages, the adapters),
+`sdk.js` (the runtime), `host.js` (an artifact's own link), the libraries
+the types load on demand (`echarts.js`, `xlsx.js`, `ag-grid.js`,
+`reveal.js`/`reveal.css` from their packages; `univer.js` and
+`whiteboard.js` with their CSS, bundles built with esbuild by `npm run
+build:kit -w @mp/artifacts`, in the image, or at startup when missing, their
+lazy parts under `chunks/`; tldraw's fonts, icons and translations under
+`tldraw/`), and `LICENSES.txt`. The
 harness's pages link it; an employee's page links `_kit/kit.css` and
 `_kit/kit.js` itself (relative to the page). Body-only HTML is wrapped in a
 skeleton (doctype, charset, `viewport-fit=cover`, the kit and a safe-area
@@ -3738,6 +3801,7 @@ without capabilities has none). The page uses it through `window.vegan`
 | `viewer` | Who is viewing (`id`, `name`), and their own key-value store on the server (`viewer.store.get/set/delete/keys`), which the page can't otherwise have (no storage on an opaque origin). Without it, the page sees nobody's name | The same per-artifact bytes |
 | `files` `{ maxBytes?, types?, notify? }` | Viewers upload files (`upload`, `list`, `get`); the employee reads them | At most 10 MB a file (or `maxBytes`), 100 MB and 500 files an artifact; `types` like `image/*`, `application/pdf`, `.csv` |
 | `ask` | `vegan.use('ask')(question)`: asks the employee; resolves with the answer | 4,000 characters; 20 waiting per person |
+| `board` `{ editors? }` | A whiteboard's board (`whiteboard` artifacts, which declare it with `viewer`): `vegan.use('board').call('board.open' \| 'board.push' \| 'board.pull' \| 'board.presence' \| 'board.ask' \| 'board.undo', args)`, `onEvent` (the harness's pushes) | Its own budget: 300 calls and 150 changes in 10 seconds per viewer, 20 questions an hour; [whiteboards](#whiteboards) |
 
 - **Who.** Everyone it is shared with, as themselves; the harness checks
   access on every call. Writes keep who made them (`createdBy`, `updatedBy`
@@ -3782,8 +3846,87 @@ Open questions:
 - Screenshots for the gallery and PDF/PPTX export of slides need a headless
   browser in the server image (today: drawn thumbnails, print to PDF).
 - Editing a doc together in place (an editor in the page), comments, a
-  design canvas, a design system type and a whiteboard.
-- A live channel for new versions and database changes instead of polling.
+  design canvas and a design system type.
+- A live channel for new versions and database changes instead of polling
+  (whiteboards have one).
+- Whiteboards are held by one server instance (a second one would need the
+  board's changes on a shared bus); history for undo is the last 100
+  changes in memory (the records' revisions keep all of it).
+- tldraw asks for a license key in production (`TLDRAW_LICENSE_KEY`,
+  covering the artifact origin's domain): without one it shows its
+  watermark on http and hides the board after a few seconds on https.
+
+#### Whiteboards
+
+A `whiteboard` artifact is a [tldraw](https://tldraw.dev) board that the
+people it is shared with and its employee edit together, live. The page is
+the kit's (`_kit/whiteboard.js`); the board itself is not in the version's
+files but in the artifact's storage, so publishing again changes the page,
+never the board.
+
+- **Who edits.** Everyone it is shared with (guests too) edits it as
+  themselves, unless it was published with `editors: 'managers'` (the
+  person it was for and admins edit, the others look). Someone with a public
+  link only looks. Everyone else gets 404, like any artifact. A tab opened
+  with only a copied path reads it; changing it takes the browser the
+  harness handed it to.
+- **Sync.** The harness keeps each open board in memory and orders every
+  change with the board's clock. A page sends its changes as they happen
+  (new and replaced records, changed fields of records it has, removals),
+  one push at a time; every record is checked against tldraw's schema
+  (`@tldraw/tlschema`, the same version as the page's). Concurrent changes
+  merge field by field (one moves a note while another recolors it: both
+  stay); the same field changed at once: the later one the board takes,
+  and every page ends with it; a removal wins over a concurrent edit; a
+  change a page hasn't heard back about is never overwritten by someone
+  else's older version. Removing a shape removes what is in it and the
+  arrow ends bound to it. A push is answered with the records as the board
+  has them now; changes go out on the artifact's live channel
+  (`artifact:<id>`, topics `artifact.board` and `artifact.board.presence`:
+  the harness's frame subscribes and hands them to the page), and a page
+  without one (a guest, a tab of its own) long-polls `board.pull { since,
+  epoch, wait }`. A page that missed a change (a gap in the clock) pulls
+  what changed since; one from before the board was loaded again (another
+  epoch) reloads it whole.
+- **Cursors.** Each page sends its cursor and selection a few times a
+  second; others show as tldraw's collaborators with their names (the
+  viewer's identity; `viewer` is declared for it). The employee's cursor
+  and its selection show for about 12 seconds after it changes the board.
+- **The employee on the board.** `whiteboard.read` gives the board as
+  structured data; `whiteboard.apply` takes ops, in page coordinates:
+  `create` (note, text, geo, frame, arrow; placed right of everything when
+  no position), `connect` (an arrow bound to two shapes), `move`, `resize`,
+  `update` (text, color, fill, dash, size, font, geo), `delete`, `group`,
+  `ungroup`, `frame` (a named frame around shapes), and `layout` (a set of
+  nodes, new or already there, as a grid, a flow with arrows between them,
+  or a graph laid out in layers from its edges, optionally in a frame). The
+  ops are pure functions of the board's records (`applyOps`), checked like
+  people's records, and applied as one change by the employee: it shows at
+  once, with a toast and Undo for people. An op it can't do is refused with
+  which and why, and nothing of the batch is applied.
+- **Undo.** Each change is kept (the last 100 per board in memory) with
+  what it replaced; undoing one restores those records unless they changed
+  since (left as they are). People undo their own with tldraw (Ctrl+Z) and
+  the employee's latest from the board's corner; the employee with `{ op:
+  'undo' }`.
+- **Pairing.** A note, text or shape label that newly @mentions the
+  employee (its handle, or its first name), and **Ask <employee>** in the
+  board's corner (a question, the selected shapes), become an event
+  (source `artifact`, type `whiteboard.ask`, subject `mp:<artifact id>`)
+  for the session that published the board, which follows it from
+  publishing. The event carries the text and the shapes (compact) as
+  people's input; its text says how to read and change the board.
+- **Export.** PNG and SVG of the selection or the whole board, from the
+  board's corner, in the page.
+- **Storage.** Each record is an `artifact_board_record` (key `<artifact
+  id>|<record id>`), saved within a second of a change, so its revisions
+  are the board's history; `artifact_board` holds the schema it follows and
+  its size. At most 20,000 records, 20 MB, and 512 KB a record (an image
+  pasted inline is the big one: the page refuses images over 400 KB).
+  Deleting the artifact deletes the board.
+- **License.** tldraw needs a license key in production
+  (`TLDRAW_LICENSE_KEY`, for the artifact origin's domain), passed to the
+  page; see the open questions above.
 
 ### Apps
 

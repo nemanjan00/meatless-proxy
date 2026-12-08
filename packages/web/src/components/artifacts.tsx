@@ -7,6 +7,7 @@ import {
   type ArtifactOpen,
   type ArtifactSummary,
   artifactLinksIn,
+  channels,
 } from '@mp/api'
 import {
   AppWindow,
@@ -18,11 +19,13 @@ import {
   FileSpreadsheet,
   FileText,
   Globe,
+  Link2,
   type LucideIcon,
   Lock,
   MessageCircleQuestion,
   NotebookText,
   Paperclip,
+  PenLine,
   Presentation,
   SquarePen,
   UserRound,
@@ -38,7 +41,7 @@ import { RecordPicker } from '@/components/record-picker.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
-import { useApi, useLoad, useOptionalApi } from '@/lib/api.tsx'
+import { useApi, useLive, useLiveStatus, useLoad, useOptionalApi } from '@/lib/api.tsx'
 import { bridgeError, createRateLimiter, parseBridgeRequest } from '@/lib/artifact-bridge.ts'
 import { formatDateTime, timeAgo } from '@/lib/format.ts'
 import { useTheme } from '@/lib/theme.tsx'
@@ -57,6 +60,7 @@ const KINDS: Record<ArtifactKind, { label: string; icon: LucideIcon }> = {
   sheet: { label: 'Sheet', icon: FileSpreadsheet },
   slides: { label: 'Slides', icon: Presentation },
   form: { label: 'Form', icon: SquarePen },
+  whiteboard: { label: 'Whiteboard', icon: PenLine },
   html: { label: 'Page', icon: AppWindow },
   markdown: { label: 'Document', icon: FileText },
   file: { label: 'File', icon: FileIcon },
@@ -145,6 +149,17 @@ export function ArtifactThumb({ kind, id, className }: { kind: ArtifactKind; id:
           {[0, 1, 2, 3].map((i) => (
             <circle key={i} cx={64 + i * 8} cy={84} r={2} fill={i === 0 ? accent : faint} />
           ))}
+        </>
+      )
+      break
+    case 'whiteboard':
+      body = (
+        <>
+          <rect x={22} y={18} width={30} height={30} rx={2} fill={soft} />
+          <rect x={98} y={52} width={30} height={30} rx={2} fill={accent} />
+          <ellipse cx={92} cy={30} rx={18} ry={11} fill="none" stroke={line} />
+          <path d="M52 33 C 72 34, 80 60, 98 66" fill="none" stroke={line} strokeWidth={1.5} />
+          <path d="M28 76 q 12 -10 24 0 t 24 0" fill="none" stroke={faint} strokeWidth={2} />
         </>
       )
       break
@@ -290,6 +305,9 @@ export function ArtifactFrame({
   const hotData = useRef<{ data: unknown } | null>(null)
   const themeRef = useRef(theme)
   themeRef.current = theme
+  // A whiteboard in the frame: its changes and cursors come over the live connection, and are handed to the page.
+  const [board, setBoard] = useState(false)
+  const liveStatus = useLiveStatus()
 
   const load = useCallback(async () => {
     if (!artifact.viewable) return
@@ -313,6 +331,15 @@ export function ArtifactFrame({
   const post = useCallback((msg: Record<string, unknown>) => {
     frame.current?.contentWindow?.postMessage({ vegan: ARTIFACT_BRIDGE_VERSION, ...msg }, '*')
   }, [])
+
+  useLive(
+    board ? [channels.artifact(artifact.id)] : [],
+    (e) => post({ event: 'board', topic: e.topic, payload: e.payload as unknown as Record<string, unknown> }),
+    ['artifact.board', 'artifact.board.presence'],
+  )
+  useEffect(() => {
+    if (board) post({ event: 'board.live', on: liveStatus === 'open' })
+  }, [board, liveStatus, post])
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -342,6 +369,7 @@ export function ArtifactFrame({
         (result) => {
           if (frame.current?.contentWindow !== win) return
           post({ id, ok: true, result })
+          if (rpc.op === 'board.open') setBoard(true)
           if (rpc.op === 'hello') {
             greeted.current = true
             post({ event: 'theme', theme: themeRef.current })
@@ -364,14 +392,9 @@ export function ArtifactFrame({
     if (greeted.current) post({ event: 'theme', theme })
   }, [theme, post])
 
-  // A newer version while showing the latest: keep the page's state, reload at a quiet moment, hand the state over.
-  const prevLatest = useRef(latest)
-  useEffect(() => {
-    const prev = prevLatest.current
-    prevLatest.current = latest
-    if (version !== undefined || latest === undefined || prev === undefined || latest <= prev) return
-    let live = true
-    ;(async () => {
+  /** Reloads the page keeping its state: asks it for a snapshot, waits for a quiet moment, hands the snapshot over. */
+  const reloadKeeping = useCallback(
+    async (alive: () => boolean) => {
       let data: unknown
       if (greeted.current) {
         const id = `hot-${Math.random().toString(36).slice(2, 10)}`
@@ -386,16 +409,53 @@ export function ArtifactFrame({
         snapshots.current.delete(id)
       }
       const until = Date.now() + 30_000
-      while (live && Date.now() - lastTraffic.current < 2000 && Date.now() < until) await new Promise((r) => setTimeout(r, 250))
-      if (!live) return
+      while (alive() && Date.now() - lastTraffic.current < 2000 && Date.now() < until)
+        await new Promise((r) => setTimeout(r, 250))
+      if (!alive()) return false
       hotData.current = data === undefined ? null : { data }
       await load()
-      toast(`Updated to v${latest}`)
-    })()
+      return true
+    },
+    [load, post],
+  )
+
+  // A newer version while showing the latest: keep the page's state, reload at a quiet moment, hand the state over.
+  const prevLatest = useRef(latest)
+  useEffect(() => {
+    const prev = prevLatest.current
+    prevLatest.current = latest
+    if (version !== undefined || latest === undefined || prev === undefined || latest <= prev) return
+    let live = true
+    reloadKeeping(() => live).then((done) => {
+      if (done) toast(`Updated to v${latest}`)
+    })
     return () => {
       live = false
     }
-  }, [latest, version, load, post])
+  }, [latest, version, reloadKeeping])
+
+  // The frame's path lives 30 minutes: open it again (keeping the page's state) before it runs out, checked every
+  // minute and whenever the window gets focus.
+  useEffect(() => {
+    const exp = open?.pathExpiresAt ? Date.parse(open.pathExpiresAt) : Number.NaN
+    if (Number.isNaN(exp)) return
+    let live = true
+    let busy = false
+    const check = () => {
+      if (busy || !live || Date.now() < exp - 5 * 60_000) return
+      busy = true
+      reloadKeeping(() => live).finally(() => {
+        busy = false
+      })
+    }
+    const timer = setInterval(check, 60_000)
+    window.addEventListener('focus', check)
+    return () => {
+      live = false
+      clearInterval(timer)
+      window.removeEventListener('focus', check)
+    }
+  }, [open, reloadKeeping])
 
   if (!artifact.viewable)
     return <EmptyState text="Artifacts can't be opened here: the preview listener is off (PREVIEW_PORT is 0)." />
@@ -416,22 +476,34 @@ export function ArtifactFrame({
   )
 }
 
-/** Opens a version in a new tab, or downloads its page, with a fresh link each time. */
+const LINK_STYLE_KEY = 'vegan.artifacts.linkWithDashboard'
+
+/** Whether the share dialog copies the dashboard link (vegan around it) rather than the artifact's own; per viewer. */
+function readLinkStyle(): boolean {
+  try {
+    return window.localStorage.getItem(LINK_STYLE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeLinkStyle(on: boolean) {
+  try {
+    window.localStorage.setItem(LINK_STYLE_KEY, on ? '1' : '0')
+  } catch {
+    // Storage can be off (a private window): the choice lasts this dialog only.
+  }
+}
+
+/** The hand-off that opens an artifact in a tab of its own: the server binds that browser to it, never a raw token. */
+export const artifactTabHref = (id: string, version?: number) =>
+  `/a/${encodeURIComponent(id)}?open=1${version ? `&v=${version}` : ''}`
+
+/** Opens a version in a new tab (through the hand-off), or downloads its page, with a fresh link each time. */
 export function useArtifactActions(id: string, version?: number) {
   const api = useApi()
-  const openTab = async () => {
-    // Opened first, so the browser doesn't block it as a popup; pointed at the link once it's here.
-    const tab = window.open('', '_blank')
-    try {
-      const o = await api.openArtifact(id, version ? { version } : {})
-      if (tab) {
-        tab.opener = null
-        tab.location.href = o.url
-      } else window.open(o.url, '_blank', 'noopener,noreferrer')
-    } catch (e) {
-      tab?.close()
-      toast.error(`Couldn't open it: ${e instanceof Error ? e.message : String(e)}`)
-    }
+  const openTab = () => {
+    window.open(artifactTabHref(id, version), '_blank', 'noopener,noreferrer')
   }
   const download = async () => {
     try {
@@ -495,7 +567,7 @@ export function ShareDialog({
       setBusy(false)
     }
   }
-  const publicAction = async (action: 'request' | 'approve' | 'revoke') => {
+  const publicAction = async (action: 'create' | 'request' | 'approve' | 'revoke') => {
     setBusy(true)
     try {
       onSaved(await api.artifactPublic(artifact.id, action))
@@ -517,6 +589,9 @@ export function ShareDialog({
   )
   const pub = artifact.public
   const caps = capabilityList(artifact.capabilities)
+  const [framed, setFramed] = useState(readLinkStyle)
+  const copyHref = framed || !artifact.url ? artifact.link : artifact.url
+  const framedId = useId()
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
       <DialogContent className="gap-4 sm:max-w-[520px]" data-testid="share-dialog">
@@ -578,36 +653,83 @@ export function ShareDialog({
           </span>
           <Switch id={companyId} checked={company} onCheckedChange={setCompany} aria-label="Everyone signed in" />
         </div>
-        {pub.enabled && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2" data-testid="public-link">
+        <div className="flex flex-col gap-2 rounded-lg border px-3 py-2" data-testid="share-link">
+          <div className="flex items-center justify-between gap-3">
             <span className="flex min-w-0 items-center gap-2">
-              <Globe className="size-4 shrink-0 text-fg-tertiary" />
+              <Link2 className="size-4 shrink-0 text-fg-tertiary" />
               <span className="min-w-0">
-                <span className="block text-mini">Public link</span>
-                <span className="block truncate text-micro text-fg-tertiary">
-                  {pub.approvedAt
-                    ? (pub.url ?? 'Anyone with the link can open it')
-                    : pub.requestedAt
-                      ? `Asked ${timeAgo(pub.requestedAt)} ago: an admin approves it`
-                      : 'Opens without signing in, once an admin approves it'}
+                <span className="block text-mini">Link</span>
+                <span className="block truncate text-micro text-fg-tertiary" data-testid="share-link-url">
+                  {copyHref}
                 </span>
               </span>
             </span>
-            {pub.approvedAt ? (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => publicAction('revoke')}>
-                Turn off
-              </Button>
-            ) : artifact.canApprovePublic ? (
+            <CopyButton value={copyHref} label="Copy link" />
+          </div>
+          {artifact.url && (
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor={framedId} className="text-micro text-fg-secondary">
+                Show vegan around it
+                <span className="block text-fg-tertiary">
+                  {framed ? 'Opens in the dashboard: versions, sharing, data.' : 'Opens the artifact alone, full screen.'}
+                </span>
+              </label>
+              <Switch
+                id={framedId}
+                checked={framed}
+                onCheckedChange={(on) => {
+                  setFramed(on)
+                  writeLinkStyle(on)
+                }}
+                aria-label="Show vegan around it"
+              />
+            </div>
+          )}
+        </div>
+        <div className="flex flex-col gap-2 rounded-lg border px-3 py-2" data-testid="public-link">
+          <div className="flex items-center justify-between gap-3">
+            <span className="flex min-w-0 items-center gap-2">
+              <Globe className="size-4 shrink-0 text-fg-tertiary" />
+              <span className="min-w-0">
+                <span className="block text-mini">Anyone with the link</span>
+                <span className="block text-micro text-fg-tertiary">
+                  {!pub.enabled
+                    ? 'Public links are off in this deployment (ARTIFACTS_PUBLIC_LINKS): an admin can turn them on.'
+                    : pub.approvedAt
+                      ? `Anyone with the link can view, without signing in${pub.views !== undefined ? ` · ${pub.views} ${pub.views === 1 ? 'view' : 'views'}` : ''}.`
+                      : pub.requestedAt
+                        ? `Asked ${timeAgo(pub.requestedAt)} ago: an admin approves it.`
+                        : pub.approval && !artifact.canApprovePublic
+                          ? 'Anyone with the link can view, without signing in, once an admin approves it.'
+                          : 'Anyone with the link can view, without signing in.'}
+                </span>
+              </span>
+            </span>
+            {!pub.enabled ? null : pub.approvedAt ? (
+              artifact.canManage ? (
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => publicAction('revoke')}>
+                  Turn off
+                </Button>
+              ) : null
+            ) : pub.requestedAt && artifact.canApprovePublic ? (
               <Button size="sm" variant="secondary" disabled={busy} onClick={() => publicAction('approve')}>
                 Approve
               </Button>
-            ) : pub.requestedAt ? null : (
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => publicAction('request')}>
-                Ask an admin
+            ) : pub.requestedAt || !artifact.canManage ? null : (
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => publicAction('create')}>
+                {pub.approval && !artifact.canApprovePublic ? 'Ask an admin' : 'Create link'}
               </Button>
             )}
           </div>
-        )}
+          {pub.approvedAt && pub.url && (
+            <div className="flex items-center justify-between gap-2 rounded-md bg-level-1 px-2 py-1">
+              <span className="truncate font-mono text-micro text-fg-secondary" data-testid="public-link-url">
+                {pub.url}
+              </span>
+              <CopyButton value={pub.url} label="Copy public link" />
+            </div>
+          )}
+        </div>
         <DialogFooter className="border-t pt-4">
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             Cancel

@@ -1,11 +1,14 @@
 /*
- * vegan artifact kit 1 (window.kit): theme, charts (Apache ECharts, Apache-2.0, loaded from this directory on demand), the sheet
- * engine (sort, filter, stats, formulas, CSV and .xlsx), the slide deck, documents, dashboards and forms. The pages the
- * harness renders boot from their JSON (<script type="application/json" id="vegan-data">); hand-written pages call
- * kit.chart and friends. Runs as an opaque origin: no cookies, no localStorage; the runtime is window.vegan (sdk.js).
+ * vegan artifact kit 2 (window.kit): theme, the types' pages, and adapters over the libraries they use, each loaded
+ * from this directory only by the type that needs it, and each with the kit's own fallback: sheets in Univer
+ * (univer.js, else the kit's grid), .xlsx with SheetJS (xlsx.js, else the kit's writer), big read-only tables in AG
+ * Grid (ag-grid.js, else HTML), decks in reveal.js (reveal.js, else the kit's deck), charts in Apache ECharts
+ * (echarts.js), whiteboards in tldraw (whiteboard.js). The pages the harness renders boot from their JSON (<script
+ * type="application/json" id="vegan-data">); hand-written pages call kit.chart and friends. Runs as an opaque origin:
+ * no cookies, no localStorage; the runtime is window.vegan (sdk.js).
  */
 ;((root) => {
-  const VERSION = '1'
+  const VERSION = '2'
   const doc = root.document
   const script = doc?.currentScript
   const KIT_BASE = script?.src ? new URL('.', script.src).href : ''
@@ -715,7 +718,80 @@
     ])
   }
 
+  /**
+   * An .xlsx workbook made with SheetJS (`X`, xlsx.js): numbers as numbers, formulas (refs moved below the header)
+   * with their computed values, the header row frozen. `values(r, c)` gives a formula's value.
+   */
+  const toXlsxWith = (X, header, rows, opts = {}) => {
+    const values = opts.values ?? (() => '')
+    const ws = X.utils.aoa_to_sheet([header.map((v) => (blank(v) ? '' : String(v)))])
+    rows.forEach((row, r) => {
+      row.forEach((v, c) => {
+        if (blank(v)) return
+        const ref = X.utils.encode_cell({ r: r + 1, c })
+        if (typeof v === 'string' && v.startsWith('=')) {
+          const got = values(r, c)
+          const f = shiftRefs(v.slice(1), 1)
+          if (isErr(got)) ws[ref] = { t: 's', v: got.error, f }
+          else if (isNum(got)) ws[ref] = { t: 'n', v: got, f }
+          else if (typeof got === 'boolean') ws[ref] = { t: 'b', v: got, f }
+          else ws[ref] = { t: 's', v: blank(got) ? '' : String(got), f }
+        } else if (isNum(v)) ws[ref] = { t: 'n', v }
+        else if (typeof v === 'boolean') ws[ref] = { t: 'b', v }
+        else {
+          const n = typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : Number.NaN
+          ws[ref] = Number.isNaN(n) ? { t: 's', v: String(v) } : { t: 'n', v: n }
+        }
+      })
+    })
+    ws['!ref'] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: Math.max(0, header.length - 1) } })
+    ws['!cols'] = header.map((h) => ({ wch: Math.min(40, Math.max(8, String(h ?? '').length + 2)) }))
+    const wb = X.utils.book_new()
+    const name =
+      String(opts.name || 'Sheet1')
+        .replace(/[\\/?*[\]:]/g, ' ')
+        .slice(0, 31) || 'Sheet1'
+    X.utils.book_append_sheet(wb, ws, name)
+    return new Uint8Array(X.write(wb, { type: 'array', bookType: 'xlsx' }))
+  }
+
+  // ── Adapters: a library first, the kit's own when it doesn't load ───────
+  /** Who draws each kind of page, in order of preference: the last is always the kit's own. */
+  const ADAPTERS = {
+    sheet: ['univer', 'kit'],
+    table: ['ag-grid', 'kit'],
+    slides: ['reveal', 'kit'],
+    xlsx: ['sheetjs', 'kit'],
+    whiteboard: ['tldraw'],
+  }
+  /** The adapter to use for a kind of page: the first not known to have failed (`failed`), or null when none is left. */
+  const pickAdapter = (kind, failed = []) => (ADAPTERS[kind] || ['kit']).find((a) => !failed.includes(a)) ?? null
+  /**
+   * Boots a page with its adapters (`impls[name]()` returns a promise): the first that works wins; one that throws or
+   * rejects is noted and the next is tried. Resolves to `{ adapter, result, failed }`.
+   */
+  const runAdapters = (kind, impls, failed = []) => {
+    const name = pickAdapter(kind, failed)
+    if (!name) return Promise.reject(new Error(`nothing could draw this ${kind}`))
+    const impl = impls[name]
+    if (!impl) return runAdapters(kind, impls, [...failed, name])
+    let p
+    try {
+      p = Promise.resolve(impl())
+    } catch (e) {
+      p = Promise.reject(e)
+    }
+    return p.then(
+      (result) => ({ adapter: name, result, failed }),
+      (e) => {
+        root.console?.warn?.(`kit: ${kind} with ${name} failed, falling back:`, e?.message || e)
+        return runAdapters(kind, impls, [...failed, name])
+      },
+    )
+  }
+
   const sheetApi = {
+    toXlsxWith,
     parseNumber,
     typed,
     compare,
@@ -739,6 +815,7 @@
     base: KIT_BASE,
     format: { number: formatNumber },
     _sheet: sheetApi,
+    _adapters: { ADAPTERS, pick: pickAdapter, run: runAdapters },
   }
   root.kit = kit
   if (!doc) return
@@ -866,19 +943,93 @@
     paintToggles()
   }
 
-  // ── Charts (Apache ECharts behind this adapter: swap the library here) ──
-  let chartLib = null
-  const loadChart = () => {
-    if (root.echarts) return Promise.resolve(root.echarts)
-    if (chartLib) return chartLib
-    chartLib = new Promise((resolve, reject) => {
-      const s = h('script', { src: new URL('echarts.js', KIT_BASE || root.location.href).href })
-      s.onload = () => (root.echarts ? resolve(root.echarts) : reject(new Error('echarts.js did not load')))
-      s.onerror = () => reject(new Error('echarts.js did not load'))
-      doc.head.append(s)
-    })
-    return chartLib
+  // ── Loading the libraries (from this directory, each only when its type needs it) ──
+  const loads = new Map()
+  const kitUrl = (name) => new URL(name, KIT_BASE || root.location.href).href
+  const once = (key, make) => {
+    if (loads.has(key)) return loads.get(key)
+    const p = make()
+    loads.set(key, p)
+    p.catch(() => loads.delete(key))
+    return p
   }
+  /** A classic script that defines `global`. */
+  const loadScript = (name, global) =>
+    global && root[global]
+      ? Promise.resolve(root[global])
+      : once(
+          name,
+          () =>
+            new Promise((resolve, reject) => {
+              const s = h('script', { src: kitUrl(name) })
+              s.onload = () =>
+                !global || root[global] ? resolve(global ? root[global] : true) : reject(new Error(`${name} did not load`))
+              s.onerror = () => reject(new Error(`${name} did not load`))
+              doc.head.append(s)
+            }),
+        )
+  /** A stylesheet. */
+  const loadCss = (name) =>
+    once(
+      `css:${name}`,
+      () =>
+        new Promise((resolve, reject) => {
+          const l = h('link', { rel: 'stylesheet', href: kitUrl(name) })
+          l.onload = () => resolve(true)
+          l.onerror = () => reject(new Error(`${name} did not load`))
+          doc.head.append(l)
+        }),
+    )
+  /** An ES module bundle (univer.js, whiteboard.js) that defines `global`. */
+  const loadModule = (name, global) =>
+    root[global]
+      ? Promise.resolve(root[global])
+      : once(name, () =>
+          import(kitUrl(name)).then(() => {
+            if (!root[global]) throw new Error(`${name} did not load`)
+            return root[global]
+          }),
+        )
+  /** Gives up on a promise after `ms` (a library that never arrives falls back). */
+  const within = (p, ms, what) =>
+    Promise.race([p, new Promise((_, reject) => root.setTimeout(() => reject(new Error(`${what} took too long`)), ms))])
+  kit.load = { script: loadScript, css: loadCss, module: loadModule }
+
+  // ── Toasts ─────────────────────────────────────────────────────────────
+  /** A short message at the bottom (and an action, like Undo). */
+  const toast = (message, action) => {
+    let box = doc.querySelector('.kit-toasts')
+    if (!box) {
+      box = h('div', { class: 'kit-toasts', role: 'status', 'aria-live': 'polite' })
+      doc.body.append(box)
+    }
+    const t = h(
+      'div',
+      { class: 'kit-toast' },
+      h('span', null, String(message).slice(0, 300)),
+      action
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'kit-btn kit-ghost',
+              onclick: () => {
+                t.remove()
+                action.run()
+              },
+            },
+            action.label,
+          )
+        : null,
+    )
+    box.append(t)
+    root.setTimeout(() => t.remove(), action ? 9000 : 5000)
+    while (box.children.length > 3) box.firstChild.remove()
+  }
+  kit.toast = toast
+
+  // ── Charts (Apache ECharts behind this adapter: swap the library here) ──
+  const loadChart = () => loadScript('echarts.js', 'echarts')
   const css = (name) => root.getComputedStyle(doc.documentElement).getPropertyValue(name).trim()
   const palette = () => ['--c1', '--c2', '--c3', '--c4', '--c5', '--c6', '--c7', '--c8'].map(css)
   const alpha = (hex, a) => {
@@ -1080,6 +1231,45 @@
 
   // ── Data (dashboards) ──────────────────────────────────────────────────
   const bootData = (data) => {
+    ;(data.grids || []).forEach((g) => {
+      const card = doc.querySelector(`[data-kit-grid="${g.index}"]`)
+      const scroll = card?.querySelector('.kit-scroll')
+      if (!card || !scroll) return
+      runAdapters('table', {
+        'ag-grid': () => {
+          const search = h('input', {
+            class: 'kit-input',
+            type: 'search',
+            placeholder: 'Search…',
+            'aria-label': 'Search the table',
+          })
+          const stage = h('div', { class: 'kit-grid-wrap' })
+          return mountGrid(stage, { columns: g.columns, rows: g.rows, search }).then((api) => {
+            scroll.replaceWith(h('div', { class: 'kit-sheet-bar' }, search), stage)
+            return api
+          })
+        },
+        // Without the grid: every row as HTML.
+        kit: () => {
+          const body = scroll.querySelector('tbody')
+          body?.replaceChildren(
+            ...g.rows.map((r) =>
+              h(
+                'tr',
+                null,
+                g.columns.map((c, k) =>
+                  h(
+                    'td',
+                    { class: NUMERIC.includes(c.type) ? 'kit-n' : undefined },
+                    isNum(r[k]) ? formatNumber(r[k], c.format) : (r[k] ?? ''),
+                  ),
+                ),
+              ),
+            ),
+          )
+        },
+      })
+    })
     const charts = new Map()
     ;(data.charts || []).forEach((c, i) => {
       const el = doc.querySelector(`[data-kit-chart="${i}"]`)
@@ -1147,6 +1337,17 @@
   }
 
   // ── Sheet ──────────────────────────────────────────────────────────────
+  const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  /** Downloads an .xlsx: SheetJS (xlsx.js) when it loads, else the kit's own writer. */
+  const exportXlsx = (file, header, rows, opts) =>
+    runAdapters('xlsx', {
+      sheetjs: () => within(loadScript('xlsx.js', 'XLSX'), 15000, 'xlsx.js').then((X) => toXlsxWith(X, header, rows, opts)),
+      kit: () => toXlsx(header, rows, opts),
+    }).then(
+      ({ result }) => download(file, result, XLSX_MIME),
+      (e) => toast(`Couldn't make the file: ${e.message}`),
+    )
+  kit.exportXlsx = exportXlsx
   const SHOW_STEP = 500
   const cellId = (sheet, rowIndex, colKey) => {
     const keyCol = sheet.key ? sheet.columns.findIndex((c) => c.key === sheet.key) : -1
@@ -1235,12 +1436,12 @@
         type: 'button',
         onclick: () => {
           const order = view()
-          const bytes = toXlsx(
+          exportXlsx(
+            `${fileBase}.xlsx`,
             cols.map((c) => c.label),
             exportRows(),
             { name: title, values: (r, c) => shown(order[r], c) },
           )
-          download(`${fileBase}.xlsx`, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         },
       },
       svgIcon(ICONS.download),
@@ -1520,9 +1721,334 @@
     })
   }
 
+  /** Where an edited cell is: `cellId` back to its row and column. */
+  const cellIndex = (sheet) => {
+    const keyCol = sheet.key ? sheet.columns.findIndex((c) => c.key === sheet.key) : -1
+    const rowsBy = new Map()
+    sheet.rows.forEach((r, i) => {
+      const base = keyCol >= 0 && !blank(r[keyCol]) ? String(r[keyCol]) : `r${i}`
+      rowsBy.set(base.replace(/[^\w.:@+-]/g, '_').slice(0, 80), i)
+    })
+    const colsBy = new Map(sheet.columns.map((c, i) => [c.key, i]))
+    return (id) => {
+      const at = id.lastIndexOf('.')
+      const r = rowsBy.get(id.slice(0, at))
+      const c = colsBy.get(id.slice(at + 1))
+      return r === undefined || c === undefined ? null : { r, c }
+    }
+  }
+
+  /** The sheet in Univer (univer.js): a real spreadsheet. Edits of an editable sheet are saved like the kit grid's. */
+  const bootUniverSheet = (sheet, host) =>
+    within(Promise.all([loadCss('univer.css'), loadModule('univer.js', 'kitUniver')]), 25000, 'the sheet engine').then(
+      ([, U]) => {
+        const cols = sheet.columns
+        const rows = sheet.rows.map((r) => cols.map((_, c) => (r[c] === undefined ? null : r[c])))
+        const title = doc.title || 'sheet'
+        const fileBase = title.replace(/[^\w.\- ]+/g, '_').trim() || 'sheet'
+        const header = cols.map((c) => c.label)
+        const editNote = h('span', { class: 'kit-status' })
+        const stage = h('div', { class: 'kit-univer' })
+        let u = null
+        const btn = (label, onclick) => h('button', { class: 'kit-btn', type: 'button', onclick }, svgIcon(ICONS.download), label)
+        const bar = h(
+          'div',
+          { class: 'kit-sheet-bar' },
+          h('span', { class: 'kit-status' }, sheet.editable ? 'Formulas recalculate as you edit' : ''),
+          h('span', { class: 'kit-spacer' }),
+          editNote,
+          btn('CSV', () => {
+            const g = u.grid()
+            download(`${fileBase}.csv`, `\ufeff${toCsv(header, g.values)}`, 'text/csv;charset=utf-8')
+          }),
+          btn('Excel', () => {
+            const g = u.grid()
+            exportXlsx(`${fileBase}.xlsx`, header, g.raw, { name: title, values: (r, c) => g.values[r]?.[c] })
+          }),
+        )
+        host.replaceChildren(bar, stage)
+        host.classList.add('kit-univer-host')
+        const widths = cols.map((c) => (NUMERIC.includes(c.type) ? 110 : Math.min(320, Math.max(110, c.label.length * 9 + 40))))
+        let db = null
+        const known = new Map() // cell id → the value last saved or seen
+        const where = cellIndex(sheet)
+        u = U.mount(stage, {
+          name: title,
+          header,
+          rows,
+          widths,
+          dark: theme.get() === 'dark',
+          editable: false,
+          toolbar: !!sheet.editable,
+          onEdit: (r, c, value) => {
+            if (!db) return
+            const id = cellId(sheet, r, cols[c].key)
+            // Univer reports recalculated cells too: only a value that differs from what is stored is an edit.
+            const was = known.has(id) ? known.get(id) : blank(rows[r]?.[c]) ? '' : String(rows[r][c])
+            if (was === value) return
+            known.set(id, value)
+            editNote.textContent = 'Saving…'
+            db.set('cells', id, { v: value }).then(
+              () => {
+                editNote.textContent = 'Saved'
+              },
+              (e) => {
+                editNote.textContent = `Not saved: ${e.message || e}`
+              },
+            )
+          },
+        })
+        theme.onChange((t) => u.setDark(t === 'dark'))
+        if (sheet.editable) {
+          editNote.textContent = 'Open it in vegan to edit'
+          runtimeReady().then((hello) => {
+            if (!has(hello, 'db')) return
+            db = root.vegan.use('db')
+            const load = (docs) => {
+              docs.forEach((d) => {
+                if (!d?.value || !('v' in d.value) || known.get(d.id) === d.value.v) return
+                known.set(d.id, d.value.v)
+                const at = where(d.id)
+                if (at) u.setCell(at.r, at.c, d.value.v)
+              })
+            }
+            db.query('cells', { limit: 5000 }).then(
+              (res) => {
+                load(res.docs || [])
+                u.setEditable(true)
+                editNote.textContent = 'Edits are saved for everyone'
+                db.subscribe('cells', load, { intervalMs: 6000 })
+              },
+              () => {},
+            )
+          })
+        }
+        return u
+      },
+    )
+
+  /** AG Grid's theme from the kit's tokens (light or dark, whichever shows). */
+  const gridTheme = (ag) =>
+    ag.themeQuartz.withParams({
+      accentColor: css('--brand'),
+      backgroundColor: css('--card') || css('--bg'),
+      foregroundColor: css('--fg'),
+      borderColor: css('--border'),
+      headerBackgroundColor: css('--bg-1'),
+      headerTextColor: css('--fg-3'),
+      oddRowBackgroundColor: css('--zebra'),
+      rowHoverColor: css('--bg-hover'),
+      selectedRowBackgroundColor: css('--select'),
+      fontFamily: css('--font') || 'sans-serif',
+      fontSize: 13,
+      headerFontSize: 12,
+      spacing: 6,
+      wrapperBorderRadius: 8,
+      borderRadius: 6,
+      browserColorScheme: theme.get(),
+    })
+
+  /** A big read-only table in AG Grid (ag-grid.js): sort, filter per column, search, resize. Resolves to its API. */
+  const mountGrid = (target, { columns, rows, search }) =>
+    within(loadScript('ag-grid.js', 'agGrid'), 15000, 'the grid').then((ag) => {
+      try {
+        if (ag.ModuleRegistry && ag.AllCommunityModule) ag.ModuleRegistry.registerModules([ag.AllCommunityModule])
+      } catch {
+        /* registered already */
+      }
+      const el = h('div', { class: `kit-aggrid${rows.length <= 12 ? ' kit-aggrid-auto' : ''}` })
+      target.replaceChildren(el)
+      const num = (c) => NUMERIC.includes(c.type)
+      const api = ag.createGrid(el, {
+        theme: gridTheme(ag),
+        columnDefs: columns.map((c, i) => ({
+          field: `c${i}`,
+          headerName: c.label,
+          ...(num(c)
+            ? {
+                type: 'rightAligned',
+                filter: 'agNumberColumnFilter',
+                valueFormatter: (p) =>
+                  isNum(p.value)
+                    ? formatNumber(p.value, c.format || (c.type === 'percent' ? 'percent' : 'number'))
+                    : (p.value ?? ''),
+              }
+            : { filter: 'agTextColumnFilter' }),
+        })),
+        rowData: rows.map((r) =>
+          Object.fromEntries(
+            columns.map((c, i) => {
+              const v = r[i] ?? null
+              if (!num(c) || isNum(v) || blank(v)) return [`c${i}`, v]
+              const n = parseNumber(v)
+              return [`c${i}`, Number.isNaN(n) ? v : n]
+            }),
+          ),
+        ),
+        defaultColDef: { sortable: true, filter: true, resizable: true, minWidth: 96, flex: 1 },
+        enableCellTextSelection: true,
+        ensureDomOrder: true,
+        domLayout: rows.length <= 12 ? 'autoHeight' : 'normal',
+        ...(search ? { quickFilterText: '' } : {}),
+      })
+      theme.onChange(() => api.setGridOption('theme', gridTheme(ag)))
+      search?.addEventListener('input', () => api.setGridOption('quickFilterText', search.value))
+      return api
+    })
+  kit.grid = mountGrid
+
+  /** A file's table (CSV, TSV): read-only, in AG Grid; the kit's grid when that doesn't load. */
+  const bootTable = (sheet, host) =>
+    runAdapters('table', {
+      'ag-grid': () => {
+        const title = doc.title || 'table'
+        const search = h('input', {
+          class: 'kit-input',
+          type: 'search',
+          placeholder: 'Search…',
+          'aria-label': 'Search the table',
+        })
+        const stage = h('div', { class: 'kit-grid-wrap' })
+        return mountGrid(stage, { columns: sheet.columns, rows: sheet.rows, search }).then((api) => {
+          const csvBtn = h(
+            'button',
+            {
+              class: 'kit-btn',
+              type: 'button',
+              onclick: () => api.exportDataAsCsv({ fileName: `${title.replace(/[^\w.\- ]+/g, '_').trim() || 'table'}.csv` }),
+            },
+            svgIcon(ICONS.download),
+            'CSV',
+          )
+          host.replaceChildren(
+            h(
+              'div',
+              { class: 'kit-sheet-bar' },
+              search,
+              h('span', { class: 'kit-status' }, `${formatNumber(sheet.rows.length, 'integer')} rows`),
+              h('span', { class: 'kit-spacer' }),
+              csvBtn,
+            ),
+            stage,
+          )
+          return api
+        })
+      },
+      kit: () => bootSheet(sheet, host),
+    })
+
   // ── Slides ─────────────────────────────────────────────────────────────
+  /** The deck in reveal.js (reveal.js): keyboard, swipe, overview, notes, print. The kit's deck when it doesn't load. */
+  const bootReveal = (deck) =>
+    within(Promise.all([loadCss('reveal.css'), loadScript('reveal.js', 'Reveal')]), 15000, 'the deck').then(([, Reveal]) => {
+      const main = doc.querySelector('.kit-deck')
+      if (!main) throw new Error('no deck')
+      const marp = main.querySelector(':scope > .marpit')
+      const slidesEl = marp || h('div', null)
+      slidesEl.classList.add('slides')
+      if (!marp)
+        main.querySelectorAll(':scope > .kit-slide').forEach((s) => {
+          // Every slide 'current' to the kit's styles: reveal.js decides which one shows.
+          s.classList.add('kit-current')
+          s.removeAttribute('aria-hidden')
+          s.querySelector(':scope > .kit-slide-no')?.remove()
+          slidesEl.append(s)
+        })
+      const sections = [...slidesEl.children].filter((el) => el.tagName === 'SECTION')
+      if (!sections.length) throw new Error('no slides')
+      const revealEl = h(
+        'div',
+        {
+          class: 'reveal kit-reveal',
+          'aria-roledescription': 'slide deck',
+          'aria-label': main.getAttribute('aria-label') || doc.title,
+        },
+        slidesEl,
+      )
+      main.replaceWith(revealEl)
+      doc.body.classList.add('kit-reveal-body')
+      const [sw, sh] = deck.aspect === '4:3' ? [960, 720] : [1280, 720]
+      doc.documentElement.style.setProperty('--kit-sw', `${sw}px`)
+      doc.documentElement.style.setProperty('--kit-sh', `${sh}px`)
+      const r = new Reveal(revealEl, {
+        width: sw,
+        height: sh,
+        margin: 0.06,
+        center: true,
+        hash: false,
+        history: false,
+        respondToHashChanges: false,
+        controls: true,
+        controlsTutorial: false,
+        progress: true,
+        slideNumber: 'c/t',
+        transition: 'fade',
+        transitionSpeed: 'fast',
+        backgroundTransition: 'none',
+        keyboard: true,
+        touch: true,
+        overview: true,
+        help: false,
+        embedded: false,
+        plugins: [],
+      })
+      return r.initialize().then(() => {
+        const notes = h('div', { class: 'kit-notes', hidden: true })
+        const showNotes = () => {
+          const n = deck.notes?.[r.getIndices().h]
+          notes.replaceChildren(
+            h('h4', null, 'Notes'),
+            ...(n ? n.split(/\n{2,}/).map((p) => h('p', null, p)) : [h('p', { class: 'kit-faint' }, 'No notes for this slide.')]),
+          )
+        }
+        const toggleNotes = () => {
+          notes.hidden = !notes.hidden
+          showNotes()
+          r.layout()
+        }
+        const btn = (icon, label, onclick) =>
+          h(
+            'button',
+            { class: 'kit-btn kit-ghost kit-icon', type: 'button', 'aria-label': label, title: label, onclick },
+            svgIcon(ICONS[icon]),
+          )
+        const bar = h(
+          'div',
+          { class: 'kit-deck-bar kit-reveal-bar' },
+          btn('grid', 'All slides (O)', () => r.toggleOverview()),
+          btn('notes', 'Notes (N)', toggleNotes),
+          btn('expand', 'Full screen (F)', () => {
+            if (doc.fullscreenElement) doc.exitFullscreen?.()
+            else doc.documentElement.requestFullscreen?.().catch(() => {})
+          }),
+          btn('print', 'Print or save as PDF', () => root.print()),
+          h('button', { class: 'kit-theme', type: 'button', 'data-kit-theme-toggle': '' }),
+        )
+        doc.body.append(notes, bar)
+        wireToggles()
+        r.addKeyBinding({ keyCode: 78, key: 'N', description: 'Notes' }, toggleNotes)
+        r.on('slidechanged', () => {
+          if (!notes.hidden) showNotes()
+          try {
+            root.history?.replaceState(null, '', `#${r.getIndices().h + 1}`)
+          } catch {
+            /* a sandboxed page may not change its URL */
+          }
+        })
+        const start = Number(/^#(\d+)$/.exec(root.location?.hash || '')?.[1] ?? 1) - 1
+        if (start > 0) r.slide(Math.min(start, sections.length - 1))
+        root.vegan?.hot?.snapshot?.(() => ({ slide: r.getIndices().h }))
+        root.vegan?.hot?.ready?.((d) => Number.isInteger(d?.slide) && r.slide(d.slide))
+        return r
+      })
+    })
+
   const bootSlides = (deck) => {
-    const slides = [...doc.querySelectorAll('.kit-deck > .kit-slide')]
+    const slides = [...doc.querySelectorAll('.kit-deck > .kit-slide, .kit-deck > .marpit > section')]
+    slides.forEach((s, i) => {
+      s.classList.add('kit-slide')
+      s.classList.toggle('kit-current', i === 0)
+    })
     if (!slides.length) return
     const [sw, sh] = deck.aspect === '4:3' ? [960, 720] : [1280, 720]
     doc.documentElement.style.setProperty('--kit-sw', `${sw}px`)
@@ -1872,6 +2398,42 @@
     })
   }
 
+  // ── Whiteboard ─────────────────────────────────────────────────────────
+  /** The board (tldraw, whiteboard.js), synced through the page's runtime. */
+  const bootBoard = (data) => {
+    const host = doc.querySelector('[data-kit-board]')
+    if (!host) return
+    const fail = (message) =>
+      host.replaceChildren(h('div', { class: 'kit-board-loading' }, h('div', { class: 'kit-notice' }, message)))
+    runAdapters('whiteboard', {
+      tldraw: () =>
+        Promise.all([
+          within(Promise.all([loadCss('whiteboard.css'), loadModule('whiteboard.js', 'kitWhiteboard')]), 25000, 'the board'),
+          runtimeReady(),
+        ]).then(([[, WB], hello]) => {
+          if (!has(hello, 'board')) throw new Error('This board opens from vegan, or from its own link.')
+          const board = root.vegan.use('board')
+          const stage = h('div', { class: 'kit-board-stage' })
+          host.replaceChildren(stage)
+          return WB.mount(stage, {
+            title: data.title || doc.title,
+            licenseKey: data.licenseKey,
+            kitBase: KIT_BASE,
+            dark: theme.get() === 'dark',
+            onTheme: (fn) => theme.onChange((t) => fn(t === 'dark')),
+            runtime: {
+              call: (op, args) => board.call(op, args),
+              onEvent: board.onEvent,
+              live: () => board.live,
+              onLive: board.onLive,
+            },
+            download,
+            notify: toast,
+          })
+        }),
+    }).catch((e) => fail(e?.message || 'The board could not be shown.'))
+  }
+
   // ── Boot ───────────────────────────────────────────────────────────────
   const boot = () => {
     wireToggles()
@@ -1882,9 +2444,19 @@
       else if (type === 'data' && data) bootData(data)
       else if (type === 'sheet' && data) {
         const host = doc.querySelector('[data-kit-sheet]')
-        if (host) bootSheet(data, host)
-      } else if (type === 'slides' && data) bootSlides(data)
+        if (host && data.table) bootTable(data, host)
+        else if (host)
+          runAdapters('sheet', {
+            univer: () => bootUniverSheet(data, host),
+            kit: () => bootSheet(data, host),
+          })
+      } else if (type === 'slides' && data)
+        runAdapters('slides', {
+          reveal: () => bootReveal(data),
+          kit: () => bootSlides(data),
+        })
       else if (type === 'form' && data) bootForm(data)
+      else if (type === 'whiteboard' && data) bootBoard(data)
     } catch (e) {
       root.console?.error?.('kit:', e)
     }

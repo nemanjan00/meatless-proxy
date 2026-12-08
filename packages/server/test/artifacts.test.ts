@@ -68,10 +68,12 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
     const tok = await api(headers, 'POST', `/api/artifacts/${id}/open`, body)
     expect(tok.status).toBe(200)
     const u = new URL(tok.body.url)
-    const res = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host })
+    const res = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host, 'sec-fetch-dest': 'iframe' })
     return { tok: tok.body, res }
   }
-  const get = (path: string, headers: Record<string, string> = {}) => rawRequest(pp, path, { host: previewHost(), ...headers })
+  /** A request from the harness's frame (`Sec-Fetch-Dest: iframe`, the default) or of the kind given. */
+  const get = (path: string, headers: Record<string, string> = {}) =>
+    rawRequest(pp, path, { host: previewHost(), 'sec-fetch-dest': 'iframe', ...headers })
 
   beforeAll(async () => {
     pp = await freePort()
@@ -192,8 +194,8 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
   it('a token works once, only on the artifact origin; a forged or foreign path is refused', async () => {
     const tok = await api(ana.headers, 'POST', `/api/artifacts/${reportId}/open`, {})
     const u = new URL(tok.body.url)
-    expect((await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host })).status).toBe(302)
-    const again = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host })
+    expect((await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host, 'sec-fetch-dest': 'iframe' })).status).toBe(302)
+    const again = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host, 'sec-fetch-dest': 'iframe' })
     expect(again.status).toBe(401)
     expect(again.body).toContain('already used')
     expect((await get('/__mp_preview/artifacts/open?token=mpa_nope.nope')).status).toBe(401)
@@ -201,6 +203,87 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
     expect((await get('/__mp_preview/artifacts/open?token=x', {})).headers['set-cookie']).toBeUndefined()
     // Not a method that changes anything.
     expect((await rawRequest(pp, '/__mp_preview/artifacts/open', { host: previewHost() }, { method: 'POST' })).status).toBe(405)
+  })
+
+  it('binds a tab to its browser: a copied link goes back to the harness, the hand-off sets the cookie', async () => {
+    const harness = (path: string, headers: Record<string, string> = {}) =>
+      t.a.app.request(`http://${harnessHost()}${path}`, { headers: { host: harnessHost(), ...headers } })
+    const own = `/__mp_preview/artifacts/s/${reportId}`
+    const { res } = await open(ana.headers, reportId)
+    const loc = res.headers.location!
+    // The frame's path, copied and opened as a page in a browser without the cookie: back to the harness's hand-off.
+    const copied = await get(loc, { 'sec-fetch-dest': 'document' })
+    expect(copied.status).toBe(302)
+    expect(copied.headers.location).toMatch(new RegExp(`^http://${harnessHost()}/a/${reportId}\\?open=1&v=\\d+$`))
+    expect(copied.headers['referrer-policy']).toBe('no-referrer')
+    // No fetch metadata at all counts as a page.
+    expect((await rawRequest(pp, loc, { host: previewHost() })).status).toBe(302)
+    // The page's files, requested from the frame, need the path only.
+    expect((await get(loc.replace('index.html', 'app.js'), { 'sec-fetch-dest': 'script' })).status).toBe(200)
+    // The artifact's own link without the cookie: the hand-off too.
+    const bare = await get(own, { 'sec-fetch-dest': 'document' })
+    expect(bare.status).toBe(302)
+    expect(bare.headers.location).toBe(`http://${harnessHost()}/a/${reportId}?open=1`)
+
+    // The hand-off: signed in and allowed, a token for this browser, exchanged for the cookie; the tab lands on the
+    // artifact's own link.
+    const hand = await harness(`/a/${reportId}?open=1`, ana.headers)
+    expect(hand.status).toBe(302)
+    const u = new URL(hand.headers.get('location')!)
+    expect(u.pathname).toBe('/__mp_preview/artifacts/open')
+    const ex = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host, 'sec-fetch-dest': 'document' })
+    expect(ex.status).toBe(302)
+    expect(ex.headers.location).toBe(own)
+    const set = [ex.headers['set-cookie']].flat() as string[]
+    // Over plain http only the Lax cookie (a SameSite=None twin needs https).
+    expect(set).toHaveLength(1)
+    expect(set[0]).toMatch(new RegExp(`^mpa_${reportId}=[^;]+; Path=/; Max-Age=28800; HttpOnly; SameSite=Lax$`))
+    const jar = set.map((c) => c.split(';')[0]).join('; ')
+
+    // The artifact alone: a host page framing it (no harness), the cookie renewed.
+    const host = await get(own, { 'sec-fetch-dest': 'document', cookie: jar })
+    expect(host.status).toBe(200)
+    expect(host.headers['referrer-policy']).toBe('no-referrer')
+    expect(host.headers['content-security-policy']).toContain("frame-ancestors 'none'")
+    expect(host.headers['content-security-policy']).toContain(`script-src http://${previewHost()}${own}/_mp/host.js`)
+    expect([host.headers['set-cookie']].flat()[0]).toMatch(new RegExp(`^mpa_${reportId}=`))
+    const src = /<iframe[^>]* src="([^"]+)"/.exec(host.body)![1]!.replaceAll('&amp;', '&')
+    expect(host.body).toContain('sandbox="allow-scripts')
+    expect(host.body).not.toContain('allow-same-origin')
+    const framed = await get(src, { 'sec-fetch-dest': 'iframe' })
+    expect(framed.status).toBe(200)
+    expect(framed.body).toContain('<h1>Q3</h1>')
+    expect(framed.headers['content-security-policy']).toContain(`frame-ancestors http://${harnessHost()} http://${previewHost()}`)
+    const hostJs = await get(`${own}/_mp/host.js`, { 'sec-fetch-dest': 'script' })
+    expect(hostJs.status).toBe(200)
+    expect(hostJs.headers['content-type']).toBe('text/javascript; charset=utf-8')
+    const fresh = await get(`${own}/_mp/frame`, { 'sec-fetch-dest': 'empty', cookie: jar })
+    expect(JSON.parse(fresh.body)).toMatchObject({ src: expect.stringMatching(/^\/__mp_preview\/artifacts\/v\//) })
+    expect((await get(`${own}/_mp/frame`, { 'sec-fetch-dest': 'empty' })).status).toBe(403)
+    // The bound frame path opened as a page goes to the artifact's own link (with the cookie) or the hand-off.
+    expect((await get(src, { 'sec-fetch-dest': 'document', cookie: jar })).headers.location).toBe(own)
+    expect((await get(src, { 'sec-fetch-dest': 'document' })).headers.location).toMatch(/\/a\/art_\w+\?open=1/)
+    // Another browser with only the URL, or a forged cookie: back to the harness.
+    expect((await get(own, { 'sec-fetch-dest': 'document', cookie: jar.replace(/=.{8}/, '=AAAAAAAA') })).status).toBe(302)
+
+    // An expired frame path: its files are refused; as a page, a bound tab goes to the artifact's own link.
+    const signer = t.a.artifacts.signer as unknown as { pathTtlMs: number }
+    const ttl = signer.pathTtlMs
+    signer.pathTtlMs = -1000
+    const expired = `/__mp_preview/artifacts/v/${t.a.artifacts.signer.path({ artifactId: reportId, version: 1, contactId: ana.id })}/index.html`
+    signer.pathTtlMs = ttl
+    expect((await get(expired, { 'sec-fetch-dest': 'script' })).status).toBe(401)
+    expect((await get(expired, { 'sec-fetch-dest': 'document', cookie: jar })).headers.location).toBe(own)
+    expect((await get(expired, { 'sec-fetch-dest': 'document' })).headers.location).toMatch(/\/a\/art_\w+\?open=1&v=1/)
+
+    // Not signed in: the hand-off signs in first and comes back; someone it isn't shared with gets 404.
+    const anon = await harness(`/a/${reportId}?open=1`)
+    expect(anon.headers.get('location')).toBe(`/auth/signin?next=${encodeURIComponent(`/a/${reportId}?open=1`)}`)
+    expect((await harness(`/a/${reportId}?open=1`, cy.headers)).status).toBe(404)
+    // The API gives both links: its own and the dashboard's.
+    const d = (await api(ana.headers, 'GET', `/api/artifacts/${reportId}`)).body
+    expect(d.url).toBe(`http://${previewHost()}${own}`)
+    expect(d.link).toMatch(new RegExp(`/a/${reportId}$`))
   })
 
   it('the harness never serves artifacts, and refuses the artifact origin', async () => {
@@ -357,12 +440,15 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
   })
 
   it('public links stay off unless the deployment allows them', async () => {
+    expect((await api(ana.headers, 'POST', `/api/artifacts/${reportId}/public`, { action: 'create' })).status).toBe(403)
     expect((await api(ana.headers, 'POST', `/api/artifacts/${reportId}/public`, { action: 'request' })).status).toBe(403)
     expect((await t.req('POST', `/api/artifacts/${reportId}/public`, { action: 'approve' })).status).toBe(403)
-    // Anonymous visitors of the link sign in first (with Slack when it's set up), then come back to it.
+    expect((await api(ana.headers, 'GET', `/api/artifacts/${reportId}`)).body.public).toMatchObject({ enabled: false })
+    expect((await w.tool('artifacts.share', { id: reportId, with: 'public' })).isError).toBe(true)
+    // Anonymous visitors of the link sign in first (the deployment's one-click way), then come back to it.
     const r = await t.a.app.request(`http://${harnessHost()}/a/${reportId}`, { headers: { host: harnessHost() } })
     expect(r.status).toBe(302)
-    expect(r.headers.get('location')).toMatch(/^\/auth\/signin\?next=%2Fa%2Fart_\w+&provider=slack$/)
+    expect(r.headers.get('location')).toMatch(/^\/auth\/signin\?next=%2Fa%2Fart_\w+$/)
   })
 
   it('deleting is for admins', async () => {
@@ -384,36 +470,34 @@ describe('public artifact links', () => {
     await t?.close()
   })
 
-  it('the requester asks, an admin approves, anyone opens it; revoking closes it', async () => {
+  it('whoever may share it makes the public link; anyone opens it, views are counted; revoking closes it', async () => {
     const ana = await person(t, 'Ana', 'member')
     const host = `127.0.0.1:${t.port}`
     const w = await work(t, ana.id)
     const pub = await w.tool('artifacts.publish', { title: 'Launch notes', markdown: '# Launch' })
     const id = pub.output.id
     const asAna = (method: string, path: string, body?: unknown) => t.req(method, path, body, { ...ana.headers, host })
-    // The employee asks; it isn't public until an admin approves.
-    expect((await w.tool('artifacts.share', { id, with: 'public' })).output.note).toMatch(/admin has to approve/)
+    // The employee makes it public at once: an unguessable link is the key.
+    const shared = await w.tool('artifacts.share', { id, with: 'public' })
+    expect(shared.output.note).toMatch(/Anyone with the public link can view it/)
     let d = (await asAna('GET', `/api/artifacts/${id}`)).body
-    expect(d.public).toMatchObject({ enabled: true, requestedAt: expect.any(String) })
-    expect(d.public.url).toBeUndefined()
-    expect((await asAna('POST', `/api/artifacts/${id}/public`, { action: 'approve' })).status).toBe(403)
-    const approved = await t.req(
-      'POST',
-      `/api/artifacts/${id}/public`,
-      { action: 'approve' },
-      { ...(await t.admin()).headers, host },
-    )
-    expect(approved.status).toBe(200)
-    d = (await asAna('GET', `/api/artifacts/${id}`)).body
+    expect(d.public.url).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${pp}/__mp_preview/artifacts/p/[A-Za-z0-9_-]{32}/$`))
     expect(d.access.level).toBe('public')
+    expect(d.public).toMatchObject({ enabled: true, approval: false, approvedAt: expect.any(String), views: 0 })
     const url = new URL(d.public.url)
     expect(url.host).toBe(`127.0.0.1:${pp}`)
-    const page = await rawRequest(pp, `${url.pathname}`, { host: url.host })
-    expect(page.status).toBe(302)
-    const got = await rawRequest(pp, page.headers.location!, { host: url.host })
-    expect(got.status).toBe(200)
-    expect(got.body).toContain('<h1>Launch</h1>')
-    expect(got.headers['set-cookie']).toBeUndefined()
+    const got = await rawRequest(pp, url.pathname, { host: url.host })
+    expect(got.status).toBe(302)
+    const page = await rawRequest(pp, got.headers.location!, { host: url.host, 'sec-fetch-dest': 'document' })
+    expect(page.status).toBe(200)
+    expect(page.body).toContain('<h1>Launch</h1>')
+    expect(page.headers['set-cookie']).toBeUndefined()
+    expect(page.headers['referrer-policy']).toBe('no-referrer')
+    await rawRequest(pp, got.headers.location!, { host: url.host, 'sec-fetch-dest': 'document' })
+    // Its files don't count as views.
+    await rawRequest(pp, `${url.pathname}_kit/kit.css`, { host: url.host, 'sec-fetch-dest': 'style' })
+    d = (await asAna('GET', `/api/artifacts/${id}`)).body
+    expect(d.public.views).toBe(2)
 
     // The harness link sends someone not signed in to the public page; signed-in people get the UI.
     const anon = await t.a.app.request(`http://${host}/a/${id}`, { headers: { host } })
@@ -421,13 +505,47 @@ describe('public artifact links', () => {
     expect(anon.headers.get('location')).toBe(d.public.url)
 
     expect((await asAna('POST', `/api/artifacts/${id}/public`, { action: 'revoke' })).status).toBe(200)
-    expect((await rawRequest(pp, page.headers.location!, { host: url.host })).status).toBe(404)
+    expect((await rawRequest(pp, got.headers.location!, { host: url.host })).status).toBe(404)
     // No longer public: someone not signed in is sent to sign in, and comes back to it.
     const signin = await t.a.app.request(`http://${host}/a/${id}`, { headers: { host } })
     expect(signin.status).toBe(302)
-    expect(signin.headers.get('location')).toBe(`/auth/signin?next=%2Fa%2F${id}&provider=slack`)
+    expect(signin.headers.get('location')).toBe(`/auth/signin?next=%2Fa%2F${id}`)
+    // The person it was made for makes it again from the share dialog: a new secret, the old link stays dead.
+    const again = (await asAna('POST', `/api/artifacts/${id}/public`, { action: 'create' })).body
+    expect(again.public.url).not.toBe(d.public.url)
+    // Someone it's only shared with can't.
+    const bo = await person(t, 'Bo', 'member')
+    await asAna('PUT', `/api/artifacts/${id}/sharing`, { contacts: [bo.id], channels: [], company: false })
+    expect((await t.req('POST', `/api/artifacts/${id}/public`, { action: 'create' }, { ...bo.headers, host })).status).toBe(403)
     const actions = (await asAna('GET', `/api/artifacts/${id}`)).body.history.map((h: any) => h.action)
-    expect(actions).toEqual(['public_requested', 'public_approved', 'public_revoked'])
+    expect(actions).toEqual(['public_approved', 'public_revoked', 'public_approved', 'share'])
+  })
+})
+
+describe('public links that need an approval (ARTIFACTS_PUBLIC_APPROVAL)', () => {
+  it('a member asks, an admin approves; an admin makes one at once', async () => {
+    const pp = await freePort()
+    const t = await testApp({
+      http: true,
+      env: { PREVIEW_PORT: String(pp), ARTIFACTS_PUBLIC_LINKS: 'true', ARTIFACTS_PUBLIC_APPROVAL: 'true' },
+    })
+    try {
+      const host = `127.0.0.1:${t.port}`
+      const ana = await person(t, 'Ana', 'member')
+      const w = await work(t, ana.id)
+      const id = (await w.tool('artifacts.publish', { title: 'Notes', markdown: '# N' })).output.id
+      expect((await w.tool('artifacts.share', { id, with: 'public' })).output.note).toMatch(/admin has to approve/)
+      const asked = (await t.req('POST', `/api/artifacts/${id}/public`, { action: 'create' }, { ...ana.headers, host })).body
+      expect(asked.public).toMatchObject({ approval: true, requestedAt: expect.any(String) })
+      expect(asked.public.url).toBeUndefined()
+      const admin = { ...(await t.admin()).headers, host }
+      const ok = (await t.req('POST', `/api/artifacts/${id}/public`, { action: 'approve' }, admin)).body
+      expect(ok.public.url).toMatch(/\/p\/[A-Za-z0-9_-]{32}\/$/)
+      const other = (await w.tool('artifacts.publish', { title: 'More', markdown: '# M' })).output.id
+      expect((await t.req('POST', `/api/artifacts/${other}/public`, { action: 'create' }, admin)).body.public.url).toBeDefined()
+    } finally {
+      await t.close()
+    }
   })
 })
 
@@ -436,23 +554,48 @@ describe('artifacts in domain mode', () => {
     const pp = await freePort()
     const t = await testApp({
       http: true,
-      env: { PREVIEW_PORT: String(pp), PREVIEW_DOMAIN: 'preview.test', PUBLIC_URL: 'http://mp.test' },
+      env: {
+        PREVIEW_PORT: String(pp),
+        PREVIEW_DOMAIN: 'preview.test',
+        PUBLIC_URL: 'http://mp.test',
+        ARTIFACTS_PUBLIC_LINKS: 'true',
+      },
     })
     try {
       const ana = await person(t, 'Ana', 'member')
       const w = await work(t, ana.id)
       const r = await w.tool('artifacts.publish', { title: 'Page', html: '<p>hi</p>' })
-      expect(r.output.url).toBe(`http://mp.test/a/${r.output.id}`)
+      // Its own link on the artifacts host, and the dashboard's.
+      expect(r.output.url).toBe(`http://artifacts.preview.test/${r.output.id}`)
+      expect(r.output.dashboardUrl).toBe(`http://mp.test/a/${r.output.id}`)
       const tok = (await t.req('POST', `/api/artifacts/${r.output.id}/open`, {}, { ...ana.headers, host: 'mp.test' })).body
       expect(tok.origin).toBe('http://artifacts.preview.test')
       const u = new URL(tok.url)
       // On a preview's host, the artifact routes don't exist.
       expect((await rawRequest(pp, `${u.pathname}${u.search}`, { host: 'env1-5173.preview.test' })).status).toBe(404)
-      const ok = await rawRequest(pp, `${u.pathname}${u.search}`, { host: 'artifacts.preview.test' })
+      const ok = await rawRequest(pp, `${u.pathname}${u.search}`, { host: 'artifacts.preview.test', 'sec-fetch-dest': 'iframe' })
       expect(ok.status).toBe(302)
-      const page = await rawRequest(pp, ok.headers.location!, { host: 'artifacts.preview.test' })
+      const page = await rawRequest(pp, ok.headers.location!, { host: 'artifacts.preview.test', 'sec-fetch-dest': 'iframe' })
       expect(page.status).toBe(200)
       expect(page.headers['content-security-policy']).toContain('frame-ancestors http://mp.test')
+      // Its own link at the artifacts host's root: through the hand-off without the cookie.
+      const own = await rawRequest(pp, `/${r.output.id}`, { host: 'artifacts.preview.test', 'sec-fetch-dest': 'document' })
+      expect(own.status).toBe(302)
+      expect(own.headers.location).toBe(`http://mp.test/a/${r.output.id}?open=1`)
+      expect((await rawRequest(pp, '/whatever', { host: 'artifacts.preview.test' })).status).toBe(404)
+      // A public link at /p/<secret>/, no sign-in.
+      const made = (
+        await t.req('POST', `/api/artifacts/${r.output.id}/public`, { action: 'create' }, { ...ana.headers, host: 'mp.test' })
+      ).body
+      const pu = new URL(made.public.url)
+      expect(pu.origin).toBe('http://artifacts.preview.test')
+      expect(pu.pathname).toMatch(/^\/p\/[A-Za-z0-9_-]{32}\/$/)
+      const entry = await rawRequest(pp, pu.pathname, { host: 'artifacts.preview.test' })
+      expect(entry.headers.location).toBe(`${pu.pathname}index.html`)
+      const pp2 = await rawRequest(pp, entry.headers.location!, { host: 'artifacts.preview.test', 'sec-fetch-dest': 'document' })
+      expect(pp2.status).toBe(200)
+      expect(pp2.body).toContain('<p>hi</p>')
+      expect(pp2.headers['content-security-policy']).toContain(`script-src http://artifacts.preview.test${pu.pathname} `)
       // The harness refuses the artifacts host like any preview host.
       expect(
         (await t.a.app.request('http://artifacts.preview.test/api/me', { headers: { host: 'artifacts.preview.test' } })).status,

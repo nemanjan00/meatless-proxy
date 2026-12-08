@@ -25,6 +25,7 @@ export const MINI_APPS_SKILL: BuiltinSkill = {
    - sheet: a table people sort, filter or edit (CSV or rows). options { editable: true } saves edits, attributed.
    - slides: a presentation (Markdown, --- between slides, Note: for speaker notes).
    - form: collecting answers (sign-ups, surveys, requests, feedback). Each answer is saved, attributed to who sent it, and wakes this session.
+   - whiteboard: thinking together on a canvas (a retro, a map of a system, a plan to sort). People draw and write live; you work on the same board with whiteboard.read and whiteboard.apply (a layout op places a set of notes as a grid, a flow or a graph). An @mention of you in a note, or Ask with shapes selected, comes to you as an event.
 2. **Your own page** (type html) when a type can't do it: an interactive tool, a tracker, a calculator, a small game. Use the design kit and the runtime (below). Read artifacts.guide { topic: "html" } and { topic: "sdk" } first.
 3. **A server app** (apps.deploy) only when it needs a backend: secrets, external APIs, scheduled work, heavy compute. It gets a stable address and sleeps when idle (see Server apps). Don't build a server for what a page and its database can do, and don't keep an environment alive for one.
 
@@ -33,9 +34,18 @@ export const MINI_APPS_SKILL: BuiltinSkill = {
 - Use the kit: body-only HTML gets it automatically; a whole document links \`_kit/kit.css\` and \`_kit/kit.js\`. Its tokens (colors, type, radii) give light and dark themes; build from them, never hard-coded colors.
 - Calm and dense: neutral greys, 1px borders, small radii, 13–14px UI text, one restrained accent. State shown by shape and small color (pills, badges), not big colored areas.
 - Summary first: the answer or the key numbers on top, detail below. Tables right-align numbers.
-- Works at phone width: 16px side gutters, no horizontal page scroll (wide tables scroll in their own box), both themes checked.
 - Avoid the generic AI look: no purple gradients, emoji headings, everything centered, or giant rounded cards.
 - Real content, never lorem ipsum. A tool opens in a realistic working state, or a designed empty state that fills from the database.
+
+## Responsive: most people open it on their phone
+
+Most links are opened from Slack on a phone. Design mobile-first, then check at 390px wide and on a desktop:
+
+- No horizontal page scroll. Only tables and code scroll, inside their own container (\`.kit-scroll\`).
+- At least 16px side gutters; tap targets at least 44px tall; no action that only appears on hover.
+- Forms: inputs full-width on phones, the right input types (email, number, date, url) so the right keyboard shows, and a font size of at least 16px so iOS doesn't zoom in.
+- Wide tables become cards on phones, or scroll in their own box; charts resize with their container (kit.chart does).
+- Check light and dark themes both.
 
 ## Data
 
@@ -45,8 +55,8 @@ export const MINI_APPS_SKILL: BuiltinSkill = {
 
 ## Sharing
 
-- A new artifact opens for the people where you were asked (the Slack channel's members, the person in a DM, the harness channel). Post one plain link with its title there. People sign in once with Slack.
-- Narrow or widen with artifacts.share ("just for me", the company) only when asked, and only to people who may see what's in it.
+- A new artifact opens for the people where you were asked (the Slack channel's members, the person in a DM, the harness channel). Post its \`url\` (the artifact alone, full screen) with its title there, one plain link. People sign in once (with the company account); after that it just opens.
+- Narrow or widen with artifacts.share ("just for me", the company) only when asked, and only to people who may see what's in it. \`public\` makes a link anyone can view without signing in: only for what anyone may see.
 
 ## Server apps
 
@@ -63,7 +73,8 @@ export const MINI_APPS_SKILL: BuiltinSkill = {
 ## Before you publish
 
 - Title: a 2–4 word name; the description says what it is for.
-- Phone width, light and dark, no overflow; a realistic working state.
+- Responsive: checked at 390px and on a desktop, light and dark; no horizontal page scroll, 16px gutters, 44px tap targets, full-width inputs with the right types and 16px text, tables as cards or in their own scroll box, no hover-only actions.
+- A realistic working state.
 - No secrets, tokens or private data in the page or its files.
 - Interactive? Declare only the capabilities it uses (db, viewer, files, ask).
 

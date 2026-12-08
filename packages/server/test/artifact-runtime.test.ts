@@ -87,7 +87,7 @@ describe('artifact types and the runtime', () => {
   const openPath = async (who: { headers: Record<string, string> }, id: string) => {
     const tok = await api(who.headers, 'POST', `/api/artifacts/${id}/open`, {})
     const u = new URL(tok.body.url)
-    const res = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host })
+    const res = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host, 'sec-fetch-dest': 'iframe' })
     return res.headers.location!
   }
 
@@ -177,7 +177,7 @@ describe('artifact types and the runtime', () => {
   it('serves a typed page with the kit: kit scripts only, the kit files typed, no traversal', async () => {
     const loc = await openPath(ana, formId)
     expect(loc).toMatch(/\/form\.json$/)
-    const page = await rawRequest(pp, loc, { host: previewHost() })
+    const page = await rawRequest(pp, loc, { host: previewHost(), 'sec-fetch-dest': 'iframe' })
     expect(page.status).toBe(200)
     expect(page.headers['content-type']).toBe('text/html; charset=utf-8')
     const base = `http://${previewHost()}${loc.replace(/form\.json$/, '')}`
@@ -187,18 +187,39 @@ describe('artifact types and the runtime', () => {
     expect(csp).toContain(`connect-src ${base}`)
     expect(page.body).toContain('_kit/kit.css')
     expect(page.body).toContain('Offsite sign-up')
-    const css = await rawRequest(pp, loc.replace('form.json', '_kit/kit.css'), { host: previewHost() })
+    const css = await rawRequest(pp, loc.replace('form.json', '_kit/kit.css'), {
+      host: previewHost(),
+      'sec-fetch-dest': 'script',
+    })
     expect(css.status).toBe(200)
     expect(css.headers['content-type']).toBe('text/css; charset=utf-8')
     expect(css.body).toMatch(/prefers-color-scheme: dark/)
-    const js = await rawRequest(pp, loc.replace('form.json', '_kit/sdk.js'), { host: previewHost() })
+    expect(css.headers['content-encoding']).toBeUndefined()
+    // Gzipped for a browser that takes it.
+    const gz = await rawRequest(pp, loc.replace('form.json', '_kit/kit.css'), {
+      host: previewHost(),
+      'sec-fetch-dest': 'style',
+      'accept-encoding': 'gzip, br',
+    })
+    expect(gz.headers['content-encoding']).toBe('gzip')
+    expect(gz.headers.vary).toBe('accept-encoding')
+    expect(Number(gz.headers['content-length'])).toBeLessThan(css.body.length)
+    const js = await rawRequest(pp, loc.replace('form.json', '_kit/sdk.js'), { host: previewHost(), 'sec-fetch-dest': 'script' })
     expect(js.headers['content-type']).toBe('text/javascript; charset=utf-8')
-    expect((await rawRequest(pp, loc.replace('form.json', '_kit/nope.js'), { host: previewHost() })).status).toBe(404)
-    expect((await rawRequest(pp, loc.replace('form.json', '_kit/..%2F..%2Fform.json'), { host: previewHost() })).status).not.toBe(
-      200,
-    )
+    expect(
+      (await rawRequest(pp, loc.replace('form.json', '_kit/nope.js'), { host: previewHost(), 'sec-fetch-dest': 'script' }))
+        .status,
+    ).toBe(404)
+    expect(
+      (
+        await rawRequest(pp, loc.replace('form.json', '_kit/..%2F..%2Fform.json'), {
+          host: previewHost(),
+          'sec-fetch-dest': 'script',
+        })
+      ).status,
+    ).not.toBe(200)
     // The raw data is there too, as data.
-    const raw = await rawRequest(pp, `${loc}?raw=1`, { host: previewHost() })
+    const raw = await rawRequest(pp, `${loc}?raw=1`, { host: previewHost(), 'sec-fetch-dest': 'iframe' })
     expect(raw.headers['content-type']).toBe('application/json; charset=utf-8')
   })
 
@@ -207,7 +228,7 @@ describe('artifact types and the runtime', () => {
     const rpcPath = loc.replace(/form\.json$/, ARTIFACT_RPC_PATH)
     const pre = await rawRequest(pp, rpcPath, { host: previewHost(), origin: 'null' }, { method: 'OPTIONS' })
     expect(pre.status).toBe(204)
-    expect(pre.headers['access-control-allow-origin']).toBe('*')
+    expect(pre.headers['access-control-allow-origin']).toBe('null')
     const hello = await rawRequest(
       pp,
       rpcPath,
@@ -224,6 +245,43 @@ describe('artifact types and the runtime', () => {
       { method: 'POST', body: JSON.stringify({ op: 'db.get', args: { collection: 'submissions', id: bo.id } }) },
     )
     expect(JSON.parse(mine.body).result).toMatchObject({ id: bo.id, mine: true })
+    // Holding the path isn't enough to write: that takes the browser the harness handed the artifact to.
+    const write = (headers: Record<string, string> = {}) =>
+      rawRequest(
+        pp,
+        rpcPath,
+        { host: previewHost(), 'content-type': 'text/plain', origin: 'null', ...headers },
+        {
+          method: 'POST',
+          body: JSON.stringify({ op: 'db.set', args: { collection: 'submissions', id: bo.id, value: { nope: 1 } } }),
+        },
+      )
+    const refused = await write()
+    expect(refused.status).toBe(403)
+    expect(JSON.parse(refused.body).error.message).toMatch(/open this artifact from vegan/)
+    expect(refused.headers['access-control-allow-origin']).toBe('null')
+    expect(refused.headers['access-control-allow-credentials']).toBe('true')
+    const hand = await t.a.app.request(`http://127.0.0.1:${t.port}/a/${formId}?open=1`, {
+      headers: { host: `127.0.0.1:${t.port}`, ...bo.headers },
+    })
+    const u = new URL(hand.headers.get('location')!)
+    const ex = await rawRequest(pp, `${u.pathname}${u.search}`, { host: u.host, 'sec-fetch-dest': 'document' })
+    const jar = ([ex.headers['set-cookie']].flat() as string[]).map((c) => c.split(';')[0]).join('; ')
+    // The tab lands on the artifact's own link; its host page relays the page's calls there, by the cookie.
+    const boundRpc = `${ex.headers.location!}/${ARTIFACT_RPC_PATH}`
+    const bound = await rawRequest(
+      pp,
+      boundRpc,
+      { host: previewHost(), 'content-type': 'text/plain', origin: 'null', cookie: jar },
+      {
+        method: 'POST',
+        body: JSON.stringify({ op: 'db.set', args: { collection: 'submissions', id: bo.id, value: { nope: 1 } } }),
+      },
+    )
+    // Past the binding: the form's own rules answer now (an unknown field).
+    expect(bound.status).toBe(422)
+    // Through the harness (the frame's bridge), as the signed-in viewer: no cookie needed.
+    expect((await rpc(bo, formId, 'db.get', { collection: 'submissions', id: bo.id })).status).toBe(200)
     expect((await rawRequest(pp, rpcPath, { host: previewHost() }, { method: 'POST', body: 'nope' })).status).toBe(400)
     expect((await rawRequest(pp, rpcPath, { host: previewHost() })).status).toBe(405)
     // Taken off the artifact: the path stops working at once.
@@ -240,7 +298,7 @@ describe('artifact types and the runtime', () => {
     })
     expect(r.isError).toBeFalsy()
     const loc = await openPath(ana, r.output.id)
-    const page = await rawRequest(pp, loc, { host: previewHost() })
+    const page = await rawRequest(pp, loc, { host: previewHost(), 'sec-fetch-dest': 'iframe' })
     expect(page.body).toMatch(/^<!doctype html>/)
     expect(page.body).toContain('viewport-fit=cover')
     expect(page.body).toContain('_kit/sdk.js')

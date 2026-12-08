@@ -40,7 +40,7 @@ export function renderTablePage(
   return renderSheet(
     sheet,
     { title: opts.title, kitBase: opts.kitBase ?? DEFAULT_KIT, entryName: opts.name },
-    { eyebrow: opts.name, extra: [...more, ...download] },
+    { eyebrow: opts.name, extra: [...more, ...download], table: true },
   )
 }
 

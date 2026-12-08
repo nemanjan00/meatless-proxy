@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import vm from 'node:vm'
 import { describe, expect, it } from 'vitest'
-import { kitAsset, KIT_DIR, KIT_FILES } from '../src/index.ts'
+import { kitAsset, KIT_DIR, KIT_FILES, prepareTemplate } from '../src/index.ts'
 
 const KIT = join(import.meta.dirname, '..', 'kit')
 
@@ -52,6 +53,34 @@ describe('the kit’s files', () => {
     expect(text).toContain('SIL Open Font License')
     expect(text).toContain('Apache ECharts')
     expect(text).toMatch(/Apache License/)
+    for (const lib of ['Univer', 'SheetJS', 'AG Grid', 'reveal.js', 'tldraw', 'React']) expect(text).toContain(lib)
+  })
+
+  it('serves the libraries the types load (each its own file) and tldraw’s assets, never outside them', () => {
+    for (const [name, mime] of [
+      ['xlsx.js', 'text/javascript; charset=utf-8'],
+      ['ag-grid.js', 'text/javascript; charset=utf-8'],
+      ['reveal.js', 'text/javascript; charset=utf-8'],
+      ['reveal.css', 'text/css; charset=utf-8'],
+      ['host.js', 'text/javascript; charset=utf-8'],
+      ['tldraw/fonts/IBMPlexSans-Medium.woff2', 'font/woff2'],
+      ['tldraw/icons/icon/0_merged.svg', 'image/svg+xml'],
+      ['tldraw/translations/en.json', 'application/json; charset=utf-8'],
+    ] as const) {
+      const a = kitAsset(name)
+      expect(a, name).not.toBeNull()
+      expect(a!.mime).toBe(mime)
+    }
+    for (const bad of [
+      'tldraw/../package.json',
+      'tldraw/fonts/../../package.json',
+      'tldraw/LICENSE.md',
+      'tldraw/selfHosted.js',
+      'chunks/../../src/kit.ts',
+      'chunks/',
+      'tldraw/fonts/x.exe',
+    ])
+      expect(kitAsset(bad), bad).toBeNull()
   })
 
   it('has light and dark tokens, the three-state theme switch and the fonts', () => {
@@ -221,6 +250,72 @@ describe('kit.js sheet helpers', () => {
     expect(sheet).toContain('Bo &lt;&amp;&gt;')
     expect(sheet).toContain('<c r="B4"><f>SUM(B2:B3)</f><v>10</v></c>')
     expect(files['xl/workbook.xml']).toContain('name="Hours"')
+  })
+
+  it('picks a page’s adapter: the library first, the next one when it failed, the kit’s own last', () => {
+    const { pick, ADAPTERS } = kit._adapters
+    expect(ADAPTERS.sheet).toEqual(['univer', 'kit'])
+    expect(pick('sheet')).toBe('univer')
+    expect(pick('sheet', ['univer'])).toBe('kit')
+    expect(pick('table')).toBe('ag-grid')
+    expect(pick('slides', ['reveal'])).toBe('kit')
+    expect(pick('xlsx')).toBe('sheetjs')
+    expect(pick('whiteboard', ['tldraw'])).toBeNull()
+    expect(pick('doc')).toBe('kit')
+  })
+
+  it('falls back when an adapter throws or rejects, and says which one drew the page', async () => {
+    const tried: string[] = []
+    const r = await kit._adapters.run('sheet', {
+      univer: () => {
+        tried.push('univer')
+        return Promise.reject(new Error('univer.js did not load'))
+      },
+      kit: () => {
+        tried.push('kit')
+        return 'grid'
+      },
+    })
+    expect(tried).toEqual(['univer', 'kit'])
+    expect(r).toMatchObject({ adapter: 'kit', result: 'grid', failed: ['univer'] })
+    const thrown = await kit._adapters.run('slides', {
+      reveal: () => {
+        throw new Error('boom')
+      },
+      kit: () => 'deck',
+    })
+    expect(thrown.adapter).toBe('kit')
+    expect((await kit._adapters.run('table', { 'ag-grid': () => 'grid', kit: () => 'html' })).adapter).toBe('ag-grid')
+    await expect(kit._adapters.run('whiteboard', { tldraw: () => Promise.reject(new Error('no')) })).rejects.toThrow(
+      /nothing could draw this whiteboard/,
+    )
+  })
+
+  it('round-trips a sheet through .xlsx: SheetJS writes it (formulas with values), the harness reads it back', () => {
+    const X = createRequire(import.meta.url)('xlsx')
+    const header = ['Team', 'Budget', 'Spent', 'Left']
+    const rows = [
+      ['Design', 12000, '8400', '=B1-C1'],
+      ['Ops', 9000, 4100, '=B2-C2'],
+      ['Total', '=SUM(B1:B2)', '=SUM(C1:C2)', '=D1+D2'],
+    ]
+    const ev = kit._sheet.createEvaluator(rows)
+    const bytes = kit._sheet.toXlsxWith(X, header, rows, { name: 'Q3 budget', values: (r: number, c: number) => ev.value(r, c) })
+    // The cached values are there for apps that don't recalculate.
+    const wb = X.read(bytes, { type: 'array', cellFormula: true })
+    const ws = wb.Sheets['Q3 budget']
+    expect(ws.D2).toMatchObject({ f: 'B2-C2', v: 3600 })
+    expect(ws.B4).toMatchObject({ f: 'SUM(B2:B3)', v: 21000 })
+    expect(ws.C2).toMatchObject({ t: 'n', v: 8400 })
+    const back = JSON.parse(
+      new TextDecoder().decode(prepareTemplate('sheet', { content: bytes, fileName: 'q3.xlsx' }).files[0]!.bytes),
+    )
+    expect(back.columns.map((c: { label: string }) => c.label)).toEqual(header)
+    expect(back.rows).toEqual([
+      ['Design', 12000, 8400, '=B1-C1'],
+      ['Ops', 9000, 4100, '=B2-C2'],
+      ['Total', '=SUM(B1:B2)', '=SUM(C1:C2)', '=D1+D2'],
+    ])
   })
 
   it('formats numbers', () => {

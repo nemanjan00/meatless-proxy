@@ -8,6 +8,7 @@ import {
   type LiveTopic,
   type NowItem,
 } from '@mp/api'
+import { BOARD_PRESENCE_TOPIC, BOARD_TOPIC } from '@mp/artifacts'
 import type { Checklist } from '@mp/checklists'
 import { errorMessage, type BusMessage } from '@mp/core'
 import type { Message } from '@mp/chat'
@@ -17,6 +18,7 @@ import type { Services } from './services.ts'
 import { ChatVisibility, type PrivateMark, type Viewer, markOf } from './auth/visibility.ts'
 import { SESSION_OWNED_KINDS } from './http/private-views.ts'
 import { INBOX_READ_TOPIC, type InboxViewer, PersonInbox } from './inbox.ts'
+import { artifactViewFacts } from './artifacts/index.ts'
 import { Views, mapChecklist, mapEvent } from './http/views.ts'
 
 /** What the Now page shows about a live run beyond its record (see `NowItem`). */
@@ -128,6 +130,9 @@ export const LIVE_TOPICS = [
   // The dashboard assistant (src/assistant): on the person's own channel only.
   'assistant.navigate',
   'assistant.change',
+  // Whiteboards (docs/spec.md#whiteboards): on the artifact's channel, for people it is shared with.
+  BOARD_TOPIC,
+  BOARD_PRESENCE_TOPIC,
 ] as const
 
 export interface LiveHubOptions {
@@ -137,7 +142,9 @@ export interface LiveHubOptions {
   maxBuffered?: number
 }
 
-const CHANNEL_RE = /^(now|events|environments|(session|run|chat|records|person):[A-Za-z0-9_.:-]+)$/
+const CHANNEL_RE = /^(now|events|environments|(session|run|chat|records|person|artifact):[A-Za-z0-9_.:-]+)$/
+/** How long "may this person open that artifact" is reused. */
+const ARTIFACT_CACHE_MS = 10_000
 /** A new chat message or run state older than this isn't news (a reaction republishes an old message). */
 const FRESH_MS = 2 * 60_000
 /** Inbox item ids remembered per socket. */
@@ -173,6 +180,8 @@ export class LiveHub {
   private seen = new Map<string, { at: number; ok: boolean }>()
   /** `contact:kind:id` → whether they may read that session, run or event, briefly cached. */
   private readable = new Map<string, { at: number; ok: boolean }>()
+  /** `contact:artifact` → whether they may open it (its whiteboard's channel), briefly cached. */
+  private artifactsSeen = new Map<string, { at: number; ok: boolean }>()
 
   constructor(
     private s: Services,
@@ -275,12 +284,38 @@ export class LiveHub {
     for (const c of chans) {
       const chat = c.startsWith('chat:') ? c.slice(5) : null
       const person = c.startsWith('person:') ? c.slice(7) : null
+      const artifact = c.startsWith('artifact:') ? c.slice(9) : null
       if (chat && !(await this.maySee(client, chat))) refused.push(c)
+      else if (artifact && !(await this.mayOpenArtifact(client, artifact))) refused.push(c)
       else if (person !== null && (!client.contactId || person !== client.contactId)) refused.push(c)
       else client.channels.add(c)
     }
     if (refused.length) this.send(client, { type: 'error', message: `unknown channels: ${refused.join(', ')}` })
     this.send(client, { type: 'subscribed', channels: [...client.channels] })
+  }
+
+  /** Whether the client may open an artifact (sharing is checked again every few seconds, so leaving ends it). */
+  private async mayOpenArtifact(client: Client, artifactId: string): Promise<boolean> {
+    if (!client.contactId) return true
+    const key = `${client.contactId}:${artifactId}`
+    const now = this.s.clock.now()
+    const hit = this.artifactsSeen.get(key)
+    if (hit && now - hit.at < ARTIFACT_CACHE_MS) return hit.ok
+    const a = await this.s.artifacts.get(artifactId)
+    const ok =
+      !!a &&
+      (await this.s.artifacts.canView(
+        a,
+        {
+          contactId: client.contactId,
+          admin: !!client.admin,
+          also: (await this.visibility.selfAndAgents(client.contactId)).filter((id) => id !== client.contactId),
+        },
+        artifactViewFacts(this.s),
+      ))
+    if (this.artifactsSeen.size > 10_000) this.artifactsSeen.clear()
+    this.artifactsSeen.set(key, { at: now, ok })
+    return ok
   }
 
   private async maySee(client: Client, channelId: string): Promise<boolean> {
@@ -498,7 +533,10 @@ export class LiveHub {
     const at = new Date(m.at).toISOString()
     const chat = await this.chatChannelOf(built.topic, built.payload)
     const work = await this.workOf(m, built.topic, built.payload)
+    const artifact = built.topic === BOARD_TOPIC || built.topic === BOARD_PRESENCE_TOPIC ? String(built.payload.artifactId) : null
     for (const client of this.clients) {
+      if (artifact && !chans.some((ch) => client.channels.has(ch))) continue
+      if (artifact && !(await this.mayOpenArtifact(client, artifact))) continue
       if (client.contactId && chat !== null && (chat === undefined || !(await this.maySee(client, chat)))) continue
       if (client.contactId && work && !(await this.mayRead(client, work))) continue
       for (const channel of chans) {

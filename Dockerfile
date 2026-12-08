@@ -26,6 +26,8 @@ WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
 COPY packages ./packages
 RUN npm ci --no-audit --no-fund
+# The artifact kit's bundles (Univer for sheets, tldraw for whiteboards): served under every artifact's _kit/.
+RUN npm run build:kit -w @mp/artifacts
 
 # ── Runtime ──────────────────────────────────────────────────────────────────
 FROM node:26-slim AS runtime
