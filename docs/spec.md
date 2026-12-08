@@ -5012,6 +5012,25 @@ a page whose chunk is gone reloads once onto the new build (once per version,
 page and minute, so it can't loop); after that, or for any other error, the
 page says what happened with a **Reload** button instead of going blank.
 
+#### Navigation
+
+The sidebar is grouped by what people do, not by how the harness is built:
+
+- the top: **Inbox**, **Now**, **Sessions**, **Environments**, **Chat**;
+- **Employees**: each employee's page by name, and (admins) **Proposals**
+  with the number waiting for a decision as a badge;
+- **Automation**: **Triggers**, **Schedules**, **Events**;
+- **Knowledge**: Projects, Procedures, People, Memory, Skills, Files,
+  Artifacts;
+- **Workspace**: Usage, Docs, Settings.
+
+Every page has one home: triggers are turned on and off on the Triggers page
+(`/settings/triggers` goes there). The `G` shortcuts are unchanged. The command
+menu (`⌘K`) lists pages (with each employee's page and Proposals) and actions
+first, then the sessions and chat messages that match what was typed.
+**Pause all**, from Now, Settings → Kill switch or the command menu, asks
+first and says what it does; resuming doesn't ask.
+
 #### Activity
 
 - **Now.** Live monitoring of running sessions: what each one is working on,

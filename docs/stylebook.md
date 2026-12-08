@@ -136,17 +136,15 @@ The app is dense, like Linear's app. The layout follows its patterns:
 
 - **Sidebar** (bg level 1, 240 px, collapsible). At the top is the
   **employee switcher**: each [employee](spec.md#multiple-employees) is a
-  workspace, like Linear's workspace switcher. Below it:
-  - Inbox: threads you were pulled into, approvals, paused runs
-  - Now
-  - Sessions
-  - Chat
-  - Projects
-  - Procedures
-  - People (contacts)
-  - Memory
-  - Usage
-  - Settings
+  workspace, like Linear's workspace switcher. Below it, the groups of
+  [navigation](spec.md#navigation), by what people do:
+  - Inbox, Now, Sessions, Environments, Chat
+  - **Employees**: each employee's page (its avatar, its name) and
+    Proposals, with a count badge (text tertiary, `tiny`)
+  - **Automation**: Triggers, Schedules, Events
+  - **Knowledge**: Projects, Procedures, People, Memory, Skills, Files,
+    Artifacts
+  - **Workspace**: Usage, Docs, Settings
 - **Lists**, for sessions, projects, contacts and memories:
   - rows 36 px high, 13 px text
   - a status icon, then the title in text secondary

@@ -1,4 +1,4 @@
-import type { Access, ApiRecord, ContactData, CreatedApiToken, EmployeeData, SecretScope, TriggerData } from '@mp/api'
+import type { Access, ApiRecord, ContactData, CreatedApiToken, EmployeeData, SecretScope } from '@mp/api'
 import {
   Bell,
   Bot,
@@ -20,10 +20,9 @@ import {
   Trash2,
   UserCog,
   Users,
-  Zap,
 } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { NavLink, useParams, useSearchParams } from 'react-router'
+import { Navigate, NavLink, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, LoadingRows } from '@/components/empty.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
@@ -32,6 +31,7 @@ import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { NetworkSetting } from '@/components/network-setting.tsx'
 import { WatchedChannels, cleanWatch } from '@/components/watched-channels.tsx'
 import { NewEmployeeButton } from '@/components/new-employee-dialog.tsx'
+import { usePauseAll } from '@/components/kill-switch.tsx'
 import { ProposalsLink } from '@/pages/proposals.tsx'
 import { RecordPicker } from '@/components/record-picker.tsx'
 import { ModelPicker } from '@/components/model-picker.tsx'
@@ -59,7 +59,6 @@ const SECTIONS = [
   { key: 'integrations', label: 'Integrations', icon: Plug, admin: true, group: 'Employees' },
   { key: 'mcp', label: 'MCP servers', icon: Server, admin: true, group: 'Employees' },
   { key: 'secrets', label: 'Secrets', icon: KeyRound, admin: true, group: 'Employees' },
-  { key: 'triggers', label: 'Triggers', icon: Zap, admin: true, group: 'Employees' },
   { key: 'limits', label: 'Limits', icon: Gauge, admin: true, group: 'Cost and safety' },
   { key: 'pricing', label: 'Pricing', icon: CircleDollarSign, admin: true, group: 'Cost and safety' },
   { key: 'control', label: 'Kill switch', icon: Power, admin: true, group: 'Cost and safety' },
@@ -619,52 +618,11 @@ function Integrations() {
   )
 }
 
-function triggerMatch(d: TriggerData): string {
-  const m = (d as { match?: { source?: string; type?: string } }).match
-  return `${d.source ?? m?.source ?? '*'} · ${d.type ?? m?.type ?? '*'}`
-}
-
-function Triggers() {
-  const api = useApi()
-  const list = useLoad((a) => a.listRecords<TriggerData>('trigger', { orderBy: 'name', dir: 'asc' }), [])
-  const { name } = useEmployees()
-  if (!list.data) return <LoadingRows />
-  return (
-    <div className="max-w-[760px]">
-      <p className="mb-4 text-fg-tertiary">
-        Turn triggers on and off here. The{' '}
-        <NavLink to="/triggers" className="text-[#828fff] hover:underline">
-          Triggers page
-        </NavLink>{' '}
-        adds new ones and shows what each one fired on.
-      </p>
-      <div className="rounded-xl border">
-        {list.data.items.map((t) => (
-          <div key={t.id} className="flex h-11 items-center gap-3 border-b px-3 last:border-0">
-            <Zap className={cn('size-3.5', t.data.enabled ? 'text-[var(--yellow)]' : 'text-fg-quaternary')} />
-            <span className="min-w-0 truncate text-fg-secondary">{t.data.name}</span>
-            <span className="hidden truncate font-mono text-micro text-fg-quaternary sm:inline">{triggerMatch(t.data)}</span>
-            <span className="ml-auto shrink-0 whitespace-nowrap text-micro text-fg-tertiary">{name(t.data.employeeId)}</span>
-            <Switch
-              checked={t.data.enabled}
-              aria-label={`Enable ${t.data.name}`}
-              onCheckedChange={async (v) => {
-                await api.updateRecord('trigger', t.id, { enabled: v }, t.version)
-                toast(`${t.data.name} ${v ? 'enabled' : 'disabled'}`)
-                list.reload()
-              }}
-            />
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 function Control() {
   const api = useApi()
   const state = useLoad((a) => a.control(), [])
   const paused = state.data?.paused ?? false
+  const pauseAll = usePauseAll(() => state.reload())
   return (
     <div className="max-w-[560px] rounded-xl border bg-card p-5" data-testid="kill-switch">
       <p className="mb-4 text-fg-tertiary">
@@ -675,10 +633,10 @@ function Control() {
         <Button
           variant={paused ? 'default' : 'destructive'}
           onClick={async () => {
-            if (paused) await api.resumeAll()
-            else await api.pauseAll()
+            if (!paused) return pauseAll.ask()
+            await api.resumeAll()
             state.reload()
-            toast(paused ? 'All employees resumed' : 'All employees paused')
+            toast('All employees resumed')
           }}
         >
           {paused ? <CirclePlay /> : <CirclePause />}
@@ -688,6 +646,7 @@ function Control() {
           {paused ? `Paused ${state.data?.pausedAt ? `${timeAgo(state.data.pausedAt)} ago` : ''}` : 'Everything is running'}
         </span>
       </div>
+      {pauseAll.dialog}
     </div>
   )
 }
@@ -943,6 +902,8 @@ export function SettingsPage() {
   useEffect(() => {
     nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [section])
+  // Triggers used to have a section here too: there is one place for them now.
+  if (section === 'triggers') return <Navigate to="/triggers" replace />
   return (
     <Page title="Settings" icon={<Settings />} className="flex flex-col md:flex-row">
       {/* Grouped on wide screens; one row that scrolls sideways on a phone, so the section itself stays in view. */}
@@ -978,7 +939,6 @@ export function SettingsPage() {
         {allowed && section === 'secrets' && <Secrets />}
         {allowed && section === 'integrations' && <Integrations />}
         {allowed && section === 'mcp' && <McpServers heading={false} />}
-        {allowed && section === 'triggers' && <Triggers />}
         {allowed && section === 'limits' && <LimitsSettings />}
         {allowed && section === 'pricing' && <PricingSettings />}
         {allowed && section === 'features' && <FeatureSettings />}

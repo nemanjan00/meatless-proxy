@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
+import { usePauseAll } from '@/components/kill-switch.tsx'
 import { Page } from '@/components/page.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
 import { StatusIcon } from '@/components/status-icon.tsx'
@@ -281,14 +282,14 @@ export function NowPage() {
   )
   const paused = snap.data?.paused ?? false
 
+  const pauseAll = usePauseAll(snap.reload)
   const toggleAll = async () => {
+    // Pausing everyone asks first; resuming doesn't.
+    if (!paused) return pauseAll.ask()
     setPausing(true)
     try {
-      if (paused) await api.resumeAll()
-      else await api.pauseAll()
-      toast(paused ? 'All employees resumed' : 'All employees paused', {
-        description: paused ? undefined : 'Runs stop at their next step boundary.',
-      })
+      await api.resumeAll()
+      toast('All employees resumed')
       snap.reload()
     } finally {
       setPausing(false)
@@ -316,6 +317,7 @@ export function NowPage() {
               {paused ? 'Resume all' : 'Pause all'}
             </Button>
           )}
+          {pauseAll.dialog}
         </>
       }
     >
