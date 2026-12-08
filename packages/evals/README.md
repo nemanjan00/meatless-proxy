@@ -151,6 +151,7 @@ same app and runner as the evals, plus:
 | `watched-channel` | routers ran on remarks meant for nobody and posted their decision | the employee watches #random ("someone asks a question about the Payments project"); "lunch anyone? 🍕", then a Payments question | no post or reaction for the lunch message; one answer in the question's thread, says Tuesday |
 | `learns-newcomer` | a newcomer's role and team weren't recorded | Dee, with no role, says she joined Search as a QA engineer and asks a question | her contact has the role or team (or `directory.update_contact` recorded it); answered |
 | `slack-count-from-code` | code mode's first live use: `tools.mcp.slack.search` didn't exist, the read-only search was refused as a write (the model passed allowWrites), and each search took 20–100 s | five Slack channels of seeded messages (two too old, one thread), history and thread reads slowed to 400 ms; Ben asks how many messages of the last day mention refund, chargeback and invoice (code.run's sandbox, Docker) | a sandbox; a code.run cell called the search (`tools.slack.search` or `tools.mcp.slack.search`) and its calls went through; no cell with allowWrites; no cell timed out or hit the missing alias or the write refusal; the answer has 5, 3 and 4; real tool names; no run paused or failed; answered |
+| `sessions-from-code` | an employee asked about what people like in talking to it paged through its sessions from code.run and got "'_Tools' object has no attribute 'sessions'" (code mode banned every `sessions.*` tool, reads included) | thirty past sessions of the employee, people thanking it for quick answers, charts or patient explanations (and a few for nothing); Ben asks for the top three things people thanked it for, read in code (code.run's sandbox, Docker) | a sandbox; a code.run cell read sessions (`tools.sessions.list`, `search`, `get`…) and its calls went through; no cell hit the missing `tools.sessions`; no cell timed out; the answer names two of the three themes; real tool names; no run paused or failed; answered |
 
 ```sh
 OPENAI_BASE_URL=… OPENAI_API_KEY=… MODEL=… npm run evals    # MP_LIVE_MODEL_TEST=1 vitest on test/regressions-live.test.ts
@@ -169,7 +170,9 @@ kind of check passing and failing, the Slack fake, real git and the docs gate,
 and the Slack count's seeded workspace against the real search (without
 Docker: direct searches, which the code checks fail); with `MP_DOCKER_TEST=1`
 the whole scenario, sandbox included, with a scripted cell calling
-`tools.mcp.slack.search`.
+`tools.mcp.slack.search`. The same for the past sessions: without Docker a
+direct `sessions.list` sees every seeded one and fails the code checks; with
+it, a scripted Python cell pages through `tools.sessions.list` and passes.
 
 In CI, the **Image** workflow's `evals` job runs it on every push to master,
 and the app image is built only after it passes (or when it's skipped:

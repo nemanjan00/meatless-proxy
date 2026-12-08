@@ -18,6 +18,12 @@ import {
   docsGate,
   formatRuns,
   noReplyForOthers,
+  PAST_SESSIONS,
+  PAST_THEMES,
+  SESSIONS_IN_CODE,
+  SESSIONS_MISSING,
+  sessionsFromCode,
+  themesInAnswer,
   runScenario,
   runWithRetries,
   seedCompany,
@@ -306,6 +312,97 @@ describe.skipIf(process.env.MP_DOCKER_TEST !== '1')('slack-count-from-code with 
       )
     })
     const r = await runScenario(slackCountFromCode, 1, { model: script })
+    expect(
+      r.checks.filter((c) => !c.pass),
+      JSON.stringify(r, null, 1),
+    ).toEqual([])
+  })
+})
+
+describe('sessions-from-code', () => {
+  const router = (req: ModelRequest): ScriptResult | undefined =>
+    req.messages.some((m) => m.role === 'system' && (m.content ?? '').includes(ROUTER_MARK))
+      ? lastToolName(req) === 'sessions.create'
+        ? reply('Started a session for it.')
+        : callTools([{ name: 'sessions.create', args: { title: 'Themes of past sessions', instruction: 'Do what Ben asked.' } }])
+      : undefined
+
+  it('seeds thirty past sessions with three themes, and reads the themes from an answer', () => {
+    expect(PAST_SESSIONS).toHaveLength(30)
+    const count = (k: string | null) => PAST_SESSIONS.filter((p) => p.theme === k).length
+    expect([count('speed'), count('charts'), count('patience'), count(null)]).toEqual([10, 8, 7, 5])
+    for (const p of PAST_SESSIONS) if (p.theme) expect(themesInAnswer(p.thanks), p.thanks).toEqual([p.theme])
+    expect(themesInAnswer('- Quick answers\n- Clear charts and graphs\n- Patient explanations')).toEqual([
+      'speed',
+      'charts',
+      'patience',
+    ])
+    expect(themesInAnswer('People liked the lunch tips.')).toEqual([])
+    expect(Object.keys(PAST_THEMES)).toEqual(['speed', 'charts', 'patience'])
+  })
+
+  it('knows a cell that reads sessions, and the live failure in either language', () => {
+    expect(SESSIONS_IN_CODE.test('page = tools.sessions.list(limit=100, offset=off)')).toBe(true)
+    expect(SESSIONS_IN_CODE.test("await tools.sessions.search({ text: 'thanks' })")).toBe(true)
+    expect(SESSIONS_IN_CODE.test("tools.sessions.finish(output='x')")).toBe(false)
+    expect(SESSIONS_MISSING.test("AttributeError: '_Tools' object has no attribute 'sessions'")).toBe(true)
+    expect(SESSIONS_MISSING.test("TypeError: Cannot read properties of undefined (reading 'list')")).toBe(true)
+    expect(SESSIONS_MISSING.test("ToolError: sessions.finish can't be called from code: call it directly")).toBe(false)
+  })
+
+  it('without a sandbox, direct reads find every seeded session but fail the code checks', { timeout: 60_000 }, async () => {
+    let total = -1
+    const script = scripted((req): ScriptResult => {
+      const r = router(req)
+      if (r) return r
+      if (lastToolName(req) !== 'sessions.list') return callTools([{ name: 'sessions.list', args: { limit: 100 } }])
+      total = Number(lastOutput(req).total)
+      return reply('- Quick answers\n- Charts that make things obvious\n- Patient, clear explanations')
+    })
+    const r = await runScenario({ ...sessionsFromCode, sandbox: false }, 1, { model: script })
+    const byName = Object.fromEntries(r.checks.map((c) => [c.name, c]))
+    expect(total).toBeGreaterThanOrEqual(PAST_SESSIONS.length)
+    expect(byName['names-themes'], JSON.stringify(r.checks, null, 1)).toMatchObject({
+      pass: true,
+      reason: 'named speed, charts, patience',
+    })
+    expect(byName['sandbox-available']).toMatchObject({ pass: false })
+    expect(byName['sessions-read-from-code']).toMatchObject({
+      pass: false,
+      reason: 'read sessions with 1 direct call(s), no code.run',
+    })
+    expect(byName['no-sessions-attribute-error']).toMatchObject({ pass: true })
+    expect(byName['answered-in-thread']).toMatchObject({ pass: true })
+    expect(r.pass).toBe(false)
+  })
+})
+
+// With Docker (MP_DOCKER_TEST=1): the whole scenario, sandbox included, with a scripted cell standing in for the model.
+describe.skipIf(process.env.MP_DOCKER_TEST !== '1')('sessions-from-code with Docker (MP_DOCKER_TEST=1)', () => {
+  it('a cell paging through tools.sessions.list and reading each passes every check', { timeout: 300_000 }, async () => {
+    const code = [
+      'thanks, off = [], 0',
+      'while True:',
+      '    page = tools.sessions.list(limit=10, offset=off)',
+      "    for s in page['sessions']:",
+      "        hits = tools.sessions.search(text='thanks ' + s['title'].split(' (')[0], limit=3)",
+      "        thanks += [e['snippet'] for e in hits['entries']]",
+      "    off += len(page['sessions'])",
+      "    if not page['sessions'] or off >= page['total']:",
+      '        break',
+      'len(thanks)',
+    ].join('\n')
+    const script = scripted((req): ScriptResult => {
+      if (req.messages.some((m) => m.role === 'system' && (m.content ?? '').includes(ROUTER_MARK)))
+        return lastToolName(req) === 'sessions.create'
+          ? reply('Started a session for it.')
+          : callTools([
+              { name: 'sessions.create', args: { title: 'Themes of past sessions', instruction: 'Do what Ben asked.' } },
+            ])
+      if (lastToolName(req) !== 'code.run') return callTools([{ name: 'code.run', args: { language: 'python', code } }])
+      return reply('- Quick answers\n- Charts that make things obvious\n- Patient, clear explanations')
+    })
+    const r = await runScenario(sessionsFromCode, 1, { model: script })
     expect(
       r.checks.filter((c) => !c.pass),
       JSON.stringify(r, null, 1),
