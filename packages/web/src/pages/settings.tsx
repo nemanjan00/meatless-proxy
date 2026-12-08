@@ -22,7 +22,7 @@ import {
   Users,
   Zap,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { NavLink, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, LoadingRows } from '@/components/empty.tsx'
@@ -55,21 +55,21 @@ import { SharesSettings } from '@/components/preview-shares.tsx'
 
 /** Settings sections; `admin` ones are hidden from everyone else (the server refuses them anyway). */
 const SECTIONS = [
-  { key: 'employees', label: 'Employees', icon: Users, admin: true },
-  { key: 'secrets', label: 'Secrets', icon: KeyRound, admin: true },
-  { key: 'integrations', label: 'Integrations', icon: Plug, admin: true },
-  { key: 'mcp', label: 'MCP servers', icon: Server, admin: true },
-  { key: 'triggers', label: 'Triggers', icon: Zap, admin: true },
-  { key: 'limits', label: 'Limits', icon: Gauge, admin: true },
-  { key: 'pricing', label: 'Pricing', icon: CircleDollarSign, admin: true },
-  { key: 'features', label: 'Features', icon: ToggleRight, admin: true },
-  { key: 'control', label: 'Kill switch', icon: Power, admin: true },
-  { key: 'people', label: 'People and access', icon: UserCog, admin: true },
-  { key: 'shares', label: 'Shares', icon: Share2, admin: true },
-  { key: 'admin-agent', label: 'Admin agent', icon: ShieldCheck, admin: true },
-  { key: 'tokens', label: 'API tokens', icon: Ticket, admin: false },
-  { key: 'agent', label: 'Connect an agent', icon: Bot, admin: false },
-  { key: 'notifications', label: 'Notifications', icon: Bell, admin: false },
+  { key: 'employees', label: 'Employees', icon: Users, admin: true, group: 'Employees' },
+  { key: 'integrations', label: 'Integrations', icon: Plug, admin: true, group: 'Employees' },
+  { key: 'mcp', label: 'MCP servers', icon: Server, admin: true, group: 'Employees' },
+  { key: 'secrets', label: 'Secrets', icon: KeyRound, admin: true, group: 'Employees' },
+  { key: 'triggers', label: 'Triggers', icon: Zap, admin: true, group: 'Employees' },
+  { key: 'limits', label: 'Limits', icon: Gauge, admin: true, group: 'Cost and safety' },
+  { key: 'pricing', label: 'Pricing', icon: CircleDollarSign, admin: true, group: 'Cost and safety' },
+  { key: 'control', label: 'Kill switch', icon: Power, admin: true, group: 'Cost and safety' },
+  { key: 'features', label: 'Features', icon: ToggleRight, admin: true, group: 'Cost and safety' },
+  { key: 'people', label: 'People and access', icon: UserCog, admin: true, group: 'Access' },
+  { key: 'shares', label: 'Shares', icon: Share2, admin: true, group: 'Access' },
+  { key: 'admin-agent', label: 'Admin agent', icon: ShieldCheck, admin: true, group: 'Access' },
+  { key: 'tokens', label: 'API tokens', icon: Ticket, admin: false, group: 'You' },
+  { key: 'agent', label: 'Connect an agent', icon: Bot, admin: false, group: 'You' },
+  { key: 'notifications', label: 'Notifications', icon: Bell, admin: false, group: 'You' },
 ] as const
 
 /** `mcp.tasks.*` style patterns (`**` too) → does the tool match? The deny list wins. */
@@ -175,11 +175,11 @@ function EmployeeEditor({ employee, onSaved }: { employee: ApiRecord<EmployeeDat
   const allowed = probe.trim() ? toolAllowed(probe.trim(), lines(allow), lines(deny)) : null
   return (
     <div className="min-w-0 max-w-[720px] flex-1" data-testid="employee-editor">
-      <div className="mb-4 flex items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
         <EmployeeAvatar name={d.name} className="size-8" />
-        <div>
-          <div className="text-title1 font-semibold">{d.name}</div>
-          <div className="font-mono text-micro text-fg-quaternary">{employee.id}</div>
+        <div className="min-w-0">
+          <div className="truncate text-title1 font-semibold">{d.name}</div>
+          <div className="truncate font-mono text-micro text-fg-quaternary">{employee.id}</div>
         </div>
         <Button asChild size="sm" variant="outline" className="ml-auto">
           <NavLink to={`/employees/${employee.id}`}>Integrations, SSH key and activity</NavLink>
@@ -347,13 +347,15 @@ function Secrets() {
         {(list.data ?? []).map((s) => (
           <div
             key={`${s.name}-${s.scope.type}-${s.scope.id}`}
-            className="flex h-10 items-center gap-3 border-b px-3 last:border-0"
+            className="flex min-h-10 items-center gap-3 border-b px-3 py-1.5 last:border-0"
           >
-            <KeyRound className="size-3.5 text-fg-tertiary" />
-            <span className="font-mono text-micro text-foreground">{s.name}</span>
-            <span className="text-micro text-fg-tertiary">{scopeLabel(s.scope)}</span>
-            <span className="ml-auto font-mono text-micro text-fg-quaternary">••••••••</span>
-            <span className="w-28 text-right text-micro text-fg-quaternary">
+            <KeyRound className="size-3.5 shrink-0 text-fg-tertiary" />
+            <span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+              <span className="block truncate font-mono text-micro text-foreground">{s.name}</span>
+              <span className="block truncate text-micro text-fg-tertiary">{scopeLabel(s.scope)}</span>
+            </span>
+            <span className="hidden font-mono text-micro text-fg-quaternary sm:inline">••••••••</span>
+            <span className="shrink-0 text-right text-micro whitespace-nowrap text-fg-quaternary sm:w-28">
               {s.lastUsedAt ? `used ${timeAgo(s.lastUsedAt)} ago` : 'never used'}
             </span>
             <Button
@@ -361,6 +363,12 @@ function Secrets() {
               size="icon-xs"
               aria-label={`Delete ${s.name}`}
               onClick={async () => {
+                if (
+                  !confirm(
+                    `Delete the secret ${s.name} (${scopeLabel(s.scope)})? Tools that use it stop working until it's set again.`,
+                  )
+                )
+                  return
                 await api.deleteSecret(s.name, s.scope)
                 list.reload()
               }}
@@ -499,69 +507,71 @@ function Integrations() {
           </>
         )}
       </p>
-      <div className="overflow-hidden rounded-xl border">
-        <div className="grid h-8 grid-cols-[1fr_repeat(5,5.75rem)_5rem] items-center gap-2 border-b bg-level-1 px-3 text-micro text-fg-tertiary">
-          <span>Employee</span>
-          {INTEGRATIONS.map((i) => (
-            <span key={i.name}>{i.label}</span>
-          ))}
-          <span />
-        </div>
-        {d.employees.map((e) => {
-          const failed = [
-            ...e.gitlabHooks
-              .filter((h) => h.status === 'error')
-              .map((h) => ({ host: 'GitLab', where: h.gitlabProject, error: h.error })),
-            ...(e.githubHooks ?? [])
-              .filter((h) => h.status === 'error')
-              .map((h) => ({ host: 'GitHub', where: h.githubRepo, error: h.error })),
-          ]
-          return (
-            <div key={e.id} className="border-b last:border-0" data-testid="integrations-row">
-              <div className="grid h-9 grid-cols-[1fr_repeat(5,5.75rem)_5rem] items-center gap-2 px-3">
-                <NavLink
-                  to={`/employees/${e.id}`}
-                  className="flex min-w-0 items-center gap-2 text-fg-secondary hover:text-foreground"
-                >
-                  <EmployeeAvatar name={e.name} className="size-4" />
-                  <span className="truncate">{e.name}</span>
-                </NavLink>
-                {INTEGRATIONS.map((i) => {
-                  const on = e.integrations[i.name]
-                  const enabled = d.enabled.includes(i.name)
-                  return (
-                    <NavLink
-                      key={i.name}
-                      to={`/employees/${e.id}?setup=${i.name}`}
-                      className="flex items-center gap-1.5 text-micro text-fg-tertiary hover:text-foreground"
-                      title={
-                        on
-                          ? `token ${on.token ? 'set' : 'missing'} · webhook secret ${on.webhookSecret ? 'set' : 'missing'}`
-                          : 'disabled'
-                      }
-                    >
-                      <StatusIcon
-                        status={!enabled || !on?.token ? 'queued' : on.webhookSecret ? 'completed' : 'paused'}
-                        tooltip={false}
-                        className="size-3.5"
-                      />
-                      {!enabled ? 'disabled' : !on?.token ? 'not set up' : on.webhookSecret ? 'connected' : 'no webhook'}
-                    </NavLink>
-                  )
-                })}
-                <NavLink to={`/employees/${e.id}`} className="justify-self-end text-micro text-[#828fff] hover:underline">
-                  Set up
-                </NavLink>
+      <div className="overflow-x-auto rounded-xl border">
+        <div className="min-w-[46rem]">
+          <div className="grid h-8 grid-cols-[1fr_repeat(5,5.75rem)_5rem] items-center gap-2 border-b bg-level-1 px-3 text-micro text-fg-tertiary">
+            <span>Employee</span>
+            {INTEGRATIONS.map((i) => (
+              <span key={i.name}>{i.label}</span>
+            ))}
+            <span />
+          </div>
+          {d.employees.map((e) => {
+            const failed = [
+              ...e.gitlabHooks
+                .filter((h) => h.status === 'error')
+                .map((h) => ({ host: 'GitLab', where: h.gitlabProject, error: h.error })),
+              ...(e.githubHooks ?? [])
+                .filter((h) => h.status === 'error')
+                .map((h) => ({ host: 'GitHub', where: h.githubRepo, error: h.error })),
+            ]
+            return (
+              <div key={e.id} className="border-b last:border-0" data-testid="integrations-row">
+                <div className="grid h-9 grid-cols-[1fr_repeat(5,5.75rem)_5rem] items-center gap-2 px-3">
+                  <NavLink
+                    to={`/employees/${e.id}`}
+                    className="flex min-w-0 items-center gap-2 text-fg-secondary hover:text-foreground"
+                  >
+                    <EmployeeAvatar name={e.name} className="size-4" />
+                    <span className="truncate">{e.name}</span>
+                  </NavLink>
+                  {INTEGRATIONS.map((i) => {
+                    const on = e.integrations[i.name]
+                    const enabled = d.enabled.includes(i.name)
+                    return (
+                      <NavLink
+                        key={i.name}
+                        to={`/employees/${e.id}?setup=${i.name}`}
+                        className="flex items-center gap-1.5 text-micro text-fg-tertiary hover:text-foreground"
+                        title={
+                          on
+                            ? `token ${on.token ? 'set' : 'missing'} · webhook secret ${on.webhookSecret ? 'set' : 'missing'}`
+                            : 'disabled'
+                        }
+                      >
+                        <StatusIcon
+                          status={!enabled || !on?.token ? 'queued' : on.webhookSecret ? 'completed' : 'paused'}
+                          tooltip={false}
+                          className="size-3.5"
+                        />
+                        {!enabled ? 'disabled' : !on?.token ? 'not set up' : on.webhookSecret ? 'connected' : 'no webhook'}
+                      </NavLink>
+                    )
+                  })}
+                  <NavLink to={`/employees/${e.id}`} className="justify-self-end text-micro text-[#828fff] hover:underline">
+                    Set up
+                  </NavLink>
+                </div>
+                {failed.length > 0 && (
+                  <p className="px-3 pb-2 pl-9 text-micro text-[var(--status-failed)]">
+                    {failed.length} webhook{failed.length === 1 ? '' : 's'} failed: {failed[0]!.host} {failed[0]!.where}:{' '}
+                    {failed[0]!.error}
+                  </p>
+                )}
               </div>
-              {failed.length > 0 && (
-                <p className="px-3 pb-2 pl-9 text-micro text-[var(--status-failed)]">
-                  {failed.length} webhook{failed.length === 1 ? '' : 's'} failed: {failed[0]!.host} {failed[0]!.where}:{' '}
-                  {failed[0]!.error}
-                </p>
-              )}
-            </div>
-          )
-        })}
+            )
+          })}
+        </div>
       </div>
     </div>
   )
@@ -578,24 +588,33 @@ function Triggers() {
   const { name } = useEmployees()
   if (!list.data) return <LoadingRows />
   return (
-    <div className="max-w-[760px] rounded-xl border">
-      {list.data.items.map((t) => (
-        <div key={t.id} className="flex h-11 items-center gap-3 border-b px-3 last:border-0">
-          <Zap className={cn('size-3.5', t.data.enabled ? 'text-[var(--yellow)]' : 'text-fg-quaternary')} />
-          <span className="min-w-0 truncate text-fg-secondary">{t.data.name}</span>
-          <span className="hidden truncate font-mono text-micro text-fg-quaternary sm:inline">{triggerMatch(t.data)}</span>
-          <span className="ml-auto text-micro text-fg-tertiary">{name(t.data.employeeId)}</span>
-          <Switch
-            checked={t.data.enabled}
-            aria-label={`Enable ${t.data.name}`}
-            onCheckedChange={async (v) => {
-              await api.updateRecord('trigger', t.id, { enabled: v }, t.version)
-              toast(`${t.data.name} ${v ? 'enabled' : 'disabled'}`)
-              list.reload()
-            }}
-          />
-        </div>
-      ))}
+    <div className="max-w-[760px]">
+      <p className="mb-4 text-fg-tertiary">
+        Turn triggers on and off here. The{' '}
+        <NavLink to="/triggers" className="text-[#828fff] hover:underline">
+          Triggers page
+        </NavLink>{' '}
+        adds new ones and shows what each one fired on.
+      </p>
+      <div className="rounded-xl border">
+        {list.data.items.map((t) => (
+          <div key={t.id} className="flex h-11 items-center gap-3 border-b px-3 last:border-0">
+            <Zap className={cn('size-3.5', t.data.enabled ? 'text-[var(--yellow)]' : 'text-fg-quaternary')} />
+            <span className="min-w-0 truncate text-fg-secondary">{t.data.name}</span>
+            <span className="hidden truncate font-mono text-micro text-fg-quaternary sm:inline">{triggerMatch(t.data)}</span>
+            <span className="ml-auto shrink-0 whitespace-nowrap text-micro text-fg-tertiary">{name(t.data.employeeId)}</span>
+            <Switch
+              checked={t.data.enabled}
+              aria-label={`Enable ${t.data.name}`}
+              onCheckedChange={async (v) => {
+                await api.updateRecord('trigger', t.id, { enabled: v }, t.version)
+                toast(`${t.data.name} ${v ? 'enabled' : 'disabled'}`)
+                list.reload()
+              }}
+            />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -606,11 +625,8 @@ function Control() {
   const paused = state.data?.paused ?? false
   return (
     <div className="max-w-[560px] rounded-xl border bg-card p-5" data-testid="kill-switch">
-      <div className="flex items-center gap-2 text-title1 font-semibold">
-        <Power className="size-4" /> Kill switch
-      </div>
-      <p className="mt-1 mb-4 text-fg-tertiary">
-        Pauses every employee at once. Runs stop at their next step boundary; in-progress model calls and container jobs are
+      <p className="mb-4 text-fg-tertiary">
+        Pauses every employee at once. Each run stops after the step it's on; model calls and container jobs in progress are
         aborted. Nothing is lost: resuming queues the runs again.
       </p>
       <div className="flex items-center gap-3">
@@ -879,24 +895,35 @@ export function SettingsPage() {
   const { section = sections[0]!.key } = useParams()
   const current = SECTIONS.find((s) => s.key === section)
   const allowed = !!current && (admin || !current.admin)
+  const nav = useRef<HTMLElement>(null)
+  // On a phone the section row scrolls sideways: keep the open section in view.
+  useEffect(() => {
+    nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [section])
   return (
     <Page title="Settings" icon={<Settings />} className="flex flex-col md:flex-row">
+      {/* Grouped on wide screens; one row that scrolls sideways on a phone, so the section itself stays in view. */}
       <nav
-        className="flex shrink-0 flex-wrap gap-0.5 border-b p-2 md:block md:w-52 md:border-r md:border-b-0"
+        className="flex shrink-0 gap-0.5 overflow-x-auto border-b p-2 [scrollbar-width:none] md:block md:w-52 md:overflow-y-auto md:border-r md:border-b-0"
         aria-label="Settings"
+        ref={nav}
       >
-        {sections.map((s) => (
-          <NavLink
-            key={s.key}
-            to={`/settings/${s.key}`}
-            className={cn(
-              'flex h-7 items-center gap-2 rounded-md px-2 text-fg-secondary hover:bg-secondary',
-              section === s.key && 'bg-secondary text-foreground',
+        {sections.map((s, i) => (
+          <Fragment key={s.key}>
+            {(i === 0 || sections[i - 1]!.group !== s.group) && sections.length > 3 && (
+              <div className={cn('hidden px-2 pb-1 text-micro text-fg-quaternary md:block', i > 0 && 'pt-3')}>{s.group}</div>
             )}
-          >
-            <s.icon className="size-4 text-fg-tertiary" />
-            {s.label}
-          </NavLink>
+            <NavLink
+              to={`/settings/${s.key}`}
+              className={cn(
+                'flex h-7 shrink-0 items-center gap-2 rounded-md px-2 whitespace-nowrap text-fg-secondary hover:bg-secondary',
+                section === s.key && 'bg-secondary text-foreground',
+              )}
+            >
+              <s.icon className="size-4 text-fg-tertiary" />
+              {s.label}
+            </NavLink>
+          </Fragment>
         ))}
       </nav>
       <div className="min-w-0 flex-1 overflow-auto px-4 py-6 md:px-8">

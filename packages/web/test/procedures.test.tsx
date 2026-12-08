@@ -49,6 +49,9 @@ describe('procedures list', () => {
     await waitFor(() => expect(screen.getAllByTestId('procedure-row')).toHaveLength(2))
     await user.type(screen.getByLabelText('Search procedures'), 'nothing like this')
     expect(await screen.findByText(/No procedure matches/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(screen.getAllByTestId('procedure-row').length).toBeGreaterThan(2))
+    expect(screen.getByLabelText('Search procedures')).toHaveValue('')
   })
 
   it('has an empty state with New procedure', async () => {

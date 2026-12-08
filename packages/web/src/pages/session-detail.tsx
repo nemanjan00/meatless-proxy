@@ -409,26 +409,31 @@ export function SessionDetailPage() {
           <Can>
             {live && activeRun.data.state !== 'paused' && (
               <Button variant="ghost" size="sm" onClick={() => act('pause')}>
-                <CirclePause /> Pause
+                <CirclePause />
+                <span className="max-sm:sr-only">Pause</span>
               </Button>
             )}
             {live && activeRun.data.state === 'paused' && (
               <Button variant="ghost" size="sm" onClick={() => act('resume')}>
-                <CirclePlay /> Resume
+                <CirclePlay />
+                <span className="max-sm:sr-only">Resume</span>
               </Button>
             )}
             {live && (
               <Button variant="ghost" size="sm" onClick={() => act('cancel')}>
-                <X /> Cancel
+                <X />
+                <span className="max-sm:sr-only">Cancel</span>
               </Button>
             )}
             <Button variant="ghost" size="sm" onClick={fork}>
-              <GitFork /> Fork
+              <GitFork />
+              <span className="max-sm:sr-only">Fork</span>
             </Button>
           </Can>
           <Button variant="outline" size="sm" asChild>
             <Link to={`/lineage/${id}`}>
-              <Link2 /> Lineage
+              <Link2 />
+              <span className="max-sm:sr-only">Lineage</span>
             </Link>
           </Button>
         </>
@@ -440,16 +445,16 @@ export function SessionDetailPage() {
         sideMax={420}
         main={
           <div className={cn('mx-auto px-6 pt-8 pb-16', tab === 'tree' ? 'max-w-[1120px]' : 'max-w-[720px]')}>
-            <div className="mb-1 flex items-center gap-2 text-micro text-fg-tertiary">
+            <div className="mb-1 flex min-w-0 items-center gap-2 text-micro text-fg-tertiary">
               <StatusIcon status={status} />
-              <span className="font-mono">
+              <span className="min-w-0 truncate font-mono">
                 @{handle(d.employee)}#{s.slug}
               </span>
               {s.parent && (
                 <>
-                  · forked from
-                  <Link to={`/sessions/${s.parent.sessionId}`} className="hover:text-foreground">
-                    {shortId(s.parent.sessionId)}
+                  <span className="shrink-0">· forked from</span>
+                  <Link to={`/sessions/${s.parent.sessionId}`} className="truncate hover:text-foreground">
+                    {names.get(s.parent.sessionId) ?? shortId(s.parent.sessionId)}
                   </Link>
                 </>
               )}

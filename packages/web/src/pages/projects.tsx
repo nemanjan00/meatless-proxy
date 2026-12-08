@@ -106,7 +106,9 @@ export function ProjectListPage({ title = 'Projects', basePath = '/projects' }: 
         {typeof p.data.status === 'string' && p.data.status && (
           <span className="shrink-0 rounded-sm border px-1 text-tiny text-fg-tertiary">{p.data.status}</span>
         )}
-        <span className="w-8 shrink-0 text-right text-micro text-fg-quaternary">{timeAgo(p.updatedAt)}</span>
+        <span className="min-w-8 shrink-0 text-right whitespace-nowrap text-micro text-fg-quaternary">
+          {timeAgo(p.updatedAt)}
+        </span>
       </Link>
     )
   }

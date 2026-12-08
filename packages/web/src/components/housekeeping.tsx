@@ -152,7 +152,9 @@ function StruggleList({ st }: { st: ReviewStruggles }) {
                       Session
                     </Link>
                   )}
-                  <span className="w-8 shrink-0 text-right text-micro text-fg-quaternary">{timeAgo(i.at)}</span>
+                  <span className="min-w-8 shrink-0 text-right whitespace-nowrap text-micro text-fg-quaternary">
+                    {timeAgo(i.at)}
+                  </span>
                 </li>
               ))}
             </ul>
