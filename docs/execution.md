@@ -393,6 +393,10 @@ them. The proposal:
 Commit moves the session's `head` from the run's `base` to its `tip`, as a
 **compare-and-swap**:
 
+- A **failed** run commits too (a continuing one, or one asked to commit),
+  whether the employee ended it as failed or it crashed: its request, its work
+  and why it failed are part of the session. Only a cancelled run is left out.
+
 - If `head` is still `base`, it simply moves. This is the normal case.
 - If `head` moved in the meantime (another run committed first), the run's
   history no longer follows on from the current head. The run then commits a

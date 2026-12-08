@@ -369,6 +369,19 @@ describe('runner', () => {
     expect((await h.sessions.requireRun(run.id)).data.result?.error).toContain('model broke')
   })
 
+  it('keeps a failed run in the session: its request and work stay in the history the next run reads', async () => {
+    const h = harness([callTools([{ name: 'noop' }]), new Error('model broke')])
+    const s = await h.session(['noop'])
+    h.tool({ name: 'noop' }, async () => ({ output: { ok: true } }))
+    const run = await h.start(s.id, 'build the deck')
+    expect(await h.runner.execute(run.id)).toMatchObject({ status: 'failed' })
+    const after = await h.sessions.require(s.id)
+    expect(after.data.head).toBe((await h.sessions.requireRun(run.id)).data.tip)
+    const texts = JSON.stringify(await h.sessions.history(s.id))
+    expect(texts).toContain('build the deck')
+    expect(texts).toContain('noop')
+  })
+
   it('takes inbox items into a continuing run at the next step', async () => {
     const h = harness([callTools([{ name: 'noop' }]), reply('saw the reply')])
     const s = await h.session(['noop'])

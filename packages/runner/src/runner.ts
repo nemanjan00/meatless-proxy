@@ -406,7 +406,9 @@ export function createRunner(opts: RunnerOptions): Runner {
 
   const finish = async (run: Run, session: Session, result: RunResult): Promise<ExecuteOutcome> => {
     let current = await sessions.requireRun(run.id)
-    if (result.status === 'completed') {
+    // A failed run is an outcome too: its request, its work and why it failed stay in the session's history. Uncommitted,
+    // the session's head stayed before the request, so the page showed nothing and the next run started without it.
+    if (result.status === 'completed' || result.status === 'failed') {
       const wantCommit = current.data.mode === 'continuing' ? current.data.commit !== false : current.data.commit === true
       if (wantCommit) {
         try {
@@ -1595,6 +1597,13 @@ export function createRunner(opts: RunnerOptions): Runner {
       logger.error('run failed', { err: errorMessage(err) })
       const current = await sessions.getRun(runId)
       if (current?.data.state === 'running') {
+        // Its request and what it did stay in the session's history, as for a run that finishes as failed.
+        try {
+          const keep = current.data.mode === 'continuing' ? current.data.commit !== false : current.data.commit === true
+          if (keep && !current.data.committed) await sessions.commit(runId)
+        } catch (e) {
+          if (!isMpError(e, 'conflict')) logger.warn('a failed run could not be kept in its session', { err: errorMessage(e) })
+        }
         try {
           await sessions.transition(runId, 'running', 'failed', {
             result: { status: 'failed', error: errorMessage(err) },
