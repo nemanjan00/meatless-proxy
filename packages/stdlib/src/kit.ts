@@ -114,6 +114,18 @@ export interface EnvMeta {
   keepAlive?: boolean
 }
 
+/**
+ * Time limits of tools that may take longer than the runner's default per-call timeout (`TOOL_TIMEOUT_S`). A tool
+ * with a timeout of its own (code.run, env.exec) gets its maximum plus this grace, so its own limit ends it first.
+ */
+export const TOOL_TIMEOUT_GRACE_MS = 60_000
+/** env.exec's longest timeoutSeconds. */
+export const EXEC_MAX_TIMEOUT_S = 3600
+/** env.up: pulling or building an image and checking out repositories. */
+export const ENV_UP_TIMEOUT_MS = 30 * 60_000
+/** git.checkout, git.sync, git.push: a clone or fetch of a big repository. */
+export const GIT_NETWORK_TIMEOUT_MS = 15 * 60_000
+
 export interface ParamSpec {
   properties: Record<string, unknown>
   required?: string[]
@@ -128,6 +140,8 @@ export interface ToolSpecInput {
   tags?: string[]
   /** Off unless an allow pattern names its namespace (`ToolDefinition.optIn`), e.g. the HR tools. */
   optIn?: boolean
+  /** The call's time limit when the runner's default (`TOOL_TIMEOUT_S`) doesn't fit (`ToolDefinition.timeoutMs`). */
+  timeoutMs?: number | 'none'
 }
 
 export type Handler = (args: any, ctx: ToolContext) => Promise<ToolResult>
@@ -335,6 +349,7 @@ export function createKit(registry: ToolRegistry, deps: StdlibDeps): Kit {
           source: 'stdlib',
           ...(spec.tags?.length ? { tags: spec.tags } : {}),
           ...(spec.optIn ? { optIn: true } : {}),
+          ...(spec.timeoutMs !== undefined ? { timeoutMs: spec.timeoutMs } : {}),
           parameters: {
             type: 'object',
             properties: spec.params?.properties ?? {},

@@ -41,6 +41,27 @@ export const TOOL_NAMES = [
   'current_user',
 ] as const
 
+/** The tools that only read (MCP annotation `readOnlyHint`): the harness registers them with effect `read`. */
+export const READ_TOOLS: ReadonlySet<string> = new Set<(typeof TOOL_NAMES)[number]>([
+  'get_project',
+  'list_branches',
+  'get_file',
+  'list_tree',
+  'get_merge_request',
+  'list_merge_requests',
+  'merge_request_changes',
+  'pipeline_status',
+  'job_log',
+  'get_issue',
+  'current_user',
+])
+/** Writes that are safe to repeat (MCP annotation `idempotentHint`). */
+export const IDEMPOTENT_TOOLS: ReadonlySet<string> = new Set<(typeof TOOL_NAMES)[number]>(['update_merge_request'])
+const annotationsOf = (name: string) =>
+  READ_TOOLS.has(name)
+    ? { readOnlyHint: true, openWorldHint: true }
+    : { readOnlyHint: false, destructiveHint: false, idempotentHint: IDEMPOTENT_TOOLS.has(name), openWorldHint: true }
+
 const projectArg = z
   .union([z.string().min(1), z.number().int().positive()])
   .describe('Project id (e.g. 42) or full path (e.g. "group/sub/repo")')
@@ -75,7 +96,7 @@ export function createGitlabMcpServer(api: GitlabClient): McpServer {
     shape: S,
     run: (args: any) => Promise<unknown>,
   ) =>
-    server.registerTool(name, { description, inputSchema: shape }, (async (args: any) => {
+    server.registerTool(name, { description, inputSchema: shape, annotations: annotationsOf(name) }, (async (args: any) => {
       try {
         return ok(await run(args))
       } catch (e) {

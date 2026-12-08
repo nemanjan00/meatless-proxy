@@ -17,7 +17,18 @@ import {
 import type { Session } from '@mp/sessions'
 import type { ToolContext, ToolHandler } from '@mp/tools'
 import { DEFAULT_ENV_PROFILES, describeProfiles, envProfile } from '../env-profiles.ts'
-import { envOf, fail, ok, str, worktreesOf, type Kit, type WorktreeMeta } from '../kit.ts'
+import {
+  ENV_UP_TIMEOUT_MS,
+  EXEC_MAX_TIMEOUT_S,
+  envOf,
+  fail,
+  ok,
+  str,
+  TOOL_TIMEOUT_GRACE_MS,
+  worktreesOf,
+  type Kit,
+  type WorktreeMeta,
+} from '../kit.ts'
 import { nodeWorktreeFs } from '../worktree-fs.ts'
 
 /** One repository in an environment: a checkout of the session (writable, on its branch) or a read-only worktree of a ref. */
@@ -348,6 +359,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
   kit.tool(
     {
       name: 'env.up',
+      // Pulling or building an image and checking out repositories can take minutes.
+      timeoutMs: ENV_UP_TIMEOUT_MS,
       description:
         "Start this session's environment (containers on a private network) to explore, build, test or run code. Each repository is at /repos/<name>, one also at /workspace (the working directory). repos: projects to bring up together; a project id checks it out first if needed (your own writable branch, like git.checkout); { project, ref } mounts a read-only copy of a branch or commit. Without repos: every checkout of this session. Read-only git works inside (log, show, diff, grep); commit and push only with the git.* tools. /files is your filesystem root: copy what you build there to attach or share it. One environment per session: calling it again returns the running one; restart: true restarts it to add repositories or change its image (files outside the repositories and /files are lost). The result says its network (via proxy to allowed hosts, direct, or none): with network install what the work needs; without it nothing installs, so pick the profile with your tools. expose ports (listening on 0.0.0.0) to let people watch a dev server live (env.preview); desktop: true for GUI programs (env.screenshot). Only the repositories and /files survive a restart, env.down or the idle stop: for an app people keep using, put its code in /files/<app> or a repository, run it with start (supervised, restarted after crashes and restarts) and keepAlive: true.",
       effect: 'idempotent',
@@ -913,6 +926,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
   kit.tool(
     {
       name: 'env.exec',
+      // Its own timeoutSeconds (at most an hour) ends the command; the runner's limit is only a backstop.
+      timeoutMs: EXEC_MAX_TIMEOUT_S * 1000 + TOOL_TIMEOUT_GRACE_MS,
       description:
         'Run a command in this session\'s environment, in /workspace (/files in it is your filesystem root: /files/a.zip is /a.zip for fs.* and chat attachments). Without one it starts the default environment first (your checkout, in the project\'s profile or the default profile; with no checkout, the default profile and no repository): use env.up yourself to pick a profile, image or ports. An argv list, e.g. ["npm", "test"]; for pipes and globs use ["sh", "-c", "grep -rn router src | wc -l"] (a string is run that way too). Returns the exit code and the end of stdout/stderr. Default timeout 300 s. Install tools the work needs (a browser, a linter) outside the checkout, e.g. in /tmp: only the project\'s own dependencies belong in it.',
       effect: 'non_idempotent',
@@ -948,7 +963,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       const envId = env.id
       const cmd = argvOf(a.cmd)
       if (!cmd.length) return fail('cmd is empty')
-      const timeoutMs = Math.min(Math.max(1, a.timeoutSeconds ?? 300), 3600) * 1000
+      const timeoutMs = Math.min(Math.max(1, a.timeoutSeconds ?? 300), EXEC_MAX_TIMEOUT_S) * 1000
       // What runs where, for the Environments page: started, and finished whatever the outcome.
       const execution = { sessionId: session.id, envId, runId: ctx.runId, callId: ctx.callId, cmd }
       kit.deps.bus?.publish('env.exec.started', { ...execution, startedAt: ctx.clock.iso() })

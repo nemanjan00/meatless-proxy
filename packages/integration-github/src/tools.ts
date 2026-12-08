@@ -41,6 +41,27 @@ export const TOOL_NAMES = [
   'current_user',
 ] as const
 
+/** The tools that only read (MCP annotation `readOnlyHint`): the harness registers them with effect `read`. */
+export const READ_TOOLS: ReadonlySet<string> = new Set<(typeof TOOL_NAMES)[number]>([
+  'get_repo',
+  'list_branches',
+  'get_file',
+  'list_tree',
+  'get_pull_request',
+  'list_pull_requests',
+  'pull_request_changes',
+  'checks_status',
+  'job_log',
+  'get_issue',
+  'current_user',
+])
+/** Writes that are safe to repeat (MCP annotation `idempotentHint`). */
+export const IDEMPOTENT_TOOLS: ReadonlySet<string> = new Set<(typeof TOOL_NAMES)[number]>(['update_pull_request'])
+const annotationsOf = (name: string) =>
+  READ_TOOLS.has(name)
+    ? { readOnlyHint: true, openWorldHint: true }
+    : { readOnlyHint: false, destructiveHint: false, idempotentHint: IDEMPOTENT_TOOLS.has(name), openWorldHint: true }
+
 const repoArg = z.string().min(3).describe('The repository, "owner/name" (e.g. "acme/widgets")')
 /** A ref in a path: encoded, but with its slashes kept (`feature/x`), as GitHub expects. */
 const encRef = (ref: string) => encodeURIComponent(ref).replace(/%2F/gi, '/')
@@ -91,7 +112,7 @@ export function createGithubMcpServer(api: GithubClient): McpServer {
     shape: S,
     run: (args: any) => Promise<unknown>,
   ) =>
-    server.registerTool(name, { description, inputSchema: shape }, (async (args: any) => {
+    server.registerTool(name, { description, inputSchema: shape, annotations: annotationsOf(name) }, (async (args: any) => {
       try {
         return ok(await run(args))
       } catch (e) {

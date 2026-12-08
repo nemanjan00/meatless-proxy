@@ -413,6 +413,7 @@ export class McpServers {
         try {
           const res = await this.d.hub!.callTool(owner.serverId, owner.tool.name, (args ?? {}) as Record<string, unknown>, {
             signal: ctx.signal,
+            ...(ctx.timeoutMs ? { timeoutMs: ctx.timeoutMs } : {}),
           })
           const output = toolOutput(res)
           return res.isError ? { output, isError: true } : { output }

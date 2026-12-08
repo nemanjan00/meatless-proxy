@@ -29,6 +29,16 @@ describe('config', () => {
     expect(c.GIT_CACHE_DIR).toBe(`${c.DATA_DIR}/git`)
   })
 
+  it('reads the tool call timeout and code.run longest timeout', () => {
+    expect(loadConfig({})).toMatchObject({ TOOL_TIMEOUT_S: 120, CODE_MAX_TIMEOUT_S: 900 })
+    expect(loadConfig({ TOOL_TIMEOUT_S: '0', CODE_MAX_TIMEOUT_S: '1800' })).toMatchObject({
+      TOOL_TIMEOUT_S: 0,
+      CODE_MAX_TIMEOUT_S: 1800,
+    })
+    expect(() => loadConfig({ TOOL_TIMEOUT_S: '-1' })).toThrow()
+    expect(() => loadConfig({ CODE_MAX_TIMEOUT_S: '0' })).toThrow()
+  })
+
   it('knows context windows by model name, and MODEL_CONTEXT_TOKENS overrides it for MODEL', () => {
     const d = loadConfig({})
     expect(d).toMatchObject({ CONTEXT_COMPACT_AT: 85, CONTEXT_NEAR_AT: 80, TOOL_RESULT_MAX_CHARS: 20000 })

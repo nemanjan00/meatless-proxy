@@ -46,7 +46,16 @@ export interface McpNotification {
 export interface McpHub {
   servers(): string[]
   listTools(server?: string): Promise<McpToolInfo[]>
-  callTool(server: string, tool: string, args: Record<string, unknown>, opts?: { signal?: AbortSignal }): Promise<McpCallResult>
+  /**
+   * Calls a tool. `signal` cancels the request; `timeoutMs` (the caller's time limit, e.g. the runner's per-call
+   * timeout) replaces the hub's own request timeout.
+   */
+  callTool(
+    server: string,
+    tool: string,
+    args: Record<string, unknown>,
+    opts?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<McpCallResult>
   /** Server-sent notifications from any server. Returns an unsubscribe function. */
   onNotification(handler: (n: McpNotification) => void): () => void
   close(): Promise<void>

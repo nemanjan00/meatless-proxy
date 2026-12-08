@@ -509,6 +509,32 @@ describe('bindings', () => {
       'mcp.search.find': 'mcp.search.find',
     })
     expect(b.find((x) => x.name === 'fs.read')!.python).toBe('tools.fs.read(*, path: str) -> Any')
+    // Every MCP tool also answers to tools.mcp.<server>.<tool>, the form its name suggests.
+    expect(Object.fromEntries(b.map((x) => [x.name, x.aliases?.map((a) => a.join('.'))]))).toEqual({
+      'fs.read': undefined,
+      'mcp.fs.list': undefined,
+      'mcp.data-team.run-query': ['mcp.data_team.run_query'],
+      'mcp.search.find': undefined,
+    })
+    expect(b.find((x) => x.name === 'mcp.data-team.run-query')!.doc).toContain('Also callable as tools.mcp.data_team.run_query.')
+  })
+
+  it('skip the mcp alias when another binding already has that path', () => {
+    const b = toolBindings([
+      def('mcp.slack.search', {}, { source: 'mcp', server: 'slack' }),
+      def('mcp.fs.slack.search', {}, { source: 'mcp', server: 'fs' }),
+      def('fs.read'),
+    ])
+    expect(b.find((x) => x.name === 'mcp.slack.search')!.aliases).toEqual([['mcp', 'slack', 'search']])
+    const c = toolBindings([
+      def('mcp.slack.search', {}, { source: 'mcp', server: 'slack' }),
+      def('mcp.slack', {}, { source: 'mcp', server: 'slack' }),
+    ])
+    // tools.mcp.slack is a tool here, so it can't also be a namespace.
+    expect(c.map((x) => [x.path.join('.'), x.aliases])).toEqual([
+      ['mcp.slack', undefined],
+      ['slack.search', undefined],
+    ])
   })
 
   it('describe arguments for both languages, including ones that are not identifiers', () => {

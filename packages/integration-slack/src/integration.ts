@@ -30,7 +30,7 @@ import {
   type SlackAudience,
   type SlackSurfaces,
 } from './surfaces.ts'
-import { createSlackMcpServer } from './tools.ts'
+import { createSlackMcpServer, searchCache } from './tools.ts'
 
 export interface SlackSecrets {
   /** Bot User OAuth Token (`xoxb-…`). */
@@ -613,12 +613,15 @@ export function createSlackIntegration(opts: SlackIntegrationOptions): SlackInte
     return `https://app.slack.com/client/${teamId}/${channel}`
   }
 
+  // What searches read, shared by every connection to this instance (one bot token).
+  const search = searchCache()
+
   const downloadFile: SlackIntegration['downloadFile'] = (fileId, o) => downloadSlackFile(fileDeps, fileId, o)
   const uploadFile: SlackIntegration['uploadFile'] = (input, o) => uploadSlackFile(fileDeps, input, o)
 
   return {
     name: 'slack',
-    createMcpServer: () => createSlackMcpServer(client, logger, clock),
+    createMcpServer: () => createSlackMcpServer(client, logger, clock, search),
     handleWebhook,
     resolveUser,
     downloadFile,

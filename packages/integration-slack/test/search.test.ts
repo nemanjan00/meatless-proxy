@@ -3,11 +3,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createSlackIntegration } from '../src/index.ts'
+import { SEARCH_CACHE_MS, SEARCH_CONCURRENCY } from '../src/tools.ts'
 import { type FakeSlack, startFakeSlack, TOKEN } from './fake-slack.ts'
 
 let slack: FakeSlack
 let client: Client
 let closeServer: () => Promise<void>
+let clock: ManualClock
 
 // An hour after the fake workspace's newest message (1712000003).
 const NOW = (1712000003 + 3600) * 1000
@@ -31,7 +33,7 @@ beforeEach(async () => {
     secrets: { botToken: TOKEN, signingSecret: 'shh-test' },
     baseUrl: slack.url,
     sleep: async () => {},
-    clock: new ManualClock(NOW),
+    clock: (clock = new ManualClock(NOW)),
   })
   const server = integration.createMcpServer()
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
@@ -133,5 +135,77 @@ describe('search', () => {
     ])
     // Only the thread with a reply in the window was opened.
     expect(slack.callsTo('conversations.replies').map((c) => c.params.ts)).toEqual([at(72)])
+  })
+
+  it('reads channels and threads in parallel, a few calls at a time, with the same results as one by one', async () => {
+    for (let i = 0; i < 10; i++)
+      slack.channels.set(`CP${i}`, {
+        id: `CP${i}`,
+        name: `p${i}`,
+        is_member: true,
+        messages: [{ ts: `1712000003.${String(i).padStart(6, '0')}`, user: 'U1', text: `deploy ${i}` }],
+      })
+    slack.delay('conversations.history', 30)
+    const r = await search({ query: 'deploy' })
+    const peak = slack.peakInFlight('conversations.history')
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(SEARCH_CONCURRENCY)
+    // Newest first across channels, and every channel read once.
+    expect(tsOf(r.value)).toEqual([
+      '1712000003.500100',
+      ...Array.from({ length: 10 }, (_, i) => `1712000003.${String(9 - i).padStart(6, '0')}`),
+      '1712000002.700100',
+      '1712000002.000100',
+    ])
+    expect(r.value).toMatchObject({ channels_searched: 13 })
+    expect(slack.callsTo('conversations.history')).toHaveLength(13)
+  })
+
+  it('reuses what a search read for the next one, topped up with what was posted since, until it expires', async () => {
+    const first = await search({ query: 'deploy' })
+    const histories = slack.callsTo('conversations.history').length
+    const replies = slack.callsTo('conversations.replies').length
+    expect(replies).toBeGreaterThan(0)
+    // Another search right after: the same results, no thread read again, one short history call per channel.
+    const again = await search({ query: 'deploy' })
+    expect(again.value).toEqual(first.value)
+    expect(slack.callsTo('conversations.replies')).toHaveLength(replies)
+    const topUps = slack.callsTo('conversations.history').slice(histories)
+    expect(topUps).toHaveLength(histories)
+    // Each from the newest message it had (a channel with none in the window from the window's start).
+    const firstOldest = Number(slack.callsTo('conversations.history')[0]!.params.oldest)
+    expect(topUps.map((c) => Number(c.params.oldest) > firstOldest).sort()).toEqual([false, true, true])
+    // A message posted since is found.
+    clock.advance(10_000)
+    slack.channels.get('C3')!.messages.push({ ts: '1712003610.000100', user: 'U2', text: 'deploy fixed' })
+    expect(tsOf((await search({ query: 'deploy' })).value)[0]).toBe('1712003610.000100')
+    // Once expired, channels are read whole again.
+    clock.advance(SEARCH_CACHE_MS)
+    const before = slack.callsTo('conversations.history').length
+    await search({ query: 'deploy' })
+    expect(
+      slack
+        .callsTo('conversations.history')
+        .slice(before)
+        .every((c) => Number(c.params.oldest) < 1712000000),
+    ).toBe(true)
+    expect(slack.callsTo('conversations.replies').length).toBeGreaterThan(replies)
+  })
+
+  it('reads channels and threads again for a wider window than what it read', async () => {
+    await search({ query: 'deploy' })
+    const replies = slack.callsTo('conversations.replies').length
+    const before = slack.callsTo('conversations.history').length
+    expect(tsOf((await search({ query: 'old deploy', since_hours: 96 })).value)).toHaveLength(1)
+    const reads = slack.callsTo('conversations.history').slice(before)
+    expect(reads).toHaveLength(3)
+    expect(reads.every((c) => Number(c.params.oldest) < 1712000003 - 96 * 3600)).toBe(true)
+    expect(slack.callsTo('conversations.replies').length).toBeGreaterThan(replies)
+    // The narrower window afterwards is served by the wider read.
+    expect(tsOf((await search({ query: 'deploy' })).value)).toEqual([
+      '1712000003.500100',
+      '1712000002.700100',
+      '1712000002.000100',
+    ])
   })
 })

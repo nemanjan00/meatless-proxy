@@ -116,6 +116,10 @@ export interface FakeSlack {
   /** Makes a method answer `{ ok: false, error, ...extra }`. */
   failWith(method: string, error: string, times?: number, extra?: Record<string, unknown>): void
   callsTo(method: string): RecordedCall[]
+  /** Makes a method answer after `ms` (e.g. to see how many calls are in flight at once). */
+  delay(method: string, ms: number): void
+  /** The most calls of a method that were in flight at once. */
+  peakInFlight(method: string): number
   close(): Promise<void>
 }
 
@@ -150,6 +154,9 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const channels = new Map<string, FakeChannel>()
   const users = new Map<string, FakeUser>()
   const calls: RecordedCall[] = []
+  const delays = new Map<string, number>()
+  const inFlight = new Map<string, number>()
+  const peaks = new Map<string, number>()
   const scripted = new Map<string, ScriptedResponse[]>()
   const failures = new Map<string, { error: string; times: number; extra?: Record<string, unknown> }>()
   const uploads = new Map<string, FakeUpload>()
@@ -501,6 +508,12 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     if (contentType.startsWith('application/json')) params = raw ? JSON.parse(raw) : {}
     else params = Object.fromEntries(new URLSearchParams(raw))
     calls.push({ method, contentType, auth: req.headers.authorization, params })
+    const now = (inFlight.get(method) ?? 0) + 1
+    inFlight.set(method, now)
+    peaks.set(method, Math.max(peaks.get(method) ?? 0, now))
+    res.on('finish', () => inFlight.set(method, (inFlight.get(method) ?? 1) - 1))
+    const wait = delays.get(method)
+    if (wait) await new Promise((r) => setTimeout(r, wait))
 
     const send = (status: number, body: string, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...headers })
@@ -541,6 +554,8 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     failWith: (method, error, times = Number.POSITIVE_INFINITY, extra) =>
       failures.set(method, { error, times, ...(extra ? { extra } : {}) }),
     callsTo: (method) => calls.filter((c) => c.method === method),
+    delay: (method, ms) => void delays.set(method, ms),
+    peakInFlight: (method) => peaks.get(method) ?? 0,
     close: () => new Promise<void>((r) => server.close(() => r())),
   }
 }

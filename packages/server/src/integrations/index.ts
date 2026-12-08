@@ -19,7 +19,7 @@ import { registerIntegrationPolicies } from './policies.ts'
 import type { ProvisioningOptions } from './provisioning.ts'
 import { slackGetFileHandler, slackUploadFileHandler } from './slack-files.ts'
 import { createSlackMembership, type SlackMembership } from './slack-members.ts'
-import { INTEGRATION_SPECS, type IntegrationSpec } from './specs.ts'
+import { INTEGRATION_SPECS, integrationEffect, type IntegrationSpec } from './specs.ts'
 import { telegramGetFileHandler, telegramReadMessagesHandler, telegramUploadFileHandler } from './telegram-tools.ts'
 
 export { closingReason, mergeRequestSubject, needsExternalReply, pullRequestSubject } from './policies.ts'
@@ -250,7 +250,7 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
             name,
             description: t.description,
             parameters: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} },
-            effect: spec.effects[t.name] ?? 'non_idempotent',
+            effect: integrationEffect(spec, t),
             source: 'mcp',
             server: spec.name,
             // Declared so the runner redacts the values from outputs and records their use.
@@ -266,7 +266,7 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
                     output: { error: `${spec.label} isn't set up for this employee: set the ${spec.tokenSecret} secret` },
                     isError: true,
                   }
-                const r = await instance.callTool(t.name, (args ?? {}) as Record<string, unknown>, ctx.signal)
+                const r = await instance.callTool(t.name, (args ?? {}) as Record<string, unknown>, ctx.signal, ctx.timeoutMs)
                 return r.isError ? { output: r.output, isError: true } : { output: r.output }
               }),
           ),

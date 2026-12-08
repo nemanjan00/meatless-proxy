@@ -738,6 +738,22 @@ standard library tools and every tool of every connected MCP server.
 | `schema`       | the tool's input schema                                  |
 | `effect class` | read, idempotent or non-idempotent ([execution model](execution.md#side-effects)) |
 | `secrets`      | the secret variables it needs injected                   |
+| `timeoutMs`    | how long one call may take, when the default doesn't fit (below) |
+
+- **Every call has a time limit.** A tool call, made by the model or from
+  code, ends after `TOOL_TIMEOUT_S` (120 s) unless the tool declares its own
+  limit: longer for tools with a timeout of their own (`code.run` and
+  `env.exec`: their longest timeout plus a minute, so their own limit ends
+  them first), for `env.up` (30 min: pulling or building images) and for
+  `git.checkout`, `git.sync` and `git.push` (15 min: clones and fetches of big
+  repositories); none for `sessions.wait`, which only suspends the run. When
+  the limit runs out, the call's signal is aborted (tools that honour it stop;
+  an MCP request carries the limit as its own timeout) and the call ends at
+  once with an error, `<tool> timed out after N s` (`code: timeout`),
+  whatever the handler does, so a hung tool never holds a run. A
+  non-idempotent call that timed out is marked `uncertain` with the same note
+  as after a restart: it may or may not have happened, check before trying
+  again. `TOOL_TIMEOUT_S=0` turns the default off (declared limits stay).
 
 #### Whitelist and blacklist per employee
 
@@ -1208,10 +1224,22 @@ Each integration has three parts:
 
 | | Slack | Telegram | Linear | GitLab | GitHub |
 |---|---|---|---|---|---|
-| Tools | post, reply in thread, read channel or thread, react, look up users, open DM, [ask with inputs and buttons](#interactive-questions-in-slack), post Block Kit, save a shared file into the employee's files, share a file from the employee's files | send, reply, edit its own message, react, look up a chat, read what the bot received (the Bot API has no history), save a file sent to the bot into the employee's files, send a file from them | search, get, create and update issues; comment; assign; set state and labels; list teams, projects and cycles; create sub-issues for [real forks](#real-forks-go-through-the-task-system) | projects, branches and files; create and update merge requests; comment on MRs and issues; pipeline status and job logs; issues | repositories, branches and files; create and update pull requests; comment and reply in review threads; Actions runs, checks and job logs; issues |
+| Tools | post, reply in thread, read channel or thread, [search](#searching-slack), react, look up users, open DM, [ask with inputs and buttons](#interactive-questions-in-slack), post Block Kit, save a shared file into the employee's files, share a file from the employee's files | send, reply, edit its own message, react, look up a chat, read what the bot received (the Bot API has no history), save a file sent to the bot into the employee's files, send a file from them | search, get, create and update issues; comment; assign; set state and labels; list teams, projects and cycles; create sub-issues for [real forks](#real-forks-go-through-the-task-system) | projects, branches and files; create and update merge requests; comment on MRs and issues; pipeline status and job logs; issues | repositories, branches and files; create and update pull requests; comment and reply in review threads; Actions runs, checks and job logs; issues |
 | Events in | Events API (messages, mentions, reactions, app DMs); interactivity (answers to questions asked with inputs) | webhook updates with a secret token (DMs, group messages, mentions and replies to the bot, edits, channel posts, reactions) | webhooks (issue created, updated or assigned; comments; state changes) | webhooks (MR opened or updated; comments; pipeline and job status; push; issues) | webhooks, HMAC-signed (pull request opened, updated, approved, merged or closed; reviews and comments; workflow runs, failed jobs and other apps' failed checks; push; issues), mapped to the same event types as GitLab's (`pull_request.*` for `merge_request.*`) |
 | Subjects | `slack:<channel>/<thread ts>` | `telegram:<chat id>/<first message id>` (a reply chain), `telegram:<chat id>/t<topic id>` (a forum topic) | `linear:<issue identifier>` | `gitlab:<project>!<mr iid>`, `gitlab:<project>#<issue iid>`, `gitlab:<project>@pipeline/<id>` | `github:<owner/repo>#<number>` (pull requests and issues share their numbers), `github:<owner/repo>@<branch>` |
 
+- <a id="searching-slack"></a>**Searching Slack.** A bot token can't use
+  Slack's own search, so `search` reads the channels the app is in: the last
+  `since_hours` (default 24, at most a week) of each, and the replies in that
+  time to threads started up to a week before, at most 200 Slack calls. The
+  channels and their threads are read in parallel, four calls at a time, and
+  the results are put together in channel order, newest first, the same as
+  reading one by one. What one search read serves the next ones for a minute
+  (code mode often searches several times in a row): a channel's history is
+  topped up with what was posted since, a thread's replies are reused while
+  its latest reply is the same, and a wider window reads again. The
+  description tells the model to pass `channels` and a small `since_hours`
+  when it knows where or when.
 - **Slack is company chat alongside harness chat:** a session working on a
   Slack thread subscribes to it, and replies go back to Slack. A session that
   posts in Slack (`post_message` or `reply`) subscribes to that thread, and in
@@ -3799,7 +3827,7 @@ hand.
 
 | Tool        | What it does |
 |-------------|--------------|
-| code.run    | `{ language: 'python' \| 'node', code, timeoutMs?, fresh?, allowWrites? }` → `{ stdout, stderr, result?, error?, files_changed, duration_ms, tool_calls?, tool_errors? }`. Non-idempotent. |
+| code.run    | `{ language: 'python' \| 'node', code, timeoutMs?, fresh?, allowWrites? }` → `{ stdout, stderr, result?, error?, files_changed, changed_meanwhile?, duration_ms, tool_calls?, tool_errors? }`. Non-idempotent. |
 | code.reset  | restart this session's kernel for a language (or both). Idempotent. |
 
 - **Like a notebook.** Each session has one long-lived kernel per language.
@@ -3808,9 +3836,12 @@ hand.
   cells may use top-level `await`; Node cells run in a `vm` context with
   top-level `await`. Output is capped (20,000 characters per stream) with a
   note saying how much was cut.
-- **Timeouts.** Default 30 s, at most 5 min. A cell that runs out of time is
-  killed with its kernel, and the result says the state was lost. `fresh:
-  true` runs in a throwaway kernel. Kernels stop after 15 minutes idle and when
+- **Timeouts.** Default 30 s, at most 15 min (`CODE_MAX_TIMEOUT_S`): cells
+  that call slow tools from code need minutes. A cell that runs out of time is
+  killed with its kernel, and the result says the state was lost. The
+  description tells the model, for long data jobs, to set `timeoutMs` and to
+  write partial results to a file as it goes, so a timeout loses nothing
+  already fetched. `fresh: true` runs in a throwaway kernel. Kernels stop after 15 minutes idle and when
   their session ends.
 - **Files.** The working directory is `/work/files`: the employee's own files,
   the same ones as `fs.*`. A chart saved there (`plt.savefig('chart.png')`) is
@@ -3821,7 +3852,12 @@ hand.
   times), and `file.changed` is published for each. Each change is
   `{ path, sandboxPath, change, size?, note? }`: `path` in the fs-tools form
   (`/ipwatch.sh`, `/shared/<owner>/…`), the form attachments and `fs.*` take,
-  and `sandboxPath` as code sees it (`/work/files/ipwatch.sh`).
+  and `sandboxPath` as code sees it (`/work/files/ipwatch.sh`). A file that
+  something else changed while the cell ran (another session's cell or tool,
+  a person; anything the files service announced with another actor than
+  this session) isn't the cell's work: it is listed under `changed_meanwhile`
+  instead, with a note saying so, and not announced again. The cell's own
+  calls from code (`tools.fs.write`) count as its own.
 - **Mounted or copied.** With the files volume (`FILES_VOLUME`) and Docker
   Engine 26+, the sandbox mounts only this employee's directory of the volume
   (a volume subpath) at `/work/files`, and each share's path at
@@ -3855,9 +3891,10 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   docstring from the tool's JSON schema, so `help()` works), in Node
   `await tools.<namespace>.<tool>({ arg })`. The path is the tool's name with
   each segment made an identifier (`clients-db` → `clients_db`, `from` →
-  `from_`); an MCP tool `mcp.<server>.<tool>` is `tools.<server>.<tool>`,
-  or `tools.mcp.<server>.<tool>` when the server's name is one of the
-  harness's namespaces. The value is the tool's output, JSON text parsed;
+  `from_`); an MCP tool `mcp.<server>.<tool>` is `tools.<server>.<tool>`
+  (or only `tools.mcp.<server>.<tool>` when the server's name is one of the
+  harness's namespaces), and always also `tools.mcp.<server>.<tool>`, the form
+  its name suggests (`tools.search` results list it under `also`). The value is the tool's output, JSON text parsed;
   a failure raises `tools.ToolError` with the tool's error. Discovery inside
   code, not in the prompt: `tools.search(words)`, `tools.describe(name)`
   (the signature and description), and `tools.list()` / `tools.help()`.
@@ -3896,11 +3933,18 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   annotations say (`readOnlyHint` → `read`, `idempotentHint` without
   `destructiveHint` → `idempotent`), else `non_idempotent`: mark a server's
   reading tools `read` when its annotations don't, for code to use them freely.
+  First-party [integrations](#integrations) declare an effect for every tool
+  (their spec's table, checked against the tools they list by a test): lookups
+  such as Slack's `search`, `read_*`, `get_*`, `list_*`, status and logs are
+  `read`; posts, comments and creates are `non_idempotent`; updates and
+  reactions `idempotent`.
 - **Accounting.** Each call from code is a tool call: at most
   `CODE_MAX_TOOL_CALLS` (200) per cell and `CODE_MAX_TOOL_CALLS_PER_RUN`
   (1000) per run (`run.data.nestedCalls`); calls over either are refused with
   an error the code sees. Calls run one at a time. The cell's timeout covers
-  them, and a cell that ends aborts a call still running. The result says how
+  them, and a cell that ends aborts a call still running. Each call also has
+  its own [time limit](#tool-registry): one that runs out raises
+  `tools.ToolError` ("timed out after N s") and the cell goes on. The result says how
   many calls the cell made (`tool_calls`) and how many failed
   (`tool_errors`).
 - **Recorded beside the history.** Each call is a `tool_result` entry of its
@@ -4367,6 +4411,8 @@ defaults, set by environment variables and changed by admins in
 | runs working at once, per employee (more wait in the queue) | 8 |
 | model calls per run | 150 (`MAX_STEPS`) |
 | tool calls from code per `code.run` cell, and per run | 200 and 1000 (`CODE_MAX_TOOL_CALLS`, `CODE_MAX_TOOL_CALLS_PER_RUN`) |
+| time one tool call may take, unless the tool declares its own limit | 120 s (`TOOL_TIMEOUT_S`, [tool registry](#tool-registry)) |
+| longest timeout of a `code.run` cell | 15 minutes (`CODE_MAX_TIMEOUT_S`) |
 | wall-clock time a run works | 60 minutes |
 | tokens per employee per day | 5 million |
 | cost per employee per day | off (it needs prices) |
@@ -4388,7 +4434,8 @@ defaults, set by environment variables and changed by admins in
   budget only counts models that have a price.
 - **Wall clock** counts the time a run spends working: waiting for children,
   a timer, a person or a place in the queue doesn't count. It's checked
-  between steps, so a tool call in progress is never cut off.
+  between steps, so a tool call in progress is never cut off by it (each
+  call has its own [time limit](#tool-registry)).
 - **Runs at once** are capped when a run would start: a run over the cap
   stays queued and starts when another of the employee's runs stops working.
   Depth and fan-out are checked when a fork or loop is created; a loop that

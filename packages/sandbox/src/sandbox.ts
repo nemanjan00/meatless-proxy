@@ -1,7 +1,16 @@
 import { createHash } from 'node:crypto'
-import { UnavailableError, ValidationError, errorMessage, silentLogger, systemClock, type Clock, type Logger } from '@mp/core'
+import {
+  UnavailableError,
+  ValidationError,
+  errorMessage,
+  silentLogger,
+  systemClock,
+  type Clock,
+  type EventBus,
+  type Logger,
+} from '@mp/core'
 import type { ContainerRuntime, EnvSpec } from '@mp/containers'
-import type { FilesService } from '@mp/files'
+import { FILE_CHANGED, type FileChanged, type FilesService } from '@mp/files'
 import type { Actor } from '@mp/store'
 import { Kernel, LANGUAGES, type CellOutcome, type CellTools, type Language } from './kernel.ts'
 import { FILES_DIR, copyWorkspace, mountWorkspace, type Box, type FileChange, type Workspace } from './workspace.ts'
@@ -12,7 +21,8 @@ export const LABEL_SANDBOX = 'mp.sandbox'
 export const LABEL_MOUNTS = 'mp.sandbox.mounts'
 
 export const DEFAULT_TIMEOUT_MS = 30_000
-export const MAX_TIMEOUT_MS = 5 * 60_000
+/** The longest a cell may run unless the deployment says otherwise (`CODE_MAX_TIMEOUT_S`): cells that call slow tools need minutes. */
+export const MAX_TIMEOUT_MS = 15 * 60_000
 export const DEFAULT_IDLE_MS = 15 * 60_000
 /** Characters kept per output stream (and for the result). */
 export const DEFAULT_MAX_OUTPUT = 20_000
@@ -32,6 +42,11 @@ export interface SandboxOptions {
   clock?: Clock
   logger?: Logger
   /**
+   * The bus the files service publishes `file.changed` on: changes made during a cell by anything but that cell's
+   * session (another session's cell or tool, a person) are told apart from the cell's own (`changed_meanwhile`).
+   */
+  bus?: EventBus
+  /**
    * The named volume that holds the files storage's root (`<volume>/<employeeId>/…`), for mount mode.
    * Without it, or when the runtime can't mount volume subpaths, files are copied in and out.
    */
@@ -45,6 +60,8 @@ export interface SandboxOptions {
    * A change recreates the container at its next idle run.
    */
   egress?: string[] | ((employeeId: string) => Promise<SandboxNetwork> | SandboxNetwork)
+  /** The longest timeout a cell may ask for (`CODE_MAX_TIMEOUT_S`). Default `MAX_TIMEOUT_MS` (15 minutes). */
+  maxTimeoutMs?: number
   /** Kernels (and then containers) unused this long are stopped. Default 15 minutes. */
   idleMs?: number
   /** How often idle kernels are looked for. Default one minute; 0 turns the timer off (call `reapIdle`). */
@@ -62,7 +79,7 @@ export interface RunRequest {
   sessionId: string
   language: Language
   code: string
-  /** Default 30 s, at most 5 min. */
+  /** Default 30 s, at most the sandbox's `maxTimeoutMs` (15 min). */
   timeoutMs?: number
   /** Run in a throwaway kernel: nothing from earlier cells, nothing kept. */
   fresh?: boolean
@@ -85,6 +102,11 @@ export interface RunResult {
   error?: string
   /** Files in /work/files (and write shares) the cell created, changed or deleted. */
   files_changed: FileChange[]
+  /**
+   * Files that changed during the cell, but by something else (another session, a tool call outside this cell, a
+   * person): not this cell's work.
+   */
+  changed_meanwhile?: FileChange[]
   duration_ms: number
   /** The kernel's state was lost (timeout, crash, restart). */
   state_lost?: boolean
@@ -92,6 +114,8 @@ export interface RunResult {
 }
 
 export interface Sandbox {
+  /** A cell's default and longest timeout, in ms. */
+  readonly timeouts: { defaultMs: number; maxMs: number }
   /** How files get into sandboxes: mounted from the files volume, or copied. */
   mode(): Promise<'mount' | 'copy'>
   run(req: RunRequest): Promise<RunResult>
@@ -174,6 +198,7 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
   const user = opts.user ?? '1000:1000'
   const idleMs = opts.idleMs ?? DEFAULT_IDLE_MS
   const maxOutput = opts.maxOutputChars ?? DEFAULT_MAX_OUTPUT
+  const maxTimeoutMs = Math.max(1000, opts.maxTimeoutMs ?? MAX_TIMEOUT_MS)
   const boxes = new Map<string, BoxState>()
   const kernels = new Map<string, KernelState>()
   const bySession = lockMap()
@@ -321,6 +346,7 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
   }
 
   const sandbox: Sandbox = {
+    timeouts: { defaultMs: DEFAULT_TIMEOUT_MS, maxMs: maxTimeoutMs },
     async mode() {
       return (await getWorkspace()).mode
     },
@@ -329,7 +355,7 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
       if (!LANGUAGES.includes(req.language)) throw new ValidationError(`language must be one of ${LANGUAGES.join(', ')}`)
       if (typeof req.code !== 'string') throw new ValidationError('code must be a string')
       if (!runtime.spawn) throw new UnavailableError('this container runtime cannot run code')
-      const timeoutMs = Math.min(Math.max(1000, Math.round(req.timeoutMs ?? DEFAULT_TIMEOUT_MS)), MAX_TIMEOUT_MS)
+      const timeoutMs = Math.min(Math.max(1000, Math.round(req.timeoutMs ?? DEFAULT_TIMEOUT_MS)), maxTimeoutMs)
       // One cell at a time per session, like a notebook.
       return bySession(req.sessionId, async () => {
         const started = clock.now()
@@ -344,8 +370,23 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
           let kernel: Kernel
           if (fresh) kernel = await Kernel.start(runtime, box.envId, req.language, { workdir: FILES_DIR, maxChars: maxOutput })
           else ({ kernel, lost } = await kernelFor(box, req, notes))
-          const snapshot = await syncLock(req.employeeId, () => ws.before(box))
-          const outcome = await kernel.run(req.code, timeoutMs, req.signal, req.tools)
+          // Changes something else makes meanwhile (anything announced by another actor than this cell's session).
+          const elsewhere = new Set<string>()
+          const stopWatching = opts.bus?.subscribe<FileChanged>(FILE_CHANGED, (m) => {
+            const c = m.payload
+            if (req.actor && c.actor?.type === req.actor.type && c.actor.id === req.actor.id) return
+            const prefix = c.ownerEmployeeId === box.employeeId ? '' : `/shared/${c.ownerEmployeeId}`
+            elsewhere.add(`${prefix}${c.path}`)
+            if (c.from) elsewhere.add(`${prefix}${c.from}`)
+          })
+          let snapshot: unknown
+          let outcome: CellOutcome
+          try {
+            snapshot = await syncLock(req.employeeId, () => ws.before(box))
+            outcome = await kernel.run(req.code, timeoutMs, req.signal, req.tools)
+          } finally {
+            stopWatching?.()
+          }
           if (fresh) await kernel.kill()
           else if (outcome.kind !== 'done') {
             lost = true
@@ -354,8 +395,14 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
             const k = kernels.get(kernelKey(req.sessionId, req.language))
             if (k) k.lastUsed = clock.now()
           }
-          const synced = await syncLock(req.employeeId, () => ws.after(box, snapshot, req.actor))
+          const synced = await syncLock(req.employeeId, () => ws.after(box, snapshot, req.actor, (p) => elsewhere.has(p)))
           notes.push(...synced.notes)
+          // A skipped change is what this cell tried (e.g. a delete kept because the file changed outside).
+          const byOthers = (c: FileChange) => c.change !== 'skipped' && elsewhere.has(c.path)
+          const own = synced.changes.filter((c) => !byOthers(c))
+          const meanwhile = synced.changes
+            .filter(byOthers)
+            .map((c) => ({ ...c, note: 'changed meanwhile by something else (another session or a tool), not by this cell' }))
           const f = outcome.kind === 'done' ? outcome.frame : undefined
           const stdout = `${f?.stdout ?? ''}${outcome.rawStdout}`
           const stderr = `${f?.stderr ?? ''}${outcome.rawStderr}`
@@ -367,7 +414,8 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
             stderr: truncate(stderr, maxOutput, stderrTotal),
             ...(f?.result !== undefined ? { result: truncate(f.result, maxOutput, f.resultTotal) } : {}),
             ...(error ? { error } : {}),
-            files_changed: synced.changes,
+            files_changed: own,
+            ...(meanwhile.length ? { changed_meanwhile: meanwhile } : {}),
             duration_ms: clock.now() - started,
             ...(lost ? { state_lost: true } : {}),
             ...(notes.length ? { notes } : {}),

@@ -328,7 +328,7 @@ export function createMcpHub(opts: CreateMcpHubOptions = {}): SdkMcpHub {
       callOpts?.signal?.throwIfAborted()
       try {
         const result = await conn.client.callTool({ name: tool, arguments: args }, undefined, {
-          timeout,
+          timeout: callOpts?.timeoutMs ?? timeout,
           ...(callOpts?.signal ? { signal: callOpts.signal } : {}),
         })
         return redactResult(mapResult(result), await secretsOf(conn))

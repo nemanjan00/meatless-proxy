@@ -161,28 +161,35 @@ tools.describe('name') gives one's signature and description."""
         _Namespace.__init__(self, [])
         self._bindings = bindings
         for b in bindings:
-            node = self
-            for i, seg in enumerate(b['path'][:-1]):
-                nxt = vars(node).get(seg)
-                if not isinstance(nxt, _Namespace):
-                    nxt = _Namespace(b['path'][: i + 1])
-                    setattr(node, seg, nxt)
-                node = nxt
-            setattr(node, b['path'][-1], _make_fn(b))
+            fn = _make_fn(b)
+            for path in [b['path']] + list(b.get('aliases') or []):
+                node = self
+                for i, seg in enumerate(path[:-1]):
+                    nxt = vars(node).get(seg)
+                    if not isinstance(nxt, _Namespace):
+                        nxt = _Namespace(path[: i + 1])
+                        setattr(node, seg, nxt)
+                    node = nxt
+                setattr(node, path[-1], fn)
     def _find(self, name):
         n = name[6:] if name.startswith('tools.') else name
         for b in self._bindings:
-            if b['name'] == n or '.'.join(b['path']) == n:
+            if b['name'] == n or any('.'.join(p) == n for p in [b['path']] + list(b.get('aliases') or [])):
                 return b
         raise ToolError('no tool %s here: tools.search() lists them' % name)
     def search(self, query='', limit=20):
-        """Tools whose name or description has every word of query: [{call, tool, summary, writes}]."""
+        """Tools whose name or description has every word of query: [{call, tool, summary, writes, also?}]
+(also: other paths the same tool answers to, e.g. tools.mcp.<server>.<tool>)."""
         words = [w for w in str(query or '').lower().split() if w]
         out = []
         for b in self._bindings:
-            hay = (b['name'] + ' ' + '.'.join(b['path']) + ' ' + b['doc']).lower()
+            aliases = ['tools.' + '.'.join(p) for p in (b.get('aliases') or [])]
+            hay = (b['name'] + ' ' + '.'.join(b['path']) + ' ' + ' '.join(aliases) + ' ' + b['doc']).lower()
             if all(w in hay for w in words):
-                out.append({'call': 'tools.' + '.'.join(b['path']), 'tool': b['name'], 'summary': b['summary'], 'writes': b['writes']})
+                t = {'call': 'tools.' + '.'.join(b['path']), 'tool': b['name'], 'summary': b['summary'], 'writes': b['writes']}
+                if aliases:
+                    t['also'] = aliases
+                out.append(t)
         return out[:limit] if limit else out
     def list(self, query=''):
         """Every tool (or the ones matching query), like search without a limit."""
@@ -275,16 +282,11 @@ export const NODE_TOOLS = String.raw`(function makeTools(list, call, ToolError) 
   const tools = {}
   const find = (name) => {
     const n = String(name).replace(/^tools\./, '')
-    const b = list.find((x) => x.name === n || x.path.join('.') === n)
+    const b = list.find((x) => x.name === n || [x.path].concat(x.aliases || []).some((p) => p.join('.') === n))
     if (!b) throw new ToolError('no tool ' + name + ' here: tools.search() lists them')
     return b
   }
   for (const b of list) {
-    let node = tools
-    for (const seg of b.path.slice(0, -1)) {
-      if (!node[seg] || typeof node[seg] !== 'object') node[seg] = {}
-      node = node[seg]
-    }
     const fn = (args) => {
       if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args)))
         return Promise.reject(new TypeError(b.name + ' takes one object of named arguments: ' + b.node))
@@ -296,16 +298,28 @@ export const NODE_TOOLS = String.raw`(function makeTools(list, call, ToolError) 
     fn.description = b.doc
     fn.signature = b.node
     fn.toString = () => b.node + '\n\n' + b.doc
-    node[b.path[b.path.length - 1]] = fn
+    for (const path of [b.path].concat(b.aliases || [])) {
+      let node = tools
+      for (const seg of path.slice(0, -1)) {
+        if (!node[seg] || typeof node[seg] !== 'object') node[seg] = {}
+        node = node[seg]
+      }
+      node[path[path.length - 1]] = fn
+    }
   }
   const search = (query, limit) => {
     const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean)
     const out = list
       .filter((b) => {
-        const hay = (b.name + ' ' + b.path.join('.') + ' ' + b.doc).toLowerCase()
+        const also = (b.aliases || []).map((p) => 'tools.' + p.join('.')).join(' ')
+        const hay = (b.name + ' ' + b.path.join('.') + ' ' + also + ' ' + b.doc).toLowerCase()
         return words.every((w) => hay.includes(w))
       })
-      .map((b) => ({ call: 'tools.' + b.path.join('.'), tool: b.name, summary: b.summary, writes: b.writes }))
+      .map((b) => {
+        const t = { call: 'tools.' + b.path.join('.'), tool: b.name, summary: b.summary, writes: b.writes }
+        if (b.aliases && b.aliases.length) t.also = b.aliases.map((p) => 'tools.' + p.join('.'))
+        return t
+      })
     return limit === 0 ? out : out.slice(0, limit || 20)
   }
   const hidden = {

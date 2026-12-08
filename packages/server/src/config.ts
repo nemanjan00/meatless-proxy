@@ -184,6 +184,8 @@ export const configSchema = z.object({
   CODE_MAX_TOOL_CALLS: z.coerce.number().int().min(0).default(200),
   /** Code mode: tool calls from code.run cells per run, all cells together. */
   CODE_MAX_TOOL_CALLS_PER_RUN: z.coerce.number().int().min(0).default(1000),
+  /** The longest timeout a code.run cell may ask for, in seconds (the default stays 30 s). */
+  CODE_MAX_TIMEOUT_S: z.coerce.number().int().min(1).default(900),
   /** The sandbox image (docker/sandbox/Dockerfile). */
   SANDBOX_IMAGE: optStr.transform((v) => v ?? 'ghcr.io/nemanjan00/meatless-proxy-sandbox:latest'),
   /** The desktop sidecar of `env.up { desktop: true }` (docker/desktop/Dockerfile): Xvfb, x11vnc and websockify. */
@@ -326,6 +328,11 @@ export const configSchema = z.object({
   CONTEXT_COMPACT_KEEP: numOr(0.15).refine((v) => v < 1, 'must be below 1'),
   /** Tool results longer than this many characters are stored in full and kept in the history as a preview (0 = never). */
   TOOL_RESULT_MAX_CHARS: z.coerce.number().int().min(0).default(20_000),
+  /**
+   * How long one tool call (direct or from code) may take before it ends with a "timed out" error, in seconds, unless
+   * the tool declares its own limit (code.run, env.exec, env.up, git.checkout…). 0: no default limit.
+   */
+  TOOL_TIMEOUT_S: z.coerce.number().min(0).default(120),
   /**
    * Tools on demand: sessions are offered their everyday tools and load the rest with tools.find and tools.load
    * (or by calling one), and the employee prompt lists what can be loaded. false offers every tool, every call.

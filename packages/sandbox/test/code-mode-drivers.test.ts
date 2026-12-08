@@ -64,14 +64,17 @@ function fakeTools(n = 3000) {
   const calls: { name: string; args: unknown }[] = []
   const tools: CellTools = {
     bindings: [
-      bind(
-        'mcp.shop_db.rows',
-        ['shop_db', 'rows'],
-        [
-          { name: 'sql', py: 'sql', pytype: 'str', required: true },
-          { name: 'from', py: 'from_', pytype: 'int' },
-        ],
-      ),
+      {
+        ...bind(
+          'mcp.shop_db.rows',
+          ['shop_db', 'rows'],
+          [
+            { name: 'sql', py: 'sql', pytype: 'str', required: true },
+            { name: 'from', py: 'from_', pytype: 'int' },
+          ],
+        ),
+        aliases: [['mcp', 'shop_db', 'rows']],
+      },
       bind('directory.names', ['directory', 'names']),
       bind('chat.post', ['chat', 'post'], [{ name: 'text', py: 'text', pytype: 'str', required: true }], true),
     ],
@@ -136,6 +139,29 @@ describe.skipIf(!PYTHON)('code mode in the Python driver', () => {
     expect(f.result).toBe("'Bo'")
     // `from_` goes out under the schema's own name.
     expect(calls[0]).toEqual({ name: 'mcp.shop_db.rows', args: { sql: 'select 1', from: 5 } })
+  })
+
+  it('answers to the tools.mcp.<server>.<tool> alias too, and search shows both forms', async () => {
+    const k = await start('python')
+    const { tools, calls } = fakeTools(2)
+    const f = done(
+      await k.run(
+        [
+          "print(len(tools.mcp.shop_db.rows(sql='select 1')))",
+          'print(tools.mcp.shop_db.rows is tools.shop_db.rows)',
+          "print(tools.describe('tools.mcp.shop_db.rows').splitlines()[0])",
+          "tools.search('rows')[0]",
+        ].join('\n'),
+        10_000,
+        undefined,
+        tools,
+      ),
+    )
+    expect(f.error).toBeUndefined()
+    expect(f.stdout).toContain('2\nTrue\ntools.shop_db.rows(')
+    expect(f.result).toContain("'call': 'tools.shop_db.rows'")
+    expect(f.result).toContain("'also': ['tools.mcp.shop_db.rows']")
+    expect(calls).toEqual([{ name: 'mcp.shop_db.rows', args: { sql: 'select 1' } }])
   })
 
   it('raises ToolError with the tool’s message, and the cell can catch it', async () => {
@@ -261,6 +287,28 @@ describe('code mode in the Node driver', () => {
       { name: 'mcp.shop_db.rows', args: { sql: 'select 1', from: 2 } },
       { name: 'directory.names', args: {} },
     ])
+  })
+
+  it('answers to the tools.mcp.<server>.<tool> alias too, and search shows both forms', async () => {
+    const k = await start('node')
+    const { tools, calls } = fakeTools(2)
+    const f = done(
+      await k.run(
+        [
+          "console.log((await tools.mcp.shop_db.rows({ sql: 'select 1' })).length, tools.mcp.shop_db.rows === tools.shop_db.rows)",
+          "console.log(tools.describe('tools.mcp.shop_db.rows').split('\\n')[0])",
+          "JSON.stringify(tools.search('rows')[0])",
+        ].join('\n'),
+        10_000,
+        undefined,
+        tools,
+      ),
+    )
+    expect(f.error).toBeUndefined()
+    expect(f.stdout).toContain('2 true\nawait tools.shop_db.rows(')
+    expect(f.result).toContain('"call":"tools.shop_db.rows"')
+    expect(f.result).toContain('"also":["tools.mcp.shop_db.rows"]')
+    expect(calls).toEqual([{ name: 'mcp.shop_db.rows', args: { sql: 'select 1' } }])
   })
 
   it('refuses calls after the cell ended, and keeps working in later cells', async () => {

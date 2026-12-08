@@ -47,7 +47,10 @@ export async function registerMcpTools(registry: ToolRegistry, hub: McpHub, opts
         ...(secrets?.length ? { secrets } : {}),
       },
       async (args, ctx) => {
-        const res = await hub.callTool(server, tool, (args ?? {}) as Record<string, unknown>, { signal: ctx.signal })
+        const res = await hub.callTool(server, tool, (args ?? {}) as Record<string, unknown>, {
+          signal: ctx.signal,
+          ...(ctx.timeoutMs ? { timeoutMs: ctx.timeoutMs } : {}),
+        })
         const text = resultText(res)
         const output: Json = text || res.structuredContent === undefined ? text : (res.structuredContent as Json)
         return res.isError ? { output, isError: true } : { output }
