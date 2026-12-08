@@ -45,6 +45,7 @@ export type AlertCondition =
   | 'budget.warning'
   | 'budget.reached'
   | 'error.rate'
+  | 'app.maintainers'
 
 export interface AlertData extends Record<string, unknown> {
   condition: AlertCondition
@@ -78,7 +79,15 @@ export const alertSchema: KindSchema = {
     {
       name: 'condition',
       type: 'enum',
-      values: ['run.failed', 'run.paused', 'dependency.unavailable', 'budget.warning', 'budget.reached', 'error.rate'],
+      values: [
+        'run.failed',
+        'run.paused',
+        'dependency.unavailable',
+        'budget.warning',
+        'budget.reached',
+        'error.rate',
+        'app.maintainers',
+      ],
       required: true,
     },
     { name: 'runId', type: 'ref', ref: 'run' },

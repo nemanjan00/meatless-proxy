@@ -2,6 +2,7 @@ import { errorMessage, isMpError, type Json } from '@mp/core'
 import type { WorkerHandle } from '@mp/queue'
 import type { RouteResult } from '@mp/router'
 import { dependencyOf, startAlerts } from './alerts.ts'
+import { wireAppMaintainers } from './apps/maintainers.ts'
 import { wireBudgetAlerts } from './budget-alerts.ts'
 import { asEmployee } from './git-store.ts'
 import { wireMcpAlerts } from './mcp-servers/index.ts'
@@ -120,6 +121,9 @@ export function startWorkers(s: Services): Workers {
   // Dreaming and the review (src/housekeeping): the tick runs even when both are off, for runs started by hand.
   handles.push(startHousekeeping(s))
   handles.push(startDescribeWorker(s.queue, s.attachments, s.describer, log))
+  // Employees that leave come off the apps they maintained; the owners hear of it (src/apps/maintainers.ts).
+  const offApps = wireAppMaintainers(s, alerts)
+  handles.push({ close: async () => offApps() })
   // A runtime MCP server that needs a new sign-in is an alert too (src/mcp-servers/alerts.ts).
   if (alerts) {
     const off = wireMcpAlerts(s, alerts)

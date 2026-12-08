@@ -630,6 +630,20 @@ export const configSchema = z.object({
    */
   ARTIFACTS_PUBLIC_LINKS: bool(false),
   /**
+   * Apps (src/apps, docs/spec.md "Apps"): their domain, each app at `<name>.<APPS_DOMAIN>` (wildcard DNS and a wildcard
+   * certificate, pointed at the preview listener). Without it apps still run, but have no address.
+   */
+  APPS_DOMAIN: optStr.refine((v) => v === undefined || /^[a-z0-9.-]+$/i.test(v), 'must be a domain name'),
+  /** The most apps running at once: starting one more puts the least recently used to sleep (never an always-on one). */
+  APPS_MAX_RUNNING: z.coerce.number().int().min(1).max(1000).default(10),
+  /** A new app's memory limit (MiB) and its minutes without requests before it sleeps. */
+  APPS_MEMORY_MB: z.coerce.number().int().min(64).max(16_384).default(512),
+  APPS_IDLE_MINUTES: z.coerce.number().int().min(1).max(10_080).default(30),
+  /** The image an app runs when it names no image, profile or Dockerfile. */
+  APPS_DEFAULT_IMAGE: z.string().min(1).default('node:22'),
+  /** Apps open to anyone, without signing in. Off by default; with it on, an admin still approves each. */
+  APPS_PUBLIC: bool(false),
+  /**
    * Origins an artifact page may load scripts, styles, fonts and images from (comma-separated, e.g.
    * `https://cdn.jsdelivr.net,https://cdnjs.cloudflare.com`). Default none: artifacts carry their own files, and they
    * never reach the network (no fetch, no WebSocket) whatever this says.
@@ -843,6 +857,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
     metricsToken: c.METRICS_TOKEN ? 'set' : 'unset',
     previews: c.PREVIEW_DOMAIN ? { domain: c.PREVIEW_DOMAIN, port: c.PREVIEW_PORT } : { port: c.PREVIEW_PORT },
     publicShares: c.PREVIEW_PUBLIC_SHARES,
+    apps: { domain: c.APPS_DOMAIN ?? null, maxRunning: c.APPS_MAX_RUNNING, public: c.APPS_PUBLIC },
   }
 }
 

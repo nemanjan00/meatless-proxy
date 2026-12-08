@@ -26,7 +26,7 @@ export const MINI_APPS_SKILL: BuiltinSkill = {
    - slides: a presentation (Markdown, --- between slides, Note: for speaker notes).
    - form: collecting answers (sign-ups, surveys, requests, feedback). Each answer is saved, attributed to who sent it, and wakes this session.
 2. **Your own page** (type html) when a type can't do it: an interactive tool, a tracker, a calculator, a small game. Use the design kit and the runtime (below). Read artifacts.guide { topic: "html" } and { topic: "sdk" } first.
-3. **A server app** in your environment only when it needs a backend: secrets, external APIs, scheduled work, heavy compute. Code in /files, env.up { start, keepAlive }, then env.share. Don't build a server for what a page and its database can do.
+3. **A server app** (apps.deploy) only when it needs a backend: secrets, external APIs, scheduled work, heavy compute. It gets a stable address and sleeps when idle (see Server apps). Don't build a server for what a page and its database can do, and don't keep an environment alive for one.
 
 ## House style (Linear-like)
 
@@ -47,6 +47,18 @@ export const MINI_APPS_SKILL: BuiltinSkill = {
 
 - A new artifact opens for the people where you were asked (the Slack channel's members, the person in a DM, the harness channel). Post one plain link with its title there. People sign in once with Slack.
 - Narrow or widen with artifacts.share ("just for me", the company) only when asked, and only to people who may see what's in it.
+
+## Server apps
+
+- A project is its code, your environment is where you develop it, the app is where it runs. apps.create { name } makes the project (a repository the harness hosts) and the app; git.checkout it, build and run it in env.up (env.share a preview: an environment's /data is its own, never the app's), git.commit and git.push your branch, then apps.deploy { name, ref: <branch>, start, port }. A release is one commit; apps.rollback goes back to an earlier one. source { files: "/apps/<name>" } is only for a throwaway one-off.
+- It runs in its own container at https://<name>.<apps domain>/, listening on 0.0.0.0:$PORT. It sleeps after idleMinutes (30) without requests and wakes on the next one (a few seconds): keep startup fast.
+- State goes in SQLite on /data (DATABASE_URL=sqlite:///data/app.db), in WAL mode: one writer, which fits one container per app. Only /data survives sleeps and releases; never keep data in /app. Read it with apps.sql.
+  - Node: \`const db = new (require('node:sqlite').DatabaseSync)('/data/app.db'); db.exec('PRAGMA journal_mode=WAL')\` (or better-sqlite3).
+  - Python: \`db = sqlite3.connect('/data/app.db'); db.execute('PRAGMA journal_mode=WAL')\`.
+- Secrets by name (secrets: ["STRIPE_KEY"], ones an admin allowed you); never in env or the code. The request's X-Vegan-User header says who is looking.
+- A release that doesn't answer on its port fails and the old one keeps serving: read apps.logs, fix, deploy again.
+- You deploy only apps you maintain; its owner (the person who asked) and admins add maintainers and delete it.
+- Most people open the link from Slack on their phone, so it must be responsive: mobile-first, checked at 390px and on desktop, no horizontal page scroll, tap targets at least 44px, inputs at 16px or more with the right input types, tables scroll in their own box or become cards, nothing only on hover.
 
 ## Before you publish
 

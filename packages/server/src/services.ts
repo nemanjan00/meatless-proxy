@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { createChat, createChatAttachments, type Chat, type ChatAttachments, type ImageDescriber } from '@mp/chat'
 import { createChecklists, type Checklists } from '@mp/checklists'
@@ -20,6 +21,7 @@ import {
 } from '@mp/core'
 import { createDirectory, watchesChannel, type Directory, type Employee } from '@mp/directory'
 import { createEvents, createScheduledTasks, type Events, type MpEvent, type ScheduledTasks } from '@mp/events'
+import { createApps, type Apps } from '@mp/apps'
 import { createArtifacts, type Artifacts } from '@mp/artifacts'
 import { createFiles, directoryStorage, migrateFileRecords, type FileStorage, type FilesService } from '@mp/files'
 import type { GitCache, LocalRepos } from '@mp/git'
@@ -78,6 +80,8 @@ import {
 import { createFeedback, type FeedbackService } from './feedback/index.ts'
 import { defineSshFields, ensureSshKey, sshPrivateKey } from './ssh.ts'
 import { envSecretValues } from './env-secrets.ts'
+import { appSecretResolver } from './apps/secrets.ts'
+import { gitSourceReader } from './apps/source.ts'
 import { routerKeeps, routerToolset } from './provision.ts'
 import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_ROLE, ASSISTANT_TOOL_PATTERN, ASSISTANT_TOOLSET } from './assistant/constants.ts'
 import { createWantsFallback } from './integrations/fallback.ts'
@@ -239,6 +243,8 @@ export interface Services {
   previewShares: PreviewShares
   /** Shareable artifacts (docs/spec.md#artifacts): their versions' bytes on the files volume, under `artifacts/`. */
   artifacts: Artifacts
+  /** Apps (docs/spec.md "Apps"): deployed server apps with a stable address, releases and scale-to-zero (src/apps). */
+  apps: Apps
   /** Postgres pool, when the store is Postgres. */
   pool: pg.Pool | null
   /** The employee's router session, or the default router. */
@@ -436,6 +442,33 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     publicLinks: config.ARTIFACTS_PUBLIC_LINKS,
     limits: { maxBytes: config.ARTIFACT_MAX_BYTES },
     ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
+  })
+  // Apps: release snapshots on the files volume under `apps/`, a container each while they run (src/apps).
+  const apps = createApps({
+    records,
+    storage: fileStorage,
+    files,
+    runtime: containers,
+    clock,
+    bus,
+    logger: logger.child({ component: 'apps' }),
+    config: {
+      ...(config.APPS_DOMAIN ? { domain: config.APPS_DOMAIN.toLowerCase() } : {}),
+      scheme: config.PUBLIC_URL?.startsWith('http:') ? 'http' : 'https',
+      maxRunning: config.APPS_MAX_RUNNING,
+      memoryMb: config.APPS_MEMORY_MB,
+      idleMinutes: config.APPS_IDLE_MINUTES,
+      publicApps: config.APPS_PUBLIC,
+      defaultImage: config.APPS_DEFAULT_IMAGE,
+      instanceId: `${hostname()}-${process.pid}-${randomBytes(3).toString('hex')}`,
+    },
+    readGit: gitSourceReader({
+      git,
+      directory,
+      worktreesRoot: config.WORKTREES_DIR,
+      sshKeyFor: async (employeeId) => (await sshPrivateKey({ secrets }, employeeId)) ?? undefined,
+    }),
+    secretValues: appSecretResolver({ directory, secrets, logger: logger.child({ component: 'apps' }) }),
   })
   // Set once vision is known (below); `upload` mode queues a describe job per posted image.
   let describer: ImageDescriber | null = null
@@ -917,6 +950,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     feedback,
     previewShares,
     artifacts,
+    apps,
     pool,
     routerSessionFor,
     toolListsFor,
@@ -953,6 +987,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       usage,
       attachments,
       artifacts,
+      apps,
       artifactCdns: config.ARTIFACT_CDNS,
       vision: { enabled: vision.enabled, maxSide: vision.maxSide, maxBytes: vision.maxBytes },
       describer,

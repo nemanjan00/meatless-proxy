@@ -71,6 +71,16 @@ const HOP_BY_HOP = new Set([
 /** Request headers a preview never sees: credentials for the harness, and the harness's own CSRF header. */
 const STRIPPED_REQUEST = new Set(['authorization', 'cookie', 'host', 'x-mp-csrf', 'forwarded'])
 
+/**
+ * Requests for other hosts the listener serves (apps, src/apps): checked before anything else, so a host it handles
+ * never reaches the previews, desktops or artifacts.
+ */
+export interface HostHandler {
+  matches(host: string): boolean
+  request(req: IncomingMessage, res: ServerResponse): Promise<void>
+  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>
+}
+
 export interface PreviewProxyDeps {
   mode: PreviewMode
   signer: PreviewSigner
@@ -81,6 +91,8 @@ export interface PreviewProxyDeps {
    * src/artifacts). Each returns true when it answered.
    */
   reserved?: ((req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>)[]
+  /** Hosts served by someone else (apps): their requests and sockets go there. */
+  hosts?: HostHandler[]
   directory: Pick<Directory, 'contacts'>
   logger: Logger
   now: () => number
@@ -609,6 +621,8 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
+    const other = deps.hosts?.find((h) => h.matches(hostOf(req)))
+    if (other) return other.request(req, res)
     const url = new URL(req.url ?? '/', 'http://preview.invalid')
     // A service worker controls every page under its scope on its origin. In port mode one origin serves every
     // preview, desktop and artifact, so one app's worker would see (and could answer for) all of them, tokens and
@@ -643,6 +657,8 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
 
   /** WebSocket (and other) upgrades, e.g. a dev server's hot reload. */
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
+    const other = deps.hosts?.find((h) => h.matches(hostOf(req)))
+    if (other) return other.upgrade(req, socket, head)
     socket.on('error', () => socket.destroy())
     tunnels.add(socket)
     socket.on('close', () => tunnels.delete(socket))

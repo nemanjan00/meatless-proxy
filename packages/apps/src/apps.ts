@@ -39,6 +39,7 @@ import {
   type AppReleaseData,
   type AppSharing,
   type AppSource,
+  APP_LINK_ROLES,
   appReleaseSchema,
   appSchema,
 } from './schema.ts'
@@ -85,6 +86,8 @@ export interface AppsConfig {
   maxBytes: number
   /** The image an app runs without an image, profile or Dockerfile. */
   defaultImage: string
+  /** The image of the short-lived helpers that read an app's disk (`sql`, `backup`): it needs python3. */
+  helperImage: string
 }
 
 export const DEFAULT_APPS_CONFIG: AppsConfig = {
@@ -101,6 +104,7 @@ export const DEFAULT_APPS_CONFIG: AppsConfig = {
   maxFiles: 5000,
   maxBytes: 200 * 1024 * 1024,
   defaultImage: 'node:22',
+  helperImage: 'python:3.12-alpine',
 }
 
 export interface AppsDeps {
@@ -121,9 +125,9 @@ export interface AppsDeps {
     repo: string
     ref?: string
     path?: string
-  }): Promise<{ commit: string; files: SnapshotFile[] }>
+  }): Promise<{ commit: string; subject?: string; author?: string; files: SnapshotFile[] }>
   /**
-   * The values of an app's secrets, resolved each time a container starts (the owner employee's allowed secrets).
+   * The values of an app's secrets, resolved each time a container starts (its `runAs` employee's allowed secrets).
    * Throws for a name that isn't allowed or set. Values are never stored.
    */
   secretValues?(names: string[], app: App): Promise<Record<string, string>>
@@ -133,14 +137,33 @@ export interface AppsDeps {
   sleep?(ms: number): Promise<void>
 }
 
+/** A new app, without a release yet (`apps.create`, or the first `deploy`). */
+export interface CreateInput {
+  name: string
+  /** The employee building it: its first maintainer. */
+  employeeId: string
+  description?: string
+  /** The person accountable for it (default: whoever asked). */
+  ownerContactId?: string
+  projectId?: string
+  deployBranch?: string
+  source?: AppSource
+  /** A new app's first audience: where it was asked. */
+  sharing?: Partial<AppSharing>
+  sessionId?: string
+  actor?: Actor
+}
+
 export interface DeployInput {
   name: string
-  /** The employee deploying: owns a new app; only it (or an admin) deploys an existing one. */
+  /** The employee deploying: the first maintainer of a new app; one of its maintainers for an existing one. */
   employeeId: string
-  /** An admin deploying from the API (may deploy any app). */
-  admin?: boolean
+  /** A person deploying from the API: an admin or the app's owner (`employeeId` is then the app's `runAs`). */
+  person?: { contactId: string; admin?: boolean }
   description?: string
   source?: AppSource
+  /** For a repository source: the branch, tag or commit to deploy now (the source keeps the rest). */
+  ref?: string
   image?: string
   profile?: string
   dockerfile?: string
@@ -155,12 +178,14 @@ export interface DeployInput {
   network?: AppNetwork
   /** A new app's first audience: where it was asked. */
   sharing?: Partial<AppSharing>
-  requesterId?: string
+  /** A new app's owner (default: none, admins manage it). */
+  ownerContactId?: string
+  projectId?: string
+  deployBranch?: string
   sessionId?: string
   runId?: string
   /** The tool call deploying: the same call retried returns the release it made. */
   callKey?: string
-  by: Ref
   actor?: Actor
 }
 
@@ -187,20 +212,115 @@ export interface SharingChange {
   remove?: Partial<AppSharing>
 }
 
-/** Who acts: an employee (with `admin` never set), or a person (an admin, or the person the app was made for). */
+/** Who acts: an employee (a maintainer operates it), or a person (an admin or the owner manages it). */
 export interface AppActor {
   ref: Ref
   admin?: boolean
 }
 
+/** `apps.sql`: one read-only statement against an SQLite file on the app's disk. */
+export interface SqlQuery {
+  query: string
+  params?: (string | number | boolean | null)[]
+  /** A file on the disk, relative to /data. Default `app.db`. */
+  file?: string
+  maxRows?: number
+}
+
+export interface SqlResult {
+  columns: string[]
+  rows: (string | number | null)[][]
+  truncated: boolean
+}
+
+/** Caps of `apps.sql`. */
+export const SQL_LIMITS = { maxRows: 500, maxBytes: 256 * 1024, timeoutMs: 5000, maxQueryChars: 10_000, maxParams: 100 }
+
+/**
+ * The helper that runs one query (python3, in a short-lived container with the app's disk): opened read-only
+ * (`mode=ro`, else `query_only`), an authorizer that allows only reading (no writes, ATTACH or PRAGMA), one statement,
+ * a time limit, and caps on rows and bytes. Prints `{ columns, rows, truncated }` or `{ error }` as JSON.
+ */
+export const SQL_SCRIPT = `import sqlite3, json, sys, time, os
+db, q, params = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+max_rows, max_bytes, timeout_ms = int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
+if not os.path.isfile(db):
+    print(json.dumps({"error": "there is no database at " + db})); sys.exit(0)
+try:
+    con = sqlite3.connect("file:" + db + "?mode=ro", uri=True, timeout=timeout_ms / 1000)
+    con.execute("select count(*) from sqlite_master").fetchone()
+except sqlite3.Error:
+    con = sqlite3.connect(db, timeout=timeout_ms / 1000)
+con.execute("PRAGMA query_only = ON")
+ok = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, getattr(sqlite3, "SQLITE_RECURSIVE", 33)}
+con.set_authorizer(lambda action, a, b, d, s: sqlite3.SQLITE_OK if action in ok else sqlite3.SQLITE_DENY)
+deadline = time.monotonic() + timeout_ms / 1000
+con.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 1000)
+def cell(x):
+    if x is None or isinstance(x, (int, float, str)): return x
+    if isinstance(x, (bytes, bytearray)): return "<%d bytes>" % len(x)
+    return str(x)
+try:
+    cur = con.execute(q, params)
+    cols = [c[0] for c in (cur.description or [])]
+    rows, size, cut = [], 0, False
+    for r in cur:
+        row = [cell(x) for x in r]
+        size += len(json.dumps(row))
+        if len(rows) >= max_rows or size > max_bytes:
+            cut = True
+            break
+        rows.append(row)
+    print(json.dumps({"columns": cols, "rows": rows, "truncated": cut}))
+except Exception as e:
+    print(json.dumps({"error": str(e)}))
+`
+
+/** Where the backup helper puts its copy in the helper container. */
+const BACKUP_DIR = '/tmp/mp-backup'
+
+/**
+ * The backup helper (python3, with the app's disk at /data): each SQLite database through SQLite's online backup (a
+ * consistent copy even while the app writes; its -wal and -shm files are left out), every other regular file as it is.
+ * Prints the list of what it copied.
+ */
+export const BACKUP_SCRIPT = `import sqlite3, os, shutil, json
+src, out = "/data", "${BACKUP_DIR}"
+shutil.rmtree(out, ignore_errors=True)
+os.makedirs(out)
+done = []
+for root, dirs, files in os.walk(src):
+    for f in sorted(files):
+        p = os.path.join(root, f)
+        rel = os.path.relpath(p, src)
+        if os.path.islink(p) or not os.path.isfile(p) or rel.endswith(("-wal", "-shm", "-journal")):
+            continue
+        dst = os.path.join(out, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(p, "rb") as fh:
+            head = fh.read(16)
+        if head == b"SQLite format 3\\x00":
+            s = sqlite3.connect(p, timeout=30)
+            d = sqlite3.connect(dst)
+            s.backup(d)
+            d.close()
+            s.close()
+            done.append([rel, "sqlite"])
+        else:
+            shutil.copy2(p, dst)
+            done.append([rel, "file"])
+print(json.dumps(done))
+`
+
 export interface Apps {
   readonly config: AppsConfig
+  create(input: CreateInput): Promise<App>
   deploy(input: DeployInput): Promise<DeployResult>
   get(id: string): Promise<App | null>
   require(id: string): Promise<App>
   /** An app by name (or id). */
   byName(name: string): Promise<App | null>
-  list(q?: { ownerEmployeeId?: string; text?: string }): Promise<App[]>
+  list(q?: { ownerContactId?: string; maintainer?: string; projectId?: string; status?: string; text?: string }): Promise<App[]>
   /** Newest first. */
   releases(appId: string): Promise<AppRelease[]>
   release(appId: string, version: number): Promise<AppRelease>
@@ -227,6 +347,16 @@ export interface Apps {
   /** The current container's output (masked), or a release's log. */
   logs(appId: string, o?: { version?: number; lines?: number }): Promise<{ text: string; live: boolean; version?: number }>
   delete(appId: string, by: AppActor): Promise<void>
+  /** Changes who owns and maintains it (admins and the owner). */
+  setPeople(appId: string, p: { ownerContactId?: string | null; maintainers?: string[] }, by: AppActor): Promise<App>
+  /** An employee left: off every app's maintainers. Returns the apps it was on (their owners should hear of it). */
+  dropMaintainer(employeeId: string): Promise<App[]>
+  /** Runs one read-only query against an app's SQLite database on its disk (works while it sleeps). */
+  sql(appId: string, q: SqlQuery, by: AppActor): Promise<SqlResult>
+  /** A consistent copy of an app's disk: SQLite databases through the online backup, other files as they are. */
+  backup(appId: string): Promise<FileEntry[]>
+  /** Whether this actor operates the app (deploy, rollback, restart, logs, settings, sql): admins, the owner, maintainers. */
+  mayOperate(a: App, by: AppActor): boolean
   /**
    * One round of upkeep (where the workers run, every minute): containers that died (a host reboot) are marked
    * sleeping, idle apps sleep, always-on apps start, stuck claims and orphaned containers are cleaned up.
@@ -243,7 +373,9 @@ const uniq = (xs: string[]) => [...new Set(xs)]
 const strs = (x: unknown) => (Array.isArray(x) ? uniq(x.filter((i): i is string => typeof i === 'string' && !!i)) : [])
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 /** Variables the harness sets: an app can't replace them. */
-const RESERVED_ENV = new Set(['PORT', 'DATA_DIR', 'APP_URL', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'])
+const RESERVED_ENV = new Set(['PORT', 'APP_URL', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'])
+/** Where an app keeps its state by default: SQLite on its disk (overridable with env). */
+export const DEFAULT_DATABASE_URL = 'sqlite:///data/app.db'
 const SECRET_NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/
 const releaseKey = (appId: string, n: number) => `${appId}:${n}`
 const volumeOf = (appId: string) => `app-${appId.toLowerCase().replace(/[^a-z0-9_.-]/g, '')}`.slice(0, 63)
@@ -440,11 +572,35 @@ export function createApps(deps: AppsDeps): Apps {
     return rt
   }
 
+  /** Admins and the owner manage an app; its maintainer employees operate it; nobody else does either. */
   const isManager = (a: App, by: AppActor) =>
-    !!by.admin || (by.ref.kind === 'contact' && !!a.data.requesterId && a.data.requesterId === by.ref.id)
-  const isOwnerOrAdmin = (a: App, by: AppActor) =>
-    !!by.admin || (by.ref.kind === 'employee' && by.ref.id === a.data.ownerEmployeeId)
-  const mayOperate = (a: App, by: AppActor) => isManager(a, by) || isOwnerOrAdmin(a, by)
+    !!by.admin || (by.ref.kind === 'contact' && !!a.data.ownerContactId && a.data.ownerContactId === by.ref.id)
+  const isMaintainer = (a: App, by: AppActor) => by.ref.kind === 'employee' && a.data.maintainers.includes(by.ref.id)
+  const mayOperate = (a: App, by: AppActor) => isManager(a, by) || isMaintainer(a, by)
+  const notOperator = (a: App, what: string) =>
+    new DeniedError(
+      `only its maintainers, its owner and admins ${what} ${a.data.name}${a.data.maintainers.length ? '' : ' (it has no maintainers: its owner adds one)'}`,
+    )
+
+  /** The owner, maintainer and project links of an app, made to match its fields (records, not tables). */
+  async function syncLinks(a: App) {
+    const from = { kind: 'app', id: a.id }
+    const want = [
+      ...(a.data.ownerContactId ? [{ kind: 'contact', id: a.data.ownerContactId, role: APP_LINK_ROLES.owner }] : []),
+      ...a.data.maintainers.map((id) => ({ kind: 'employee', id, role: APP_LINK_ROLES.maintainer })),
+      ...(a.data.projectId ? [{ kind: 'project', id: a.data.projectId, role: APP_LINK_ROLES.project }] : []),
+    ]
+    const roles = Object.values(APP_LINK_ROLES)
+    const have = await records.links({ from, role: roles })
+    for (const l of have)
+      if (!want.some((w) => w.role === l.role && w.id === l.to.id))
+        await records.unlink(from, l.to, l.role).catch((e) => log.warn('could not unlink', { appId: a.id, err: errorMessage(e) }))
+    for (const w of want)
+      if (!have.some((l) => l.role === w.role && l.to.id === w.id))
+        await records
+          .link(from, { kind: w.kind, id: w.id }, w.role)
+          .catch((e) => log.warn('could not link an app', { appId: a.id, to: w.id, err: errorMessage(e) }))
+  }
 
   // ── Snapshots ────────────────────────────────────────────────────────────
 
@@ -481,11 +637,11 @@ export function createApps(deps: AppsDeps): Apps {
     return out
   }
 
-  async function snapshot(app: Pick<AppData, 'ownerEmployeeId'>, source: AppSource) {
-    if ('files' in source) return { files: await readFilesSource(app.ownerEmployeeId, source.files) }
+  async function snapshot(app: Pick<AppData, 'runAs'>, source: AppSource) {
+    if ('files' in source) return { files: await readFilesSource(app.runAs, source.files) }
     if (!deps.readGit) throw new UnavailableError('repository sources are not available here: deploy from your files')
     const r = await deps.readGit({
-      employeeId: app.ownerEmployeeId,
+      employeeId: app.runAs,
       repo: source.repo,
       ...(source.ref ? { ref: source.ref } : {}),
       ...(source.path ? { path: source.path } : {}),
@@ -547,17 +703,19 @@ export function createApps(deps: AppsDeps): Apps {
       ...(build ? { build } : { image: rel.data.image ?? config.defaultImage }),
       ...(build ? {} : { workdir: APP_DIR }),
       env: {
+        // SQLite on its disk by default: both overridable by its own variables.
+        DATA_DIR: APP_DATA_DIR,
+        DATABASE_URL: DEFAULT_DATABASE_URL,
         ...app.data.env,
         ...secretValues,
         PORT: String(rel.data.port),
-        DATA_DIR: APP_DATA_DIR,
         ...(url ? { APP_URL: url } : {}),
       },
       limits: { memoryMb: app.data.limits.memoryMb, cpus: app.data.limits.cpus, pids: 1024 },
       expose: [rel.data.port],
       persistentVolumes: [{ name: volumeOf(app.id), containerPath: APP_DATA_DIR }],
       ...networkSpec(app.data.network),
-      labels: { 'mp.app': app.id, 'mp.release': rel.id, 'mp.employee': app.data.ownerEmployeeId },
+      labels: { 'mp.app': app.id, 'mp.release': rel.id, 'mp.employee': app.data.runAs },
     }
     const info = await runtime.createEnv(spec)
     const logs = async () => maskSecrets(await startLogs(runtime, info.id, 200).catch(() => ''), secretValues).slice(-LOG_CHARS)
@@ -697,17 +855,89 @@ export function createApps(deps: AppsDeps): Apps {
     })
   }
 
+  /**
+   * A short-lived helper container with the app's disk at /data (no network, small limits), for `sql` and `backup`:
+   * it works whether the app runs or sleeps (a named volume can be mounted twice). Always removed afterwards.
+   */
+  async function withHelper<T>(app: App, fn: (runtime: ContainerRuntime, envId: string) => Promise<T>): Promise<T> {
+    const runtime = needRuntime()
+    const info = await runtime.createEnv({
+      name: `apphelper-${app.data.name}-${randomBytes(3).toString('hex')}`,
+      image: config.helperImage,
+      limits: { memoryMb: 256, cpus: 0.5, pids: 64 },
+      persistentVolumes: [{ name: volumeOf(app.id), containerPath: APP_DATA_DIR }],
+      labels: { 'mp.app-helper': app.id },
+    })
+    try {
+      return await fn(runtime, info.id)
+    } finally {
+      await destroy(info.id)
+    }
+  }
+
   const service: Apps = {
     config,
+
+    async create(input) {
+      const nameProblem = invalidAppName(input.name)
+      if (nameProblem) throw new ValidationError(nameProblem)
+      if (input.source !== undefined) {
+        const bad = invalidSource(input.source)
+        if (bad) throw new ValidationError(bad)
+      }
+      if (input.deployBranch !== undefined && !/^[A-Za-z0-9._/-]{1,200}$/.test(input.deployBranch))
+        throw new ValidationError('deployBranch is a branch name')
+      const now = clock.iso()
+      const source: AppSource = input.source ?? (input.projectId ? { repo: input.projectId } : { files: `/apps/${input.name}` })
+      const data: AppData = {
+        name: input.name,
+        ...(input.description ? { description: input.description.slice(0, 500) } : {}),
+        ...(input.ownerContactId ? { ownerContactId: input.ownerContactId } : {}),
+        maintainers: [input.employeeId],
+        ...(input.projectId ? { projectId: input.projectId } : {}),
+        ...(input.deployBranch ? { deployBranch: input.deployBranch } : {}),
+        runAs: input.employeeId,
+        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+        source,
+        start: 'npm start',
+        port: 3000,
+        env: {},
+        secrets: [],
+        limits: { memoryMb: config.memoryMb, cpus: config.cpus },
+        idleMinutes: config.idleMinutes,
+        alwaysOn: false,
+        network: { kind: 'none' },
+        sharing: sharingOf(input.sharing),
+        status: 'new',
+        version: 0,
+        createdAt: now,
+        updatedAt: now,
+      }
+      let app: App
+      try {
+        app = await records.create<AppData>('app', clean(data), {
+          key: input.name,
+          ...(input.actor ? { actor: input.actor } : {}),
+        })
+      } catch (e) {
+        if (isMpError(e, 'conflict')) throw new ConflictError(`there is already an app called ${input.name}: pick another name`)
+        throw e
+      }
+      await syncLinks(app)
+      changed(app, 'created')
+      log.info('app created', { appId: app.id, name: app.data.name })
+      return app
+    },
 
     async deploy(input) {
       const again = await findByCallKey(input.callKey)
       if (again) return again
-      const nameProblem = invalidAppName(input.name)
+      const by: AppActor = input.person
+        ? { ref: { kind: 'contact', id: input.person.contactId }, ...(input.person.admin ? { admin: true } : {}) }
+        : { ref: { kind: 'employee', id: input.employeeId } }
       const existing = await records.getByKey<AppData>('app', String(input.name))
-      if (!existing && nameProblem) throw new ValidationError(nameProblem)
-      if (existing && !(input.admin || existing.data.ownerEmployeeId === input.employeeId))
-        throw new DeniedError(`${input.name} is another employee's app: pick another name`)
+      if (existing && !mayOperate(existing, by)) throw notOperator(existing, 'deploy')
+      if (!existing && input.person) throw new NotFoundError('app', input.name)
       if (input.source !== undefined) {
         const bad = invalidSource(input.source)
         if (bad) throw new ValidationError(bad)
@@ -717,6 +947,10 @@ export function createApps(deps: AppsDeps): Apps {
       const port = input.port !== undefined ? checkPort(input.port) : undefined
       const healthPath = input.healthPath !== undefined ? checkHealthPath(input.healthPath) : undefined
       const idleMinutes = input.idleMinutes !== undefined ? checkIdle(input.idleMinutes) : undefined
+      const limits =
+        input.limits !== undefined
+          ? checkLimits(input.limits, existing?.data.limits ?? { memoryMb: config.memoryMb, cpus: config.cpus })
+          : undefined
       if (input.start !== undefined) {
         const bad = invalidStart([input.start])
         if (bad.length) throw new ValidationError(bad[0]!.replace('each start command', 'start'))
@@ -726,49 +960,33 @@ export function createApps(deps: AppsDeps): Apps {
         (typeof input.dockerfile !== 'string' || input.dockerfile.includes('..') || input.dockerfile.startsWith('/'))
       )
         throw new ValidationError('dockerfile is a path in the source, e.g. Dockerfile')
-      const now = clock.iso()
       let app: App
       if (!existing) {
-        if (!input.source) throw new ValidationError('a new app needs a source: { files: "/apps/<name>" } or { repo, ref }')
+        if (!input.source && !input.projectId)
+          throw new ValidationError(
+            'a new app needs a source: a project ({ repo: <project id>, ref }) or { files: "/apps/<name>" }',
+          )
         if (!input.start) throw new ValidationError('a new app needs start: the command that serves it, e.g. "node server.js"')
-        const data: AppData = {
-          name: input.name,
-          ...(input.description ? { description: input.description.slice(0, 500) } : {}),
-          ownerEmployeeId: input.employeeId,
-          ...(input.requesterId ? { requesterId: input.requesterId } : {}),
-          ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-          source: input.source,
-          ...(input.image ? { image: input.image } : {}),
-          ...(input.profile ? { profile: input.profile } : {}),
-          ...(input.dockerfile ? { dockerfile: input.dockerfile } : {}),
-          start: input.start,
-          port: port ?? 3000,
-          ...(healthPath ? { healthPath } : {}),
-          env: env ?? {},
-          secrets: secrets ?? [],
-          limits: checkLimits(input.limits, { memoryMb: config.memoryMb, cpus: config.cpus }),
-          idleMinutes: idleMinutes ?? config.idleMinutes,
-          alwaysOn: false,
-          network: input.network ?? { kind: 'none' },
-          sharing: sharingOf(input.sharing),
-          status: 'deploying',
-          version: 0,
-          createdAt: now,
-          updatedAt: now,
-        }
         try {
-          app = await records.create<AppData>('app', clean(data), {
-            key: input.name,
+          app = await service.create({
+            name: input.name,
+            employeeId: input.employeeId,
+            ...(input.description ? { description: input.description } : {}),
+            ...(input.ownerContactId ? { ownerContactId: input.ownerContactId } : {}),
+            ...(input.projectId ? { projectId: input.projectId } : {}),
+            ...(input.deployBranch ? { deployBranch: input.deployBranch } : {}),
+            ...(input.source ? { source: input.source } : {}),
+            ...(input.sharing ? { sharing: input.sharing } : {}),
+            ...(input.sessionId ? { sessionId: input.sessionId } : {}),
             ...(input.actor ? { actor: input.actor } : {}),
           })
         } catch (e) {
-          if (!isMpError(e, 'conflict')) throw e
-          return service.deploy(input) // made at the same moment: deploy to it (or be refused) as an existing app
+          // Made at the same moment: deploy to it (or be refused) as an existing app.
+          if (isMpError(e, 'conflict') && (await records.getByKey<AppData>('app', input.name))) return service.deploy(input)
+          throw e
         }
-        changed(app, 'created')
-      } else {
-        app = existing
-      }
+      } else app = existing
+      const now = clock.iso()
       // The release's settings: what was given, else what the app has.
       const releaseId = newId('apr', clock.now())
       await claimDeploy(app.id, releaseId)
@@ -777,31 +995,34 @@ export function createApps(deps: AppsDeps): Apps {
         app = await put(
           app.id,
           (d) => {
-            if (existing) {
-              if (input.source) d.source = input.source
-              if (input.image !== undefined) {
-                d.image = input.image
-                delete d.dockerfile
-              }
-              if (input.profile !== undefined) d.profile = input.profile
-              if (input.dockerfile !== undefined) {
-                d.dockerfile = input.dockerfile
-                delete d.image
-              }
-              if (input.start) d.start = input.start
-              if (port !== undefined) d.port = port
-              if (input.healthPath !== undefined) {
-                if (healthPath) d.healthPath = healthPath
-                else delete d.healthPath
-              }
-              if (env) d.env = env
-              if (secrets) d.secrets = secrets
-              if (idleMinutes !== undefined) d.idleMinutes = idleMinutes
-              if (input.limits) d.limits = checkLimits(input.limits, d.limits)
-              if (input.network) d.network = input.network
-              if (input.description) d.description = input.description.slice(0, 500)
+            if (input.source) d.source = input.source
+            else if (input.ref !== undefined && 'repo' in d.source) d.source = { ...d.source, ref: input.ref }
+            if (input.image !== undefined) {
+              d.image = input.image
+              delete d.dockerfile
             }
+            if (input.profile !== undefined) d.profile = input.profile
+            if (input.dockerfile !== undefined) {
+              d.dockerfile = input.dockerfile
+              delete d.image
+            }
+            if (input.start) d.start = input.start
+            if (port !== undefined) d.port = port
+            if (input.healthPath !== undefined) {
+              if (healthPath) d.healthPath = healthPath
+              else delete d.healthPath
+            }
+            if (env) d.env = env
+            if (secrets) d.secrets = secrets
+            if (idleMinutes !== undefined) d.idleMinutes = idleMinutes
+            if (limits) d.limits = limits
+            if (input.network) d.network = input.network
+            if (input.description) d.description = input.description.slice(0, 500)
+            if (input.deployBranch !== undefined) d.deployBranch = input.deployBranch
+            // An employee deploying: its network and secrets are what the app runs with from now on.
+            if (!input.person) d.runAs = input.employeeId
             d.version += 1
+            if (d.status === 'new') d.status = 'deploying'
             return d
           },
           input.actor,
@@ -820,7 +1041,7 @@ export function createApps(deps: AppsDeps): Apps {
             start: app.data.start,
             port: app.data.port,
             ...(app.data.healthPath ? { healthPath: app.data.healthPath } : {}),
-            createdBy: input.by,
+            createdBy: input.person ? by.ref : { kind: 'employee', id: input.employeeId },
             ...(input.sessionId ? { sessionId: input.sessionId } : {}),
             ...(input.runId ? { runId: input.runId } : {}),
             ...(input.callKey ? { callKey: input.callKey } : {}),
@@ -845,6 +1066,8 @@ export function createApps(deps: AppsDeps): Apps {
         await storeSnapshot(app.id, rel.id, snap.files)
         rel = await setRelease(rel.id, {
           ...('commit' in snap && snap.commit ? { commit: snap.commit } : {}),
+          ...('subject' in snap && snap.subject ? { commitSubject: String(snap.subject).slice(0, 300) } : {}),
+          ...('author' in snap && snap.author ? { commitAuthor: String(snap.author).slice(0, 200) } : {}),
           snapshot: snapshotHash(snap.files),
           files: snap.files.length,
           size: snap.files.reduce((n, f) => n + f.bytes.length, 0),
@@ -871,22 +1094,26 @@ export function createApps(deps: AppsDeps): Apps {
     byName: async (name) => (await records.getByKey<AppData>('app', name)) ?? (await records.get<AppData>('app', name)),
 
     async list(q = {}) {
+      const where: Record<string, string> = {}
+      if (q.ownerContactId) where.ownerContactId = q.ownerContactId
+      if (q.projectId) where.projectId = q.projectId
+      if (q.status) where.status = q.status
       const page = await records.query<AppData>('app', {
-        ...(q.ownerEmployeeId ? { where: { ownerEmployeeId: q.ownerEmployeeId } } : {}),
+        ...(Object.keys(where).length ? { where } : {}),
         ...(q.text ? { text: q.text } : {}),
         orderBy: { field: 'updatedAt', dir: 'desc' },
         limit: 1000,
       })
-      return page.items
+      return q.maintainer ? page.items.filter((a) => a.data.maintainers.includes(q.maintainer!)) : page.items
     },
 
     async releases(appId) {
       const page = await records.query<AppReleaseData>('app_release', {
         where: { appId },
-        orderBy: { field: 'version', dir: 'desc' },
         limit: 1000,
       })
-      return page.items
+      // Newest first by release number (a record's own `version` is its revision, not the release).
+      return page.items.sort((a, b) => b.data.version - a.data.version)
     },
 
     async release(appId, version) {
@@ -897,7 +1124,7 @@ export function createApps(deps: AppsDeps): Apps {
 
     async rollback(appId, version, by) {
       const app = await requireApp(appId)
-      if (!mayOperate(app, by)) throw new DeniedError('only admins, the person it was made for and its employee roll an app back')
+      if (!mayOperate(app, by)) throw notOperator(app, 'roll back')
       const rel = await service.release(app.id, version)
       if (rel.id === app.data.currentReleaseId) throw new ValidationError(`release ${version} is already the one serving`)
       if (rel.data.status !== 'previous' && rel.data.status !== 'ready')
@@ -908,7 +1135,7 @@ export function createApps(deps: AppsDeps): Apps {
 
     async restart(appId, by) {
       const app = await requireApp(appId)
-      if (!mayOperate(app, by)) throw new DeniedError('only admins, the person it was made for and its employee restart an app')
+      if (!mayOperate(app, by)) throw notOperator(app, 'restart')
       if (!app.data.currentReleaseId) throw new ValidationError(`${app.data.name} has no release that works: deploy one`)
       if (app.data.status !== 'running') return service.wake(app.id)
       const rel = await records.require<AppReleaseData>('app_release', app.data.currentReleaseId)
@@ -975,7 +1202,7 @@ export function createApps(deps: AppsDeps): Apps {
 
     async settings(appId, s, by) {
       const app = await requireApp(appId)
-      if (!mayOperate(app, by)) throw new DeniedError('only admins, the person it was made for and its employee change an app')
+      if (!mayOperate(app, by)) throw notOperator(app, 'change')
       if (s.alwaysOn !== undefined && !by.admin) throw new DeniedError('only admins keep an app always on')
       const env = s.env !== undefined ? checkEnv(s.env) : undefined
       const secrets = s.secrets !== undefined ? checkSecrets(s.secrets) : undefined
@@ -1000,7 +1227,7 @@ export function createApps(deps: AppsDeps): Apps {
 
     async share(appId, change, by) {
       const app = await requireApp(appId)
-      if (!mayOperate(app, by)) throw new DeniedError('only admins, the person it was made for and its employee share an app')
+      if (!mayOperate(app, by)) throw notOperator(app, 'share')
       const next = await put(appId, (d) => {
         const add = sharingOf(change.add)
         const rm = sharingOf(change.remove)
@@ -1022,7 +1249,7 @@ export function createApps(deps: AppsDeps): Apps {
 
     async setSharing(appId, next, by) {
       const app = await requireApp(appId)
-      if (!mayOperate(app, by)) throw new DeniedError('only admins, the person it was made for and its employee share an app')
+      if (!mayOperate(app, by)) throw notOperator(app, 'share')
       const out = await put(appId, (d) => ({ ...d, sharing: sharingOf(next) }))
       changed(out, 'sharing')
       return out
@@ -1032,7 +1259,7 @@ export function createApps(deps: AppsDeps): Apps {
       if (!config.publicApps)
         throw new DeniedError('public apps are off in this deployment (APPS_PUBLIC): share with people, a channel or the company')
       const app = await requireApp(appId)
-      if (!mayOperate(app, by)) throw new DeniedError('only admins, the person it was made for and its employee ask for that')
+      if (!mayOperate(app, by)) throw notOperator(app, 'ask that for')
       const out = await put(appId, (d) => {
         d.public = { ...(d.public ?? {}), requestedAt: clock.iso(), requestedBy: by.ref }
         if (by.admin && by.ref.kind === 'contact') {
@@ -1057,7 +1284,7 @@ export function createApps(deps: AppsDeps): Apps {
 
     async revokePublic(appId, by) {
       const app = await requireApp(appId)
-      if (!mayOperate(app, by)) throw new DeniedError('only admins, the person it was made for and its employee change that')
+      if (!mayOperate(app, by)) throw notOperator(app, 'change')
       const out = await put(appId, (d) => {
         delete d.public
         return d
@@ -1084,7 +1311,7 @@ export function createApps(deps: AppsDeps): Apps {
 
     async delete(appId, by) {
       const app = await requireApp(appId)
-      if (!isOwnerOrAdmin(app, by)) throw new DeniedError('only admins and the employee that deployed it delete an app')
+      if (!isManager(app, by)) throw new DeniedError(`only its owner and admins delete ${app.data.name}`)
       if (rt) {
         for (const e of await rt.listEnvs({ 'mp.app': app.id })) await destroy(e.id)
         if (app.data.envId) await destroy(app.data.envId)
@@ -1094,11 +1321,131 @@ export function createApps(deps: AppsDeps): Apps {
       }
       await storage.delete(APPS_OWNER, `/${app.id}`, { recursive: true }).catch(() => undefined)
       for (const r of await service.releases(app.id)) await records.delete('app_release', r.id)
-      await records.delete('app', app.id, by.ref.kind === 'contact' ? { actor: { type: 'contact', id: by.ref.id } } : {})
+      await records.delete('app', app.id, {
+        cascade: true,
+        ...(by.ref.kind === 'contact' ? { actor: { type: 'contact', id: by.ref.id } } : {}),
+      })
       seen.delete(app.id)
       changed(app, 'deleted')
       log.info('app deleted', { appId: app.id, name: app.data.name })
     },
+
+    async setPeople(appId, p, by) {
+      const app = await requireApp(appId)
+      if (!isManager(app, by)) throw new DeniedError(`only its owner and admins change who owns and maintains ${app.data.name}`)
+      if (p.ownerContactId !== undefined && p.ownerContactId !== app.data.ownerContactId && !by.admin)
+        throw new DeniedError('only admins give an app another owner')
+      if (
+        p.maintainers !== undefined &&
+        (!Array.isArray(p.maintainers) || p.maintainers.some((m) => typeof m !== 'string' || !m))
+      )
+        throw new ValidationError('maintainers is a list of employee ids')
+      const next = await put(appId, (d) => {
+        if (p.ownerContactId === null) delete d.ownerContactId
+        else if (p.ownerContactId !== undefined) d.ownerContactId = p.ownerContactId
+        if (p.maintainers) {
+          d.maintainers = uniq(p.maintainers)
+          // The app runs as one of its maintainers: the first one left, when the one it ran as is gone.
+          if (d.maintainers.length && !d.maintainers.includes(d.runAs)) d.runAs = d.maintainers[0]!
+        }
+        return d
+      })
+      await syncLinks(next)
+      changed(next, 'people')
+      return next
+    },
+
+    async dropMaintainer(employeeId) {
+      const out: App[] = []
+      for (const a of await service.list({ maintainer: employeeId })) {
+        const next = await put(a.id, (d) => {
+          d.maintainers = d.maintainers.filter((m) => m !== employeeId)
+          if (d.runAs === employeeId && d.maintainers.length) d.runAs = d.maintainers[0]!
+          return d
+        })
+        await syncLinks(next)
+        changed(next, 'people')
+        out.push(next)
+      }
+      if (out.length) log.info('employee dropped from app maintainers', { employeeId, apps: out.map((a) => a.data.name) })
+      return out
+    },
+
+    async sql(appId, q, by) {
+      const app = await requireApp(appId)
+      if (!mayOperate(app, by)) throw notOperator(app, 'query')
+      const query = typeof q.query === 'string' ? q.query.trim().replace(/;\s*$/, '') : ''
+      if (!query) throw new ValidationError('query is one SELECT statement')
+      if (query.length > SQL_LIMITS.maxQueryChars)
+        throw new ValidationError(`a query is at most ${SQL_LIMITS.maxQueryChars} characters`)
+      // Read-only, checked here and again by SQLite (read-only connection, query_only, an authorizer that only reads).
+      if (!/^(select|with|explain|values)\b/i.test(query))
+        throw new DeniedError('apps.sql only reads: one SELECT (or WITH ... SELECT)')
+      const params = q.params ?? []
+      if (
+        !Array.isArray(params) ||
+        params.length > SQL_LIMITS.maxParams ||
+        params.some((x) => x !== null && typeof x === 'object')
+      )
+        throw new ValidationError(`params is a list of at most ${SQL_LIMITS.maxParams} strings, numbers, booleans or nulls`)
+      const file = (q.file ?? 'app.db').replace(/^\/data\//, '').replace(/^\/+/, '')
+      if (!file || file.split('/').some((x) => x === '..' || x === '') || file.length > 200)
+        throw new ValidationError('file is a path on the app disk, e.g. app.db')
+      const maxRows = Math.max(1, Math.min(SQL_LIMITS.maxRows, Math.floor(q.maxRows ?? 100)))
+      const out = await withHelper(app, async (runtime, envId) => {
+        const r = await runtime.exec(
+          envId,
+          [
+            'python3',
+            '-c',
+            SQL_SCRIPT,
+            `${APP_DATA_DIR}/${file}`,
+            query,
+            JSON.stringify(params),
+            String(maxRows),
+            String(SQL_LIMITS.maxBytes),
+            String(SQL_LIMITS.timeoutMs),
+          ],
+          { timeoutMs: SQL_LIMITS.timeoutMs + 20_000 },
+        )
+        if (r.timedOut) throw new UnavailableError('the query took too long')
+        return r
+      })
+      let parsed: { columns?: unknown; rows?: unknown; truncated?: unknown; error?: unknown }
+      try {
+        parsed = JSON.parse(out.stdout.trim().split('\n').pop() ?? '')
+      } catch {
+        throw new UnavailableError(`the query helper failed: ${(out.stderr || out.stdout).slice(-300)}`)
+      }
+      if (typeof parsed.error === 'string') throw new ValidationError(parsed.error.slice(0, 500))
+      const columns = Array.isArray(parsed.columns) ? parsed.columns.map(String) : []
+      const rows = (Array.isArray(parsed.rows) ? parsed.rows : []) as SqlResult['rows']
+      // The caps hold here too, whatever the helper printed.
+      let bytes = 0
+      const kept: SqlResult['rows'] = []
+      for (const row of rows) {
+        bytes += JSON.stringify(row).length
+        if (kept.length >= maxRows || bytes > SQL_LIMITS.maxBytes) break
+        kept.push(row)
+      }
+      return { columns, rows: kept, truncated: parsed.truncated === true || kept.length < rows.length }
+    },
+
+    async backup(appId) {
+      const app = await requireApp(appId)
+      return withHelper(app, async (runtime, envId) => {
+        const r = await runtime.exec(envId, ['python3', '-c', BACKUP_SCRIPT], { timeoutMs: 30 * 60_000 })
+        if (r.exitCode !== 0)
+          throw new UnavailableError(`the backup of ${app.data.name} failed: ${(r.stderr || r.stdout).slice(-500)}`)
+        if (!runtime.copyOut) throw new UnavailableError('the container runtime cannot copy files out')
+        const base = BACKUP_DIR.split('/').pop()!
+        return (await runtime.copyOut(envId, BACKUP_DIR))
+          .filter((e) => e.path !== base)
+          .map((e) => ({ ...e, path: e.path.slice(base.length + 1) }))
+      })
+    },
+
+    mayOperate,
 
     async keep() {
       const out = { slept: [] as string[], started: [] as string[], reconciled: [] as string[] }
@@ -1159,6 +1506,11 @@ export function createApps(deps: AppsDeps): Apps {
       if (rt) {
         const byId = new Map(page.items.map((a) => [a.id, a]))
         for (const e of await rt.listEnvs().catch(() => [])) {
+          // A helper (sql, backup) that outlived its call by an hour: its instance died.
+          if (e.labels['mp.app-helper'] && Date.parse(e.createdAt) < now - 3600_000) {
+            await destroy(e.id)
+            continue
+          }
           const appId = e.labels['mp.app']
           if (!appId) continue
           const a = byId.get(appId)

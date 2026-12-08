@@ -2,20 +2,21 @@ import type { KindSchema } from '@mp/core'
 import type { Ref, StoredRecord } from '@mp/store'
 
 /**
- * What an app is doing: its first release is being built (`deploying`), a container is starting for it (`starting`),
+ * What an app is doing: made but never deployed (`new`), its first release is being built (`deploying`), a container is starting for it (`starting`),
  * it serves (`running`), it was stopped for being idle or has never been asked for since a restart (`sleeping`), or
  * it has no release that works (`failed`).
  */
-export type AppStatus = 'deploying' | 'starting' | 'running' | 'sleeping' | 'failed'
-export const APP_STATUSES: readonly AppStatus[] = ['deploying', 'starting', 'running', 'sleeping', 'failed']
+export type AppStatus = 'new' | 'deploying' | 'starting' | 'running' | 'sleeping' | 'failed'
+export const APP_STATUSES: readonly AppStatus[] = ['new', 'deploying', 'starting', 'running', 'sleeping', 'failed']
 
 /** What a release went through: built and checked (`ready`), serving (`current`), replaced (`previous`), or `failed`. */
 export type ReleaseStatus = 'building' | 'ready' | 'failed' | 'current' | 'previous'
 export const RELEASE_STATUSES: readonly ReleaseStatus[] = ['building', 'ready', 'failed', 'current', 'previous']
 
 /**
- * Where an app's code comes from: a project's repository (a project id or a repository URL) at a ref (a branch, tag
- * or commit; default the default branch), optionally a directory of it; or a directory of the owner employee's files.
+ * Where an app's code comes from: a project's repository (the project id, or one of its repository URLs) at a ref (a
+ * branch, tag or commit, resolved to a commit when deployed; default the default branch), optionally a directory of it;
+ * or, for a throwaway one-off, a directory of the deploying employee's files.
  */
 export type AppSource = { repo: string; ref?: string; path?: string } | { files: string }
 
@@ -52,10 +53,19 @@ export interface AppData extends Record<string, unknown> {
   name: string
   /** One sentence: what it is for. */
   description?: string
-  /** The employee that deploys it. */
-  ownerEmployeeId: string
-  /** The person it was made for: may always open it, and manage its sharing and settings. */
-  requesterId?: string
+  /**
+   * The person accountable for it (by default whoever asked for it): may always open it, and manages it with admins
+   * (settings, sharing, maintainers, deleting it).
+   */
+  ownerContactId?: string
+  /** The employees that deploy and operate it (by default the one that built it). */
+  maintainers: string[]
+  /** The project whose repository is its code base (the app shows on the project's page). */
+  projectId?: string
+  /** The branch a push to deploys (deploy-on-push). Unset: deploys only when asked. */
+  deployBranch?: string
+  /** The employee whose network setting and allowed secrets its containers get: the maintainer that deployed it last. */
+  runAs: string
   sessionId?: string
   source: AppSource
   /** The image it runs (a profile resolved to its image when deployed), unless `dockerfile` builds one. */
@@ -107,8 +117,10 @@ export interface AppReleaseData extends Record<string, unknown> {
   version: number
   status: ReleaseStatus
   source: AppSource
-  /** The commit a repository source resolved to. */
+  /** The commit a repository source resolved to, its subject and author. */
   commit?: string
+  commitSubject?: string
+  commitAuthor?: string
   /** sha256 of the snapshot's paths and contents. */
   snapshot?: string
   files?: number
@@ -147,8 +159,11 @@ export const appSchema: KindSchema = {
   core: [
     { name: 'name', type: 'string', required: true },
     { name: 'description', type: 'text' },
-    { name: 'ownerEmployeeId', type: 'ref', ref: 'employee', required: true },
-    { name: 'requesterId', type: 'ref', ref: 'contact' },
+    { name: 'ownerContactId', type: 'ref', ref: 'contact' },
+    { name: 'maintainers', type: 'json', required: true, description: 'employee ids' },
+    { name: 'projectId', type: 'ref', ref: 'project' },
+    { name: 'deployBranch', type: 'string' },
+    { name: 'runAs', type: 'ref', ref: 'employee', required: true },
     { name: 'sessionId', type: 'ref', ref: 'session' },
     { name: 'source', type: 'json', required: true, description: '{ repo, ref?, path? } or { files }' },
     { name: 'image', type: 'string' },
@@ -190,6 +205,8 @@ export const appReleaseSchema: KindSchema = {
     { name: 'status', type: 'enum', values: [...RELEASE_STATUSES], required: true },
     { name: 'source', type: 'json', required: true },
     { name: 'commit', type: 'string' },
+    { name: 'commitSubject', type: 'string' },
+    { name: 'commitAuthor', type: 'string' },
     { name: 'snapshot', type: 'string' },
     { name: 'files', type: 'number' },
     { name: 'size', type: 'number' },
@@ -210,6 +227,9 @@ export const appReleaseSchema: KindSchema = {
     { name: 'finishedAt', type: 'timestamp' },
   ],
 }
+
+/** Link roles: an app to its owner (a contact), its maintainers (employees) and its project. */
+export const APP_LINK_ROLES = { owner: 'app_owner', maintainer: 'app_maintainer', project: 'app_project' } as const
 
 /** The record kinds of this package (hidden from the generic records API: they have their own). */
 export const APP_RECORD_KINDS = ['app', 'app_release'] as const

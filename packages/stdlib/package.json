@@ -25,6 +25,7 @@
     "@mp/chat": "0.0.0",
     "@mp/tools": "0.0.0",
     "@mp/usage": "0.0.0",
+    "@mp/apps": "0.0.0",
     "@mp/router": "0.0.0",
     "@mp/runner": "0.0.0",
     "@mp/model": "0.0.0",

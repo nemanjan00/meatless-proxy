@@ -15,6 +15,7 @@ import type { UsageData } from '@mp/usage'
 import { Hono, type Context } from 'hono'
 import { AUTH_KINDS } from '../auth/access.ts'
 import { OAUTH_KINDS } from '../oauth/index.ts'
+import { APP_RECORD_KINDS } from '@mp/apps'
 import { ARTIFACT_RECORD_KINDS } from '@mp/artifacts'
 import { PersonInbox } from '../inbox.ts'
 import { principalOf, viewerOf } from '../auth/guard.ts'
@@ -70,6 +71,7 @@ HIDDEN_KINDS.add('chat_post')
 HIDDEN_KINDS.add('preview_share')
 // Artifacts have their own API (src/artifacts): who may see one is decided per viewer.
 for (const k of ARTIFACT_RECORD_KINDS) HIDDEN_KINDS.add(k)
+for (const k of APP_RECORD_KINDS) HIDDEN_KINDS.add(k)
 // The dashboard assistant's prepared changes are the person's own (src/assistant).
 HIDDEN_KINDS.add('assistant_change')
 // A person's push subscriptions hold their browser's push keys (src/push): theirs alone, through /api/me/push-subscriptions.
