@@ -39,6 +39,7 @@ import {
 } from './integrations/index.ts'
 import { createPreviews, type Previews } from './previews/index.ts'
 import { createArtifactServing, type ArtifactServing } from './artifacts/index.ts'
+import { seedBuiltinSkills } from './builtin-skills.ts'
 import {
   EnvironmentKeeper,
   EnvironmentMonitor,
@@ -138,6 +139,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   for (const e of (await services.directory.employees.list()).items) await ensureSshKey(services, e.id)
   // Employees from older versions: the old default personality, projects in `scope` instead of links.
   await migrateEmployees(services)
+  // The harness's own company skills (e.g. Building mini apps): created once, updated only while unedited.
+  if (config.MP_BUILTIN_SKILLS) await seedBuiltinSkills(services)
   // Then provisioning they may have missed (router instructions, routing toolset, trigger shape), and a router
   // context rebuilt with the current employee prompt when it changed.
   await upgradeEmployees(services)

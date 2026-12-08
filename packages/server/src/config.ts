@@ -258,6 +258,8 @@ export const configSchema = z.object({
     .transform((v) => (v === undefined || v === '' ? 'info' : v.toLowerCase()))
     .pipe(z.enum(['debug', 'info', 'warn', 'error'])),
   MP_BOOTSTRAP: bool(true),
+  /** Seed the harness's built-in company skills at start (docs/spec.md#built-in-skills). */
+  MP_BUILTIN_SKILLS: bool(true),
   MP_WEB_DIST: optStr,
   PRICING: jsonOrFile('PRICING').pipe(z.record(z.string(), priceSchema).optional()),
   /** Runs executed at once in this process. */

@@ -1,5 +1,6 @@
 import type * as Api from '@mp/api'
-import { type Artifact, type ArtifactViewer, type ViewFacts, ARTIFACT_CHANGED } from '@mp/artifacts'
+import { ARTIFACT_RPC_OPS } from '@mp/api'
+import { type Artifact, type ArtifactViewer, type RuntimeCaller, type ViewFacts, ARTIFACT_CHANGED } from '@mp/artifacts'
 import { DeniedError, NotFoundError, UnavailableError } from '@mp/core'
 import type { ContactData } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
@@ -13,10 +14,18 @@ import { previewOrigin } from '../previews/origins.ts'
 import type { Previews } from '../previews/index.ts'
 import type { Services } from '../services.ts'
 import { ARTIFACT_OPEN_PATH, ARTIFACT_PREFIX, ARTIFACT_SANDBOX, artifactsHost, createArtifactHandler } from './serve.ts'
+import { createRuntimeGlue } from './runtime.ts'
 import { ArtifactSigner } from './tokens.ts'
 
+export * from './runtime.ts'
 export * from './serve.ts'
 export * from './tokens.ts'
+
+/**
+ * Whether any of these contacts may open an artifact as members of a Slack channel (the `slack_channel` audience,
+ * docs/spec.md#artifacts). The Slack integration provides it; until it does, nobody gets in that way.
+ */
+export type SlackChannelAudience = (channelId: string, contactIds: string[]) => Promise<boolean>
 
 /** How long a viewer's access to an artifact is trusted on the artifact origin before it is checked again. */
 const ACCESS_CACHE_MS = 30_000
@@ -29,6 +38,8 @@ export interface ArtifactServing {
   viewable: boolean
   /** The artifact origin for a request that reached the harness at `host`. */
   origin(host: string): string
+  /** Plugs in the check of the `slack_channel` audience (the Slack integration's channel membership). */
+  setSlackChannelAudience(check: SlackChannelAudience | null): void
 }
 
 /**
@@ -46,12 +57,18 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
   const visibility = new ChatVisibility(s)
   const viewable = previews.listenerAvailable
 
+  let slackAudience: SlackChannelAudience | null = null
   const facts: ViewFacts = {
     async inChannel(channelId, ids) {
       const members = await s.chat.members(channelId).catch(() => [])
       return members.some((m) => m.kind === 'contact' && ids.includes(m.id))
     },
+    async inSlackChannel(channelId, ids) {
+      return slackAudience ? slackAudience(channelId, ids).catch(() => false) : false
+    },
   }
+  const glue = createRuntimeGlue(s)
+  const contactName = async (id: string) => ((await s.directory.contacts.get(id)) as StoredRecord<ContactData> | null)?.data.name
 
   // ── Access on the artifact origin: cached briefly, dropped when sharing changes ──
   const cache = new Map<string, { at: number; ok: boolean }>()
@@ -81,6 +98,16 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
         hostOf: (req) => previews.hostOf(req),
         secure: (req) => previews.secure(req),
         mayView,
+        rpc: async (a, caller, call) => {
+          const who: RuntimeCaller =
+            caller.kind === 'public'
+              ? caller
+              : { kind: 'contact', id: caller.contactId, name: (await contactName(caller.contactId)) ?? 'Someone' }
+          if (who.kind === 'public' && !['hello', 'db.set'].includes(call.op))
+            throw new DeniedError('someone with the public link can only answer it: open it from vegan for the rest')
+          return glue.call(a, who, call)
+        },
+        authorName: async (id) => (await s.directory.employees.get(id))?.data.name,
         logger: s.logger.child({ component: 'artifacts' }),
       }).handle,
     )
@@ -167,6 +194,25 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
       updatedAt: d.updatedAt,
       access: await accessSummary(a),
       link: arts.link(a.id),
+      ...(d.capabilities && Object.keys(d.capabilities).length ? { capabilities: d.capabilities } : {}),
+    }
+  }
+
+  /** What the runtime holds, for managers. */
+  const dataSummary = async (a: Artifact): Promise<Api.ArtifactDataSummary | undefined> => {
+    const c = a.data.capabilities
+    const rt = arts.runtime
+    const collections = await rt.collections(a)
+    if ((!c || !Object.keys(c).length) && !collections.length) return undefined
+    const asks = await rt.asks(a)
+    return {
+      collections: collections.map((x) => ({ name: x.name, docs: x.docs })),
+      files: (await rt.uploads(a)).length,
+      asks: {
+        pending: asks.filter((x) => x.status === 'pending').length,
+        answered: asks.filter((x) => x.status === 'answered').length,
+      },
+      bytes: await rt.bytes(a),
     }
   }
 
@@ -179,8 +225,10 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
       return { kind: r.kind, id: r.id, ...(name ? { name } : {}) }
     }
     const pub = a.data.public ?? {}
+    const data = manage ? await dataSummary(a) : undefined
     return {
       ...(await summary(a)),
+      ...(data ? { data } : {}),
       versions: versions.map((x) => ({
         version: x.data.version,
         title: x.data.title,
@@ -269,6 +317,65 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     } satisfies Api.ArtifactOpen)
   })
 
+  // A page's runtime call, relayed by the harness viewer framing it: as the signed-in viewer, for this artifact only.
+  routes.post('/api/artifacts/:id/rpc', async (c) => {
+    const p = principalOf(c)
+    const v = await viewerOfPrincipal(p)
+    const a = await visible(c.req.param('id'), v)
+    const body = await jsonBody<{ op?: unknown; args?: unknown }>(c)
+    if (typeof body.op !== 'string' || !(ARTIFACT_RPC_OPS as readonly string[]).includes(body.op))
+      throw new BadRequestError(`op is one of ${ARTIFACT_RPC_OPS.join(', ')}`)
+    if (body.args !== undefined && (body.args === null || typeof body.args !== 'object' || Array.isArray(body.args)))
+      throw new BadRequestError('args is an object')
+    const who: RuntimeCaller = {
+      kind: 'contact',
+      id: p.contactId,
+      name: (await contactName(p.contactId)) ?? 'Someone',
+      ...(arts.canManage(a, v) ? { manager: true } : {}),
+    }
+    const result = await glue.call(a, who, { op: body.op, args: body.args ?? {} } as Api.ArtifactRpc)
+    return c.json({ result: result ?? null })
+  })
+
+  // A collection with who wrote what, for admins and the person it was made for (a form's answers): JSON or CSV.
+  routes.get('/api/artifacts/:id/collections/:name', async (c) => {
+    const v = await viewerOfPrincipal(principalOf(c))
+    const a = await visible(c.req.param('id'), v)
+    if (!arts.canManage(a, v)) throw new DeniedError('only admins and the person it was made for see everything people wrote')
+    const docs = await arts.runtime.allDocs(a, c.req.param('name'))
+    const named = await Promise.all(
+      docs.map(async (d) => {
+        const fill = async (x?: Api.ArtifactAuthor) =>
+          x && !x.name && x.kind === 'contact' ? { ...x, name: (await contactName(x.id)) ?? x.id } : x
+        const createdBy = await fill(d.createdBy)
+        const updatedBy = await fill(d.updatedBy)
+        return { ...d, ...(createdBy ? { createdBy } : {}), ...(updatedBy ? { updatedBy } : {}) }
+      }),
+    )
+    if (c.req.query('format') !== 'csv') return c.json({ docs: named })
+    const keys = [...new Set(named.flatMap((d) => Object.keys(d.value)))]
+    const cell = (x: unknown) => {
+      const t = x === undefined || x === null ? '' : typeof x === 'string' ? x : JSON.stringify(x)
+      // A cell a spreadsheet would run as a formula is quoted as text.
+      const safe = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t
+      return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
+    }
+    const lines = [
+      ['id', ...keys, 'by', 'created', 'updated'].map(cell).join(','),
+      ...named.map((d) =>
+        [d.id, ...keys.map((k) => d.value[k]), d.createdBy?.name ?? d.createdBy?.id ?? '', d.createdAt, d.updatedAt]
+          .map(cell)
+          .join(','),
+      ),
+    ]
+    const name = `${a.data.title}-${c.req.param('name')}`.replace(/[^\w.\- ]+/g, '_').slice(0, 100)
+    return c.body(`${lines.join('\r\n')}\r\n`, 200, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="${name}.csv"`,
+      'x-content-type-options': 'nosniff',
+    })
+  })
+
   routes.put('/api/artifacts/:id/sharing', async (c) => {
     const p = principalOf(c)
     const v = await viewerOfPrincipal(p)
@@ -331,5 +438,14 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     return c.redirect(`${origin(hostOf(c))}${ARTIFACT_PREFIX}p/${a.data.public!.token}/`, 302)
   })
 
-  return { signer, routes, viewable, origin }
+  return {
+    signer,
+    routes,
+    viewable,
+    origin,
+    setSlackChannelAudience(check) {
+      slackAudience = check
+      cache.clear()
+    },
+  }
 }

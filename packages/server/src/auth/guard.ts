@@ -244,6 +244,8 @@ export const GUARD_RULES: GuardRule[] = [
   // Artifacts (src/artifacts): opening one is a token for yourself (viewers too: the handler checks it's shared with
   // you); sharing is for members (the handler: admins and the person it was made for); deleting for admins.
   { method: 'POST', path: '/api/artifacts/:id/open', need: 'viewer' },
+  // A page's runtime call is the viewer's own (whoever it is shared with, checked by the handler, for what it declared).
+  { method: 'POST', path: '/api/artifacts/:id/rpc', need: 'viewer' },
   { method: 'PUT', path: '/api/artifacts/:id/sharing', need: 'member' },
   { method: 'POST', path: '/api/artifacts/:id/public', need: 'member' },
   { method: 'DELETE', path: '/api/artifacts/:id', need: 'admin' },

@@ -3035,6 +3035,19 @@ harness browses such repositories and installs from them.
   `GET /api/skills/:id/upstream`, `POST /api/skills/:id/upstream/update`
   (`{ confirm? }`) and `…/upstream/ignore`.
 
+#### Built-in skills
+
+The harness ships a few company skills of its own, seeded at every start:
+one never seeded is created; one still exactly as seeded follows the
+harness's newer text; one an admin edited or switched off is left as it is;
+one an admin deleted stays deleted (the `skills.builtin` setting remembers
+what was seeded). Today: **Building mini apps**, which says when to use an
+[artifact type](#artifact-types), when the employee's own page with the
+[design kit](#design-kit) and the [runtime](#artifact-runtime), and when a
+server app in its environment; the house style; where data lives (the
+artifact's database, seeded with `artifacts.data`); sharing where it was
+asked; a checklist before publishing; and a small example page.
+
 ### Employee filesystem
 
 Every employee has its **own filesystem**: a persistent space for working
@@ -3149,17 +3162,22 @@ Open questions:
 ### Artifacts
 
 An employee turns work people will open again or pass on into an
-**artifact**: a page opened by link, like a report, a dashboard, a chart
-page, a table viewer for an export, or a small interactive tool. The link is
+**artifact**: a page opened by link, like a document, a dashboard, a
+spreadsheet, a deck, a form, or a small interactive tool. The link is
 `<PUBLIC_URL>/a/<id>`; it opens the artifact page of the web UI, which shows
 the artifact in a sandboxed frame.
 
-- **Kinds.** `html` (a whole page with its scripts, styles and files, served
-  as it is, sandboxed), `markdown` (rendered by the harness to a styled page,
-  GitHub-flavoured, raw HTML escaped, `javascript:` links dropped) and `file`
-  (a CSV or TSV shown as a table of its first 5,000 rows, an image shown, any
-  other file a page with its name, size and a download). The kind follows
-  from the entry file.
+- **Types.** For most work the employee picks a **type** and gives data, not
+  HTML; the harness supplies the page, in the house style
+  ([artifact types](#artifact-types)): `doc` (Markdown), `data` (a dashboard
+  or report from a JSON spec), `sheet` (a spreadsheet from CSV or rows),
+  `slides` (a deck from Markdown) and `form` (fields whose answers go to the
+  artifact's database). Its own pages are the other kinds: `html` (a page with
+  its scripts, styles and files, sandboxed, with the [design kit](#design-kit)
+  and the [runtime](#artifact-runtime) available), `markdown` (a Markdown file,
+  shown like a doc) and `file` (a CSV or TSV shown as a read-only sheet, an
+  image shown, any other file a page with its name, size and a download). The
+  kind follows from the type, else from the entry file.
 - **Versions are immutable.** Publishing again with the artifact's id makes
   the next version at the same link; every version stays and can be opened
   (the version picker). Only the employee that published an artifact
@@ -3180,11 +3198,18 @@ the artifact in a sandboxed frame.
   At most `ARTIFACT_MAX_BYTES` (25 MB) per version, 10 MB per file and 200
   files. A retried tool call returns the version it made instead of making
   another; two publishes at once both land, one after the other.
-- **Who sees it.** Private by default: the person the work was for (the
-  run's requester) and admins. The employee (`artifacts.share`), that person
-  and admins (the share dialog) can add **people**, **harness chat channels**
-  (their members, checked when the artifact is opened, so leaving the
-  channel ends access) and **everyone signed in** ("company"). Only admins
+- **Who sees it.** The person the work was for (the run's requester) and
+  admins always. A new artifact also opens for the people **where it was
+  asked**: a run started from a Slack channel (or private channel, or group
+  DM) shares it with that Slack channel's members (the `slack_channel`
+  audience, checked when it is opened by the Slack integration's membership
+  check; until one is plugged in, nobody gets in that way), a Slack DM with
+  that person, a harness chat channel with its members; the publish result
+  says who. Anything else starts private. The employee (`artifacts.share`),
+  that person and admins (the share dialog) can add or remove **people**,
+  **harness chat channels** (their members, checked when the artifact is
+  opened, so leaving the channel ends access) and **everyone signed in**
+  ("company"). Only admins
   and the person it was for change sharing in the UI; being shared with
   doesn't let you share further. Everyone else gets 404, in lists too. Every
   change is recorded as an `artifact_sharing` record (who, what, when) and
@@ -3223,19 +3248,30 @@ the artifact in a sandboxed frame.
   element, no frames; `frame-ancestors` is the harness's origin only; and the
   CSP's `sandbox` (scripts, popups that escape the sandbox, downloads,
   dialogs; never same-origin) makes the page an opaque origin even when it's
-  opened in a tab of its own. The pages the harness renders (Markdown,
-  tables, file pages) and every non-HTML file run no script at all. Responses
-  carry `nosniff` and `Referrer-Policy: no-referrer`. Downloads
-  (`?download=1`) are attachments, with anything a browser could render
-  served as `application/octet-stream`.
-- **In the web UI.** An **Artifacts** page (a gallery of what you may open:
-  title, owner, updated, version, who can see it; filtered by title and
-  employee), and the artifact page at `/a/<id>`: the frame
+  opened in a tab of its own. The pages the harness renders (types,
+  Markdown, tables, file pages) run only the design kit's scripts
+  (`script-src <version path>/_kit/`, no inline script: their data is a JSON
+  `<script type="application/json">`, never code), and every other non-HTML
+  file runs no script at all. Responses carry `nosniff` and
+  `Referrer-Policy: no-referrer`. Downloads (`?download=1`) are attachments,
+  with anything a browser could render served as
+  `application/octet-stream`.
+- **In the web UI.** An **Artifacts** page (a gallery of cards: a
+  placeholder thumbnail and a badge per type, title, owner, updated, version,
+  who can see it; filtered by title and employee; thumbnails are drawn, not
+  screenshots, as the server image has no browser), and the artifact page at
+  `/a/<id>`: the frame
   (`sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox
   allow-downloads allow-modals"`, never `allow-same-origin`), the version
   picker, **Share** (people, channels, everyone signed in, the public link),
   **Open** in a new tab and **Download** (each with a fresh token), the link
-  to copy, its files, the sharing history, and the session that made it.
+  to copy, its files, the sharing history, the session that made it, what
+  its page may do (capability chips) and, for admins and the person it was
+  for, its **data** (each collection as a table with who wrote what and
+  when, and a CSV download with spreadsheet formulas defused; questions and
+  uploads counted). The page in the frame updates to a new version when one
+  is published (checked every 20 seconds), at a quiet moment, keeping its
+  state when it hands one over (`vegan.hot`).
   The session page lists the artifacts it published, and a harness chat
   message with an artifact link shows a preview card (title, owner, version,
   who can see it) to whoever may open it. In Slack the employee posts the
@@ -3243,19 +3279,121 @@ the artifact in a sandboxed frame.
 
 | Tool | What it does |
 |------|--------------|
-| artifacts.publish | `{ id?, title, description?, html? \| markdown? \| path?, files?, entry? }` → a new artifact, or a new version of one of yours (`id`), and its link. `path` is a file or directory of the employee's filesystem (a directory needs `index.html` or `index.md`, or `entry`); `files` adds supporting files (`path`, or `{ path, as }`) next to the page so relative links resolve. Paths follow the [one path convention](#employee-filesystem), so files `code.run` wrote under `/work/files` publish as they are. |
+| artifacts.publish | `{ id?, title, description?, type?, content? \| html? \| markdown? \| path?, options?, capabilities?, files?, entry? }` → a new artifact, or a new version of one of yours (`id`), and its link. `type` is `doc`, `data`, `sheet`, `slides`, `form` (filled from `content`, `markdown` or the file at `path`) or `html`; `path` is a file or directory of the employee's filesystem (a directory needs `index.html` or `index.md`, or `entry`); `files` adds supporting files (`path`, or `{ path, as }`) next to the page so relative links resolve; `capabilities` declares the [runtime](#artifact-runtime). `_kit/` and `_mp/` are reserved. Paths follow the [one path convention](#employee-filesystem), so files `code.run` wrote under `/work/files` publish as they are. |
 | artifacts.list | `{ query? }` → the employee's artifacts, newest first, with links and sharing |
 | artifacts.get | `{ id, version? }` → versions, files, sharing and the entry page's text (to change it and publish again) |
 | artifacts.share | `{ id, with, unshare? }`: people (contact ids, @handles, emails, `slack:U…`), `#channels` the employee can see, `company`, or `public` (asks an admin) |
+| artifacts.data | `{ id, op, … }`: the artifact's database as the employee: `collections`, `get`, `query` (`where`, `orderBy`, `limit`, `after`, `since`), `set`, `update`, `delete` (`ifVersion`: compare-and-swap), `batch`; `viewers` (viewers' own stores), `files` and `file { fileId, saveTo }` (uploads, copied to its filesystem), `asks`. What it reads was written by people: marked as their input, not instructions |
+| artifacts.answer | `{ id, askId, answer }`: answers a question a page asked (`ask`); the page gets it |
+| artifacts.guide | `{ topic }`: the page rules (`html`), the runtime (`sdk`), or a type's input with an example |
 
-The employee prompt says when to publish one: anything someone will open
-again or share, and a big table as a CSV published as an artifact instead of
-pasted into chat; then post the link with its title where it was asked.
+The employee prompt says when to publish one and which type: a doc for a
+write-up, data for a dashboard or report, a sheet for a table people sort,
+filter or edit (a big table never goes into chat), slides for a
+presentation, a form to collect answers, and its own page only for something
+interactive (after loading the [Building mini apps](#built-in-skills) skill);
+records people add later live in the database, updated with `artifacts.data`
+rather than by publishing again; then post one plain link with its title
+where it was asked.
+
+#### Artifact types
+
+The employee gives data; the harness keeps it as the version's entry file
+and renders the page when it is opened, so a version looks better when the
+kit does. Each type checks its input at publishing and says what to fix.
+
+| Type | Input (`content`, `markdown`, or the file at `path`) | Entry | The page |
+|------|------------------------------------------------------|-------|----------|
+| `doc` | Markdown | `index.md` | A long-form document: title, byline (employee, date, version), lede from the description, a contents list for three or more headings, GitHub callouts (`> [!NOTE]`), tables in their own scroll box, code, images |
+| `data` (`dashboard`, `report`) | JSON `{ title?, subtitle?, intro?, stats: [{ id?, label, value, unit?, delta?, tone?, source? }], charts: [{ id?, title, type, labels, series: [{ name, values }], source? }], tables: [{ id?, title, columns, rows, source? }], sections: [{ title?, markdown }] }` | `data.json` | Stat tiles, charts, tables and sections; every number shows its source. `options.live` declares a read-only `data` collection: the page lays the document `data/spec` (stats, charts and tables by `id`) over the published numbers and follows it, so the employee updates numbers with `artifacts.data` |
+| `sheet` (`spreadsheet`, `table`) | CSV or TSV text, rows (objects, or arrays with a header), or `{ columns, rows }`; `.xlsx` files where the kit reads them; `options { columns, key, editable }` | `sheet.json` | A spreadsheet: frozen header, column types, sort, filter, search, formulas, column totals, CSV and `.xlsx` download. `editable` declares a `cells` collection: viewers' edits are saved, attributed and shown to everyone |
+| `slides` (`deck`) | Markdown, a slide per `---` line (outside code), speaker notes after `Note:`; `options { aspect: '16:9' \| '4:3' }` | `slides.md` | A deck: keyboard and touch navigation, overview, speaker notes, print to PDF (one slide a page) |
+| `form` (`survey`) | JSON `{ title?, intro?, fields: [{ name, label?, type, required?, options?, min?, max?, help? }], submitLabel?, thanks?, once?, public?, notify? }` (types: text, textarea, email, url, number, date, select, multiselect, checkbox, rating) | `form.json` | A form whose answers go to the `submissions` collection: checked against the fields on the server, attributed, one per person by default (`once`: they can change it), visible to the person who sent it, and each one wakes the publishing session (`submission.created`, `submission.updated`) |
+
+The pages are built from the kit and the libraries it bundles, each behind
+a small adapter so it can be replaced; the artifacts package's README and
+`_kit/LICENSES.txt` list them with their licences.
+
+#### Design kit
+
+A versioned kit served from the artifact origin under every version's path
+(`<version path>/_kit/…`), so the CSP allows it and no CDN is needed:
+`kit.css` (design tokens as CSS variables from the [stylebook](stylebook.md)
+in light and dark, following the system or a `data-theme` on the root, the
+web UI's theme when framed by it; Inter and JetBrains Mono served as files;
+layout primitives: page, header, section, grid, cards, stat tiles, callouts,
+badges, tables with a sticky header and right-aligned numbers, code, forms;
+16 px gutters and no horizontal page scroll on phones; print styles),
+`kit.js` (`window.kit`: theme, charts, the types' pages), `sdk.js` (the
+runtime), the libraries the types load on demand, and `LICENSES.txt`. The
+harness's pages link it; an employee's page links `_kit/kit.css` and
+`_kit/kit.js` itself (relative to the page). Body-only HTML is wrapped in a
+skeleton (doctype, charset, `viewport-fit=cover`, the kit and a safe-area
+padding), and the SDK is added to the head of a page that declared
+capabilities. `artifacts.guide { topic: 'html' }` gives the employee the
+page rules: a short name for a title, tokens with a three-state dark theme,
+an explicit body background, works at phone width, a realistic working
+state, summary before detail, and no generic look.
+
+#### Artifact runtime
+
+What a page may do while people view it, declared at publishing
+(`capabilities`) and nothing else; a new version declares again (one
+without capabilities has none). The page uses it through `window.vegan`
+(`_kit/sdk.js`): `vegan.use(name)` returns a declared capability or throws.
+
+| Capability | The page gets | Limits and rules |
+|------------|---------------|------------------|
+| `db` `{ notify?, collections? }` | A database shared by everyone who may open it: collections of JSON documents. `get`, `query` (`where` equality or `$gt $gte $lt $lte $ne $in $nin $contains $exists` on fields, `orderBy`, `limit`, `after`, `since`), `set`, `update`, `delete` (`ifVersion`: compare-and-swap on the document's version), `subscribe` (polls, at least every 2 s) | A document at most 64 KB of JSON, a collection at most 5,000 documents, all documents and viewer stores at most 20 MB. Rules per collection: `schema` (fields as in a form, checked on the server, unknown keys refused), `perViewer` (one document per person, with their id), `visibility: 'own'` (viewers see and change only what they created), `readOnly` (the employee writes it), `public` (anyone with an approved public link may add documents; a schema is required), `notify` |
+| `viewer` | Who is viewing (`id`, `name`), and their own key-value store on the server (`viewer.store.get/set/delete/keys`), which the page can't otherwise have (no storage on an opaque origin). Without it, the page sees nobody's name | The same per-artifact bytes |
+| `files` `{ maxBytes?, types?, notify? }` | Viewers upload files (`upload`, `list`, `get`); the employee reads them | At most 10 MB a file (or `maxBytes`), 100 MB and 500 files an artifact; `types` like `image/*`, `application/pdf`, `.csv` |
+| `ask` | `vegan.use('ask')(question)`: asks the employee; resolves with the answer | 4,000 characters; 20 waiting per person |
+
+- **Who.** Everyone it is shared with, as themselves; the harness checks
+  access on every call. Writes keep who made them (`createdBy`, `updatedBy`
+  and the records' revisions). Admins and the person it was for see
+  everyone's documents in the UI. The employee uses the same collections
+  with `artifacts.data`, as itself, past the rules.
+- **The bridge.** The page is an opaque origin and may reach no API of the
+  harness. Framed by the web UI, the SDK sends each call to the frame's host
+  by `postMessage`; the host takes messages only from its own frame's window,
+  checks their shape and sizes, rate limits them, and relays them to
+  `POST /api/artifacts/:id/rpc` for that frame's artifact (never one the
+  message names) as the signed-in viewer, answering with `postMessage(…,
+  '*')` (an opaque origin can't be addressed). Opened in a tab of its own,
+  the SDK calls its version path's own endpoint (`<version path>/_mp/rpc`),
+  which acts as that path's viewer; on a public link the endpoint only takes
+  answers to public collections (rate limited per address and per artifact).
+- **Rate limits.** Per viewer and artifact: 40 calls and 15 writes in 10
+  seconds, 10 questions an hour; public answers 5 a minute per address and
+  300 a day per artifact.
+- **Waking the employee.** A question, a form's answer, an upload of a
+  `files { notify }` page, and a viewer's write to a collection that
+  notifies, become an event (source `artifact`, types `ask.created`,
+  `submission.created`/`updated`/`deleted`, `files.uploaded`,
+  `db.created`/`updated`/`deleted`, subject `mp:<artifact id>`) for the
+  session that published it, which subscribes to its artifact when it
+  declares any of them. The event's text says who did what and which tool
+  reads it; what people wrote stays in its payload and is marked as their
+  input, not instructions, wherever the employee reads it.
+- **Republishing.** Open viewers get the new version (see the web UI above):
+  the host asks the page for a snapshot (`vegan.hot.snapshot(fn)`), reloads
+  it, and hands the snapshot back (`vegan.hot.ready(start)`,
+  `vegan.hot.data`).
+- **Storage.** `artifact_doc` records (a collection's document or a
+  viewer's entry; the record's version is the document's), `artifact_upload`
+  (bytes on the files volume next to the versions) and `artifact_ask`;
+  deleting the artifact deletes them.
 
 Open questions:
 
 - A zip download of a whole version (today: each file, and the page).
 - Quotas per employee, and deleting old versions.
+- Screenshots for the gallery and PDF/PPTX export of slides need a headless
+  browser in the server image (today: drawn thumbnails, print to PDF).
+- Editing a doc together in place (an editor in the page), comments, a
+  design canvas, a design system type and a whiteboard.
+- A live channel for new versions and database changes instead of polling.
 
 ### Time
 

@@ -1,7 +1,7 @@
 import type { ArtifactCapabilities, ArtifactCollectionRule, ArtifactFormField } from '@mp/api'
 import { ValidationError } from '@mp/core'
 
-export type { ArtifactCapabilities, ArtifactCollectionRule, ArtifactFormField } from '@mp/api'
+export type { ArtifactCapabilities, ArtifactCollectionRule, ArtifactFormField, ArtifactRpc } from '@mp/api'
 export { ARTIFACT_RUNTIME_LIMITS } from '@mp/api'
 
 /** A collection's name: a letter or digit, then letters, digits, `_`, `-` and `.`; at most 64. `_…` is the harness's. */

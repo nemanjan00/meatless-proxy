@@ -118,7 +118,11 @@ export interface ArtifactSharingItem {
 export interface ArtifactDetail extends ArtifactSummary {
   versions: ArtifactVersionItem[]
   sharing: {
-    contacts: { id: string; name: string }[]
+    /**
+     * People, with their personal link for managers: it opens the artifact as that person without signing in (most
+     * people use the employees from Slack and have no login), until it expires or they are taken off.
+     */
+    contacts: { id: string; name: string; link?: string; linkExpiresAt?: string }[]
     channels: { id: string; name: string }[]
     company: boolean
   }
@@ -316,6 +320,8 @@ export const ARTIFACTS_ROUTES = {
   deleteArtifact: ['DELETE', '/api/artifacts/:id'],
   artifactRpc: ['POST', '/api/artifacts/:id/rpc'],
   artifactCollection: ['GET', '/api/artifacts/:id/collections/:name'],
+  /** The same as CSV (`?format=csv`): `collectionCsvUrl` builds its URL. */
+  artifactCollectionCsv: ['GET', '/api/artifacts/:id/collections/:name'],
 } as const
 
 /** The client methods of this section (part of `ApiClient`). */

@@ -59,6 +59,7 @@ first by a small built-in loader; variables already set win.
 | `MCP_SERVERS` | `[]` | JSON array of MCP servers, or a path to a JSON file (see below) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` (JSON lines) |
 | `MP_BOOTSTRAP` | `true` | Seed an empty store at startup |
+| `MP_BUILTIN_SKILLS` | `true` | Seed the built-in company skills (Building mini apps) at start; an admin's edit is never overwritten |
 | `MP_WEB_DIST` | `packages/web/dist` | Built web UI to serve, if present |
 | `PRICING` | `{}` | JSON `{ "<model>": { "inputPerM", "outputPerM", "cachedInputPerM"? } }` (USD per million tokens), or a path to a JSON file. Wins over the built-in table; Settings → Pricing wins over it. See [Limits and pricing](#limits-and-pricing) |
 | `RUN_CONCURRENCY` | `4` | Runs executed at once by this process |
@@ -467,8 +468,10 @@ keeps the records and the bytes, on the files volume under `artifacts/`).
 - **API** (`index.ts`): `GET /api/artifacts` (what you may open; `employeeId`, `sessionId`, `q`), `GET /api/artifacts/:id`
   (versions, sharing, history, `canManage`), `POST /api/artifacts/:id/open` (`{ version?, download? }` → a 5-minute,
   single-use token URL on the artifact origin), `PUT /api/artifacts/:id/sharing` (admins and the person it was for),
-  `POST /api/artifacts/:id/public` (`request`, `approve` (admins), `revoke`), `DELETE /api/artifacts/:id` (admins).
-  Anyone who may not see an artifact gets 404. `GET /a/:id` without a sign-in sends a public artifact's visitors to its
+  `POST /api/artifacts/:id/public` (`request`, `approve` (admins), `revoke`), `DELETE /api/artifacts/:id` (admins),
+  `POST /api/artifacts/:id/rpc` (`{ op, args }`: a page's runtime call relayed by the web UI's frame, as the viewer,
+  rate limited; docs/spec.md#artifact-runtime) and `GET /api/artifacts/:id/collections/:name` (`?format=csv`; admins
+  and the person it was for). Anyone who may not see an artifact gets 404. `GET /a/:id` without a sign-in sends a public artifact's visitors to its
   public address; otherwise the web UI answers.
 - **On the artifact origin** (`serve.ts`, mounted on the preview listener under `/__mp_preview/artifacts/`, at
   `artifacts.<PREVIEW_DOMAIN>` in domain mode): `open?token=` → a redirect to `v/<signed path>/<entry>`, where the
@@ -476,10 +479,15 @@ keeps the records and the bytes, on the files volume under `artifacts/`).
   access is checked again on each request (cached 30 s, dropped on a sharing change), and no cookie is read or set.
   `p/<public secret>/…` serves approved public links. Every response has a strict CSP (`artifactCsp`): only the
   version's own path and `ARTIFACT_CDNS` for code, `connect-src` its own path, `frame-ancestors` the harness, and a CSP
-  `sandbox` without `allow-same-origin`; Markdown, tables and file pages run no script.
+  `sandbox` without `allow-same-origin`; the pages the harness renders (types, Markdown, tables, file pages) run only
+  the kit's scripts (`_kit/`, served by `kitAsset` under every path). `POST …/_mp/rpc` is the runtime for a page
+  opened in a tab of its own (the path's viewer), or, on a public path, answers to public collections only.
+- **Runtime glue** (`runtime.ts`): rate limits per caller, and the `artifact` events that wake the publishing session
+  (questions, form answers, writes that notify). `setSlackChannelAudience(check)` plugs in the `slack_channel` audience.
+- **Built-in skills** (`src/builtin-skills.ts`): seeds `BUILTIN_SKILLS` of `@mp/stdlib` at start, never over an edit.
 - The listener runs for artifacts even without a container runtime (live previews off); `PREVIEW_PORT=0` turns it off.
 
-Tests: `test/artifacts.test.ts`.
+Tests: `test/artifacts.test.ts`, `test/artifact-runtime.test.ts`.
 
 ## Metrics
 

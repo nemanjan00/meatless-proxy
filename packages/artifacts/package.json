@@ -10,11 +10,12 @@
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
+    "@mp/api": "0.0.0",
     "@mp/core": "0.0.0",
     "@mp/files": "0.0.0",
     "@mp/records": "0.0.0",
     "@mp/store": "0.0.0",
-    "chart.js": "^4.6.3",
+    "echarts": "^6.1.0",
     "micromark": "^4.0.3",
     "micromark-extension-gfm": "^3.0.0"
   }

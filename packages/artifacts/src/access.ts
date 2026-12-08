@@ -12,6 +12,11 @@ export interface ArtifactViewer {
 export interface ViewFacts {
   /** Whether any of these contacts is a member of the harness chat channel. */
   inChannel(channelId: string, contactIds: string[]): Promise<boolean>
+  /**
+   * Whether any of these contacts may open it as a member of the Slack channel (the `slack_channel` audience). Pluggable:
+   * the Slack integration answers it; without it nobody gets in that way.
+   */
+  inSlackChannel?(channelId: string, contactIds: string[]): Promise<boolean>
 }
 
 /**
@@ -28,6 +33,7 @@ export async function canViewArtifact(a: Artifact, v: ArtifactViewer, facts: Vie
   if (s.company) return true
   if (s.contacts.some((c) => ids.includes(c))) return true
   for (const ch of s.channels) if (await facts.inChannel(ch, ids)) return true
+  if (facts.inSlackChannel) for (const ch of s.slackChannels ?? []) if (await facts.inSlackChannel(ch, ids)) return true
   return false
 }
 

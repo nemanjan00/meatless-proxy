@@ -52,6 +52,8 @@ export async function testApp(opts: TestAppOptions = {}): Promise<TestApp & { po
   const dir = mkdtempSync(join(tmpdir(), 'mp-server-'))
   const config = loadConfig({
     MP_BOOTSTRAP: '1',
+    // Built-in skills would be in every test's skill lists; their own test turns them on.
+    MP_BUILTIN_SKILLS: '0',
     LOG_LEVEL: 'debug',
     DATA_DIR: dir,
     RUN_BACKOFF_MS: '10',
