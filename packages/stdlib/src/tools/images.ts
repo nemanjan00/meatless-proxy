@@ -7,6 +7,9 @@ import type { Ref } from '@mp/store'
 import type { ToolContext } from '@mp/tools'
 import { fail, ok, type Kit } from '../kit.ts'
 
+/** A Slack file id, as Slack events and messages show files: `[file: name, slack file F0123ABCD]`. */
+const SLACK_FILE_ID = /^F[A-Z0-9]{6,}$/
+
 export const DEFAULT_IMAGE_MAX_SIDE = 1568
 export const DEFAULT_IMAGE_MAX_BYTES = 5 * 1024 * 1024
 
@@ -118,6 +121,12 @@ export function registerImageTools(kit: Kit): void {
       const attachment = typeof a.attachment === 'string' ? a.attachment.trim() : ''
       const path = typeof a.path === 'string' ? a.path.trim() : ''
       if (!attachment === !path) return fail('give an attachment id or a path (one of them)')
+      // A Slack file id (F…), from "[file: name, slack file F…]": live, it was given as an attachment and came back "not found".
+      const slackFile = [attachment, path.replace(/^\/+/, '')].find((x) => SLACK_FILE_ID.test(x))
+      if (slackFile)
+        return fail(
+          `${slackFile} is a Slack file id, not a chat attachment or a path: save it into your files with mcp.slack.get_file { file_id: "${slackFile}" } first, then image.view { path } with the path it returns`,
+        )
       const describeOnly = a.describe_only === true
       const describer = deps.describer
       let ref: ImageRef

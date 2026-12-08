@@ -101,6 +101,19 @@ describe('image.view', () => {
     expect((await h.call('image.view', { path: '/wide.png', attachment: 'att_x' })).isError).toBe(true)
   })
 
+  it('says to fetch a Slack file id with mcp.slack.get_file first, given as an attachment or a path', async () => {
+    const h = await stack()
+    for (const args of [{ attachment: 'F0123ABCD' }, { path: '/F0123ABCD' }]) {
+      const r = await h.call('image.view', args)
+      expect(r.isError).toBe(true)
+      expect(JSON.stringify(r.output)).toContain('mcp.slack.get_file { file_id: \\"F0123ABCD\\" }')
+    }
+    // An unknown attachment id is still not found.
+    const unknown = await h.call('image.view', { attachment: 'att_nope' })
+    expect(unknown.isError).toBe(true)
+    expect(JSON.stringify(unknown.output)).not.toContain('slack')
+  })
+
   it('looks at an attachment in a channel it can see, and not in a DM it isn’t in', async () => {
     const h = await stack()
     const ana = { kind: 'contact' as const, id: h.ana.id }
