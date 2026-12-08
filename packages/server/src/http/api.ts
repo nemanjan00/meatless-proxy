@@ -411,14 +411,16 @@ export function apiRoutes(deps: ApiDeps): Hono {
         shownLinks.push(l)
     const shownRun = activeRun && (await vis.canReadRun(viewer(c), activeRun)) ? activeRun : null
     const outcome = await v.outcome(session)
+    // A guest (docs/spec.md "Guests") reads their own DM's work, not the records and channels it touched.
+    const guest = principalOf(c).access === 'guest'
     return c.json({
       session: session as Api.Session,
       employee,
       checklist: checklist ? mapChecklist(checklist as DomainChecklist) : null,
       activeRun: shownRun as Api.Run | null,
-      links: shownLinks,
+      links: guest ? [] : shownLinks,
       tokens,
-      threads: threads.filter((t) => !hidden.has(t.channelId)),
+      threads: guest ? [] : threads.filter((t) => !hidden.has(t.channelId)),
       ...(outcome ? { outcome } : {}),
     } satisfies Api.SessionDetail)
   })

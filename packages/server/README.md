@@ -89,6 +89,7 @@ first by a small built-in loader; variables already set win.
 | `ADMIN_EMAIL` | none | Email of the admin contact the first start creates (or the existing contact made admin) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URL` | none | Optional sign-in with an identity provider: all four or none. The redirect URL is `<PUBLIC_URL>/auth/oidc/callback` |
 | `OIDC_HOSTED_DOMAIN` | none | With the four above: only accounts of this Google Workspace domain sign in (a bare domain, e.g. `example.com`) |
+| `SLACK_SIGNIN_CLIENT_ID`, `SLACK_SIGNIN_CLIENT_SECRET`, `SLACK_SIGNIN_TEAM_ID` | none | Optional "Sign in with Slack": a Slack app's client id and secret and the workspace's team id (`T…`), all three or none; needs `PUBLIC_URL` (the redirect URL is `<PUBLIC_URL>/auth/slack/callback`). See [docs/setup.md](../../docs/setup.md#sign-in-with-slack) |
 | `METRICS_TOKEN` | none | A bearer token (16+ characters) that may read `/metrics`, besides admins |
 | `PREVIEW_DOMAIN` | none | Live previews' domain: each preview is `<env>-<port>.<PREVIEW_DOMAIN>` (needs `PUBLIC_URL`, wildcard DNS and a wildcard certificate), and the UI may frame `https://*.<PREVIEW_DOMAIN>` and nothing else. See [Live previews](#live-previews) |
 | `PREVIEW_PORT` | `3001` | The preview listener. Without `PREVIEW_DOMAIN` it is the previews' origin (the harness's host on this port); with it, the reverse proxy sends `*.<PREVIEW_DOMAIN>` here. `0` turns previews off |
@@ -193,7 +194,8 @@ Exactly the routes of `@mp/api` (`ROUTES`), plus:
   [GitLab webhooks](#gitlab-webhooks)).
 - `GET /api/identity/unlinked`, `POST /api/identity/link`, `POST /api/identity/ignore` (`@mp/api` `IDENTITY_ROUTES`):
   integration users and their contacts (admins; see [Identity from integrations](#identity-from-integrations)).
-- `GET /auth/login`, `GET /auth/oidc/start`, `GET /auth/oidc/callback`: sign-in (see [Sign-in](#sign-in-and-access)).
+- `GET /auth/login`, `GET /auth/oidc/start`, `GET /auth/oidc/callback`, `GET /auth/slack/start`, `GET /auth/slack/callback`,
+  `GET /auth/signin?next=&provider=`: sign-in (see [Sign-in](#sign-in-and-access)).
 - `GET /api/sessions/:id/preview` and `POST /api/previews/token` are `@mp/api` routes, served by `src/previews` (see [Live previews](#live-previews)).
 - `GET /api/environments`, `POST /api/environments/:id/stop`, `POST /api/environments/stop-idle`, `GET /api/environments/:id/logs` and `…/processes`
   (`@mp/api` `ENVIRONMENT_ROUTES`), served by `src/environments`: every environment the viewer may see (the sessions'
@@ -227,7 +229,9 @@ have their own admin routes, `/api/mcp-servers`).
 ## Sign-in and access
 
 All of it is in `src/auth/`: `guard.ts` (who is calling, CSRF, the route
-table), `sessions.ts` (links and sessions), `routes.ts`, `oidc.ts`,
+table), `sessions.ts` (links and sessions), `routes.ts`, `oidc.ts`, `slack.ts`
+(Sign in with Slack), `return-to.ts` (where sign-in goes back to), `shared.ts`
+(a guest's home page),
 `visibility.ts` (DMs, private sessions), `headers.ts` (CSP), `rate-limit.ts`,
 `bootstrap-admin.ts`.
 
@@ -257,6 +261,34 @@ table), `sessions.ts` (links and sessions), `routes.ts`, `oidc.ts`,
   complements the known-contacts rule, and with Google the consent screen's
   "Internal" user type is a second, independent fence. No dependency: `fetch` and
   `node:crypto`.
+- **Sign in with Slack** (optional, `SLACK_SIGNIN_*`): the same client against
+  Slack's OpenID provider (`openid email profile`, the `team` hint, the client
+  secret in the form as Slack wants, state in its own signed `mp_slack` cookie on
+  `/auth/slack`). The id_token's `https://slack.com/team_id` must be
+  `SLACK_SIGNIN_TEAM_ID` (`slack_workspace` otherwise, a failed sign-in). The
+  person is the contact with their Slack user id as a `slack` handle, else the
+  one with their verified email unless it already has another Slack user id;
+  nobody is created (`unknown_user`). A person with an access gets a normal
+  session (`via: slack`); one with access `none` (not deactivated, not left, not
+  `outside`) a **guest** session (`guest: true`, kept through rotation);
+  everyone else `no_access`.
+- **Guests** (`access: 'guest'` on the principal, never stored on a contact)
+  pass only rules with `need: 'guest'`: `/api/me`, sign-out, `GET /api/shared`
+  (their DMs' sessions) and reading a session, its history and runs, and a run's
+  history, each only when the session is private work they're in (404
+  otherwise). Their session detail has no links or threads. `test/guests.test.ts`
+  sweeps every `@mp/api` route as a guest. A guest sign-in of someone an admin
+  then gives an access reads with that access; a normal sign-in of someone whose
+  access becomes `none` is signed out.
+- **Return-to.** `next` (sign-in links, OIDC, Slack, `/auth/signin`) passes
+  `safeNext`: a path on the harness (or an absolute URL on `PUBLIC_URL`'s
+  origin, as its path), never `//…`, backslashes, control characters,
+  `/login`, or `/auth/` other than `/auth/handoff/` (`HANDOFF_PREFIX`), where
+  live previews' and shared artifacts' hand-off routes live. They call
+  `signedIn(c, s)` (the guard doesn't read credentials on `/auth/*`) and send
+  someone without a sign-in to `signInUrl(next, { provider?, publicUrl? })`,
+  i.e. `GET /auth/signin?next=`, which goes straight on when signed in, to
+  Slack with `provider=slack`, else to the sign-in page.
 - **API tokens** are the MCP tokens (`mcp_token` records, stored hashed): one
   token works as `Authorization: Bearer` on `/api`, `/ws` and `/mcp`. `GET|POST
   /api/auth/tokens`, `DELETE /api/auth/tokens/:id` (revoke). Your own tokens, or

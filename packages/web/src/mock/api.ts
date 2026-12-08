@@ -1172,6 +1172,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
       }),
 
     authConfig: () => delay({ oidc: false }),
+    sharedWithMe: () => delay({ sessions: [] }),
     logout: () => delay(undefined),
     listTokens: (q = {}) =>
       delay(
