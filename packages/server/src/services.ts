@@ -67,6 +67,12 @@ import { limitDefaults, PricingStore, runLimitsFor } from './limits.ts'
 import { loadStdlib, type StdlibModule } from './stdlib.ts'
 import { employeeGit, type EmployeeGit } from './git-store.ts'
 import { createIntegrations, type Integrations, type IntegrationsOptions } from './integrations/index.ts'
+import {
+  createSlackSurfaces,
+  defineSlackWelcomeKind,
+  welcomeOnFirstMessage,
+  wireSlackHomeRefresh,
+} from './integrations/slack-home.ts'
 import { createFeedback, type FeedbackService } from './feedback/index.ts'
 import { defineSshFields, ensureSshKey, sshPrivateKey } from './ssh.ts'
 import { envSecretValues } from './env-secrets.ts'
@@ -979,6 +985,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
           port: number
           audience?: unknown
           people?: unknown
+          slackChannel?: unknown
           expiresIn?: unknown
         }) => shareForModel(await previewShares.create({ ...input, by: { kind: 'employee', id: input.employeeId } })),
         revoke: async (id: string, sessionId: string, employeeId: string) =>
@@ -1082,12 +1089,19 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         files,
         clock,
         logger,
+        // Slack as a home: the Home tab, unfurls and the welcome (src/integrations/slack-home.ts).
+        slackSurfaces: (employeeId) => (employeeId ? createSlackSurfaces(services, employeeId) : undefined),
+        onSlackEvent: welcomeOnFirstMessage(services),
         // Integrations behind a feature flag (src/features.ts): Telegram.
         isEnabled: async (name) => (name === 'telegram' ? features.enabled('integrations.telegram') : true),
       },
       { enabled: config.INTEGRATIONS, ...o.integrations, baseUrls },
     )
     integrationsForTools = services.integrations
+    if (services.integrations.specs.slack) {
+      defineSlackWelcomeKind(records)
+      wireSlackHomeRefresh(services)
+    }
   }
 
   // ── MCP tools and notifications ──────────────────────────────────────────

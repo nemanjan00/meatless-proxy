@@ -176,7 +176,8 @@ export async function stack(opts: StackOptions = {}) {
   const previewShares: NonNullable<StdlibDeps['previewShares']> = {
     async create(input) {
       const audience = (input.audience as string | undefined) ?? 'session'
-      if (!['session', 'people', 'company', 'public'].includes(audience)) throw new Error('bad audience')
+      if (!['session', 'people', 'company', 'public', 'slack_channel'].includes(audience)) throw new Error('bad audience')
+      if (audience === 'slack_channel' && !/^[CG][A-Z0-9]+$/.test(String(input.slackChannel))) throw new Error('bad channel')
       if (audience === 'public' && !opts.publicShares) throw new Error('public shares are off')
       const id = `psh_${shareList.length + 1}`
       const base = opts.publicUrl ? opts.publicUrl.replace(/\/+$/, '') : ''
@@ -191,6 +192,7 @@ export async function stack(opts: StackOptions = {}) {
         port: input.port,
         audience,
         ...(Array.isArray(input.people) ? { people: input.people } : {}),
+        ...(audience === 'slack_channel' ? { slackChannel: input.slackChannel } : {}),
         ...(audience === 'people'
           ? {
               personal: (input.people as string[]).map((contactId) => ({

@@ -287,10 +287,14 @@ export async function connectSlack(ctx: EvalContext, opts: { watch?: { channel: 
     fork: false,
     mode: 'ephemeral',
   })
-  if (opts.watch?.length)
-    await s.directory.employees.update(employee.id, {
-      watch: opts.watch.map((w) => ({ source: 'slack', channel: w.channel, ...(w.when ? { when: w.when } : {}) })),
-    })
+  // The scenarios judge the employee's own answers: the welcome (a fixed how-to, tested in the server) would be
+  // one more post in every first DM.
+  await s.directory.employees.update(employee.id, {
+    slackWelcome: false,
+    ...(opts.watch?.length
+      ? { watch: opts.watch.map((w) => ({ source: 'slack', channel: w.channel, ...(w.when ? { when: w.when } : {}) })) }
+      : {}),
+  })
 
   const people: [string, string][] = [
     ['ana', SLACK.ana],

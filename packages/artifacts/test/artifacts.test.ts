@@ -237,6 +237,33 @@ describe('artifacts', () => {
       ])
     })
 
+    it('a Slack channel: its members now, as the owner employee sees them; the share dialog keeps it', async () => {
+      const { artifact } = await arts.publish({ employeeId: emp, title: 'T', html: 'x', requesterId: ana })
+      const asked: [string, string[], string][] = []
+      const slack = {
+        inChannel: async () => false,
+        inSlackChannel: async (ch: string, ids: string[], employeeId: string) => {
+          asked.push([ch, ids, employeeId])
+          return ch === 'C0TEST0001' && ids.includes(bo)
+        },
+      }
+      let a = await arts.share(artifact.id, { add: { slackChannels: ['C0TEST0001'] } }, { kind: 'employee', id: emp })
+      expect(a.data.sharing.slackChannels).toEqual(['C0TEST0001'])
+      expect(await arts.canView(a, { contactId: bo }, slack)).toBe(true)
+      expect(asked[0]).toEqual(['C0TEST0001', [bo], emp])
+      expect(await arts.canView(a, { contactId: 'con_cy' }, slack)).toBe(false)
+      // Without a way to check Slack, a Slack channel share opens for nobody.
+      expect(await arts.canView(a, { contactId: bo }, noChannels)).toBe(false)
+      // The share dialog sends people, channels and the company: the Slack channel stays.
+      a = await arts.setSharing(artifact.id, { contacts: [bo], channels: [], company: false }, { kind: 'contact', id: ana })
+      expect(a.data.sharing.slackChannels).toEqual(['C0TEST0001'])
+      a = await arts.share(artifact.id, { remove: { slackChannels: ['C0TEST0001'] } }, { kind: 'employee', id: emp })
+      expect(a.data.sharing.slackChannels).toEqual([])
+      expect(
+        (await arts.history(artifact.id)).filter((h) => h.data.target?.kind === 'slack_channel').map((h) => h.data.action),
+      ).toEqual(['share', 'unshare'])
+    })
+
     it('sharing the same thing again records nothing', async () => {
       const { artifact } = await arts.publish({ employeeId: emp, title: 'T', html: 'x' })
       await arts.share(artifact.id, { add: { contacts: [bo] } }, { kind: 'employee', id: emp })

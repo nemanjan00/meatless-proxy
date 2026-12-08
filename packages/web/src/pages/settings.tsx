@@ -116,6 +116,9 @@ function EmployeeEditor({ employee, onSaved }: { employee: ApiRecord<EmployeeDat
   const [watch, setWatch] = useState(d.watch ?? [])
   const [ack, setAck] = useState(d.ackReaction !== false)
   const [outsiders, setOutsiders] = useState(d.outsiderDms === true)
+  const [welcome, setWelcome] = useState(d.slackWelcome !== false)
+  const [welcomeText, setWelcomeText] = useState(d.slackWelcomeText ?? '')
+  const [examples, setExamples] = useState((d.askExamples ?? []).join('\n'))
   const [envSecrets, setEnvSecrets] = useState((d.envSecrets ?? []).join(', '))
   const [model, setModel] = useState(d.model ?? '')
   const [allow, setAllow] = useState(lists.allow.join('\n'))
@@ -128,6 +131,9 @@ function EmployeeEditor({ employee, onSaved }: { employee: ApiRecord<EmployeeDat
     setWatch(d.watch ?? [])
     setAck(d.ackReaction !== false)
     setOutsiders(d.outsiderDms === true)
+    setWelcome(d.slackWelcome !== false)
+    setWelcomeText(d.slackWelcomeText ?? '')
+    setExamples((d.askExamples ?? []).join('\n'))
     setEnvSecrets((d.envSecrets ?? []).join(', '))
     setModel(d.model ?? '')
     const l = toolLists(d)
@@ -152,6 +158,9 @@ function EmployeeEditor({ employee, onSaved }: { employee: ApiRecord<EmployeeDat
           watch: cleanWatch(watch),
           ackReaction: ack,
           outsiderDms: outsiders,
+          slackWelcome: welcome,
+          slackWelcomeText: welcomeText.trim(),
+          askExamples: lines(examples),
           envSecrets: secretNames(envSecrets),
           model,
           ...(lists.flat
@@ -226,6 +235,39 @@ function EmployeeEditor({ employee, onSaved }: { employee: ApiRecord<EmployeeDat
         hint="Slack guests and people from other organisations may message it directly"
       >
         <Switch id="emp-outsiders" checked={outsiders} onCheckedChange={setOutsiders} />
+      </Field>
+      <Field
+        id="emp-welcome"
+        label="Welcome in Slack"
+        hint="The first time someone writes to it, it DMs them a short how-to: what it does, how to ask, that it's an AI"
+      >
+        <Switch id="emp-welcome" checked={welcome} onCheckedChange={setWelcome} />
+      </Field>
+      <Field
+        id="emp-welcome-text"
+        label="Welcome text"
+        hint="Its own opening line; the how-to follows. Empty: from its name and title"
+      >
+        <Textarea
+          id="emp-welcome-text"
+          value={welcomeText}
+          onChange={(e) => setWelcomeText(e.target.value)}
+          rows={2}
+          placeholder="Hi! I'm Foxy, I look after our releases."
+        />
+      </Field>
+      <Field
+        id="emp-examples"
+        label="Things to ask"
+        hint="One per line: shown on its Slack Home tab, in its welcome and in its slash command's help"
+      >
+        <Textarea
+          id="emp-examples"
+          value={examples}
+          onChange={(e) => setExamples(e.target.value)}
+          rows={3}
+          placeholder="draft the release notes for 2.4"
+        />
       </Field>
       <Field id="emp-model" label="Model">
         <ModelPicker id="emp-model" value={model} onChange={setModel} defaultLabel="Deployment default" className="max-w-96" />

@@ -31,6 +31,13 @@ export interface FakeChannel {
   is_private?: boolean
   is_member: boolean
   is_im?: boolean
+  is_mpim?: boolean
+  /** Shared with another organisation (Slack Connect). */
+  is_ext_shared?: boolean
+  /** A DM's other person. */
+  user?: string
+  /** Its members, for conversations.members. */
+  members?: string[]
   topic?: string
   messages: FakeMessage[]
 }
@@ -96,6 +103,14 @@ export interface FakeSlack {
   downloads: { path: string; auth: string | undefined }[]
   /** Uploads by file id, from files.getUploadURLExternal on. */
   uploads: Map<string, FakeUpload>
+  /** Home tabs published with views.publish, by user. */
+  views: Map<string, unknown>
+  /** chat.unfurl calls, with their unfurls parsed. */
+  unfurls: { channel: string; ts: string; unfurls: Record<string, unknown> }[]
+  /** POSTs to response URLs (`<origin>/hooks/…`): the slash command's answers. */
+  responses: { path: string; body: Record<string, unknown> }[]
+  /** A response URL on this fake. */
+  responseUrl: string
   /** Queues raw responses for a method, used before the method's normal handler. */
   script(method: string, ...responses: ScriptedResponse[]): void
   /** Makes a method answer `{ ok: false, error, ...extra }`. */
@@ -141,6 +156,9 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   let fileCounter = 100
   const files = new Map<string, FakeFile>()
   const downloads: { path: string; auth: string | undefined }[] = []
+  const views = new Map<string, unknown>()
+  const unfurls: FakeSlack['unfurls'] = []
+  const responses: FakeSlack['responses'] = []
   let origin = ''
 
   users.set('U1', { id: 'U1', name: 'ana', real_name: 'Ana Example', email: 'ana@example.com', tz: 'Europe/Belgrade' })
@@ -150,6 +168,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     id: 'C1',
     name: 'general',
     is_member: true,
+    members: ['U1', 'U2', BOT_USER],
     topic: 'Company-wide',
     messages: [
       { ts: '1712000003.000100', user: 'U2', text: 'third' },
@@ -166,7 +185,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     ],
   })
   channels.set('C2', { id: 'C2', name: 'random', is_member: false, messages: [] })
-  channels.set('G1', { id: 'G1', name: 'secret', is_private: true, is_member: true, messages: [] })
+  channels.set('G1', { id: 'G1', name: 'secret', is_private: true, is_member: true, members: ['U1', BOT_USER], messages: [] })
 
   const err = (error: string) => ({ ok: false, error })
   const findChannel = (id: unknown) => channels.get(String(id))
@@ -392,9 +411,38 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       return {
         ok: true,
         channel: c.is_im
-          ? { id: c.id, is_im: true, user: 'U1' }
-          : { id: c.id, name: c.name, is_channel: true, is_member: c.is_member },
+          ? { id: c.id, is_im: true, user: c.user ?? 'U1' }
+          : {
+              id: c.id,
+              name: c.name,
+              is_channel: !c.is_private && !c.is_mpim,
+              is_private: !!c.is_private || !!c.is_mpim,
+              is_mpim: !!c.is_mpim,
+              is_ext_shared: !!c.is_ext_shared,
+              is_member: c.is_member,
+            },
       }
+    },
+    'conversations.members': (p) => {
+      const c = findChannel(p.channel)
+      if (!c) return err('channel_not_found')
+      if (!c.is_member) return err('not_in_channel')
+      const { slice, meta } = page(c.members ?? [], p, 100)
+      return { ok: true, members: slice, ...meta }
+    },
+    'views.publish': (p) => {
+      if (!p.user_id) return err('invalid_arguments')
+      const view = typeof p.view === 'string' ? JSON.parse(p.view) : p.view
+      if (!view || (view as { type?: unknown }).type !== 'home') return err('invalid_arguments')
+      views.set(String(p.user_id), view)
+      return { ok: true, view: { id: 'V1', ...(view as object) } }
+    },
+    'chat.unfurl': (p) => {
+      const c = findChannel(p.channel)
+      if (!c) return err('channel_not_found')
+      const u = typeof p.unfurls === 'string' ? JSON.parse(p.unfurls) : p.unfurls
+      unfurls.push({ channel: c.id, ts: String(p.ts), unfurls: u as Record<string, unknown> })
+      return { ok: true }
     },
   }
 
@@ -423,6 +471,13 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       u.auth = req.headers.authorization
       res.writeHead(200, { 'content-type': 'text/plain' })
       return res.end(`OK - ${bytes.byteLength}`)
+    }
+    // Response URLs of slash commands: /hooks/<anything>, JSON bodies.
+    if (path.startsWith('/hooks/')) {
+      const raw = await readBody(req)
+      responses.push({ path, body: raw ? (JSON.parse(raw) as Record<string, unknown>) : {} })
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      return res.end('ok')
     }
     const dl = /^\/files-pri\/T1-([A-Z0-9]+)\//.exec(path)
     if (dl) {
@@ -478,6 +533,10 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     files,
     downloads,
     uploads,
+    views,
+    unfurls,
+    responses,
+    responseUrl: `${origin}/hooks/commands/T1/1/abc`,
     script: (method, ...responses) => scripted.set(method, [...(scripted.get(method) ?? []), ...responses]),
     failWith: (method, error, times = Number.POSITIVE_INFINITY, extra) =>
       failures.set(method, { error, times, ...(extra ? { extra } : {}) }),

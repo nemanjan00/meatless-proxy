@@ -34,11 +34,12 @@ export const HOW_INTEGRATIONS_WORK = [
 export const INTEGRATION_DOCS: Record<string, IntegrationDoc> = {
   slack: {
     summary: 'Its own Slack bot: it reads the channels it’s in, answers mentions and DMs, and replies in threads.',
-    gives: 'post, reply, read channels and threads, react, look up users, open DMs',
+    gives:
+      'post, reply, read channels and threads, react, look up users, open DMs; a Home tab, link previews and a slash command',
     steps: {
       app: {
         text: [
-          'Every employee is its own Slack app, so people see who they’re talking to. “Create Slack app” opens Slack with this employee’s manifest filled in: its name, bot scopes, event subscriptions and request URL. Pick the workspace and create it.',
+          'Every employee is its own Slack app, so people see who they’re talking to. “Create Slack app” opens Slack with this employee’s manifest filled in: its name, bot scopes, event subscriptions and request URL, its Home tab, its slash command and the harness’s domain for link previews. Pick the workspace and create it.',
           'Slack checks the request URL when the app is saved, which only works once the signing secret is set (next step). If it fails now, save anyway and retry it under Event Subscriptions afterwards.',
         ],
         links: [{ label: 'Your Slack apps', href: 'https://api.slack.com/apps' }],
@@ -54,6 +55,29 @@ export const INTEGRATION_DOCS: Record<string, IntegrationDoc> = {
         text: [
           'Green once Slack has sent a signed request to this employee’s webhook: the URL check when the app is saved, or any event. Requests with a wrong signature don’t count.',
           'If it stays open, go to Event Subscriptions in the app and press Retry next to the request URL.',
+        ],
+      },
+      interactivity: {
+        text: [
+          'Optional: questions with buttons and fields (`mcp.slack.ask`) send their answers to the interactivity URL. Apps created from the manifest have it.',
+        ],
+      },
+      home: {
+        text: [
+          'Most people only ever meet the employee in Slack. Its Home tab shows each person their own requests (working, done, waiting on them, with links to the threads), what it shared with them (pages, live apps, forms to fill), proposals they asked for, and how to ask. It refreshes when they open it and when their requests change.',
+          'For an app made before the Home tab: App Home → Show Tabs → turn on Home Tab, and under Event Subscriptions → Subscribe to bot events add `app_home_opened`.',
+        ],
+      },
+      unfurls: {
+        text: [
+          'Harness links posted in Slack (`/a/<id>` pages, `/p/<id>` live apps, sessions) get a preview card: title, what it is, who made it and who can open it. A card shows only when everyone in the conversation may open the link, so nothing private reaches a channel.',
+          'For an app made before: add the bot scopes `links:read` and `links:write` and reinstall, add the harness’s domain under App Unfurl Domains, and subscribe to the `link_shared` bot event. Slack previews only public domains, so `PUBLIC_URL` must be one.',
+        ],
+      },
+      command: {
+        text: [
+          'Its slash command, `/<handle>`: `help` says what it does and how to ask, `status` lists your open requests, and anything else is a request that starts a DM with it. Answers only the person who typed it sees.',
+          'For an app made before: Slash Commands → Create New Command, with the command and Request URL shown, and the `commands` scope (reinstall).',
         ],
       },
       channels: {

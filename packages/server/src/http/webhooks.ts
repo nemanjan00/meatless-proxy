@@ -50,6 +50,7 @@ function clientIp(c: Context): string {
  *   identity, verified with that employee's secrets, and its events belong to that employee.
  * - `POST /webhooks/:integration/:employee/interactive`: the same, for interactivity (Slack's
  *   buttons and inputs), kept apart so the setup can tell whether it's configured.
+ * - `POST /webhooks/:integration/:employee/command`: the same, for Slack's slash command.
  *
  * Bodies are limited to 1 MB, and each client address to `WEBHOOK_RATE_LIMIT` requests a minute.
  */
@@ -82,5 +83,7 @@ export function webhookRoutes(s: Services): Hono {
   app.all('/webhooks/:integration/:employee', handle)
   // Slack's Interactivity Request URL (buttons and inputs): the integration tells the payload from an Events API one.
   app.all('/webhooks/:integration/:employee/interactive', handle)
+  // Slack's slash command Request URL: form-encoded with `command`, signed like the rest.
+  app.all('/webhooks/:integration/:employee/command', handle)
   return app
 }

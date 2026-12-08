@@ -10,7 +10,9 @@ import { accessOf, atLeast } from '../auth/access.ts'
 import { type Principal, authenticate, clientAddress, principalOf, viewerOf } from '../auth/guard.ts'
 import { RateLimiter } from '../auth/rate-limit.ts'
 import { ChatVisibility, type Viewer } from '../auth/visibility.ts'
+import { mayOpenShared } from '../auth/shared.ts'
 import { mayControlEnv } from '../environments/access.ts'
+import { mayOpenAsSlackChannelMember } from '../integrations/slack-members.ts'
 import { jsonBody } from '../http/util.ts'
 import type { Services } from '../services.ts'
 import { parseDesktopPath } from './desktop.ts'
@@ -57,7 +59,8 @@ const envOf = (s: Session): { id: string; expose?: number[] } | null => {
 
 /**
  * Whether a signed-in person is in a share's audience: `company` everyone signed in, `session` whoever may read the
- * session, `people` the listed people still on it (and whoever shared it), `public` anyone.
+ * session, `slack_channel` the members of that Slack channel now, `people` the listed people still on it (and whoever
+ * shared it), `public` anyone.
  */
 export async function inAudience(s: Services, share: PreviewShareRecord, who: ShareViewer): Promise<boolean> {
   switch (share.data.audience) {
@@ -66,6 +69,19 @@ export async function inAudience(s: Services, share: PreviewShareRecord, who: Sh
       return true
     case 'people':
       return s.previewShares.hasPerson(share, who.contactId) || share.data.createdBy === `contact:${who.contactId}`
+    case 'slack_channel':
+      // Members of that Slack channel now, as the sharing employee's bot sees them (cached at most 5 minutes).
+      return (
+        !!share.data.slackChannel &&
+        (await mayOpenShared(
+          s,
+          { contactId: who.contactId, access: who.admin ? 'admin' : 'member' },
+          { slackChannels: [share.data.slackChannel] },
+          {
+            slackChannelMember: (contactId, channel) => mayOpenAsSlackChannelMember(s, contactId, channel, share.data.employeeId),
+          },
+        ))
+      )
     case 'session': {
       const session = await s.sessions.get(share.data.sessionId)
       return await new ChatVisibility(s).canReadSession({ contactId: who.contactId, admin: who.admin } as Viewer, session)
@@ -294,12 +310,19 @@ export function shareRoutes(s: Services, opts: ShareRoutesOptions): Hono {
   app.post('/api/sessions/:id/preview/shares', async (c) => {
     const p = principalOf(c)
     const session = await s.sessions.require(c.req.param('id'))
-    const body = await jsonBody<{ port?: unknown; audience?: unknown; people?: unknown; expiresIn?: unknown }>(c)
+    const body = await jsonBody<{
+      port?: unknown
+      audience?: unknown
+      people?: unknown
+      slackChannel?: unknown
+      expiresIn?: unknown
+    }>(c)
     const r = await shares.create({
       sessionId: session.id,
       port: Number(body.port),
       audience: body.audience,
       people: body.people,
+      slackChannel: body.slackChannel,
       expiresIn: body.expiresIn,
       by: { kind: 'contact', id: p.contactId, admin: p.access === 'admin' },
     })

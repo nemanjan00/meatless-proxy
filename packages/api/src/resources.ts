@@ -209,6 +209,12 @@ export interface EmployeeData extends Record<string, unknown> {
   ackReaction?: boolean
   /** People outside the company (Slack guests, other organisations) may message it directly. Unset: no. */
   outsiderDms?: boolean
+  /** Welcome people the first time they write to it in Slack (a short how-to). Unset: on. */
+  slackWelcome?: boolean
+  /** The welcome's opening, in its own words; the how-to follows. */
+  slackWelcomeText?: string
+  /** Things people may ask it: its Slack Home tab, welcome and `/<handle> help` show them. */
+  askExamples?: string[]
   /** Secrets (names) it may put into its environments with env.up. */
   envSecrets?: string[]
   /** The employee's router session, for input nothing else claims. */

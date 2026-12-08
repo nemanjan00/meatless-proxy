@@ -6,6 +6,12 @@ import type { Services } from '../services.ts'
 export const activitySetting = (owner: string, integration: string) => `webhook.activity:${owner}:${integration}`
 /** The activity key of an integration's interactivity requests: `slack.interactive`. */
 export const interactiveActivity = (integration: string) => `${integration}.interactive`
+/** The activity key of a slash command's requests: `slack.command`. */
+export const commandActivity = (integration: string) => `${integration}.command`
+/** The activity key of Home tab openings (`app_home_opened`): `slack.home`. */
+export const homeActivity = (integration: string) => `${integration}.home`
+/** The activity key of shared links to unfurl (`link_shared`): `slack.unfurl`. */
+export const unfurlActivity = (integration: string) => `${integration}.unfurl`
 /** Activity is written to the database at most this often per employee and integration (a new project writes at once). */
 export const ACTIVITY_PERSIST_MS = 30_000
 /** Projects remembered per employee and integration. */
@@ -90,20 +96,30 @@ export function createWebhookActivity(s: Pick<Services, 'settings' | 'directory'
   const middleware: MiddlewareHandler = async (c, next) => {
     await next()
     if (c.res.status < 200 || c.res.status >= 300) return
-    const parts = c.req.path.split('/').filter(Boolean) // webhooks, integration, employee?, interactive?
+    const parts = c.req.path.split('/').filter(Boolean) // webhooks, integration, employee?, interactive? or command?
     if (parts[0] !== 'webhooks' || !parts[1]) return
-    if (parts.length > 4 || (parts.length === 4 && parts[3] !== 'interactive')) return
+    if (parts.length > 4 || (parts.length === 4 && parts[3] !== 'interactive' && parts[3] !== 'command')) return
     try {
       const owner = await ownerOf(parts[2] ? decodeURIComponent(parts[2]) : undefined)
       if (!owner) return
       // Interactivity (form-encoded payloads, e.g. Slack's buttons) is tracked apart from events.
       const form = (c.req.header('content-type') ?? '').startsWith('application/x-www-form-urlencoded')
+      // Slash commands: form-encoded too, with `command` (Slack's, at /command).
+      if (parts[3] === 'command' || (parts[1] === 'slack' && form && new URLSearchParams(await c.req.text()).has('command'))) {
+        await record(owner, commandActivity(parts[1]))
+        return
+      }
       if (parts[3] === 'interactive' || (parts[1] === 'slack' && form)) {
         await record(owner, interactiveActivity(parts[1]))
         return
       }
       let project: string | undefined
-      if (parts[1] === 'gitlab') {
+      if (parts[1] === 'slack') {
+        // The Home tab and unfurls have their own setup steps: counted apart, and as events too.
+        const type = (JSON.parse(await c.req.text()) as { event?: { type?: unknown } }).event?.type
+        if (type === 'app_home_opened') await record(owner, homeActivity('slack'))
+        if (type === 'link_shared') await record(owner, unfurlActivity('slack'))
+      } else if (parts[1] === 'gitlab') {
         // The handler has read the body already; hono caches it.
         const body = JSON.parse(await c.req.text()) as { project?: { path_with_namespace?: unknown } }
         if (typeof body.project?.path_with_namespace === 'string') project = body.project.path_with_namespace

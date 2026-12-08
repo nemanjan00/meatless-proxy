@@ -979,6 +979,19 @@ and the users mentioned in the text are resolved, `actorContactId` and
   size before it's read, and the instance's `uploadFile` shares it (Slack's external upload flow, Slack hosts only,
   scope `files:write`). The model gets `{ fileId, channel, thread_ts?, permalink? }`. It's one of Slack's `answerTools`,
   so a run that shared a file doesn't also get its final text posted.
+- **Slack as a home** (`src/integrations/slack-home.ts`, docs/spec.md#slack-as-a-home): `createSlackSurfaces(s,
+  employeeId)` gives each employee's Slack instance its Home tab (that person's requests, what's shared with them,
+  their proposals) and unfurls (a card only when the poster and every reader may open the link: shared with this Slack
+  channel, the company in a channel with nobody from outside, or each member by contact). `wireSlackHomeRefresh`
+  refreshes a requester's open Home tab when one of their runs changes state. `sendSlackWelcome` sends the welcome
+  once per person (`slack_welcome` records, key `<employee>:<slack user>`), after a person's first DM or mention
+  (`onSlackEvent`), or again on an admin's `introduce` setup action.
+- **Slack channel membership** (`src/integrations/slack-members.ts`): `mayOpenAsSlackChannelMember(s, contactId,
+  channelId, employeeId?)` is the check behind the `slack_channel` audience of preview shares and artifacts (through
+  `mayOpenShared`): the sharing employee's bot lists the members, cached 5 minutes (a channel it can't list: 1
+  minute, and nobody is a member).
+- **Personal links stay 1:1** (`src/integrations/personal-links.ts`): a `beforeToolCall` policy refuses Slack posts
+  that carry a personal link (`PERSONAL_LINK_MARKERS`) into anything but a DM.
 
 ## Chat policies and Telegram
 

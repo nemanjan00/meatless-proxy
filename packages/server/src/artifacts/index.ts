@@ -9,6 +9,7 @@ import { accessOf } from '../auth/access.ts'
 import { SESSION_COOKIE, principalOf, type Principal } from '../auth/guard.ts'
 import { ChatVisibility } from '../auth/visibility.ts'
 import { BadRequestError, jsonBody } from '../http/util.ts'
+import { mayOpenAsSlackChannelMember } from '../integrations/slack-members.ts'
 import { previewOrigin } from '../previews/origins.ts'
 import type { Previews } from '../previews/index.ts'
 import type { Services } from '../services.ts'
@@ -36,6 +37,23 @@ export interface ArtifactServing {
  * tokens for signed-in viewers who may see an artifact; the bytes are served by the preview listener, on its own
  * origin (`artifacts.<PREVIEW_DOMAIN>`, or the preview port), never on the harness's.
  */
+/**
+ * What the artifact access check needs besides the artifact: harness chat channel membership, and Slack channel
+ * membership now (the owner employee's bot lists the members, cached at most 5 minutes).
+ */
+export function artifactViewFacts(s: Pick<Services, 'chat' | 'integrations'>): ViewFacts {
+  return {
+    async inChannel(channelId, ids) {
+      const members = await s.chat.members(channelId).catch(() => [])
+      return members.some((m) => m.kind === 'contact' && ids.includes(m.id))
+    },
+    async inSlackChannel(channelId, ids, employeeId) {
+      for (const id of ids) if (await mayOpenAsSlackChannelMember(s, id, channelId, employeeId)) return true
+      return false
+    },
+  }
+}
+
 export function createArtifactServing(s: Services, previews: Previews): ArtifactServing {
   const config = s.config
   const arts = s.artifacts
@@ -46,12 +64,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
   const visibility = new ChatVisibility(s)
   const viewable = previews.listenerAvailable
 
-  const facts: ViewFacts = {
-    async inChannel(channelId, ids) {
-      const members = await s.chat.members(channelId).catch(() => [])
-      return members.some((m) => m.kind === 'contact' && ids.includes(m.id))
-    },
-  }
+  const facts = artifactViewFacts(s)
 
   // ── Access on the artifact origin: cached briefly, dropped when sharing changes ──
   const cache = new Map<string, { at: number; ok: boolean }>()
@@ -132,12 +145,14 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
     if (sh.company)
       return { level: 'company', people: sh.contacts.length, channels: sh.channels.length, label: 'Everyone signed in' }
     const requester = a.data.requesterId ? await nameOf('contact', a.data.requesterId) : undefined
-    if (!sh.contacts.length && !sh.channels.length)
+    const slack = sh.slackChannels ?? []
+    if (!sh.contacts.length && !sh.channels.length && !slack.length)
       return { level: 'private', people: 0, channels: 0, label: requester ? `${requester} and admins` : 'Admins only' }
     const parts: string[] = []
     if (sh.contacts.length) parts.push(sh.contacts.length === 1 ? '1 person' : `${sh.contacts.length} people`)
     for (const ch of sh.channels.slice(0, 2)) parts.push((await nameOf('channel', ch)) ?? 'a channel')
     if (sh.channels.length > 2) parts.push(`${sh.channels.length - 2} more channels`)
+    if (slack.length) parts.push(slack.length === 1 ? 'a Slack channel' : `${slack.length} Slack channels`)
     return {
       level: 'shared',
       people: sh.contacts.length,
@@ -200,6 +215,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
           a.data.sharing.channels.map(async (id) => ({ id, name: (await nameOf('channel', id)) ?? id })),
         ),
         company: a.data.sharing.company,
+        ...(a.data.sharing.slackChannels?.length ? { slackChannels: a.data.sharing.slackChannels.map((id) => ({ id })) } : {}),
       },
       public: {
         enabled: arts.publicLinks,

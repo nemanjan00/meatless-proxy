@@ -84,6 +84,7 @@ The model is any OpenAI-compatible Chat Completions API with tool calling
 | [docs/setup.md](docs/setup.md) | Running a deployment: employees, projects, integrations, MCP, sandboxes, every setting |
 | [docs/spec.md](docs/spec.md) | What the harness does, feature by feature. The source of truth for behaviour |
 | [docs/employee.md](docs/employee.md) | The role: what an AI employee knows, and how it talks and works |
+| [docs/slack.md](docs/slack.md) | For everyone at the company: working with AI employees in Slack |
 | [docs/execution.md](docs/execution.md) | How it runs: events, routing, runs, the entry tree, crash safety |
 | [docs/architecture.md](docs/architecture.md) | How the code is organised: layers, ports and adapters, testing |
 | [CONTEXT.md](CONTEXT.md) | How a session manages its context window: offload, collapse, compaction |

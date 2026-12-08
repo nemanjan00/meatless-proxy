@@ -66,6 +66,59 @@ describe('env.share', () => {
     expect(c.url).toBe(s.url)
   })
 
+  /** A run caused by a Slack message in `channel` (`im` for a DM), as the router starts one. */
+  const slackRun = async (t: Awaited<ReturnType<typeof stack>>, channel: string, channelType: string) => {
+    const { event } = await t.events.ingest({
+      source: 'integration:slack',
+      type: channelType === 'im' ? 'message.direct' : 'message.mentioned',
+      dedupeKey: `slack:test:${channel}`,
+      subject: { system: 'slack', id: `${channel}/1712000002.000100` },
+      payload: { channel, channel_type: channelType, user: 'U0TEST0001', text: 'show me the app' },
+      actorContactId: t.ana.id,
+    })
+    const run = await t.sessions.createRun({
+      sessionId: t.session.id,
+      cause: { type: 'event', eventId: event.id, source: 'slack' },
+      mode: 'ephemeral',
+      requesterId: t.ana.id,
+      input: [{ kind: 'user', content: { text: 'show me the app' } }],
+    })
+    await t.sessions.transition(run.id, 'queued', 'running')
+    return t.ctxFor(t.session.id, run.id)
+  }
+
+  it('asked in a Slack channel, shares with its members and gives the plain url, not a personal link', async () => {
+    const t = await stack({ publicUrl: BASE, previewDomain: DOMAIN })
+    const up = await t.out('env.up', { image: 'node:22', expose: [8080] })
+    const ctx = await slackRun(t, 'C0TEST0001', 'channel')
+    const s = await t.out('env.share', {}, ctx)
+    expect(s).toMatchObject({ audience: 'slack_channel', slackChannel: 'C0TEST0001' })
+    expect(s.url).toBe(`https://${up.envId.toLowerCase()}-8080.${DOMAIN}/`)
+    expect(s.url).not.toMatch(/__mp_preview\/s\//)
+    expect(s.note).toMatch(/members of that Slack channel/)
+  })
+
+  it('asked in a group DM, shares with its members too; asked in a DM, gives the person their own link', async () => {
+    const t = await stack({ publicUrl: BASE, previewDomain: DOMAIN })
+    await t.out('env.up', { image: 'node:22', expose: [8080] })
+    const group = await t.out('env.share', {}, await slackRun(t, 'G0TEST0001', 'mpim'))
+    expect(group).toMatchObject({ audience: 'slack_channel', slackChannel: 'G0TEST0001' })
+    const dm = await t.out('env.share', {}, await slackRun(t, 'D0TEST0001', 'im'))
+    expect(dm.audience).toBe('people')
+    expect(dm.links).toEqual([{ contactId: t.ana.id, url: expect.stringMatching(/__mp_preview\/s\//) }])
+  })
+
+  it('slack_channel needs a channel: the one asked in, or one given; a DM id is refused', async () => {
+    const t = await stack({ publicUrl: BASE, previewDomain: DOMAIN })
+    await t.out('env.up', { image: 'node:22', expose: [8080] })
+    const none = await t.call('env.share', { audience: 'slack_channel' })
+    expect(none.isError).toBe(true)
+    expect(JSON.stringify(none.output)).toMatch(/needs channel/)
+    const given = await t.out('env.share', { audience: 'slack_channel', channel: 'C0TEST0002' })
+    expect(given.slackChannel).toBe('C0TEST0002')
+    expect((await t.call('env.share', { audience: 'slack_channel', channel: 'D0TEST0001' })).isError).toBe(true)
+  })
+
   it('gives each listed person their own link, and passes the expiry on', async () => {
     const t = await stack({ publicUrl: BASE, previewDomain: DOMAIN })
     await t.out('env.up', { image: 'node:22', expose: [8080, 3000] })

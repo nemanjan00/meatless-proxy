@@ -66,6 +66,8 @@ export interface ArtifactDetail extends ArtifactSummary {
     contacts: { id: string; name: string }[]
     channels: { id: string; name: string }[]
     company: boolean
+    /** Slack channels: their members now (shared by the employee, e.g. `artifacts.share` with `slack_channel:C…`). */
+    slackChannels?: { id: string }[]
   }
   public: {
     /** The deployment allows public links (`ARTIFACTS_PUBLIC_LINKS`). */

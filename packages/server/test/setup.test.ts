@@ -6,7 +6,7 @@
 import { signSlackRequest } from '@mp/integration-slack'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { provisionEmployee } from '../src/provision.ts'
-import { SLACK_BOT_SCOPES, slackManifest } from '../src/setup/slack.ts'
+import { SLACK_BOT_SCOPES, SLACK_MANIFEST_SCOPES, slackManifest, unfurlDomainOf } from '../src/setup/slack.ts'
 import { isProtected } from '../src/setup/gitlab.ts'
 import { sshFingerprint } from '../src/ssh.ts'
 import { createHmac } from 'node:crypto'
@@ -37,7 +37,9 @@ function fakeWorld() {
   const w = {
     calls: [] as { system: string; method: string; path: string }[],
     slack: {
-      scopes: [...SLACK_BOT_SCOPES],
+      scopes: [...SLACK_MANIFEST_SCOPES],
+      /** chat.postMessage bodies (the welcome). */
+      posted: [] as Record<string, unknown>[],
       channels: [{ id: 'C1', name: 'billing', is_private: false }] as { id: string; name: string; is_private: boolean }[],
       tokens: { 'xoxb-good': { user: 'billing', user_id: 'UBILL', team: 'Acme', url: 'https://acme.slack.test/' } } as Record<
         string,
@@ -139,6 +141,11 @@ function fakeWorld() {
       if (name === 'auth.test')
         return json({ ok: true, ...who, team_id: 'T1', bot_id: 'B1' }, 200, { 'x-oauth-scopes': w.slack.scopes.join(',') })
       if (name === 'users.conversations') return json({ ok: true, channels: w.slack.channels })
+      if (name === 'conversations.open') return json({ ok: true, channel: { id: 'DTEST0001' } })
+      if (name === 'chat.postMessage') {
+        w.slack.posted.push(JSON.parse(raw) as Record<string, unknown>)
+        return json({ ok: true, ts: '1712000009.000100' })
+      }
       return json({ ok: false, error: 'unknown_method' })
     }
     if (url.origin === GITLAB_URL) {
@@ -415,7 +422,20 @@ function setupSuite(backend: Backend) {
       expect(app.data.createUrl).toContain('https://api.slack.com/apps?new_app=1&manifest_json=')
       const m = await t.req('GET', `/api/employees/${emp}/integrations/slack/manifest`)
       expect(m.body.manifest.settings.event_subscriptions.request_url).toBe(`${PUBLIC_URL}/webhooks/slack/${emp}`)
-      expect(m.body.manifest.oauth_config.scopes.bot).toEqual(SLACK_BOT_SCOPES)
+      expect(m.body.manifest.oauth_config.scopes.bot).toEqual(SLACK_MANIFEST_SCOPES)
+      // Slack as a home: the Home tab, link previews for the harness's domain, and the slash command.
+      expect(m.body.manifest.oauth_config.scopes.bot).toEqual(expect.arrayContaining(['commands', 'links:read', 'links:write']))
+      expect(m.body.manifest.features.app_home.home_tab_enabled).toBe(true)
+      expect(m.body.manifest.settings.event_subscriptions.bot_events).toEqual(
+        expect.arrayContaining(['app_home_opened', 'link_shared']),
+      )
+      expect(m.body.manifest.features.unfurl_domains).toEqual(['mp.example.com'])
+      expect(m.body.manifest.features.slash_commands).toEqual([
+        expect.objectContaining({ command: m.body.command, url: `${PUBLIC_URL}/webhooks/slack/${emp}/command` }),
+      ])
+      expect(m.body.command).toMatch(/^\/billing-\d+$/)
+      for (const id of ['home', 'unfurls', 'command'])
+        expect(stepOf(slack, id)).toMatchObject({ status: 'todo', data: { optional: true } })
       // get_file and upload_file.
       expect(m.body.manifest.oauth_config.scopes.bot).toEqual(expect.arrayContaining(['files:read', 'files:write']))
       expect(m.body.manifest.settings.interactivity).toEqual({
@@ -498,6 +518,54 @@ function setupSuite(backend: Backend) {
         data: { lastAt: expect.any(String) },
       })
 
+      // The Home tab, link previews and the slash command, each ticked by a signed request of its kind.
+      const signedPost = (path: string, b: string, type: string) =>
+        t.a.app.request(path, {
+          method: 'POST',
+          headers: {
+            'content-type': type,
+            'x-slack-request-timestamp': ts,
+            'x-slack-signature': signSlackRequest(SIGNING, ts, b),
+          },
+          body: b,
+        })
+      const event = (e: Record<string, unknown>) =>
+        JSON.stringify({ type: 'event_callback', team_id: 'T1', event_id: `Ev${Math.random()}`, event: e })
+      expect(
+        (
+          await signedPost(
+            `/webhooks/slack/${emp}`,
+            event({ type: 'app_home_opened', user: 'U1', tab: 'home' }),
+            'application/json',
+          )
+        ).status,
+      ).toBe(200)
+      expect(
+        (
+          await signedPost(
+            `/webhooks/slack/${emp}`,
+            event({ type: 'link_shared', user: 'U1', channel: 'C1', message_ts: '1.2', links: [{ url: `${PUBLIC_URL}/a/x` }] }),
+            'application/json',
+          )
+        ).status,
+      ).toBe(200)
+      const cmd = new URLSearchParams({
+        command: '/billing',
+        user_id: 'U1',
+        text: 'help',
+        response_url: 'https://hooks.slack.com/x',
+      })
+      expect(
+        (await signedPost(`/webhooks/slack/${emp}/command`, cmd.toString(), 'application/x-www-form-urlencoded')).status,
+      ).toBe(200)
+      await t.a.services.integrations?.idle()
+      const home = await status('slack')
+      expect(stepOf(home, 'home')).toMatchObject({ status: 'done', data: { lastAt: expect.any(String) } })
+      expect(stepOf(home, 'unfurls')).toMatchObject({ status: 'done', data: { unfurlDomain: 'mp.example.com' } })
+      expect(stepOf(home, 'command')).toMatchObject({ status: 'done' })
+      // A command isn't an interactive answer, nor an event.
+      expect(stepOf(home, 'interactivity').data.lastAt).toBe(stepOf(await status('slack'), 'interactivity').data.lastAt)
+
       const added = await act('slack', 'add-trigger')
       expect(added.status).toBe(200)
       expect(added.body.message).toContain('Slack: mentions and DMs')
@@ -508,6 +576,30 @@ function setupSuite(backend: Backend) {
       expect(
         (await t.a.services.events.triggers.list({ employeeId: emp })).filter((x) => x.data.match.source === 'integration:slack'),
       ).toHaveLength(1)
+    })
+
+    it("introduces the employee to a person on an admin's request; refuses without Slack or a Slack account", async () => {
+      const ana = await t.a.services.directory.contacts.create({
+        name: 'Ana',
+        kind: 'person',
+        handles: [{ system: 'slack', id: 'U0TEST0001' }],
+      })
+      const noSlack = await act('slack', 'introduce', { contactId: ana.id })
+      expect(noSlack.status).toBe(422)
+      await setSecrets('slack', { SLACK_BOT_TOKEN: 'xoxb-good', SLACK_SIGNING_SECRET: SIGNING })
+      const r = await act('slack', 'introduce', { contactId: ana.id })
+      expect(r.status).toBe(200)
+      expect(r.body.message).toMatch(/introduced itself/)
+      expect(fake.world.slack.posted).toHaveLength(1)
+      expect(JSON.stringify(fake.world.slack.posted[0])).toContain('AI employee')
+      // Again on request: an admin's introduction isn't limited to once.
+      expect((await act('slack', 'introduce', { slackUserId: 'U0TEST0001' })).status).toBe(200)
+      expect(fake.world.slack.posted).toHaveLength(2)
+      const bo = await t.a.services.directory.contacts.create({ name: 'Bo', kind: 'person' })
+      expect((await act('slack', 'introduce', { contactId: bo.id })).status).toBe(422)
+      expect((await act('slack', 'introduce', {})).status).toBe(422)
+      // Members can't make it DM people.
+      expect((await act('slack', 'introduce', { contactId: ana.id }, member)).status).toBe(403)
     })
 
     it('warns about missing scopes and about no channels', async () => {
@@ -973,6 +1065,17 @@ function setupSuite(backend: Backend) {
     })
   })
 }
+
+describe('Slack unfurl domains', () => {
+  it("are PUBLIC_URL's host when it is a public domain", () => {
+    expect(unfurlDomainOf('https://vegan.example.com')).toBe('vegan.example.com')
+    expect(unfurlDomainOf('https://vegan.example.com:8443/base')).toBe('vegan.example.com')
+    expect(unfurlDomainOf('http://localhost:3000')).toBeNull()
+    expect(unfurlDomainOf('http://127.0.0.1:3000')).toBeNull()
+    expect(unfurlDomainOf('http://[::1]:3000')).toBeNull()
+    expect(unfurlDomainOf('not a url')).toBeNull()
+  })
+})
 
 describe('setup helpers', () => {
   it('builds the Slack manifest and matches protected branch wildcards', () => {

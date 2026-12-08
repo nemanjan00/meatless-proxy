@@ -187,9 +187,15 @@ Every step says what to do, gives the exact values to copy, and is ticked
 only when the harness has checked it for real:
 
 - **Slack:** "Create Slack app" opens Slack with the employee's own manifest
-  (name, scopes, events, request URL). Paste its bot token and signing
-  secret, and the page shows the bot, the channels it's in, whether events
-  arrive, and offers the recommended trigger.
+  (name, scopes, events, request URL, its Home tab, its `/<handle>` slash
+  command and `PUBLIC_URL`'s domain for link previews). Paste its bot token
+  and signing secret, and the page shows the bot, the channels it's in,
+  whether events arrive, and offers the recommended trigger. The Home tab,
+  link previews and the slash command are optional steps, ticked once each is
+  used; link previews need `PUBLIC_URL` on a public domain. In Settings →
+  Employees, set its welcome (on by default: a short how-to DM the first
+  time someone writes to it) and "things to ask". Point people at
+  [Working with AI employees in Slack](slack.md).
 - **Telegram:** create a bot with @BotFather (`/newbot`) and paste its
   token (checked with `getMe`). "Register webhook" points the bot's webhook
   at the harness with a secret token it generates (Telegram needs

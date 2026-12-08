@@ -13,7 +13,7 @@ employee from that employee's secrets, connects its MCP server in-process, and m
 
 ## API
 
-`createSlackIntegration({ secrets: { botToken, signingSecret }, fetch?, baseUrl?, clock?, logger?, retry?, sleep?, channelNameTtlMs?, interactions? })`
+`createSlackIntegration({ secrets: { botToken, signingSecret }, fetch?, baseUrl?, clock?, logger?, retry?, sleep?, channelNameTtlMs?, interactions?, surfaces?, command?, homeMinIntervalMs? })`
 returns a `SlackIntegration` (an `Integration` named `slack`):
 
 - `createMcpServer()`: a fresh SDK `McpServer` with the [tools](#tools). The tools are `mcp.slack.<tool>`.
@@ -25,6 +25,10 @@ returns a `SlackIntegration` (an `Integration` named `slack`):
   permalinks don't change (failures aren't kept). Throws when Slack can't give one. The UI links Slack threads with it.
 - `channelName(channelId)`: the channel's name without `#`, from the same cache events use (`conversations.info`), or
   `undefined` for DMs and failures.
+- `publishHome(userId, { reason? })`: publishes one person's [Home tab](#slack-as-a-home) (`views.publish`).
+- `channelMembers(channel, { max? })`: a conversation's members (`conversations.members`, paged), or `null` when the
+  bot can't list them. The server's `slack_channel` audience checks membership with it.
+- `directMessage(userId, { text, blocks? })`: opens a DM with the person and posts there (the welcome).
 - `resolveUser(userId)`: calls `users.info` and returns `{ handle: { system: 'slack', id }, email?, name?, displayName?,
   bot? }`. The name is the user's `real_name`, `displayName` the profile's display name when it differs, and `bot` is
   set for bot users and Slackbot. An unknown user returns `null`. Any other failure throws. The server uses it to link
@@ -43,6 +47,31 @@ The package also exports these building blocks:
 - Interactions (`src/interactions.ts`): the `SlackInteractionStore` port, `memoryInteractionStore()`, and
   `handleBlockActions(payload, deps)`.
 - Files (`src/files.ts`): `fileInfo`, `downloadSlackFile`, `isSlackHost`, `SLACK_FILE_MAX_BYTES`.
+- Slack as a home (`src/surfaces.ts`): the `SlackSurfaces` port, `buildHomeView`, `buildUnfurl`, `parseCommand`,
+  `commandHelp`, `commandStatus`, `welcomeMessage`, `slackCommandFor`.
+
+## Slack as a home
+
+Most people never open the web UI ([spec](../../docs/spec.md#slack-as-a-home), and the end-user guide
+[docs/slack.md](../../docs/slack.md)). With `surfaces` (the harness provides it per employee), the integration also
+handles:
+
+- **`app_home_opened`** (the Home tab, not the Messages tab): answered at once, then `views.publish` of
+  `buildHomeView(surfaces.home(user))` for that person: who the employee is, their requests with status and links to
+  the Slack conversations, what's shared with them, proposals they asked for, and how to ask. At most one publish per
+  person per `homeMinIntervalMs` (10 s); `publishHome(user, { reason: 'change' })` refreshes only tabs it published
+  before, once the interval has passed.
+- **`link_shared`**: for each link (at most 5), the conversation's audience (`conversations.info`: DM, group DM,
+  private or public, Slack Connect; `conversations.members` up to 500, without this app's bot) goes to
+  `surfaces.unfurl({ url, poster?, channel, audience })`, which returns a card or `null`; cards go out with
+  `chat.unfurl`. Links still in the composer are skipped. `poster` is unset when this app's own bot posted it.
+- **Slash commands** (form-encoded with `command`, signed like the rest, at `/webhooks/slack/<employee>/command`):
+  `help` and `status` answer with an empty 200 and then post to the request's `response_url` (only
+  `hooks.slack.com`); anything else answers "I'll answer in our DM", opens a DM, posts the ask there as the app, and
+  returns a `message.direct` event from the person (`payload.via: 'slash_command'`, dedupe key `slack:cmd:<trigger_id>`).
+
+Without `surfaces`, `app_home_opened` and `link_shared` are acknowledged and ignored, and `status` says it isn't
+available.
 
 ### Web API client
 
@@ -290,12 +319,20 @@ display_information:
   background_color: "#1f2937"
 features:
   app_home:
-    home_tab_enabled: false
+    home_tab_enabled: true
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
   bot_user:
     display_name: meatless
     always_online: true
+  slash_commands:
+    - command: /meatless
+      url: https://harness.example.com/webhooks/slack/meatless/command
+      description: Ask Meatless, or see your requests
+      usage_hint: help | status | <what you need>
+      should_escape: false
+  unfurl_domains:
+    - harness.example.com
 oauth_config:
   scopes:
     bot:
@@ -315,11 +352,16 @@ oauth_config:
       - reactions:write
       - users:read
       - users:read.email
+      - commands
+      - links:read
+      - links:write
 settings:
   event_subscriptions:
     request_url: https://harness.example.com/webhooks/slack/meatless
     bot_events:
+      - app_home_opened
       - app_mention
+      - link_shared
       - message.channels
       - message.groups
       - message.im
@@ -346,6 +388,11 @@ What the scopes are for:
 | `reactions:read`, `reactions:write` | `reaction_added` events, `react`, `unreact` |
 | `users:read`, `users:read.email` | `lookup_user`, `resolveUser`, and contact matching by email |
 | `app_mentions:read` | `app_mention` events |
+| `commands` | the slash command (optional) |
+| `links:read`, `links:write` | `link_shared` events and `chat.unfurl`: previews of harness links (optional) |
+
+The Home tab needs no scope: turn on **App Home → Home Tab** and subscribe to `app_home_opened`. Link previews also
+need the harness's domain under **App Unfurl Domains** (a public domain: Slack refuses `localhost` and IPs).
 
 Interactivity needs no scope of its own, only the Request URL (**Interactivity & Shortcuts**). For an app created
 before, turn it on there and set the Request URL to `https://harness.example.com/webhooks/slack/meatless/interactive`,

@@ -1373,6 +1373,89 @@ choice, an approval or a few fields (`mcp.slack.ask`):
 This is also how an approval can be asked for in Slack today (see the open
 question on approvals under [procedures](#procedures)).
 
+##### Slack as a home
+
+Most people use the employees only through Slack and never open the web UI.
+So everything they need is in Slack too (`src/integrations/slack-home.ts` in
+the server, `surfaces.ts` in `@mp/integration-slack`). The end-user guide is
+[Working with AI employees in Slack](slack.md).
+
+- **The Home tab.** Each employee's app has a Home tab (`app_home_opened`,
+  then `views.publish` for that one person). It shows the person who opened it
+  only what is theirs: who the employee is (name, title, description, the
+  admin's "things to ask" examples), their requests to it, newest first, one
+  per session (working, done, waiting on them when the session has an open
+  `mcp.slack.ask` question, stopped; with a link to the Slack conversation it
+  came from), what was shared with them (that employee's artifacts made for
+  them or shared with them by name, live previews they're on with their own
+  link, which is safe there since nobody else sees their tab, and forms waiting
+  for their answer), proposals they asked it for that wait for a decision, and
+  "how to ask". The router's own triage runs and `NO_REPLY` aren't requests,
+  and runs they can't read never show. Someone the harness doesn't know yet
+  sees the how-to only, and opening the tab creates no contact. The tab is
+  published when it's opened (not again within 10 seconds) and when one of
+  their runs changes state (`run.state`), at most once per 10 seconds per
+  person, and only for people whose tab this server published before.
+- **Link previews (unfurls).** A harness link posted in Slack (`link_shared`
+  for the `PUBLIC_URL` domain: `/a/<id>` artifacts, `/p/<id>` preview shares,
+  `/sessions/<id>`) gets a card (`chat.unfurl`): title, description, what it
+  is, who made it, and who can open it. **Nothing private reaches a channel:**
+  a card is shown only when the poster may open it (unless it's the
+  employee's own bot posting) and every reader may too: it is shared with this
+  very Slack channel, or with the company in a channel with nobody from
+  outside (not Slack Connect), or public; otherwise every member of the
+  conversation (listed with `conversations.members`, at most 200, each matched
+  to a contact by their Slack handle; other apps' bots don't count; anyone
+  unknown means no card) must be allowed. A DM with the employee's bot is read
+  by one person. Links still in the composer, other domains and unknown ids
+  are left alone. Personal links (`/__mp_preview/s/…`) aren't on the harness
+  domain and are never unfurled.
+- **The slash command**, `/<handle>` per employee (`/foxy`), at
+  `<PUBLIC_URL>/webhooks/slack/<employee>/command`, signed like the rest:
+  `help` (what it does and how to ask) and `status` (your requests, as on the
+  Home tab) answer through Slack's `response_url` (only `hooks.slack.com`),
+  visible only to you; anything else is an ask: the employee's bot opens a DM
+  with you, posts what you asked there, and that becomes a `message.direct`
+  event from you (dedupe key from Slack's `trigger_id`), so the answer comes in
+  that DM like any other.
+- **The welcome.** The first time a person (a contact of kind `person`) writes
+  to an employee in Slack (a DM or a mention), its bot DMs them a short
+  how-to: what it does, the examples, how to ask (DM, mention, the slash
+  command), that it is an AI, and that results show up where they asked and
+  on the Home tab. Once per person and employee (a `slack_welcome` record keyed
+  `<employee>:<slack user>`; a send that fails is forgotten, so the next
+  message tries again), beside the routing and never in its way. Someone who
+  had asked it for work before (a run they requested before this message) is
+  remembered as known and not sent one. Admins set
+  per employee in Settings → Employees: **Welcome in Slack** (`slackWelcome`,
+  default on), its opening in the employee's words (`slackWelcomeText`) and
+  **Things to ask** (`askExamples`). "Introduce yourself" (the Slack setup
+  action `introduce { contactId | slackUserId }`, admins) sends it again on
+  request.
+- **Links in channels are plain links.** People sign in with Slack once when
+  they first open a link (a long-lived session), so an employee posts the
+  plain address anywhere, and access is checked when it's opened: shared with
+  them by name, with the company, or with a **Slack channel** (`slack_channel`)
+  they are a member of now. Membership is read with the sharing employee's bot
+  (`conversations.members`) and cached for at most 5 minutes, so leaving the
+  channel ends access within that time; a channel the bot can't list opens for
+  nobody (`mayOpenAsSlackChannelMember`, through `mayOpenShared`). Artifacts
+  take Slack channels in their sharing (`artifacts.share { with:
+  "slack_channel:C…" }`), and preview shares have a `slack_channel` audience,
+  the default for `env.share` in a run asked in a Slack channel, thread or
+  group DM (a DM still gets the person's own link).
+- **Personal links stay 1:1.** A Slack post (`post_message`, `reply`,
+  `post_blocks`, `update_message`, `ask`, `upload_file`) that carries a
+  personal link (a preview share's `/__mp_preview/s/…`) into anything but a DM
+  is refused before it's sent, with an error that says to post the plain link
+  and share with the channel instead: whoever clicks a personal link acts as
+  that person.
+- **Setup.** The manifest turns on the Home tab, subscribes `app_home_opened`
+  and `link_shared`, adds the bot scopes `commands`, `links:read` and
+  `links:write`, the slash command and the unfurl domain (`PUBLIC_URL`'s host,
+  when it's a public domain: Slack refuses `localhost` and IPs). Each has an
+  optional step in the guided setup, ticked by a signed request of its kind.
+
 ##### Guided setup
 
 Each employee's page in the web UI sets its integrations up step by step.
@@ -1402,7 +1485,7 @@ found. **Steps are ticked by real checks, never by the admin saying so.**
 
 | | Steps |
 |---|---|
-| Slack | **Create the app** from a manifest generated for the employee (its name, bot scopes, events, and the request URL `<PUBLIC_URL>/webhooks/slack/<employee id>`), with a one-click link that opens Slack with it filled in · **Tokens**: the bot token and signing secret, checked with `auth.test` (bot user, workspace, missing scopes) · **Events** reached the harness with a valid signature · **Buttons and forms** (optional): a signed interactivity request reached `<PUBLIC_URL>/webhooks/slack/<employee id>/interactive` (the manifest enables interactivity with that URL) · **Channels** the bot is in (`users.conversations`), with the `/invite` command · **Routing**: a trigger for its mentions and DMs, or "Add recommended trigger" (router context, ephemeral) |
+| Slack | **Create the app** from a manifest generated for the employee (its name, bot scopes, events, the request URL `<PUBLIC_URL>/webhooks/slack/<employee id>`, its Home tab, its slash command and the unfurl domain), with a one-click link that opens Slack with it filled in · **Tokens**: the bot token and signing secret, checked with `auth.test` (bot user, workspace, missing scopes) · **Events** reached the harness with a valid signature · **Buttons and forms** (optional): a signed interactivity request reached `<PUBLIC_URL>/webhooks/slack/<employee id>/interactive` (the manifest enables interactivity with that URL) · **Home tab**, **Link previews** and **Slash command** (optional, [Slack as a home](#slack-as-a-home)): done once an `app_home_opened`, a `link_shared` or a signed command request arrived; link previews also check the `links:*` scopes and that `PUBLIC_URL` is a public domain · **Channels** the bot is in (`users.conversations`), with the `/invite` command · **Routing**: a trigger for its mentions and DMs, or "Add recommended trigger" (router context, ephemeral) |
 | Telegram | **Bot**: the token from @BotFather, checked with `getMe` (a token Telegram refuses isn't stored) · **Webhook**: "Register webhook" calls `setWebhook` with `<PUBLIC_URL>/webhooks/telegram/<employee id>`, a secret token it generates and stores (or the one pasted), and the updates the harness reads; `getWebhookInfo` says whether it points here and Telegram's last delivery error, and a warning says when `PUBLIC_URL` isn't a public https address on a port Telegram delivers to · **Groups** (optional): whether privacy mode is off (`can_read_all_group_messages`), and how to turn it off with `/setprivacy` · **Routing**: a trigger for its mentions and DMs, or "Add recommended trigger" (router context, ephemeral) |
 | GitLab | **Instance** (`GITLAB_BASE_URL`, or a secret) · **Service account** (a service account on Premium or Ultimate, else a dedicated user; never an administrator) · **Token** with the `api` scope, checked with `/user` and `/personal_access_tokens/self`, with a warning under 30 days to expiry · **SSH key** on the account, found by fingerprint in `/user/keys`; "Add it for me" adds it (and removes the key it replaced after a rotation), and a key that's already on another account is reported as such · **Projects** it's a member of, with a warning for Maintainer or higher and for an unprotected default branch, and whether each is one of the employee's harness projects yet: "Add as project" (or "Add selected") creates a harness project with the repository (ssh as its `url`, https as its `httpUrl`) and the employee as a member; one whose repository the harness already has is only linked, so adding twice changes nothing. Admins search every project the account reaches (GitLab searches, most recently active first) and page through them with a total; the selection holds across pages and searches, an Added filter narrows the list, and each row's default branch is checked on its own, so a page stays fast · **Webhooks**: the hooks the harness registered, their errors and when each project last sent an event, with "Register webhooks now" · **Routing**: issues assigned to its username |
 | GitHub | **Instance** (`GITHUB_BASE_URL`, or a secret; github.com by default) · **Machine user** (never a site administrator) · **Token**, checked with `/user`: a classic token needs the `repo` scope (`X-OAuth-Scopes`), a fine-grained one is taken as it is, with a warning under 30 days to expiry (`GitHub-Authentication-Token-Expiration`) · **SSH key** on the account, found by fingerprint in `/user/keys`; "Add it for me" adds it (and replaces the one a rotation made stale); a fine-grained token needs the Git SSH keys permission · **Repositories** it reaches (`/user/repos`, the 50 most recently pushed), with a warning for Admin or Maintain, for read-only access, and for an unprotected default branch (the first 20 checked), and whether each is one of its harness projects yet: "Add selected" creates a harness project per repository (ssh as its `url`, https as its `httpUrl`) with the employee as a member, or only links one the harness already has · **Webhooks**: the hooks the harness registered, their errors and when each repository last sent an event, with "Register webhooks now" · **Routing**: issues assigned to its login |
@@ -2592,6 +2675,13 @@ count).
     share expires or the person is taken off it, like a magic link. Take one
     person off (`env.unshare { shareId, people }`, or in the UI) and their link
     and cookie stop at once; the others keep theirs.
+  - `slack_channel` (the default when the run was asked in a Slack channel,
+    thread or group DM; `channel` names another): the members of that Slack
+    channel now, checked when it's opened (cached at most 5 minutes, see
+    [Slack as a home](#slack-as-a-home)). Its `url` is the app's own preview
+    address, posted in the channel: members sign in with Slack once and the
+    bounce lets them in. Default 7 days. Personal links never go into a
+    channel, thread or group DM: Slack posts carrying one there are refused.
   - `session`: whoever may read the session; `company`: everyone signed in
     (viewers too). Their `url` is the app's own preview address: the bounce
     lets the audience in. `/p/<id>` on the harness opens the share too. Default
@@ -3388,7 +3478,9 @@ the artifact in a sandboxed frame.
   The session page lists the artifacts it published, and a harness chat
   message with an artifact link shows a preview card (title, owner, version,
   who can see it) to whoever may open it. In Slack the employee posts the
-  link with its title: no unfurling is set up.
+  link with its title; in a channel it shares the artifact with that channel
+  first (`slack_channel:C…`), and Slack shows a preview card only when everyone
+  there may open it ([Slack as a home](#slack-as-a-home)).
 
 | Tool | What it does |
 |------|--------------|

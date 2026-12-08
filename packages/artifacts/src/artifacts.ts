@@ -332,9 +332,18 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
       const a = await requireArtifact(id)
       const cur = a.data.sharing
       const want = next(cur)
-      const norm: ArtifactSharing = { contacts: uniq(want.contacts), channels: uniq(want.channels), company: !!want.company }
+      const slack = uniq(want.slackChannels ?? [])
+      const norm: ArtifactSharing = {
+        contacts: uniq(want.contacts),
+        channels: uniq(want.channels),
+        company: !!want.company,
+        ...(slack.length || cur.slackChannels ? { slackChannels: slack } : {}),
+      }
       const added = (xs: string[], ys: string[]) => xs.filter((x) => !ys.includes(x))
+      const curSlack = cur.slackChannels ?? []
       const changes: { action: SharingAction; target?: Ref }[] = [
+        ...added(slack, curSlack).map((id) => ({ action: 'share' as const, target: { kind: 'slack_channel', id } })),
+        ...added(curSlack, slack).map((id) => ({ action: 'unshare' as const, target: { kind: 'slack_channel', id } })),
         ...added(norm.contacts, cur.contacts).map((id) => ({ action: 'share' as const, target: { kind: 'contact', id } })),
         ...added(norm.channels, cur.channels).map((id) => ({ action: 'share' as const, target: { kind: 'channel', id } })),
         ...added(cur.contacts, norm.contacts).map((id) => ({ action: 'unshare' as const, target: { kind: 'contact', id } })),
@@ -586,6 +595,9 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
             (c) => !(change.remove?.channels ?? []).includes(c),
           ),
           company: change.remove?.company ? false : change.add?.company ? true : cur.company,
+          slackChannels: [...(cur.slackChannels ?? []), ...(change.add?.slackChannels ?? [])].filter(
+            (c) => !(change.remove?.slackChannels ?? []).includes(c),
+          ),
         }),
         by,
       )
@@ -594,7 +606,10 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
     setSharing(id, next, by) {
       if (!Array.isArray(next.contacts) || !Array.isArray(next.channels))
         throw new ValidationError('contacts and channels are lists')
-      return applySharing(id, () => next, by)
+      if (next.slackChannels !== undefined && !Array.isArray(next.slackChannels))
+        throw new ValidationError('slackChannels is a list')
+      // Slack channels it's shared with stay unless the new sharing says otherwise (the share dialog doesn't show them).
+      return applySharing(id, (cur) => ({ ...next, slackChannels: next.slackChannels ?? cur.slackChannels ?? [] }), by)
     },
 
     async requestPublic(id, by) {

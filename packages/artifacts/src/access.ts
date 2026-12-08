@@ -12,12 +12,17 @@ export interface ArtifactViewer {
 export interface ViewFacts {
   /** Whether any of these contacts is a member of the harness chat channel. */
   inChannel(channelId: string, contactIds: string[]): Promise<boolean>
+  /**
+   * Whether any of these contacts is a member of the Slack channel now, as the owner employee's bot sees it.
+   * Without it, Slack channel shares open for nobody.
+   */
+  inSlackChannel?(channelId: string, contactIds: string[], employeeId: string): Promise<boolean>
 }
 
 /**
  * Whether a viewer may open an artifact (docs/spec.md#artifacts). Private by default: admins, and the person the work
  * was for. Then whoever it was shared with: people by contact, the members of a harness chat channel (checked now,
- * so someone who left the channel loses access), and everyone signed in when it is shared with the company. A public
+ * so someone who left the channel loses access), the members of a Slack channel (checked now too), and everyone signed in when it is shared with the company. A public
  * link is not a viewer: it is checked where it is served.
  */
 export async function canViewArtifact(a: Artifact, v: ArtifactViewer, facts: ViewFacts): Promise<boolean> {
@@ -28,6 +33,8 @@ export async function canViewArtifact(a: Artifact, v: ArtifactViewer, facts: Vie
   if (s.company) return true
   if (s.contacts.some((c) => ids.includes(c))) return true
   for (const ch of s.channels) if (await facts.inChannel(ch, ids)) return true
+  if (facts.inSlackChannel)
+    for (const ch of s.slackChannels ?? []) if (await facts.inSlackChannel(ch, ids, a.data.ownerEmployeeId)) return true
   return false
 }
 

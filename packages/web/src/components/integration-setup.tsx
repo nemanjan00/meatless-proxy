@@ -165,6 +165,35 @@ function StepExtras({ integration, step, all }: { integration: string; step: Set
           )}
         </div>
       )
+    case 'slack.home':
+      return str(d.lastAt) ? <Facts rows={[['Last opened', agoPhrase(d.lastAt)]]} /> : null
+    case 'slack.unfurls':
+      return (
+        <div className="flex flex-col gap-2">
+          {str(d.lastAt) && <Facts rows={[['Last preview', agoPhrase(d.lastAt)]]} />}
+          {str(d.unfurlDomain) && step.status !== 'done' && (
+            <Labeled label="App Unfurl Domain">
+              <CopyField value={d.unfurlDomain} label="Copy unfurl domain" />
+            </Labeled>
+          )}
+        </div>
+      )
+    case 'slack.command':
+      return (
+        <div className="flex flex-col gap-2">
+          {str(d.lastAt) && <Facts rows={[['Last used', agoPhrase(d.lastAt)]]} />}
+          {str(d.command) && step.status !== 'done' && (
+            <Labeled label="Command">
+              <CopyField value={d.command} label="Copy command" />
+            </Labeled>
+          )}
+          {str(d.commandUrl) && step.status !== 'done' && (
+            <Labeled label="Request URL">
+              <CopyField value={d.commandUrl} label="Copy command request URL" />
+            </Labeled>
+          )}
+        </div>
+      )
     case 'slack.channels':
       return (
         <div className="flex flex-col gap-2">

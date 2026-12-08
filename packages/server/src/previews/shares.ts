@@ -29,6 +29,9 @@ import { deriveKey } from './tokens.ts'
  * - `people` shares give each person their own link (`<preview origin>/__mp_preview/s/<token>`), signed, bound to the
  *   share, the person and the environment's port: no harness sign-in needed (most people have none), the share is the
  *   permission. A forwarded link works for whoever has it until the share expires or the person is taken off it.
+ * - `slack_channel` shares open for the members of one Slack channel, checked when it's opened (cached at most 5
+ *   minutes, src/integrations/slack-members.ts): the real preview URL, posted in that channel, works for them after
+ *   they sign in (with Slack) once, and stops when they leave the channel.
  * - `public` shares (no sign-in) need `PREVIEW_PUBLIC_SHARES` and an admin's approval; their link carries a key.
  *
  * Keys and personal links are HMACs (SECRETS_KEY) of the share and a salt on the record, so the record holds no
@@ -37,8 +40,10 @@ import { deriveKey } from './tokens.ts'
 
 export const PREVIEW_SHARE_KIND = 'preview_share'
 
-export type ShareAudience = 'session' | 'people' | 'company' | 'public'
-export const SHARE_AUDIENCES: readonly ShareAudience[] = ['session', 'people', 'company', 'public']
+export type ShareAudience = 'session' | 'people' | 'company' | 'public' | 'slack_channel'
+export const SHARE_AUDIENCES: readonly ShareAudience[] = ['session', 'people', 'company', 'public', 'slack_channel']
+/** A Slack conversation a share can be for: a channel or a group DM (a DM is one person: share with `people`). */
+const SLACK_CHANNEL_RE = /^[CG][A-Z0-9]{2,}$/
 
 /** How long a share lives when the call doesn't say. */
 export const SHARE_DEFAULT_TTL_MS = 24 * 3600_000
@@ -78,6 +83,8 @@ export interface PreviewShareData extends Record<string, unknown> {
   audience: ShareAudience
   /** `people`: the contacts it is for. */
   people?: string[]
+  /** `slack_channel`: the Slack channel (or group DM) id whose members it opens for. */
+  slackChannel?: string
   /** `employee:<id>` (env.share) or `contact:<id>` (the UI). */
   createdBy: string
   createdAt: string
@@ -109,6 +116,7 @@ export const previewShareSchema: KindSchema = {
     { name: 'employeeId', type: 'string', required: true },
     { name: 'audience', type: 'enum', values: [...SHARE_AUDIENCES], required: true },
     { name: 'people', type: 'list', of: { type: 'string' } },
+    { name: 'slackChannel', type: 'string' },
     { name: 'createdBy', type: 'string', required: true },
     { name: 'createdAt', type: 'timestamp', required: true },
     { name: 'expiresAt', type: 'timestamp', required: true },
@@ -135,6 +143,7 @@ export interface PreviewShareView {
   employeeId: string
   audience: ShareAudience
   people?: string[]
+  slackChannel?: string
   status: ShareStatus
   /** The share's link on the harness (`/p/<id>`): signs in and checks the audience. */
   url: string
@@ -162,6 +171,8 @@ export interface CreateShareInput {
   port: number
   audience?: unknown
   people?: unknown
+  /** For audience `slack_channel`: the Slack channel id (`C…`, `G…`). */
+  slackChannel?: unknown
   /** A duration (`24h`, `3 days`) or seconds. Default 24 hours (7 days for people), at most 30 days. */
   expiresIn?: unknown
   /** Who shares: an employee (env.share) or a signed-in person (the UI; `admin` approves a public share at once). */
@@ -302,6 +313,7 @@ export class PreviewShares {
       employeeId: x.employeeId,
       audience: x.audience,
       ...(x.people?.length ? { people: x.people } : {}),
+      ...(x.slackChannel ? { slackChannel: x.slackChannel } : {}),
       status: this.status(r),
       url: this.url(r.id),
       ...(previewUrl ? { previewUrl } : {}),
@@ -352,10 +364,17 @@ export class PreviewShares {
   /** Shares a port of the session's running environment. */
   async create(input: CreateShareInput): Promise<PreviewShareRecord> {
     const audience = (input.audience ?? 'session') as ShareAudience
-    if (!SHARE_AUDIENCES.includes(audience)) throw new ValidationError('audience must be session, people, company or public')
+    if (!SHARE_AUDIENCES.includes(audience))
+      throw new ValidationError('audience must be session, people, company, slack_channel or public')
+    const slackChannel = audience === 'slack_channel' ? String(input.slackChannel ?? '').trim() : undefined
+    if (slackChannel !== undefined && !SLACK_CHANNEL_RE.test(slackChannel))
+      throw new ValidationError('slack_channel needs the Slack channel id (C… or G…); for a DM, share with the person (people)')
     const port = Number(input.port)
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ValidationError('port must be a port number')
-    const ttl = shareTtlMs(input.expiresIn, audience === 'people' ? SHARE_PEOPLE_TTL_MS : SHARE_DEFAULT_TTL_MS)
+    const ttl = shareTtlMs(
+      input.expiresIn,
+      audience === 'people' || audience === 'slack_channel' ? SHARE_PEOPLE_TTL_MS : SHARE_DEFAULT_TTL_MS,
+    )
     const session = await this.d.sessions.get(input.sessionId)
     if (!session) throw new NotFoundError('session', input.sessionId)
     const env = envOf(session)
@@ -388,6 +407,7 @@ export class PreviewShares {
       employeeId: session.data.employeeId,
       audience,
       ...(people ? { people } : {}),
+      ...(slackChannel ? { slackChannel } : {}),
       createdBy: by,
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(now + ttl).toISOString(),

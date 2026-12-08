@@ -16,6 +16,8 @@ export interface ArtifactSharing {
   contacts: string[]
   channels: string[]
   company: boolean
+  /** Slack channels (ids `C…`, `G…`): their members now, checked when the artifact is opened. */
+  slackChannels?: string[]
 }
 
 /**
@@ -130,7 +132,7 @@ export const artifactSchema: KindSchema = {
     { name: 'entry', type: 'string', required: true },
     { name: 'size', type: 'number', required: true },
     { name: 'files', type: 'number', required: true },
-    { name: 'sharing', type: 'json', required: true, description: '{ contacts, channels, company }' },
+    { name: 'sharing', type: 'json', required: true, description: '{ contacts, channels, company, slackChannels? }' },
     { name: 'public', type: 'json', description: '{ requestedAt, requestedBy, approvedAt, approvedBy, token }' },
     { name: 'createdAt', type: 'timestamp', required: true },
     { name: 'updatedAt', type: 'timestamp', required: true },

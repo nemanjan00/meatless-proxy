@@ -123,6 +123,11 @@ export interface SlackManifest {
   requestUrl: string
   /** The interactivity request URL in the manifest (buttons and inputs). */
   interactivityUrl: string
+  /** The slash command (`/foxy`) and its request URL. */
+  command?: string
+  commandUrl?: string
+  /** The domain Slack unfurls harness links for (`PUBLIC_URL`'s host); null when it isn't a public domain. */
+  unfurlDomain?: string | null
 }
 
 /** Whether a GitLab project is already a harness project, and whether the employee is on it. */
