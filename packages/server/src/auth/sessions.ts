@@ -4,7 +4,7 @@ import type { ContactData } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
 import type { Services } from '../services.ts'
 import { hashToken } from '../tokens.ts'
-import { type AuthSessionData, type LoginLinkData, accessOf, defineAuthKinds } from './access.ts'
+import { type AuthSessionData, type LoginLinkData, accessOf, defineAuthKinds, guestable } from './access.ts'
 
 /** How long a sign-in link works. */
 export const LOGIN_LINK_TTL_MS = 15 * 60_000
@@ -101,15 +101,34 @@ export async function consumeLoginLink(s: Deps, token: string): Promise<string |
   return accessOf(contact) ? rec.data.contactId : null
 }
 
-/** Starts a web session. Returns the cookie value (shown once; only its hash is stored). */
-export async function createAuthSession(s: Deps, contactId: string, via: AuthSessionData['via']): Promise<string> {
+/**
+ * Starts a web session. Returns the cookie value (shown once; only its hash is stored). With `guest`,
+ * the contact must be one who may sign in as a guest (access `none`, see `guestable`); a guest session
+ * of someone an admin later gives an access reads with that access.
+ */
+export async function createAuthSession(
+  s: Deps,
+  contactId: string,
+  via: AuthSessionData['via'],
+  opts: { guest?: boolean } = {},
+): Promise<string> {
   defineAuthKinds(s.records)
-  await signInable(s, contactId)
+  if (opts.guest) {
+    const contact = await s.directory.contacts.require(contactId)
+    if (!guestable(contact) && !accessOf(contact)) throw new DeniedError(`contact ${contactId} can't sign in as a guest`)
+  } else await signInable(s, contactId)
   const id = random('mps_')
   const now = s.clock.now()
   await s.records.create<AuthSessionData>(
     'auth_session',
-    { contactId, via, createdAt: iso(now), lastSeenAt: iso(now), expiresAt: iso(now + SESSION_TTL_MS) },
+    {
+      contactId,
+      via,
+      ...(opts.guest ? { guest: true } : {}),
+      createdAt: iso(now),
+      lastSeenAt: iso(now),
+      expiresAt: iso(now + SESSION_TTL_MS),
+    },
     { key: hashToken(id) },
   )
   return id
@@ -117,6 +136,8 @@ export async function createAuthSession(s: Deps, contactId: string, via: AuthSes
 
 export interface ResolvedSession {
   contactId: string
+  /** A guest sign-in (access `none`, signed in with Slack): see `GUEST`. */
+  guest?: boolean
   /** Set when the id was rotated: the new cookie value to send. */
   rotated?: string
 }
@@ -134,6 +155,7 @@ export async function resolveAuthSession(s: Deps, cookie: string): Promise<Resol
   const d = rec.data
   const now = s.clock.now()
   if (d.endedAt || Date.parse(d.expiresAt) <= now) return null
+  const guest = d.guest === true ? { guest: true } : {}
   if (!d.rotatedAt && now - Date.parse(d.createdAt) >= SESSION_ROTATE_MS) {
     try {
       await s.records.update<AuthSessionData>(
@@ -142,10 +164,11 @@ export async function resolveAuthSession(s: Deps, cookie: string): Promise<Resol
         { rotatedAt: iso(now), expiresAt: iso(Math.min(Date.parse(d.expiresAt), now + SESSION_GRACE_MS)) },
         { expectedVersion: rec.version },
       )
-      return { contactId: d.contactId, rotated: await createAuthSession(s, d.contactId, 'rotation') }
+      const rotated = await createAuthSession(s, d.contactId, 'rotation', d.guest ? { guest: true } : {})
+      return { contactId: d.contactId, rotated, ...guest }
     } catch (e) {
       // Another request rotated it first: this one still counts, within the grace period.
-      if (isMpError(e, 'conflict')) return { contactId: d.contactId }
+      if (isMpError(e, 'conflict')) return { contactId: d.contactId, ...guest }
       throw e
     }
   }
@@ -161,7 +184,7 @@ export async function resolveAuthSession(s: Deps, cookie: string): Promise<Resol
         if (!isMpError(e, 'conflict')) throw e
       })
   }
-  return { contactId: d.contactId }
+  return { contactId: d.contactId, ...guest }
 }
 
 /** Ends a session (sign out). Unknown ids are ignored. */

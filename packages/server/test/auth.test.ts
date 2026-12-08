@@ -105,7 +105,7 @@ describe('nobody is trusted on their word', () => {
           'previewCatalogSkill',
         ].includes(name)
       )
-        expect(['viewer', 'public'], name).toContain(need)
+        expect(['guest', 'viewer', 'public'], name).toContain(need)
       if (['health', 'ready', 'authConfig'].includes(name)) expect(need, name).toBe('public')
     }
     const unknown = matchRule(compiled, 'POST', '/api/something-new')

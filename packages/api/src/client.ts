@@ -5,6 +5,7 @@ import type {
   ApiEvent,
   ApiToken,
   AuthConfig,
+  SharedWithMe,
   CreatedApiToken,
   LoginLink,
   PreviewToken,
@@ -143,6 +144,7 @@ export const ROUTES = {
   me: ['GET', '/api/me'],
 
   authConfig: ['GET', '/api/auth/config'],
+  sharedWithMe: ['GET', '/api/shared'],
   logout: ['POST', '/api/auth/logout'],
   listTokens: ['GET', '/api/auth/tokens'],
   createToken: ['POST', '/api/auth/tokens'],
@@ -524,6 +526,8 @@ export interface ApiClient
 
   /** `GET /api/auth/config` (no sign-in needed) → what the login page offers, e.g. OIDC. */
   authConfig(): Promise<AuthConfig>
+  /** `GET /api/shared` → what was shared with you (a guest's home page): your DMs' sessions, for now. */
+  sharedWithMe(): Promise<SharedWithMe>
   /** `POST /api/auth/logout` → 204. Ends the web session and clears its cookie. */
   logout(): Promise<void>
   /** `GET /api/auth/tokens?contactId=&all=` → API tokens, newest first: yours; anyone's (or `all`) for admins. */
@@ -751,6 +755,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     me: () => call('me'),
 
     authConfig: () => call('authConfig'),
+    sharedWithMe: () => call('sharedWithMe'),
     logout: () => call('logout', undefined, undefined, {}),
     listTokens: (q = {}) => call('listTokens', undefined, { ...q }),
     createToken: (body = {}) => call('createToken', undefined, undefined, body),

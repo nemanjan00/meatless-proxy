@@ -3,7 +3,7 @@ import { ConflictError, DeniedError, NotFoundError, ValidationError, errorMessag
 import type { Contact, ContactData, ContactSuggestion, LearnedFact } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
 import { type Context, Hono } from 'hono'
-import { ACCESS_LEVELS, type Access, type AuthSessionData, defineAuthKinds } from '../auth/access.ts'
+import { ACCESS_LEVELS, type Access, type AuthSessionData, type Level, defineAuthKinds } from '../auth/access.ts'
 import { listApiTokens, revokeApiToken } from '../auth/api-tokens.ts'
 import { principalOf } from '../auth/guard.ts'
 import { LOGIN_LINK_TTL_MS, contactByEmail, createLoginLink } from '../auth/sessions.ts'
@@ -76,12 +76,12 @@ export class PeopleViews {
   private constructor(
     private readonly s: Services,
     readonly names: DirectorySnapshot,
-    private readonly me: { contactId: string; access: Access },
+    private readonly me: { contactId: string; access: Level },
     private readonly signIns: Map<string, { lastSignInAt: string | null; lastSeenAt: string | null }>,
     private readonly projects: Map<string, { id: string; name: string; roles: string[] }[]>,
   ) {}
 
-  static async load(s: Services, me: { contactId: string; access: Access }): Promise<PeopleViews> {
+  static async load(s: Services, me: { contactId: string; access: Level }): Promise<PeopleViews> {
     defineAuthKinds(s.records)
     const [names, sessions, links] = await Promise.all([
       DirectorySnapshot.load(s),

@@ -505,6 +505,23 @@ Everyone using the web UI, the API or the MCP server is signed in as a
   `OIDC_*` variables. It signs in only people who already have a contact with
   that verified email (nobody is created), and `OIDC_HOSTED_DOMAIN` limits it to
   one Google Workspace domain: the signed `hd` claim must match.
+- **Sign in with Slack.** Most people only use Slack, so the sign-in page can
+  offer "Sign in with Slack" (Slack's OpenID Connect, `SLACK_SIGNIN_*`
+  variables, see [setup](setup.md#sign-in-with-slack)). The signed id_token must
+  be from the deployment's workspace (`SLACK_SIGNIN_TEAM_ID`); another
+  workspace is refused. The person is the contact with their Slack user id
+  (recorded by the [Slack integration](#identity-from-integrations)), else the
+  contact with their verified email, unless that contact already has another
+  Slack user id. Nobody is created. A person with an access signs in as usual;
+  one with access `none` signs in as a [guest](#guests); people who left, who
+  were deactivated, or who are from outside the company (Slack guests, other
+  organisations) are refused until an admin gives them an access.
+- **Coming back.** Signing in returns to where the person was going (`next`):
+  a page of the harness only, never another site or a sign-in page. Live
+  previews and shared artifacts live on other origins, so they send a visitor
+  without a sign-in to `/auth/signin?next=<hand-off route>` (Slack straight
+  away with `provider=slack`): the hand-off routes, under `/auth/handoff/`,
+  are the one part of `/auth/` a return address may name.
 - **API tokens** for scripts and other agents, per contact, created and
   revoked in the UI. They're stored hashed, like MCP tokens, and are in fact
   the same tokens.
@@ -521,7 +538,8 @@ Everyone using the web UI, the API or the MCP server is signed in as a
   `viewer` (read only). They're stored in the contact's `access` field, because
   `role` is the job title; a person without one is a viewer, and `none` means
   they can't sign in (people [created from an integration's
-  directory](#identity-from-integrations) start there). AI employees act
+  directory](#identity-from-integrations) start there), except as a
+  [guest](#guests) with Slack. AI employees act
   with their own [permissions](#permissions), not a role. A
   [local agent](#local-agents-as-chat-participants) acts with its sponsor's
   access, capped at `member`, and never signs in itself.
@@ -559,6 +577,36 @@ Everyone using the web UI, the API or the MCP server is signed in as a
 - **Bootstrap.** The first start creates an admin contact (with
   `ADMIN_EMAIL`) and prints a one-time admin sign-in link to the log, again on
   each start until an admin has signed in.
+
+### Guests
+
+Employees share things with people who have no access to the harness:
+a live preview, an artifact, a link to the session that answered their DM.
+Those people use Slack, so they sign in with Slack and become **guests**.
+
+- **Who.** A person whose access is `none` (as everyone the Slack integration
+  [found](#identity-from-integrations) starts) who signs in with Slack. Guest
+  isn't stored on the contact: it's what `none` means for a Slack sign-in.
+  Sign-in links, the identity provider and API tokens still refuse `none`, and
+  someone who had a sign-in and whose access an admin sets to `none` is signed
+  out, not turned into a guest. An admin promotes a guest by giving them an
+  access on their People page; their sign-in then reads with it at once.
+- **What they open.** Only what was shared with them, or with everyone in the
+  company, and their own DMs with employees: the sessions that came from a DM
+  they're in ([private sessions](#sign-in-and-roles)), read only (the detail
+  without its links and threads, the history and the runs). Their home page,
+  **Shared with you**, lists them (`GET /api/shared`). Live previews and
+  artifacts shared with them, or with the company, open through their own
+  share routes, which admit guests.
+- **"Everyone in the company" includes guests.** A share to the whole company
+  is for everyone who signs in with the company's Slack, guests included; a
+  share to named people is for those people only. Outsiders (Slack guests,
+  other organisations) aren't guests: they can't sign in at all.
+- **Nothing else.** Every other route refuses a guest (403, or 404 for a
+  session that isn't theirs): no chat, no other sessions (not even the ones
+  every viewer reads), no people, settings, tokens, MCP or live updates. The
+  route table marks the few guest routes, and a test sweeps every API route as
+  a guest.
 
 ### Untrusted input
 

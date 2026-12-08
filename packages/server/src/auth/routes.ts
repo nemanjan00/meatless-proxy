@@ -13,6 +13,7 @@ import {
   principalOf,
   secureCookies,
   setSessionCookies,
+  signedIn,
   type Principal,
 } from './guard.ts'
 import { OidcClient, OidcDomainError, openCookie, sealCookie, type OidcPending } from './oidc.ts'
@@ -27,8 +28,12 @@ import {
   findContact,
 } from './sessions.ts'
 import { accessOf } from './access.ts'
+import { safeNext } from './return-to.ts'
+import { sharedSessions } from './shared.ts'
+import { SlackSignIn, SlackWorkspaceError, matchSlackContact } from './slack.ts'
 
 const OIDC_COOKIE = 'mp_oidc'
+const SLACK_COOKIE = 'mp_slack'
 
 export interface AuthRoutesOptions {
   /** A key for signing the OIDC state cookie (SECRETS_KEY, or a random one per process). */
@@ -39,19 +44,15 @@ export interface AuthRoutesOptions {
   loginLimit?: number
 }
 
-/** A local path to go to after signing in (never another site). */
-export function safeNext(next: string | undefined): string {
-  if (!next?.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return '/'
-  if (next.startsWith('/auth/') || next.startsWith('/login')) return '/'
-  return next
-}
-
 const loginError = (c: Context, code: string) => c.redirect(`/login?error=${encodeURIComponent(code)}`, 303)
 
 /**
  * Sign-in, sign-out and token routes:
  * - `GET /auth/login?token=&next=`: a one-time link becomes a session cookie
  * - `GET /auth/oidc/start?next=` and `GET /auth/oidc/callback`: OIDC (when configured)
+ * - `GET /auth/slack/start?next=` and `GET /auth/slack/callback`: Sign in with Slack (when configured)
+ * - `GET /auth/signin?next=&provider=`: sign in (if needed) and go to `next` (src/auth/return-to.ts)
+ * - `GET /api/shared`: what was shared with you (a guest's home page)
  * - `GET /api/auth/config`: what the login page offers (public)
  * - `GET /api/me`, `POST /api/auth/logout`
  * - `GET|POST /api/auth/tokens`, `DELETE /api/auth/tokens/:id`: API tokens (others' tokens: admins)
@@ -76,6 +77,8 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
           { ...(opts.fetch ? { fetch: opts.fetch } : {}), now },
         )
       : null
+  const slack = SlackSignIn.fromConfig(cfg, { ...(opts.fetch ? { fetch: opts.fetch } : {}), now })
+  const next = (v: string | null | undefined) => safeNext(v, cfg.PUBLIC_URL)
 
   /** Brute-force protection: an address with too many failed sign-ins in a minute is refused for a while. */
   const blocked = (c: Context) => {
@@ -89,12 +92,16 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
     return loginError(c, code)
   }
 
-  const startSession = async (c: Context, contactId: string, via: 'link' | 'oidc', next: string) => {
-    const id = await createAuthSession(s, contactId, via)
+  const startSession = async (c: Context, contactId: string, via: 'link' | 'oidc' | 'slack', to: string, guest = false) => {
+    const id = await createAuthSession(s, contactId, via, guest ? { guest } : {})
     setSessionCookies(c, s, id, Math.floor(SESSION_TTL_MS / 1000))
-    s.logger.info('signed in', { contactId, via })
-    return c.redirect(safeNext(next), 303)
+    s.logger.info('signed in', { contactId, via, ...(guest ? { guest } : {}) })
+    return c.redirect(next(to), 303)
   }
+
+  /** The short-lived cookie that carries a sign-in's state, nonce and PKCE verifier to its callback. */
+  const pendingCookie = (c: Context, name: string, path: string, value: string, maxAge = 600) =>
+    setCookie(c, name, value, { httpOnly: true, secure: secureCookies(c, s), sameSite: 'Lax', path, maxAge })
 
   // ── Sign-in links ────────────────────────────────────────────────────────
 
@@ -125,6 +132,7 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
     c.json({
       oidc: !!oidc,
       ...(oidc?.settings.hostedDomain ? { hostedDomain: oidc.settings.hostedDomain } : {}),
+      ...(slack ? { slack: true } : {}),
     } satisfies Api.AuthConfig),
   )
 
@@ -132,14 +140,8 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
     if (!oidc) return loginError(c, 'oidc_off')
     if (blocked(c)) return loginError(c, 'too_many_attempts')
     try {
-      const { url, pending } = await oidc.start(safeNext(c.req.query('next')))
-      setCookie(c, OIDC_COOKIE, sealCookie(pending, opts.cookieKey), {
-        httpOnly: true,
-        secure: secureCookies(c, s),
-        sameSite: 'Lax',
-        path: '/auth/oidc',
-        maxAge: 600,
-      })
+      const { url, pending } = await oidc.start(next(c.req.query('next')))
+      pendingCookie(c, OIDC_COOKIE, '/auth/oidc', sealCookie(pending, opts.cookieKey))
       return c.redirect(url, 302)
     } catch (err) {
       s.logger.warn('oidc start failed', { err: errorMessage(err) })
@@ -151,7 +153,7 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
     if (!oidc) return loginError(c, 'oidc_off')
     if (blocked(c)) return loginError(c, 'too_many_attempts')
     const pending = openCookie<OidcPending>(getCookie(c, OIDC_COOKIE), opts.cookieKey)
-    setCookie(c, OIDC_COOKIE, '', { path: '/auth/oidc', maxAge: 0 })
+    pendingCookie(c, OIDC_COOKIE, '/auth/oidc', '', 0)
     let email: string
     try {
       const q = c.req.query()
@@ -172,6 +174,62 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
     }
     return startSession(c, contact.id, 'oidc', pending?.next ?? '/')
   })
+
+  // ── Sign in with Slack ───────────────────────────────────────────────────
+
+  app.get('/auth/slack/start', async (c) => {
+    if (!slack) return loginError(c, 'slack_off')
+    if (blocked(c)) return loginError(c, 'too_many_attempts')
+    try {
+      const { url, pending } = await slack.start(next(c.req.query('next')))
+      pendingCookie(c, SLACK_COOKIE, '/auth/slack', sealCookie(pending, opts.cookieKey))
+      return c.redirect(url, 302)
+    } catch (err) {
+      s.logger.warn('slack sign-in start failed', { err: errorMessage(err) })
+      return loginError(c, 'slack_unavailable')
+    }
+  })
+
+  app.get('/auth/slack/callback', async (c) => {
+    if (!slack) return loginError(c, 'slack_off')
+    if (blocked(c)) return loginError(c, 'too_many_attempts')
+    const pending = openCookie<OidcPending>(getCookie(c, SLACK_COOKIE), opts.cookieKey)
+    pendingCookie(c, SLACK_COOKIE, '/auth/slack', '', 0)
+    let who: Awaited<ReturnType<SlackSignIn['finish']>>
+    try {
+      who = await slack.finish({ ...c.req.query() }, pending)
+    } catch (err) {
+      if (err instanceof SlackWorkspaceError) {
+        s.logger.warn('slack sign-in refused: another workspace', { team: err.got ?? null })
+        return failed(c, 'slack_workspace')
+      }
+      s.logger.warn('slack sign-in failed', { err: errorMessage(err) })
+      return failed(c, 'slack_failed')
+    }
+    const match = await matchSlackContact(s, who)
+    if (match.kind === 'refused') {
+      // Nobody is created: the Slack integration (or an admin) adds people to the directory first.
+      s.logger.info('slack sign-in refused', { reason: match.reason, ...(match.contactId ? { contactId: match.contactId } : {}) })
+      return failed(c, match.reason)
+    }
+    return startSession(c, match.contact.id, 'slack', pending?.next ?? '/', match.kind === 'guest')
+  })
+
+  /**
+   * Signs someone in (if they aren't) and sends them on to `next`: the entry point for links from elsewhere,
+   * e.g. a live preview's bounce page for a visitor without a sign-in (`signInUrl` in src/auth/return-to.ts).
+   * `provider=slack` goes straight to Slack when it's set up; otherwise the sign-in page offers every way.
+   */
+  app.get('/auth/signin', async (c) => {
+    const to = next(c.req.query('next'))
+    if (await signedIn(c, s).catch(() => null)) return c.redirect(to, 303)
+    if (c.req.query('provider') === 'slack' && slack) return c.redirect(`/auth/slack/start?next=${encodeURIComponent(to)}`, 303)
+    return c.redirect(`/login?next=${encodeURIComponent(to)}`, 303)
+  })
+
+  // ── What was shared with you (a guest's home page) ──────────────────────
+
+  app.get('/api/shared', async (c) => c.json({ sessions: await sharedSessions(s, principalOf(c)) } satisfies Api.SharedWithMe))
 
   // ── Current user and sign-out ───────────────────────────────────────────
 
