@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { App } from '../src/app.tsx'
 import { base64ToBytes, bytesToBase64, fileToBase64, joinPath, parentDir } from '../src/components/file-upload.tsx'
+import { mockFileShares } from '../src/mock/files.ts'
 import { CON, createMockApi, createMockDb, createMockLive, EMP } from '../src/mock/index.ts'
 
 function renderAt(
@@ -28,7 +29,7 @@ const png = (name = 'logo.png') => new File([PNG], name, { type: 'image/png' })
 const text = (name: string, body: string) => new File([body], name, { type: 'text/plain' })
 
 const list = () => screen.findByTestId('file-list')
-const folder = async (name: string) => within(await list()).findByRole('button', { name })
+const folder = async (name: string) => within(await list()).findByRole('treeitem', { name })
 const pick = async (files: File[]) => {
   await act(async () => {
     fireEvent.change(screen.getByTestId('upload-input'), { target: { files } })
@@ -57,7 +58,7 @@ describe('uploading into employee files', () => {
     expect(logo.size).toBe(PNG.length)
     expect(new TextDecoder().decode(base64ToBytes(stored(db, '/drafts/todo.txt')!.content))).toBe('buy milk')
     // The listing reloads with the new files.
-    expect(await within(await list()).findByRole('button', { name: 'logo.png' })).toBeInTheDocument()
+    expect(await within(await list()).findByRole('treeitem', { name: 'logo.png' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss uploads' }))
     expect(screen.queryByTestId('upload-panel')).not.toBeInTheDocument()
   })
@@ -135,8 +136,11 @@ describe('uploading into employee files', () => {
   })
 
   it('has no upload for people who can’t write', async () => {
-    renderAt(`/files?employee=${EMP.billing}`, { id: CON.eli, name: 'Eli Brown', access: 'viewer' })
-    fireEvent.click(await folder('drafts'))
+    renderAt(`/files?employee=${EMP.billing}`, { id: CON.eli, name: 'Eli Brown', access: 'viewer' }, (db) =>
+      mockFileShares(db).push({ employeeId: EMP.billing, path: '/drafts', contactId: CON.eli, permission: 'read' }),
+    )
+    fireEvent.click(await within(await list()).findByRole('treeitem', { name: /^drafts/ }))
+    expect(await screen.findByTestId('directory-view')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Upload$/ })).not.toBeInTheDocument()
     expect(screen.queryByTestId('upload-input')).not.toBeInTheDocument()
   })
@@ -155,7 +159,7 @@ describe('uploading into employee files', () => {
     const bin = await screen.findByTestId('binary-file')
     expect(bin).toHaveTextContent(`Binary file · ${PNG.length} B`)
     expect(within(bin).getByRole('button', { name: /Download/ })).toBeInTheDocument()
-    expect(screen.queryByLabelText('File content')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('code-view')).not.toBeInTheDocument()
   })
 })
 

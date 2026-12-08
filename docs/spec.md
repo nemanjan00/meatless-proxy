@@ -2007,6 +2007,19 @@ webhooks.
   offered for people only). It says who leads, or **No lead**; the [project
   list](#web-ui) (a tree by repository group, with fuzzy search) shows each
   project's lead or "no lead" (`GET /api/projects/leads`).
+- **README.** A project's page shows its repository's README (the first
+  repository, at its default branch: `README.md` first, then a bare `README`,
+  then other formats), rendered like its documents, collapsible, folded when
+  long, with a link to the file on its host. Relative links resolve to the
+  files' pages on the host and relative images to their raw bytes
+  (`/-/blob/<ref>/…` and `/-/raw/<ref>/…` on GitLab, `/blob/…` and `/raw/…` on
+  GitHub; a local repository has no such pages, so they stay text). The server
+  reads it (`GET /api/projects/:id/readme`, for everyone signed in): a local
+  repository directly, GitLab and GitHub through their integrations' `list_tree`
+  and `get_file` with the deployment's token or that of an employee on the
+  project. It keeps it, or its absence, for 10 minutes, and returns at most
+  256 KB. No README, no token or the host down is `readme: null`, and the page
+  shows nothing.
 - **New project** (`POST /api/projects`): name, description, repository URLs
   (https or ssh), optional docs links (stored as `links` with system `docs`),
   and an employee as owner, created and linked in one step. A name or a
@@ -3383,11 +3396,36 @@ repository.
   dropped onto the file list, into the directory shown (or the folder it's
   dropped on). The web UI asks before replacing a file that's there. Uploads
   follow the same rules as edits: admins anywhere but `/shared`, members only
-  under a `write` grant, viewers never. Binary files are shown with their size
-  and a download, not as text. **Images** (PNG, JPEG, GIF and WebP, by their
+  under a `write` grant, viewers never.
+- **Links.** Every file and folder has its own address on the Files page,
+  `/files/<employee id>/<path>` (a folder ends with `/`; the older
+  `/files?employee=&path=` form redirects there), so the browser's address
+  follows the tree, back and forward work, breadcrumbs lead up, and **Copy
+  link** copies it. A link to a file opens its preview directly, with the
+  folders on the way open. The page checks access like the API: a link to
+  something not shared with you says so and shows nothing of it. `fs.list` and
+  `fs.read` give each entry its `url` (absolute with `PUBLIC_URL`), so an
+  employee can post a link to a file in chat; a file another employee shared,
+  `/shared/<owner>/…`, links to the owner's own file.
+- **Previews** are chosen by the bytes first, then the name. Text is
+  highlighted source (Shiki, by extension, a few names such as `Dockerfile`,
+  or a shebang; each language loaded on first use) with line numbers, a
+  soft-wrap toggle, copy and download. Markdown is rendered, with a
+  Preview/Source switch (relative links open the files next to it, relative
+  images show from them). CSV and TSV are a table with a sticky header that
+  sorts by a column (numbers as numbers). JSON is a collapsible tree or
+  pretty-printed source. Text over 256 KB shows its start, with **Load more**.
+  The header names the file's kind, size, when it changed, its version and,
+  under `/tmp`, when it expires; text files you may write have **Edit**. Rows
+  show an icon by type (the Material file icon set: a language's logo for
+  code, and images, archives, documents, sheets and media; folders their own).
+  Binary files are a "can't preview" card with their size
+  and a download, not text. **Images** (PNG, JPEG, GIF and WebP, by their
   bytes, not their name) are shown inline, scaled to fit, with their
   dimensions, size and a download, and the file list shows a small lazy
-  thumbnail for image files up to 2 MB (an icon for bigger ones). SVG is shown
+  thumbnail for image files up to 2 MB (an icon for bigger ones). **PDFs** are
+  shown in the browser's own viewer, from the bytes already read (a blob URL;
+  the raw endpoint still serves them only as attachments). SVG is shown
   as text with a download, never drawn: it can carry scripts. Shared files
   preview the same way, under the same grants. The bytes come from
   `GET /api/files/:employeeId/raw` (the read rules of `/content`; only those
@@ -3402,8 +3440,8 @@ repository.
 
 | Tool          | What it does                                            |
 |---------------|---------------------------------------------------------|
-| fs.list       | list a directory (own files and `/shared`)              |
-| fs.read       | read a file                                             |
+| fs.list       | list a directory (own files and `/shared`), each entry with its Files page `url` |
+| fs.read       | read a file, with its Files page `url`                  |
 | fs.write      | write a file (binary files, e.g. a PNG, as base64 with `encoding: 'base64'`; `expiresIn` for a file under `/tmp`) |
 | fs.move / fs.delete | move or delete a file                             |
 | fs.share      | share a file or directory with an employee or person   |

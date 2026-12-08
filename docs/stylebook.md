@@ -24,6 +24,13 @@ commercial fonts (see [type](#type)).
 - **lucide-react** icons (shadcn's default), at 16 px, 1.5 px stroke.
 - **Inter Variable** for UI text, **JetBrains Mono** for code, ids and logs.
   Both are open-source (OFL).
+- **File type icons** come from the Material file icon set
+  (`material-file-icons`, MIT) at 16 px: a language's logo for code, kinds for
+  images, archives, documents and sheets. Folders are lucide's, in text
+  tertiary. They are the one place the UI uses colourful icons.
+- **Source code** is highlighted with Shiki, GitHub's default light and dark
+  themes (the closest to these greys), on bg level 1 with line numbers in text
+  quaternary. Shiki and each language load on first use.
 
 ## Themes
 

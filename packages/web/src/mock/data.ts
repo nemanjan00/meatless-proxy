@@ -2661,6 +2661,122 @@ A customer was charged twice for INV-1002 on Sep 27. Find out why, refund the du
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="7" fill="#5e6ad2"/></svg>\n',
     60 * 25,
   )
+  // Files of many kinds, for the viewer: code, data, a log, a PDF and an archive.
+  file(
+    EMP.billing,
+    '/scripts/retry-key.ts',
+    `import { randomUUID } from 'node:crypto'
+
+/** One idempotency key per request, reused by every retry of it. */
+export function retryKey(invoice: string, attempt: number, first?: string): string {
+  if (attempt > 1 && first) return first
+  return \`\${invoice}-\${randomUUID()}\`
+}
+
+const MAX_ATTEMPTS = 3
+
+export async function charge(invoice: string, amount: number): Promise<{ id: string; status: 'ok' | 'failed' }> {
+  let key: string | undefined
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    key = retryKey(invoice, attempt, key)
+    const res = await fetch('https://pay.example.com/charges', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invoice, amount }),
+    })
+    if (res.ok) return { id: (await res.json()).id, status: 'ok' }
+  }
+  return { id: '', status: 'failed' }
+}
+`,
+    30,
+  )
+  file(
+    EMP.billing,
+    '/scripts/reconcile.py',
+    `#!/usr/bin/env python3
+"""Matches refunds to charges and prints the ones without a match."""
+import csv
+import sys
+
+
+def main(path: str) -> int:
+    unmatched = 0
+    with open(path, newline="") as f:
+        for row in csv.DictReader(f):
+            if not row["approved_by"]:
+                print(f"{row['invoice']}: no approver ({row['amount']})")
+                unmatched += 1
+    return 1 if unmatched else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1]))
+`,
+    32,
+  )
+  file(
+    EMP.billing,
+    '/exports/charges.json',
+    JSON.stringify({
+      generatedAt: '2026-11-30T09:00:00Z',
+      currency: 'USD',
+      total: 1230.7,
+      charges: [
+        { id: 'ch_example_1', invoice: 'INV-1002', amount: 412, refunded: true, tags: ['duplicate'] },
+        { id: 'ch_example_2', invoice: 'INV-1002', amount: 412, refunded: false, tags: [] },
+        {
+          id: 'ch_example_3',
+          invoice: 'INV-1007',
+          amount: 95.5,
+          refunded: false,
+          tags: ['card'],
+          meta: { retries: 2, last: null },
+        },
+      ],
+    }),
+    50,
+  )
+  file(
+    EMP.billing,
+    '/exports/payouts.tsv',
+    'week\tpayouts\tfees\tnet\n2026-W44\t18,240.00\t312.10\t17,927.90\n2026-W45\t21,005.50\t355.80\t20,649.70\n2026-W46\t9,870.00\t170.25\t9,699.75\n2026-W47\t24,410.00\t401.00\t24,009.00\n',
+    55,
+  )
+  file(
+    EMP.billing,
+    '/logs/webhook-worker.log',
+    Array.from(
+      { length: 40 },
+      (_, i) =>
+        `2026-11-30T09:${String(i).padStart(2, '0')}:12Z ${i % 9 === 4 ? 'WARN' : 'INFO'} webhook-worker ${i % 9 === 4 ? `retrying evt_example_${i} (attempt 2)` : `delivered evt_example_${i} in ${40 + ((i * 37) % 90)}ms`}`,
+    ).join('\n'),
+    70,
+  )
+  file(
+    EMP.billing,
+    '/notes/index.md',
+    '# Notes\n\n- [PAY-123 notes](pay-123.md)\n- [Retry keys](./retry-keys.md)\n- The reconcile script: [reconcile.py](../scripts/reconcile.py)\n\n```ts\nconst key = retryKey(invoice, attempt, first)\n```\n',
+    10,
+  )
+  const pdf =
+    '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/MediaBox[0 0 300 144]/Parent 2 0 R/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj 4 0 obj<</Length 58>>stream\nBT /F1 18 Tf 30 80 Td (Refunds, September 2026) Tj ET\nendstream endobj 5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n'
+  db.files.get(EMP.billing)!.set('/exports/refunds-2026-09.pdf', {
+    path: '/exports/refunds-2026-09.pdf',
+    content: btoa(pdf),
+    encoding: 'base64',
+    size: pdf.length,
+    version: 1,
+    updatedAt: at(60 * 25),
+  })
+  db.files.get(EMP.billing)!.set('/exports/statements.zip', {
+    path: '/exports/statements.zip',
+    content: btoa('PK\u0003\u0004\u0014\u0000\u0000\u0000\u0008\u0000'),
+    encoding: 'base64',
+    size: 48_213,
+    version: 1,
+    updatedAt: at(60 * 27),
+  })
   // An export people needed briefly: under /tmp, so it expires.
   file(EMP.billing, '/tmp/open-invoices.csv', 'invoice,amount\nINV-1002,412.00\nINV-1007,95.50\n', 60 * 24 * 4)
   file(EMP.infra, '/notes/inc-42.md', '# INC-42\n\n- /var/lib/postgresql 212G\n- check replication slots\n', 20)

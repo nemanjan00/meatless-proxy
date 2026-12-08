@@ -55,7 +55,7 @@ import { createMockAssistantApi } from './assistant.ts'
 import { createMockMcpApi } from './mcp.ts'
 import { createMockWebhooksApi } from './webhooks.ts'
 import { createMockAttachmentsApi } from './attachments.ts'
-import { mockExpiry, mockFileUrl, mockSniff } from './files.ts'
+import { mockExpiry, mockFileUrl, mockShareBelow, mockSharePermission, mockSniff } from './files.ts'
 import { createMockProjectsApi } from './projects.ts'
 import { createMockProceduresApi } from './procedures.ts'
 import { createMockKnowledgeApi } from './knowledge.ts'
@@ -1248,8 +1248,17 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
       const files = db.files.get(employeeId) ?? new Map()
       const prefix = dir.endsWith('/') ? dir : `${dir}/`
       const out = new Map<string, FileEntry>()
+      // People who aren't admins see what the employee shared with them, as the server's files-access does.
+      const person = me.access && me.access !== 'admin'
+      const perm = (p: string) => (person ? mockSharePermission(db, employeeId, me.id, p) : null)
+      if (person && dir !== '/' && !perm(dir) && !mockShareBelow(db, employeeId, me.id, dir.replace(/\/+$/, '')))
+        return fail(new ApiRequestError(403, 'denied', `${dir} isn't shared with you`))
       for (const f of files.values()) {
         if (!f.path.startsWith(prefix)) continue
+        if (person) {
+          const top = prefix + f.path.slice(prefix.length).split('/')[0]
+          if (!perm(top) && !mockShareBelow(db, employeeId, me.id, top)) continue
+        }
         const rest = f.path.slice(prefix.length)
         const [name, ...more] = rest.split('/')
         if (!name) continue
@@ -1275,11 +1284,15 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
             ...mockExpiry(f),
           })
       }
-      return delay(
-        [...out.values()].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1)),
-      )
+      const entries = [...out.values()].map((e) => {
+        const permission = perm(e.path)
+        return permission ? { ...e, shared: { ownerEmployeeId: employeeId, permission } } : e
+      })
+      return delay(entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1)))
     },
     readFile: (employeeId, p) => {
+      if (me.access && me.access !== 'admin' && !mockSharePermission(db, employeeId, me.id, p))
+        return fail(new ApiRequestError(403, 'denied', `${p} isn't shared with you`))
       const f = db.files.get(employeeId)?.get(p)
       return f ? delay({ ...f, ...mockSniff(f), ...mockExpiry(f) }) : fail(notFound('file'))
     },

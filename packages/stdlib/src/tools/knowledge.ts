@@ -7,6 +7,7 @@ import type { Ref, StoredRecord } from '@mp/store'
 import type { ToolContext } from '@mp/tools'
 import { checkRef, clip, fail, line, ok, str, type Kit } from '../kit.ts'
 import { SANDBOX_PATHS_NOTE } from './chat.ts'
+import { harnessUrl } from './env.ts'
 import { withProduced } from '../session-outcomes.ts'
 
 /** Shown with a skill installed from a public source when it is loaded. */
@@ -35,6 +36,19 @@ const memoryView = (m: Memory, full = false): Json => ({
   updatedAt: m.updatedAt,
   ...(m.data.employeeId ? {} : { shared: true }),
 })
+
+/**
+ * The Files page link to an employee's file or directory (`/files/<employee>/<path>`, a directory with a
+ * trailing slash), absolute with `publicUrl`. A file another employee shared, `/shared/<owner>/<path>`,
+ * links to the owner's own file. The page checks who may see it, as the files API does.
+ */
+export function filesLink(employeeId: string, path: string, dir: boolean, publicUrl?: string): string {
+  const shared = /^\/shared\/([^/]+)(\/.*)?$/.exec(path)
+  const owner = shared ? shared[1]! : employeeId
+  const rest = (shared ? (shared[2] ?? '/') : path).replace(/\/+$/, '')
+  const segs = rest.split('/').filter(Boolean).map(encodeURIComponent).join('/')
+  return harnessUrl(`/files/${encodeURIComponent(owner)}/${segs}${dir && segs ? '/' : ''}`, publicUrl)
+}
 
 export function registerKnowledgeTools(kit: Kit): void {
   const { deps } = kit
@@ -425,13 +439,15 @@ export function registerKnowledgeTools(kit: Kit): void {
   // ─── files ───
 
   const fsOf = (ctx: ToolContext) => files.forEmployee(ctx.employeeId)
+  const fileUrl = (ctx: ToolContext, path: string, dir: boolean) =>
+    filesLink(ctx.employeeId, path, dir, kit.deps.config.publicUrl)
   const ttlDays = Math.round((files.tmpTtlMs / 86_400_000) * 10) / 10
   const TMP_NOTE = `Files under /tmp expire ${ttlDays} days after their last change (fs.write expiresIn sets another lifetime) and are then deleted: use it for scratch output, exports and one-off files people need only briefly, e.g. a CSV you attach in a thread.`
 
   kit.tool(
     {
       name: 'fs.list',
-      description: `List a directory of your own filesystem (default /). What others share with you is under /shared/<owner>/…. Files under /tmp show when they expire. ${SANDBOX_PATHS_NOTE}`,
+      description: `List a directory of your own filesystem (default /). What others share with you is under /shared/<owner>/…. Files under /tmp show when they expire. Each entry's url opens it on the Files page, for people who may see it (admins, and those you shared it with): post it as [name](url). ${SANDBOX_PATHS_NOTE}`,
       effect: 'read',
       params: { properties: { path: { type: 'string' } } },
     },
@@ -444,6 +460,7 @@ export function registerKnowledgeTools(kit: Kit): void {
           type: e.type,
           ...(e.size !== undefined ? { size: e.size } : {}),
           ...(e.expiresAt ? { expiresAt: e.expiresAt } : {}),
+          url: fileUrl(ctx, e.path, e.type === 'dir'),
         })),
         ...(entries.length > 500 ? { note: `showing 500 of ${entries.length}` } : {}),
       })
@@ -453,7 +470,7 @@ export function registerKnowledgeTools(kit: Kit): void {
   kit.tool(
     {
       name: 'fs.read',
-      description: `Read a file from your filesystem (or one shared with you under /shared/<owner>/…). To look at an image, use image.view instead. ${SANDBOX_PATHS_NOTE}`,
+      description: `Read a file from your filesystem (or one shared with you under /shared/<owner>/…). To look at an image, use image.view instead. url opens the file on the Files page (for admins, and people you shared it with): post it as [name](url). ${SANDBOX_PATHS_NOTE}`,
       effect: 'read',
       params: { properties: { path: { type: 'string' } }, required: ['path'] },
     },
@@ -461,6 +478,7 @@ export function registerKnowledgeTools(kit: Kit): void {
       const f = await fsOf(ctx).read(a.path)
       return ok({
         path: f.path,
+        url: fileUrl(ctx, f.path, false),
         size: f.size,
         mime: f.mime,
         encoding: f.encoding,

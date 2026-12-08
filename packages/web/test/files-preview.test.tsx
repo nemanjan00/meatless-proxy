@@ -58,7 +58,7 @@ const put = (db: Db, path: string, bytes: Uint8Array, size = bytes.length) =>
     updatedAt: new Date().toISOString(),
   })
 const list = () => screen.findByTestId('file-list')
-const row = async (name: string) => within(await list()).findByRole('button', { name })
+const row = async (name: string) => within(await list()).findByRole('treeitem', { name })
 
 describe('image previews in files', () => {
   it('shows an image inline, scaled to fit, with its dimensions and size, and a download', async () => {
@@ -69,11 +69,10 @@ describe('image previews in files', () => {
     expect(img.src).toMatch(/^data:image\/png;base64,/)
     expect(img.className).toMatch(/max-w-full/)
     expect(img.className).toMatch(/object-contain/)
-    const info = screen.getByTestId('image-info')
-    expect(info).toHaveTextContent(`PNG image · 40 × 30 · ${PNG.length} B`)
-    expect(within(info).getByRole('button', { name: /Download/ })).toBeInTheDocument()
+    expect(screen.getByTestId('file-meta')).toHaveTextContent(`PNG image · 40 × 30 · ${PNG.length} B`)
+    expect(within(screen.getByTestId('file-viewer')).getByRole('button', { name: 'Download' })).toBeInTheDocument()
     expect(screen.queryByTestId('binary-file')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('File content')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('code-view')).not.toBeInTheDocument()
   })
 
   it('decides by the bytes: an image name with other bytes is a binary file', async () => {
@@ -93,8 +92,8 @@ describe('image previews in files', () => {
     )
     const bar = await screen.findByTestId('svg-file')
     expect(bar).toHaveTextContent(/SVG image .* shown as text/)
-    expect(within(bar).getByRole('button', { name: /Download/ })).toBeInTheDocument()
-    expect(screen.getByLabelText('File content')).toHaveValue(svg)
+    expect(within(screen.getByTestId('file-viewer')).getByRole('button', { name: 'Download' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'File content' })).toHaveTextContent(svg)
     expect(screen.queryByTestId('image-preview')).not.toBeInTheDocument()
     expect(document.querySelector('svg script')).toBeNull()
   })

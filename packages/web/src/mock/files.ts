@@ -20,7 +20,9 @@ export function mockSniff(f: Pick<FileContent, 'path' | 'content' | 'encoding'>)
   if (b.length >= 10 && /^GIF8[79]a$/.test(ascii(b, 0, 6))) return { mime: 'image/gif', width: u16le(b, 6), height: u16le(b, 8) }
   if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { mime: 'image/jpeg' }
   if (b.length >= 12 && ascii(b, 0, 4) === 'RIFF' && ascii(b, 8, 4) === 'WEBP') return { mime: 'image/webp' }
+  if (b.length >= 5 && ascii(b, 0, 5) === '%PDF-') return { mime: 'application/pdf' }
   if (f.encoding === 'base64') return { mime: 'application/octet-stream' }
+  if (/\.json$/i.test(f.path)) return { mime: 'application/json' }
   if (/\.svg$/i.test(f.path)) return { mime: 'image/svg+xml' }
   if (/\.md$/i.test(f.path)) return { mime: 'text/markdown' }
   return { mime: 'text/plain' }
@@ -36,6 +38,44 @@ export function mockFileUrl(f: FileContent | undefined): string {
   const b64 = f.encoding === 'base64' ? f.content : btoa(bin)
   return `data:${type};base64,${b64}`
 }
+
+/** A file shared with a person (the server's `fs.share` grants), for people who aren't admins. */
+export interface MockFileShare {
+  employeeId: string
+  /** A file or directory: the grant covers everything under it. */
+  path: string
+  contactId: string
+  permission: 'read' | 'write'
+}
+
+const shares = new WeakMap<object, MockFileShare[]>()
+
+/** The mock's file shares (empty until a test adds some). */
+export function mockFileShares(db: object): MockFileShare[] {
+  let s = shares.get(db)
+  if (!s) {
+    s = []
+    shares.set(db, s)
+  }
+  return s
+}
+
+/** A person's permission at a path of an employee's files: the widest grant covering it, or null. */
+export function mockSharePermission(db: object, employeeId: string, contactId: string, path: string): 'read' | 'write' | null {
+  let best: 'read' | 'write' | null = null
+  for (const g of mockFileShares(db)) {
+    if (g.employeeId !== employeeId || g.contactId !== contactId) continue
+    if (g.path === '/' || path === g.path || path.startsWith(`${g.path}/`))
+      best = g.permission === 'write' ? 'write' : (best ?? 'read')
+  }
+  return best
+}
+
+/** Whether a grant sits below a directory (so the directory shows, as the way to it). */
+export const mockShareBelow = (db: object, employeeId: string, contactId: string, dir: string) =>
+  mockFileShares(db).some(
+    (g) => g.employeeId === employeeId && g.contactId === contactId && (dir === '/' || g.path.startsWith(`${dir}/`)),
+  )
 
 /** Files under `/tmp` expire like the server's: a week after their last change, unless one was stored. */
 export function mockExpiry(f: Pick<FileContent, 'path' | 'updatedAt' | 'expiresAt'>): Pick<FileContent, 'expiresAt'> {

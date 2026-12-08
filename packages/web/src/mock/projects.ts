@@ -11,6 +11,7 @@ import {
   type ProjectPerson,
   type ProjectPersonRef,
   type ProjectsApi,
+  type RepoReadme,
 } from '@mp/api'
 import { type MockDb, mockId } from './data.ts'
 
@@ -73,6 +74,48 @@ export function mockLocalRepos(db: MockDb): Map<string, MockLocalRepo> {
   }
   return m
 }
+
+const readmes = new WeakMap<MockDb, Map<string, RepoReadme | null>>()
+
+/** READMEs set by a test, by project id (null: none); others come from the local repository or the default below. */
+export function mockReadmes(db: MockDb): Map<string, RepoReadme | null> {
+  let m = readmes.get(db)
+  if (!m) {
+    m = new Map()
+    readmes.set(db, m)
+  }
+  return m
+}
+
+/** The repository whose README the mock serves by default (the payments project's). */
+const MOCK_README_REPO = 'https://git.example.com/acme/payments-api'
+const MOCK_README = `# Payments API
+
+Charges, refunds and payment webhooks for every product. See the [runbook](docs/runbook.md) before changing refunds,
+and [CONTRIBUTING](./CONTRIBUTING.md) for how changes are reviewed.
+
+## Getting started
+
+\`\`\`sh
+npm install
+npm run dev   # http://localhost:3000
+\`\`\`
+
+## Endpoints
+
+| Method | Path | What it does |
+|--------|------|--------------|
+| POST | \`/charges\` | Creates a charge (idempotent by \`Idempotency-Key\`) |
+| POST | \`/refunds\` | Refunds a charge, fully or in part |
+| GET | \`/charges/:id\` | One charge, with its refunds |
+
+## Retries
+
+Every client reuses the **first** idempotency key for every attempt of one request. A new key per attempt
+makes a retry charge twice.
+
+> Refunds over $250 need the owner's approval.
+`
 
 /** Adds a branch to a mock local repository, as an employee's push would. */
 export function mockPushBranch(
@@ -366,6 +409,46 @@ export function createMockProjectsApi({ db, iso, delay, write, get, all }: MockP
       const content = repo?.main[path]
       if (content === undefined) return fail(404, 'not_found', `file ${path} not found`)
       return delay({ path, ref: 'main', size: content.length, binary: false, tooLarge: false, content })
+    },
+    projectReadme(id) {
+      const p = get<ProjectData>('project', id)
+      if (!p) return fail(404, 'not_found', `project ${id} not found`)
+      const set = mockReadmes(db)
+      if (set.has(id)) return delay({ projectId: id, readme: set.get(id) ?? null })
+      const local = mockLocalRepos(db).get(id)
+      if (local) {
+        const name = Object.keys(local.main).find((f) => /^readme(\.(md|markdown|txt))?$/i.test(f))
+        return delay({
+          projectId: id,
+          readme: name
+            ? {
+                path: name,
+                ref: 'main',
+                format: /\.txt$/i.test(name) ? 'text' : 'markdown',
+                content: local.main[name]!,
+                source: 'local',
+              }
+            : null,
+        })
+      }
+      const repo = (p.data.repositories as { url: string }[] | undefined)?.[0]
+      if (repo?.url === MOCK_README_REPO) {
+        const web = MOCK_README_REPO
+        return delay({
+          projectId: id,
+          readme: {
+            path: 'README.md',
+            ref: 'main',
+            format: 'markdown',
+            content: MOCK_README,
+            source: 'gitlab',
+            blobBase: `${web}/-/blob/main`,
+            rawBase: `${web}/-/raw/main`,
+            webUrl: `${web}/-/blob/main/README.md`,
+          },
+        })
+      }
+      return delay({ projectId: id, readme: null })
     },
     attachRemote(id, body) {
       const repo = mockLocalRepos(db).get(id)
