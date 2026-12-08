@@ -351,6 +351,9 @@ export function changedBy(f: DreamFinding): string[] {
  */
 export function appliesInAll(f: DreamFinding, byId: Map<string, Memory>, personHeld: (id: string) => boolean): boolean {
   if (f.confidence === 'low') return false
+  // An over-broad rule is a judgement about behaviour: the model can't tell a passing remark from an instruction
+  // someone with the authority gave. Live, a run in `all` archived a CEO's instruction for a channel as one.
+  if (f.type === 'overbroad') return false
   const changed = changedBy(f)
   if (!changed.length || changed.some((id) => !byId.has(id) || personHeld(id))) return false
   if (f.type === 'duplicate' || f.type === 'superseded') {
@@ -792,7 +795,7 @@ export async function dream(
     const whose = owner.employee ? `${owner.name}'s memories` : 'the memories every employee shares'
     const why =
       o.apply === 'all'
-        ? "memories a person corrected or confirmed, notes and calls it isn't sure of"
+        ? "over-broad rules, memories a person corrected or confirmed, notes and calls it isn't sure of"
         : "rules that limit what it does, conflicts and calls it isn't sure of"
     const p = await draftSystemProposal(s, {
       system: 'dreaming',

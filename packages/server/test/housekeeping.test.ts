@@ -667,6 +667,9 @@ describe('dreaming: apply modes', () => {
     const rule = await remember('Stay silent in #random', { kind: 'feedback' })
     const a = await remember('The deploy day is Friday')
     const b = await remember('The deploy day is Tuesday')
+    const old = await remember('The office is on floor 2')
+    await new Promise((r) => setTimeout(r, 5)) // the newer memory is newer
+    const fresh = await remember('The office moved to floor 3')
     answer((ids) =>
       ids.includes(a.id)
         ? {
@@ -678,21 +681,27 @@ describe('dreaming: apply modes', () => {
                 reason: 'two deploy days',
                 suggestion: { op: 'update', id: a.id, summary: 'The deploy day was Friday until it moved to Tuesday' },
               },
+              { type: 'superseded', keep: fresh.id, drop: [old.id], confidence: 'medium', reason: 'the office moved' },
             ],
           }
         : { findings: [] },
     )
     const run = await dreamNow()
     expect(run.data.apply).toBe('all')
-    expect(run.data.proposalIds).toEqual([])
     const byId = new Map(run.data.applied.map((x) => [x.memoryId, x]))
-    expect(byId.get(rule.id)).toMatchObject({ action: 'archive', finding: 'overbroad' })
+    // An over-broad rule is a call for a person even in `all`: it stays a proposal.
+    expect(byId.has(rule.id)).toBe(false)
+    expect(run.data.proposalIds).toHaveLength(1)
+    const proposal = await t.req('GET', `/api/proposals/${run.data.proposalIds[0]}`)
+    expect(JSON.stringify(proposal.body)).toContain(rule.id)
+    expect((await s.memory.require(rule.id)).data.archived).toBeUndefined()
+    expect(byId.get(old.id)).toMatchObject({ action: 'archive', finding: 'superseded', replacedBy: fresh.id })
     expect(byId.get(a.id)).toMatchObject({
       action: 'update',
       finding: 'conflict',
       previous: { summary: 'The deploy day is Friday' },
     })
-    expect((await s.memory.require(rule.id)).data.archived?.by).toBe('dreaming')
+    expect((await s.memory.require(old.id)).data.archived?.by).toBe('dreaming')
     const rewritten = await s.memory.require(a.id)
     expect(rewritten.data.summary).toBe('The deploy day was Friday until it moved to Tuesday')
     expect((await s.records.revisions('memory', a.id)).at(-1)!.actor).toEqual({ type: 'system', id: 'dreaming' })
@@ -706,9 +715,9 @@ describe('dreaming: apply modes', () => {
     expect(u1.status).toBe(200)
     expect((await s.memory.require(a.id)).data.summary).toBe('The deploy day is Friday')
     expect(u1.body.applied.find((x: Api.HousekeepingAction) => x.memoryId === a.id).undoneAt).toBeTruthy()
-    const u2 = await t.req('POST', `/api/housekeeping/runs/${run.id}/undo`, { memoryId: rule.id })
+    const u2 = await t.req('POST', `/api/housekeeping/runs/${run.id}/undo`, { memoryId: old.id })
     expect(u2.status).toBe(200)
-    const restored = await s.memory.require(rule.id)
+    const restored = await s.memory.require(old.id)
     expect(restored.data.archived).toBeUndefined()
     // Undone by a person: dreaming won't change it on its own again.
     expect((restored.data as { correction?: { contactId?: string } }).correction?.contactId).toBe((await t.admin()).contactId)

@@ -3817,8 +3817,11 @@ How:
   `all`), or an admin's override per employee (and for the shared memories) on
   its Housekeeping section.
   - `all`: every finding with a concrete edit applies: duplicates merged,
-    superseded facts archived, a conflict or an over-broad rule archived or
-    rewritten as the model suggests. Two guardrails stay: a memory a person
+    superseded facts archived, a conflict archived or rewritten as the model
+    suggests. An over-broad rule is always a proposal: whether a rule was a
+    passing remark or an instruction from someone with the authority to give it
+    is a call for a person (live, one run archived a CEO's channel instruction
+    as over-broad). Two more guardrails: a memory a person
     corrected or confirmed (a correction with a contact, or `verified` set by
     a person) is never changed on its own, and low-confidence calls and
     findings with no concrete edit (a note) stay proposals. A superseded
