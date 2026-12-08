@@ -17,6 +17,7 @@ import { webhookRoutes } from './http/webhooks.ts'
 import { customWebhookRoutes } from './http/custom-webhooks.ts'
 import { mcpServerRoutes } from './http/mcp-servers.ts'
 import { limitRoutes } from './http/limits.ts'
+import { modelRoutes } from './http/models.ts'
 import { sendError } from './http/util.ts'
 import { LiveHub, NowTracker } from './live.ts'
 import { ChatActivity, chatActivityRoutes } from './chat-activity.ts'
@@ -204,6 +205,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', knowledgeRoutes(services, auth.visibility)) // Memory, Skills and People (src/knowledge)
   app.route('/', notificationPrefsRoutes(services))
   app.route('/', limitRoutes(services)) // Settings → Limits and Pricing (src/http/limits.ts)
+  app.route('/', modelRoutes(services)) // the provider's models, for the model pickers (src/http/models.ts)
   app.route('/', chatAttachmentRoutes(services, auth.visibility))
   app.route('/', chatActivityRoutes(activity, auth.visibility))
   app.route('/', apiRoutes({ services, tracker, version: VERSION, migrationsReady, visibility: auth.visibility }))

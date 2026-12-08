@@ -59,6 +59,7 @@ import { createMockLimitsApi } from './limits.ts'
 import { createMockEnvironmentsApi } from './environments.ts'
 import { createMockSchedulesApi } from './schedules.ts'
 import { createMockNotificationsApi } from './notifications.ts'
+import { createMockModelsApi } from './models.ts'
 import { createMockChatActivity } from './chat-activity.ts'
 import { mockListExtras, mockOutcome, mockQuerySessions } from './session-list.ts'
 
@@ -1306,6 +1307,9 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
 
     // Limits and pricing (./limits.ts).
     ...createMockLimitsApi({ db, iso, delay, write, get, all }),
+
+    // The provider's models, for the model pickers (./models.ts).
+    ...createMockModelsApi({ delay }),
 
     // Environments: live metrics, logs, processes, the desktop viewer (./environments.ts).
     ...createMockEnvironmentsApi({ db, delay, get, all, emit }),

@@ -1,9 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { isMpError, memoryLogger, MpError, UnavailableError } from '@mp/core'
+import { isMpError, ManualClock, memoryLogger, MpError, UnavailableError } from '@mp/core'
 import type { ModelDelta } from '@mp/model'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { mapUsage, openAiModel, parseRetryAfter, type OpenAiModelOptions } from '../src/index.ts'
+import { mapUsage, modelInfoOf, openAiModel, parseRetryAfter, type OpenAiModelOptions } from '../src/index.ts'
 
 const KEY = 'sk-test-secret-key'
 
@@ -610,6 +610,87 @@ describe('capabilities', () => {
     expect(await m.capabilities!('other')).toBeNull()
     expect(await m.capabilities!('broken')).toBeNull()
     expect(seen).toHaveLength(3)
+  })
+})
+
+describe('listModels', () => {
+  const list = {
+    object: 'list',
+    data: [
+      { id: 'model-small', object: 'model', owned_by: 'system', created: 1_700_000_000 },
+      { id: 'model-large', owned_by: 'acme', context_length: 200_000, modalities: { input: ['text', 'image'] } },
+      { id: 'model-vision', supports_image_in: true, context_window: 128_000, display_name: 'Model Vision' },
+      { id: 'model-small' },
+      { object: 'model' },
+      'junk',
+    ],
+  }
+
+  it('lists the models with their metadata, sorted and without duplicates or junk', async () => {
+    handlers.push(json(list))
+    const models = await make().listModels!()
+    expect(models).toEqual([
+      { id: 'model-large', ownedBy: 'acme', contextLength: 200_000, inputModalities: ['text', 'image'] },
+      { id: 'model-small', ownedBy: 'system', created: 1_700_000_000 },
+      { id: 'model-vision', name: 'Model Vision', contextLength: 128_000, inputModalities: ['text', 'image'] },
+    ])
+    expect(seen[0]!.url).toBe('/v1/models')
+    expect(seen[0]!.headers.authorization).toBe(`Bearer ${KEY}`)
+  })
+
+  it('keeps the list for 10 minutes, and shares a request in flight', async () => {
+    const clock = new ManualClock()
+    handlers.push(json(list), json({ data: [{ id: 'model-new' }] }))
+    const m = make({ clock })
+    const [a, b] = await Promise.all([m.listModels!(), m.listModels!()])
+    expect(a).toEqual(b)
+    clock.advance(9 * 60_000)
+    expect((await m.listModels!()).map((x) => x.id)).toContain('model-large')
+    expect(seen).toHaveLength(1)
+    clock.advance(2 * 60_000)
+    expect((await m.listModels!()).map((x) => x.id)).toEqual(['model-new'])
+    expect(seen).toHaveLength(2)
+  })
+
+  it('throws an UnavailableError with the reason, remembered for a minute, without leaking the key', async () => {
+    const clock = new ManualClock()
+    handlers.push(json({ error: { message: `bad key ${KEY}` } }, 401), json({ data: [{ id: 'model-large' }] }))
+    const m = make({ clock })
+    const err = await m.listModels!().catch((e) => e)
+    expect(isMpError(err, 'unavailable')).toBe(true)
+    expect(err.message).toContain('HTTP 401')
+    expect(err.message).not.toContain(KEY)
+    await expect(m.listModels!()).rejects.toThrow('HTTP 401')
+    expect(seen).toHaveLength(1)
+    clock.advance(61_000)
+    expect(await m.listModels!()).toEqual([{ id: 'model-large' }])
+  })
+
+  it('says when the provider has no model list, or answers something else', async () => {
+    handlers.push(json({ error: 'not found' }, 404), (_r, res) => void res.writeHead(200).end('not json'), json({ models: [] }))
+    const m = () => make({ modelListFailureTtlMs: 0 })
+    await expect(m().listModels!()).rejects.toThrow('the provider has no model list (GET /models: HTTP 404)')
+    await expect(m().listModels!()).rejects.toThrow("isn't JSON")
+    await expect(m().listModels!()).rejects.toThrow('no `data` array')
+  })
+
+  it('turns a network error into an UnavailableError', async () => {
+    const m = make({ baseUrl: 'http://127.0.0.1:1/v1' })
+    const err = await m.listModels!().catch((e) => e)
+    expect(err).toBeInstanceOf(UnavailableError)
+    expect(err.message).toContain("couldn't read the provider's model list")
+  })
+
+  it('reads context lengths and modalities in the shapes providers use', () => {
+    expect(modelInfoOf({ id: 'a', max_model_len: 32_768 })).toEqual({ id: 'a', contextLength: 32_768 })
+    expect(modelInfoOf({ id: 'a', model_info: { max_input_tokens: 1000 } })).toEqual({ id: 'a', contextLength: 1000 })
+    expect(modelInfoOf({ id: 'a', architecture: { input_modalities: ['text'] } })).toEqual({
+      id: 'a',
+      inputModalities: ['text'],
+    })
+    expect(modelInfoOf({ id: 'a', supports_image_in: false, name: 'a' })).toEqual({ id: 'a', inputModalities: ['text'] })
+    expect(modelInfoOf({ id: '  ' })).toBeNull()
+    expect(modelInfoOf(null)).toBeNull()
   })
 })
 

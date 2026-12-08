@@ -194,10 +194,13 @@ export interface Services {
   close(): Promise<void>
 }
 
+/** The `defaultModel` of the client used when no provider is configured. */
+export const NO_MODEL = 'none'
+
 /** A model client that refuses every call, for deployments without a configured provider. */
 function missingModel(): ModelClient {
   return {
-    defaultModel: 'none',
+    defaultModel: NO_MODEL,
     async complete() {
       throw new Error('no model provider configured (set OPENAI_BASE_URL, OPENAI_API_KEY and MODEL)')
     },

@@ -161,6 +161,30 @@ describe('scriptedModel', () => {
   })
 })
 
+describe('scriptedModel listModels', () => {
+  it('has no listModels unless models are given, like a provider without a list', () => {
+    expect(scriptedModel([]).listModels).toBeUndefined()
+  })
+
+  it('returns the given models sorted by id, as copies', async () => {
+    const given = [{ id: 'model-small' }, { id: 'model-large', contextLength: 200_000 }]
+    const model = scriptedModel([], { models: given })
+    const list = await model.listModels!()
+    expect(list.map((m) => m.id)).toEqual(['model-large', 'model-small'])
+    list[0]!.id = 'changed'
+    expect((await model.listModels!())[0]!.id).toBe('model-large')
+  })
+
+  it('throws a given error, from a list or a function', async () => {
+    await expect(scriptedModel([], { models: new Error('no list') }).listModels!()).rejects.toThrow('no list')
+    let fail = true
+    const model = scriptedModel([], { models: () => (fail ? new Error('down') : [{ id: 'model-large' }]) })
+    await expect(model.listModels!()).rejects.toThrow('down')
+    fail = false
+    expect(await model.listModels!()).toEqual([{ id: 'model-large' }])
+  })
+})
+
 describe('parseToolArguments', () => {
   const call = (args: string) => ({ function: { name: 'x', arguments: args } })
   it('parses objects and treats empty as {}', () => {
