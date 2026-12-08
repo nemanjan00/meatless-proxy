@@ -51,6 +51,12 @@ export interface EnvSpec {
    * `features().volumeSubpath` when `subpath` is set.
    */
   volumeMounts?: VolumeMount[]
+  /**
+   * Named volumes that outlive the environment (an app's persistent disk): each is created, labelled, when missing and
+   * mounted at `containerPath`. `destroyEnv` never removes them; `removeVolume` does. Names match `PERSISTENT_VOLUME_RE`
+   * (the runtime adds its name prefix). Needs `removeVolume` on the runtime.
+   */
+  persistentVolumes?: PersistentVolume[]
   /** Container paths mounted as in-memory filesystems, with an optional size in MiB (default 64). */
   tmpfs?: Record<string, { sizeMb?: number }>
   /**
@@ -86,6 +92,31 @@ export interface EnvSpec {
    */
   desktop?: DesktopSpec
   labels?: Record<string, string>
+}
+
+/** A named volume kept across environments (see `EnvSpec.persistentVolumes`). */
+export interface PersistentVolume {
+  name: string
+  containerPath: string
+}
+
+/** What a persistent volume's name may be (before the runtime's prefix). */
+export const PERSISTENT_VOLUME_RE = /^[a-z0-9][a-z0-9_.-]{0,62}$/
+
+/** Problems with a spec's persistent volumes: names, absolute container paths, no duplicates. */
+export function invalidPersistentVolumes(volumes: unknown): string[] {
+  if (volumes === undefined) return []
+  if (!Array.isArray(volumes)) return ['persistentVolumes must be a list']
+  const issues: string[] = []
+  const seen = new Set<string>()
+  for (const v of volumes as PersistentVolume[]) {
+    if (!v || typeof v.name !== 'string' || !PERSISTENT_VOLUME_RE.test(v.name)) issues.push(`bad volume name: ${String(v?.name)}`)
+    else if (seen.has(v.name)) issues.push(`duplicate volume: ${v.name}`)
+    else seen.add(v.name)
+    if (typeof v?.containerPath !== 'string' || !v.containerPath.startsWith('/') || /[:,]|\.\./.test(v.containerPath))
+      issues.push(`container paths must be absolute: ${String(v?.containerPath)}`)
+  }
+  return issues
 }
 
 export interface DesktopSpec {
@@ -374,7 +405,12 @@ export interface ContainerRuntime {
    * size, build date, platform and labels. Null when there is no such image. Optional.
    */
   inspectImage?(ref: string): Promise<ImageInfo | null>
-  /** Removes the environment's containers, network and volumes. Idempotent. */
+  /**
+   * Removes a persistent volume (`EnvSpec.persistentVolumes`) and everything on it. Idempotent. `ConflictError` while
+   * an environment still mounts it. Optional: runtimes without it have no persistent volumes.
+   */
+  removeVolume?(name: string): Promise<void>
+  /** Removes the environment's containers, network and volumes (not its persistent volumes). Idempotent. */
   destroyEnv(envId: string): Promise<void>
 }
 

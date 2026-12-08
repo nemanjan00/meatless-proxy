@@ -43,6 +43,52 @@ const view = (arts: Artifacts, a: Artifact) => ({
 })
 
 /**
+ * Where the work was asked, as who may open a new artifact (or app): the Slack channel (its members), a Slack DM (that
+ * person), the harness chat channel (its members). From the event that started the run, else the session's thread.
+ */
+export async function whereAskedFor(
+  kit: Kit,
+  ctx: ToolContext,
+): Promise<{ sharing: Partial<ArtifactSharing>; label: string } | null> {
+  const { deps } = kit
+  const run = await deps.sessions.getRun(ctx.runId).catch(() => null)
+  const ev = run?.data.cause.eventId ? await deps.events.get(run.data.cause.eventId).catch(() => null) : null
+  let subject = ev?.data.subject
+  let payload = (ev?.data.payload ?? null) as Record<string, unknown> | null
+  let actor = ev?.data.actorContactId
+  if (!subject) {
+    const subs = await deps.events.subscriptions.forSession(ctx.sessionId).catch(() => [])
+    subject = (subs.find((x) => x.data.primary) ?? subs[0])?.data.subject
+    payload = null
+    actor = undefined
+  }
+  if (!subject) return null
+  if (subject.system === 'slack') {
+    const channel = subject.id.split('/')[0] ?? ''
+    if (!channel) return null
+    const type = typeof payload?.channel_type === 'string' ? payload.channel_type : undefined
+    if (type === 'im' || (!type && channel.startsWith('D'))) {
+      const who = actor ?? ctx.requesterId
+      return who ? { sharing: { contacts: [who] }, label: 'the person who asked you in a Slack DM' } : null
+    }
+    const name = typeof payload?.channel_name === 'string' ? `#${payload.channel_name}` : channel
+    return {
+      sharing: { slackChannels: [channel] },
+      label: type === 'mpim' ? 'the people of the Slack group DM' : `the members of Slack ${name}`,
+    }
+  }
+  if (subject.system === 'mp' && ev?.data.source === 'chat' && typeof payload?.channelId === 'string') {
+    const ch = await deps.chat.getChannel(payload.channelId).catch(() => null)
+    if (!ch) return null
+    return {
+      sharing: { channels: [ch.id] },
+      label: ch.data.dm ? 'the people of the harness chat DM' : `the members of #${ch.data.name}`,
+    }
+  }
+  return null
+}
+
+/**
  * Shareable artifacts (docs/spec.md#artifacts): `artifacts.publish` turns work into a page people open by link (a new
  * artifact, or a new version of one), `artifacts.list`, `artifacts.get`, and `artifacts.share`.
  */
@@ -59,47 +105,7 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
     return a
   }
 
-  /**
-   * Where the work was asked, as who may open a new artifact: the Slack channel (its members), a Slack DM (that
-   * person), the harness chat channel (its members). From the event that started the run, else the session's thread.
-   */
-  async function whereAsked(ctx: ToolContext): Promise<{ sharing: Partial<ArtifactSharing>; label: string } | null> {
-    const run = await deps.sessions.getRun(ctx.runId).catch(() => null)
-    const ev = run?.data.cause.eventId ? await deps.events.get(run.data.cause.eventId).catch(() => null) : null
-    let subject = ev?.data.subject
-    let payload = (ev?.data.payload ?? null) as Record<string, unknown> | null
-    let actor = ev?.data.actorContactId
-    if (!subject) {
-      const subs = await deps.events.subscriptions.forSession(ctx.sessionId).catch(() => [])
-      subject = (subs.find((x) => x.data.primary) ?? subs[0])?.data.subject
-      payload = null
-      actor = undefined
-    }
-    if (!subject) return null
-    if (subject.system === 'slack') {
-      const channel = subject.id.split('/')[0] ?? ''
-      if (!channel) return null
-      const type = typeof payload?.channel_type === 'string' ? payload.channel_type : undefined
-      if (type === 'im' || (!type && channel.startsWith('D'))) {
-        const who = actor ?? ctx.requesterId
-        return who ? { sharing: { contacts: [who] }, label: 'the person who asked you in a Slack DM' } : null
-      }
-      const name = typeof payload?.channel_name === 'string' ? `#${payload.channel_name}` : channel
-      return {
-        sharing: { slackChannels: [channel] },
-        label: type === 'mpim' ? 'the people of the Slack group DM' : `the members of Slack ${name}`,
-      }
-    }
-    if (subject.system === 'mp' && ev?.data.source === 'chat' && typeof payload?.channelId === 'string') {
-      const ch = await deps.chat.getChannel(payload.channelId).catch(() => null)
-      if (!ch) return null
-      return {
-        sharing: { channels: [ch.id] },
-        label: ch.data.dm ? 'the people of the harness chat DM' : `the members of #${ch.data.name}`,
-      }
-    }
-    return null
-  }
+  const whereAsked = (ctx: ToolContext) => whereAskedFor(kit, ctx)
 
   kit.tool(
     {

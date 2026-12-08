@@ -12,12 +12,13 @@ import { ENV_USED_TOPIC, mayControlEnv } from '../environments/access.ts'
 import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import type { Services } from '../services.ts'
 import { previewMode, previewOrigin, previewsOff, refusePreviewOrigins, splitHost, type PreviewMode } from './origins.ts'
-import { PREVIEW_AUTH_PATH, clientAddressOf, createPreviewProxy, requestHost } from './proxy.ts'
+import { type HostHandler, PREVIEW_AUTH_PATH, clientAddressOf, createPreviewProxy, requestHost } from './proxy.ts'
 import { type ShareRoutesOptions, shareChecks, shareRoutes } from './share-routes.ts'
 import { PREVIEW_SHARE_TOPIC } from './shares.ts'
 import { PreviewSigner } from './tokens.ts'
 
 export {
+  type HostHandler,
   PREVIEW_AUTH_PATH,
   PREVIEW_COOKIE,
   PREVIEW_SHARE_PATH,
@@ -78,6 +79,8 @@ export interface Previews {
    * `listen`. With one, the listener runs even while previews are off.
    */
   mount(handler: (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>): void
+  /** Adds a handler for whole hosts (apps, src/apps), before `listen`. With one, the listener runs even while previews are off. */
+  mountHost(handler: HostHandler): void
   /** The harness origin allowed to frame what the listener serves, for a request to `host`. */
   harnessOrigin(host: string): string | null
   /** Whether a request to the listener came over https. */
@@ -134,6 +137,7 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
   const enabled = reasonOff === null
   const listenerAvailable = mode.kind === 'port' ? !!mode.port : !!config.PUBLIC_URL
   const mounted: ((req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>)[] = []
+  const hosts: HostHandler[] = []
 
   /** The harness origin allowed to frame previews. */
   const harnessOrigin = (previewHost: string): string | null => {
@@ -299,6 +303,7 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
     enabled,
     listenerAvailable,
     mount: (h) => void mounted.push(h),
+    mountHost: (h) => void hosts.push(h),
     harnessOrigin,
     secure,
     hostOf: (req) => requestHost(req, !!config.TRUST_PROXY),
@@ -306,12 +311,13 @@ export function createPreviews(s: Services, opts: PreviewsOptions): Previews {
     port: () => boundPort,
     async listen(host, port) {
       if (!enabled && runtime) log.warn('live previews are off', { reason: reasonOff })
-      if (!enabled && !(mounted.length && listenerAvailable)) return null
+      if (!enabled && !((mounted.length || hosts.length) && listenerAvailable)) return null
       const p = createPreviewProxy({
         mode,
         signer,
         containers: enabled ? runtime! : null,
         reserved: mounted,
+        hosts,
         directory: s.directory,
         logger: log,
         now: () => s.clock.now(),

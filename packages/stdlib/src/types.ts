@@ -3,6 +3,7 @@
  * server builds `StdlibDeps` and calls `registerStdlib` and `registerPolicies`.
  */
 import type { Artifacts } from '@mp/artifacts'
+import type { Apps } from '@mp/apps'
 import type { Clock, EventBus, Json, Logger } from '@mp/core'
 import type { Checklists } from '@mp/checklists'
 import type { Chat, ChatAttachments, ImageDescriber } from '@mp/chat'
@@ -97,6 +98,8 @@ export interface StdlibDeps {
   usage: UsageService
   /** Shareable artifacts (`artifacts.*`). Optional: without it those tools aren't registered. */
   artifacts?: Artifacts
+  /** Apps (`apps.*`): server apps at a stable address that sleep when idle. Optional: without it those tools aren't registered. */
+  apps?: Apps
   /** Origins artifact pages may load scripts, styles and fonts from (`ARTIFACT_CDNS`), for the tools' descriptions. */
   artifactCdns?: string[]
   /** Chat image attachments. Optional: without it chat.post and chat.reply take no attachments. */

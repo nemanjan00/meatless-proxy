@@ -4,6 +4,7 @@ import { createChecklists } from '@mp/checklists'
 import { fakeRuntime } from '@mp/containers'
 import { createDirectory } from '@mp/directory'
 import { createEvents } from '@mp/events'
+import { createApps } from '@mp/apps'
 import { createArtifacts } from '@mp/artifacts'
 import { createFiles } from '@mp/files'
 import { fakeGitCache } from '@mp/git'
@@ -131,6 +132,7 @@ export async function stack(opts: StackOptions = {}) {
   const usage = createUsage({ records, clock, bus, ...(opts.usageDefaults ? { defaults: opts.usageDefaults } : {}) })
   const git = fakeGitCache({ now: () => clock.now() })
   const containers = fakeRuntime({ clock })
+  const apps = createApps({ records, storage: files.storage, files, runtime: containers, clock, bus })
   const sandboxRuntime = fakeSandboxRuntime({ clock })
   const sandbox = createSandbox({ runtime: sandboxRuntime, files, image: 'mp-sandbox:test', clock, reapIntervalMs: 0 })
   const tools = createToolRegistry()
@@ -254,6 +256,7 @@ export async function stack(opts: StackOptions = {}) {
     usage,
     attachments,
     artifacts,
+    apps,
     vision: { enabled: opts.vision ?? true },
     ...(describer ? { describer } : {}),
     ...(opts.git === false ? {} : { git }),
@@ -381,6 +384,7 @@ export async function stack(opts: StackOptions = {}) {
     files,
     attachments,
     artifacts,
+    apps,
     describer,
     checklists,
     usage,

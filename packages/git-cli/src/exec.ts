@@ -26,6 +26,16 @@ const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
  */
 export async function withAuth<T>(auth: GitAuth | undefined, fn: (env: Record<string, string>) => Promise<T>): Promise<T> {
   if (!auth) return fn({})
+  // HTTP credentials: one Authorization header for this command, through GIT_CONFIG_* (not the URL or the arguments).
+  const http: Record<string, string> = auth.httpBasic
+    ? {
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'http.extraHeader',
+        GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`${auth.httpBasic.username}:${auth.httpBasic.password}`).toString('base64')}`,
+        GIT_TERMINAL_PROMPT: '0',
+      }
+    : {}
+  if (!auth.sshPrivateKey && !auth.knownHosts) return fn(http)
   const dir = await mkdtemp(join(tmpdir(), 'mp-git-ssh-')) // mode 0700
   try {
     const args = ['ssh']
@@ -48,7 +58,7 @@ export async function withAuth<T>(auth: GitAuth | undefined, fn: (env: Record<st
       '-o',
       'BatchMode=yes',
     )
-    return await fn({ GIT_SSH_COMMAND: args.join(' ') })
+    return await fn({ ...http, GIT_SSH_COMMAND: args.join(' ') })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

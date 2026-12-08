@@ -128,10 +128,10 @@ export const DEFAULT_KEEP_ALIVE_MAX = 3
 
 /** Told with every environment: what survives, and how to keep an app running for people. */
 export const PERSIST_NOTE =
-  'What survives env.down, a restart or the idle stop: the repositories (commit and push with git.*) and /files. Everything else is lost: packages installed outside them, files elsewhere, running processes. For an app people use beyond this session, keep its code in /files/<app> (or a repository), run it with start (supervised: restarted when it crashes and after every restart) and keepAlive: true so it is not stopped when idle.'
+  'What survives env.down, a restart or the idle stop: the repositories (commit and push with git.*) and /files. Everything else is lost: packages installed outside them, files elsewhere, running processes. For an app people use beyond this session, keep its code in /files/apps/<name> (or a repository) and deploy it with apps.deploy: a stable address, releases, a disk that lasts, and it sleeps when idle. start (supervised: restarted when it crashes and after every restart) and keepAlive: true keep the processes of this environment up while you work.'
 /** The same, for an environment without the employee's files (they aren't on disk here). */
 export const PERSIST_NOTE_NO_FILES =
-  'What survives env.down, a restart or the idle stop: only the repositories (commit and push with git.*). Everything else is lost: packages installed, other files, running processes. For an app people use beyond this session, keep its code in a repository, run it with start (supervised: restarted when it crashes and after every restart) and keepAlive: true so it is not stopped when idle.'
+  'What survives env.down, a restart or the idle stop: only the repositories (commit and push with git.*). Everything else is lost: packages installed, other files, running processes. For an app people use beyond this session, keep its code in a repository and deploy it with apps.deploy: a stable address, releases, and it sleeps when idle. start (supervised: restarted when it crashes and after every restart) and keepAlive: true keep the processes of this environment up while you work.'
 
 /** Where files shared with the employee are in an environment: `/shared/<owner>/<path>`. */
 export const SHARED_MOUNT = '/shared'
@@ -362,7 +362,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       // Pulling or building an image and checking out repositories can take minutes.
       timeoutMs: ENV_UP_TIMEOUT_MS,
       description:
-        "Start this session's environment (containers on a private network) to explore, build, test or run code. Each repository is at /repos/<name>, one also at /workspace (the working directory). repos: projects to bring up together; a project id checks it out first if needed (your own writable branch, like git.checkout); { project, ref } mounts a read-only copy of a branch or commit. Without repos: every checkout of this session. Read-only git works inside (log, show, diff, grep); commit and push only with the git.* tools. /files is your filesystem root: copy what you build there to attach or share it. One environment per session: calling it again returns the running one; restart: true restarts it to add repositories or change its image (files outside the repositories and /files are lost). The result says its network (via proxy to allowed hosts, direct, or none): with network install what the work needs; without it nothing installs, so pick the profile with your tools. expose ports (listening on 0.0.0.0) to let people watch a dev server live (env.preview); desktop: true for GUI programs (env.screenshot). Only the repositories and /files survive a restart, env.down or the idle stop: for an app people keep using, put its code in /files/<app> or a repository, run it with start (supervised, restarted after crashes and restarts) and keepAlive: true.",
+        "Start this session's environment (containers on a private network) to explore, build, test or run code. Each repository is at /repos/<name>, one also at /workspace (the working directory). repos: projects to bring up together; a project id checks it out first if needed (your own writable branch, like git.checkout); { project, ref } mounts a read-only copy of a branch or commit. Without repos: every checkout of this session. Read-only git works inside (log, show, diff, grep); commit and push only with the git.* tools. /files is your filesystem root: copy what you build there to attach or share it. One environment per session: calling it again returns the running one; restart: true restarts it to add repositories or change its image (files outside the repositories and /files are lost). The result says its network (via proxy to allowed hosts, direct, or none): with network install what the work needs; without it nothing installs, so pick the profile with your tools. expose ports (listening on 0.0.0.0) to let people watch a dev server live (env.preview); desktop: true for GUI programs (env.screenshot). Only the repositories and /files survive a restart, env.down or the idle stop: for an app people keep using, put its code in /files/apps/<name> or a repository and deploy it with apps.deploy (a stable address; it sleeps when idle). start runs commands supervised (restarted after crashes and restarts); keepAlive: true keeps this environment up.",
       effect: 'idempotent',
       params: {
         properties: {
@@ -813,6 +813,10 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
         })),
       ]
       const envVars = {
+        // An app's code finds its state where it will in production (an app's /data), but here /data is the environment's
+        // own throwaway volume: a preview never touches a deployed app's real disk.
+        DATA_DIR: '/data',
+        DATABASE_URL: 'sqlite:///data/app.db',
         ...(workspace ? GIT_SAFE_ENV : {}),
         ...(a.env ? Object.fromEntries(Object.entries(a.env).map(([k, v]) => [k, String(v)])) : {}),
         ...Object.fromEntries(secretNames.map((n) => [n, secretValues[n]!])),
@@ -823,6 +827,8 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           ? { image }
           : { build: { context: workspace!.hostPath, ...(str(a.dockerfile) ? { dockerfile: a.dockerfile } : {}) } }),
         ...(mounts.length ? { mounts } : {}),
+        // Its own /data, removed with it (see DATA_DIR above).
+        volumes: ['/data'],
         ...(workspace ? { workdir: '/workspace' } : {}),
         ...(Object.keys(envVars).length ? { env: envVars } : {}),
         ...(a.services ? { services: a.services } : {}),

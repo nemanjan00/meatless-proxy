@@ -85,6 +85,37 @@ export function runtimeContract(name: string, make: () => ContainerRuntime, opts
     )
 
     it(
+      'keeps a persistent volume across environments until it is removed',
+      async () => {
+        const rt = make()
+        if (!rt.removeVolume) return
+        const vol = `contract-${randomBytes(4).toString('hex')}`
+        const make1 = async () => {
+          const info = await rt.createEnv({
+            name: `contract-${randomBytes(4).toString('hex')}`,
+            image: opts.image,
+            persistentVolumes: [{ name: vol, containerPath: '/data' }],
+          })
+          created.push({ rt, id: info.id })
+          return info.id
+        }
+        const first = await make1()
+        await rt.copyIn!(first, '/data', [{ path: 'kept.txt', type: 'file', content: text('still here') }])
+        await rt.destroyEnv(first)
+        const second = await make1()
+        const out = await rt.copyOut!(second, '/data/kept.txt')
+        expect(new TextDecoder().decode(out[0]!.content)).toBe('still here')
+        await rt.destroyEnv(second)
+        await rt.removeVolume(vol)
+        const third = await make1()
+        expect(await rt.copyOut!(third, '/data/kept.txt')).toEqual([])
+        await rt.destroyEnv(third)
+        await rt.removeVolume(vol)
+      },
+      timeout,
+    )
+
+    it(
       'reports its features',
       async () => {
         const f = await make().features!()

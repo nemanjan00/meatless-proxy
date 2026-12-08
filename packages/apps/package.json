@@ -1,0 +1,17 @@
+{
+  "name": "@mp/apps",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Apps: small server apps an employee deploys, each in its own container with a stable URL, releases and rollback, a persistent disk, and scale-to-zero.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mp/containers": "0.0.0",
+    "@mp/core": "0.0.0",
+    "@mp/files": "0.0.0",
+    "@mp/records": "0.0.0",
+    "@mp/store": "0.0.0"
+  }
+}

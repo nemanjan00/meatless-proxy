@@ -30,6 +30,11 @@ export interface GitAuth {
   knownHosts?: string
   /** true: only hosts in `knownHosts` (`StrictHostKeyChecking=yes`). Default: accept new hosts (`accept-new`). */
   strictHostKeyChecking?: boolean
+  /**
+   * HTTP(S) credentials for one command (e.g. a git host token: user `oauth2` or `x-access-token`), sent as an
+   * `Authorization` header through git's environment: never in the URL, the arguments or the stored remote.
+   */
+  httpBasic?: { username: string; password: string }
 }
 
 /** How far a checkout's HEAD is from another ref, in commits. */

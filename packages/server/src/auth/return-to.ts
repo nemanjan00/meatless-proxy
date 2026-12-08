@@ -47,8 +47,8 @@ export function safeNext(next: string | null | undefined, publicUrl?: string): s
 }
 
 export interface SignInUrlOptions {
-  /** Go straight to one way of signing in (`slack`) instead of the sign-in page's choice. */
-  provider?: 'slack'
+  /** Go straight to one way of signing in (`slack`, or `google`: the OIDC provider) instead of the sign-in page's choice. */
+  provider?: 'slack' | 'google'
   /** The harness's `PUBLIC_URL`: the address becomes absolute (for links from another origin, e.g. a preview). */
   publicUrl?: string
 }

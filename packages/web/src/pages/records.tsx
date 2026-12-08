@@ -25,6 +25,7 @@ import { SplitView } from '@/components/split-view.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { BranchPatternSection } from '@/components/branch-pattern.tsx'
 import { ProjectPeopleSection } from '@/components/project-people.tsx'
+import { AppsSection } from '@/components/apps.tsx'
 import { ProjectReadme } from '@/components/project-readme.tsx'
 import { LocalRepositorySection, hasLocalRepository } from '@/components/local-repository.tsx'
 import { RecordPropertiesForm } from '@/components/record-form.tsx'
@@ -431,6 +432,11 @@ export function RecordDetailPage(props: { kind?: string; title?: string; basePat
             )}
             {kind === 'project' && <ProjectRepositories data={r.data} className="mb-8" />}
             {kind === 'project' && <ProjectReadme projectId={r.id} className="mb-8" />}
+            {kind === 'project' && (
+              <div className="mb-8">
+                <AppsSection query={{ projectId: r.id }} title="Apps built from it" />
+              </div>
+            )}
             {kind === 'project' && Array.isArray(r.data.repositories) && r.data.repositories.length > 0 && (
               <BranchPatternSection project={r} onSaved={(n) => rec.setData(n)} className="mb-8" />
             )}

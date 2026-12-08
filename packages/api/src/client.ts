@@ -63,6 +63,7 @@ import { ACTIVITY_ROUTES, type ActivityApi, activityMethods } from './activity.t
 import { FEEDBACK_ROUTES, type FeedbackApi, feedbackMethods } from './feedback.ts'
 import { PREVIEW_SHARE_ROUTES, type PreviewSharesApi, previewSharesMethods } from './preview-shares.ts'
 import { OAUTH_ROUTES, type OAuthApi, oauthMethods } from './oauth.ts'
+import { APPS_ROUTES, type AppsApi, appsMethods } from './apps.ts'
 import { ARTIFACTS_ROUTES, type ArtifactsApi, artifactsMethods } from './artifacts.ts'
 import { LIMIT_ROUTES, type LimitsApi, limitsMethods } from './limits.ts'
 import { MODEL_ROUTES, type ModelsApi, modelsMethods } from './models.ts'
@@ -199,6 +200,7 @@ export const ROUTES = {
   ...PREVIEW_SHARE_ROUTES,
   ...OAUTH_ROUTES,
   ...ARTIFACTS_ROUTES,
+  ...APPS_ROUTES,
   ...MODEL_ROUTES,
   ...KNOWLEDGE_ROUTES,
   ...ENVIRONMENT_ROUTES,
@@ -351,6 +353,7 @@ export interface ApiClient
     PreviewSharesApi,
     OAuthApi,
     ArtifactsApi,
+    AppsApi,
     ModelsApi,
     KnowledgeApi,
     EnvironmentsApi,
@@ -840,6 +843,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...previewSharesMethods(call),
     ...oauthMethods(call),
     ...artifactsMethods(call, base),
+    ...appsMethods(call),
     ...modelsMethods(call),
     ...knowledgeMethods(call),
     ...environmentsMethods(call),

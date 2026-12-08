@@ -40,7 +40,8 @@
     "@mp/integration-github": 2,
     "@mp/integration-telegram": 2,
     "@mp/sandbox": 3,
-    "@mp/artifacts": 3
+    "@mp/artifacts": 3,
+    "@mp/apps": 3
   },
   "domainOrder": [
     "@mp/records",
@@ -55,7 +56,8 @@
     "@mp/tools",
     "@mp/usage",
     "@mp/sandbox",
-    "@mp/artifacts"
+    "@mp/artifacts",
+    "@mp/apps"
   ],
   "adapterLayer": 2,
   "adapterConsumers": ["@mp/server", "@mp/evals"],

@@ -169,6 +169,13 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
     list: 'artifacts.list/get/data/answer/guide',
   },
   {
+    name: 'apps',
+    about:
+      'server apps people use at a stable address that sleep when idle: making one on a project, deploying a commit, logs, reading its database, rolling back',
+    tools: ['apps.*'],
+    list: 'apps.create/deploy/list/get/logs/sql/rollback/restart/share',
+  },
+  {
     name: 'environments',
     about: 'live previews, revoking shares, desktop screenshots, logs, stopping',
     tools: ['env.*'],

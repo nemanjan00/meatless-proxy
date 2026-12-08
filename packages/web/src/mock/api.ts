@@ -66,6 +66,7 @@ import { createMockFeedbackApi } from './feedback.ts'
 import { createMockPreviewSharesApi } from './preview-shares.ts'
 import { createMockOAuthApi } from './oauth.ts'
 import { createMockArtifactsApi } from './artifacts.ts'
+import { createMockAppsApi } from './apps.ts'
 import { createMockTriggersApi } from './triggers.ts'
 import { createMockEventsApi, filterMockEvents, mockEnricher } from './events.ts'
 import { createMockLimitsApi } from './limits.ts'
@@ -1412,6 +1413,15 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
     ...createMockOAuthApi({ delay, iso, me }),
     // Artifacts: a gallery, the viewer (a made-up page), sharing (./artifacts.ts).
     ...createMockArtifactsApi({
+      delay,
+      me,
+      nameOf: (kind, id) => {
+        const name = (get<{ name?: string }>(kind, id)?.data as { name?: string } | undefined)?.name
+        return kind === 'channel' && name ? `#${name}` : name
+      },
+    }),
+    // Apps: deployed server apps with releases, logs and their database (./apps.ts).
+    ...createMockAppsApi({
       delay,
       me,
       nameOf: (kind, id) => {

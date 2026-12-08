@@ -21,7 +21,9 @@ import { createProject, projectByRepository, repoKey } from '../projects/index.t
 import type { Services } from '../services.ts'
 import { sshPrivateKey } from '../ssh.ts'
 import { canMerge } from './access.ts'
+import { type PromoteInput, mayPromote, promoteLocalProject } from './promote.ts'
 
+export { HOST_TOKENS, REPOSITORY_MOVE_KIND, mayPromote, promoteLocalProject } from './promote.ts'
 export { MERGE_ROLES, assertLocalReposUnchanged, assertMayGrantRole, canMerge, mergeGuard } from './access.ts'
 
 /**
@@ -162,6 +164,7 @@ export async function localProject(s: Services, projectId: string, p: Principal)
     branches: await s.localRepos.branches(slug),
     canMerge: await canMerge(s, p, project.id),
     canAttachRemote: p.access === 'admin',
+    canPromote: await mayPromote(s, project.id, p),
   }
 }
 
@@ -354,6 +357,24 @@ export function localProjectRoutes(s: Services): Hono {
     const ref = c.req.query('ref')
     return c.json(
       await s.localRepos.readFile(slug, { path: requireString(c.req.query('path'), 'path'), ...(ref ? { ref } : {}) }),
+    )
+  })
+
+  // Move it to GitLab or GitHub (src/local-projects/promote.ts): admins, its owners and leads, an app's owner.
+  app.post('/api/projects/:id/local/promote', async (c) => {
+    const body = await jsonBody<Record<string, unknown>>(c)
+    return c.json(
+      await promoteLocalProject(
+        s,
+        c.req.param('id'),
+        {
+          host: body.host as PromoteInput['host'],
+          namespace: String(body.namespace ?? ''),
+          ...(typeof body.name === 'string' && body.name ? { name: body.name } : {}),
+          visibility: (body.visibility ?? 'private') as PromoteInput['visibility'],
+        },
+        principalOf(c),
+      ),
     )
   })
 

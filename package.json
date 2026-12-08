@@ -29,6 +29,7 @@
     "bench:context": "tsx packages/evals/src/bench/cli.ts",
     "import": "tsx packages/server/src/import-cli.ts",
     "export": "tsx packages/server/src/export-cli.ts",
+    "apps:backup": "tsx packages/server/src/apps-backup-cli.ts",
     "login-link": "tsx packages/server/src/login-link-cli.ts",
     "evals": "MP_LIVE_MODEL_TEST=1 vitest run --project node packages/evals/test/regressions-live.test.ts"
   },

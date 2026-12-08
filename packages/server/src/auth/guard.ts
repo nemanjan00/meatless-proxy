@@ -265,6 +265,8 @@ export const GUARD_RULES: GuardRule[] = [
   // branches for admins and the project's owners, backups and reviewers. AI employees never sign in: no route merges for them.
   { method: 'POST', path: '/api/projects/local', need: 'admin' },
   { method: 'POST', path: '/api/projects/:id/local/remote', need: 'admin' },
+  // Moving it to GitLab or GitHub: admins, its owners and leads, an app's owner (checked by the handler).
+  { method: 'POST', path: '/api/projects/:id/local/promote', need: 'member' },
   { method: 'POST', path: '/api/projects/:id/local/merge', need: 'member', check: mergeGuard },
   { method: 'POST', path: '/api/projects/:id/local/branches/delete', need: 'member', check: mergeGuard },
   // Projects and who works on them (src/projects): knowledge too, like the links they are.
@@ -317,6 +319,19 @@ export const GUARD_RULES: GuardRule[] = [
   { method: 'PUT', path: '/api/artifacts/:id/sharing', need: 'member' },
   { method: 'POST', path: '/api/artifacts/:id/public', need: 'member' },
   { method: 'DELETE', path: '/api/artifacts/:id', need: 'admin' },
+  // Apps (src/apps): the bounce from an app's origin checks the sign-in itself; everything that changes an app is for
+  // members, and the handler lets only its owner and admins.
+  { method: 'GET', path: '/apps/open', need: 'public' },
+  { method: 'POST', path: '/api/apps/:id/deploy', need: 'member' },
+  { method: 'PUT', path: '/api/apps/:id/people', need: 'member' },
+  { method: 'POST', path: '/api/apps/:id/sql', need: 'member' },
+  { method: 'POST', path: '/api/apps/:id/rollback', need: 'member' },
+  { method: 'POST', path: '/api/apps/:id/restart', need: 'member' },
+  { method: 'POST', path: '/api/apps/:id/sleep', need: 'member' },
+  { method: 'PUT', path: '/api/apps/:id/settings', need: 'member' },
+  { method: 'PUT', path: '/api/apps/:id/sharing', need: 'member' },
+  { method: 'POST', path: '/api/apps/:id/public', need: 'member' },
+  { method: 'DELETE', path: '/api/apps/:id', need: 'member' },
   // Environments (src/environments): stopping one is for admins and the session's requester, checked by the handler;
   // a desktop's viewer is for members (control: admins and the requester, checked by the handler too).
   { method: 'POST', path: '/api/environments/:id/stop', need: 'member' },

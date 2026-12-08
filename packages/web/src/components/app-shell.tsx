@@ -9,6 +9,7 @@ import {
   ChevronsUpDown,
   Container,
   FileText,
+  Boxes,
   LayoutGrid,
   FolderKanban,
   IdCard,
@@ -359,6 +360,7 @@ export function AppSidebar({ onSearch }: { onSearch: () => void }) {
             { to: '/skills', label: 'Skills', icon: <Sparkles /> },
             { to: '/files', label: 'Files', icon: <FileText /> },
             { to: '/artifacts', label: 'Artifacts', icon: <LayoutGrid /> },
+            { to: '/apps', label: 'Apps', icon: <Boxes /> },
           ]}
         />
         <NavGroup

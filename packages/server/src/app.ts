@@ -43,6 +43,7 @@ import {
   integrationStatusRoutes,
 } from './integrations/index.ts'
 import { createPreviews, type Previews } from './previews/index.ts'
+import { AppKeeper, createAppServing, type AppServing } from './apps/index.ts'
 import { createArtifactServing, type ArtifactServing } from './artifacts/index.ts'
 import { seedBuiltinSkills } from './builtin-skills.ts'
 import {
@@ -105,6 +106,10 @@ export interface App {
   previews: Previews
   /** Artifacts (src/artifacts): the API, and their pages on the preview listener's origin. */
   artifacts: ArtifactServing
+  /** Apps (src/apps): the API, and the apps themselves at `<name>.<APPS_DOMAIN>` on the preview listener. */
+  apps: AppServing
+  /** Puts idle apps to sleep and starts always-on ones, where the workers run. */
+  appKeeper: AppKeeper
   /** What runs in each environment, and its metrics while someone watches (src/environments). */
   environments: EnvironmentMonitor
   /** Stops environments nobody used for ENV_IDLE_STOP_MINUTES (src/environments). It starts with the workers. */
@@ -180,6 +185,9 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   const previews = createPreviews(services, { harnessPort: () => boundPort })
   // Artifacts are served by the preview listener, on its origin, never the harness's (src/artifacts).
   const artifacts = createArtifactServing(services, previews)
+  // Apps are served by the preview listener too, each on its own origin <name>.<APPS_DOMAIN> (src/apps).
+  const appServing = createAppServing(services, previews)
+  const appKeeper = new AppKeeper(services)
   // The Environments page: what runs where, metrics while someone watches (src/environments).
   const environments = new EnvironmentMonitor(services, live)
 
@@ -190,7 +198,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   const metrics = new Metrics(services)
   const auth = createAuth(services, overrides.auth)
   // Nothing of the harness answers on, or to, a preview origin (src/previews).
-  app.use('*', metrics.middleware(), previews.refuse, ...auth.middleware)
+  app.use('*', metrics.middleware(), previews.refuse, appServing.refuse, ...auth.middleware)
 
   const ws = createNodeWebSocket({ app })
   app.get(
@@ -238,6 +246,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   app.route('/', metricsRoutes(services, metrics))
   app.route('/', previews.routes)
   app.route('/', artifacts.routes)
+  app.route('/', appServing.routes)
   // Web terminals into environments (src/environments/terminal.ts), and the keeper that starts kept-alive ones again.
   const terminals = new TerminalSessions(services, {
     who: config.ENV_TERMINAL,
@@ -309,6 +318,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
     assistant,
     previews,
     artifacts,
+    apps: appServing,
+    appKeeper,
     environments,
     idleStopper,
     keeper,
@@ -325,6 +336,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         githubProvisioning?.start()
         idleStopper.start()
         keeper.start()
+        appKeeper.start()
         // People's profile pictures from Slack: the ones missing or a week old, one lookup a second, then daily.
         stopAvatars = services.integrations?.avatars.start() ?? null
       }
@@ -355,6 +367,8 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         stopPush()
         idleStopper.stop()
         keeper.stop()
+        appKeeper.stop()
+        appServing.close()
         terminals.close()
         stopAvatars?.()
         environments.close()
