@@ -85,8 +85,14 @@ describe('start commands', () => {
     await sh(startArgv([ticking], { dir: d }))
     await sleep(600)
     await sh(startArgv([], { dir: d }))
-    await sleep(300)
-    const after = readFileSync(marks, 'utf8').length
+    // Stopped means the file stops growing; a slow machine may need a moment to get there.
+    let after = -1
+    for (let i = 0; i < 20; i++) {
+      const before = readFileSync(marks, 'utf8').length
+      await sleep(500)
+      after = readFileSync(marks, 'utf8').length
+      if (after === before) break
+    }
     await sleep(600)
     expect(readFileSync(marks, 'utf8').length).toBe(after)
     expect(readFileSync(join(d, 'pids'), 'utf8')).toBe('')

@@ -561,14 +561,21 @@ export function createFiles({
         } catch (e) {
           // Another sweep deleted it, or a link appeared on the way: neither is ours to delete.
           if (e instanceof NotFoundError || e instanceof DeniedError) continue
-          throw e
+          logger?.warn('could not delete an expired file', { owner, path: f.path, err: errorMessage(e) })
+          continue
         }
-        for (const g of await grantsUnder(owner, f.path)) await dropRecord('fs_share', g.id, actor)
-        const rec = recs.get(f.path)
-        if (rec) await dropRecord('fs_expiry', rec.id, actor)
+        // Deleted, so it counts, whatever its bookkeeping below meets: another sweep tidying the same grants or
+        // lifetime at once must not end this sweep (it did, in CI, losing the count of the files it had deleted).
+        deleted++
         recs.delete(f.path)
         changed({ ownerEmployeeId: owner, op: 'delete', path: f.path, actor })
-        deleted++
+        try {
+          for (const g of await grantsUnder(owner, f.path)) await dropRecord('fs_share', g.id, actor)
+          const rec = (await expiriesOf(owner)).get(f.path)
+          if (rec) await dropRecord('fs_expiry', rec.id, actor)
+        } catch (e) {
+          logger?.warn('could not tidy up after an expired file', { owner, path: f.path, err: errorMessage(e) })
+        }
       }
       // Empty directories code left behind, once they are as old as a file would be. Deleting one
       // without `recursive` fails if anything was written into it meanwhile.
