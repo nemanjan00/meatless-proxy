@@ -13,6 +13,7 @@ import { ChatVisibility, type Viewer } from '../auth/visibility.ts'
 import { mayOpenShared } from '../auth/shared.ts'
 import { mayControlEnv } from '../environments/access.ts'
 import { mayOpenAsSlackChannelMember } from '../integrations/slack-members.ts'
+import { noticePage, statusNotice, wantsPage } from '../http/notice-page.ts'
 import { jsonBody } from '../http/util.ts'
 import type { Services } from '../services.ts'
 import { parseDesktopPath } from './desktop.ts'
@@ -146,9 +147,6 @@ export function shareChecks(s: Services) {
   }
 }
 
-const escapeHtml = (t: string) =>
-  t.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
-
 /**
  * Shares of a port and the preview bounce (docs/spec.md "Live previews", "Sharing a port"):
  * - `GET /previews/open?env=&port=&path=`: where the preview origin sends a viewer without a valid cookie. Signed in
@@ -169,23 +167,31 @@ export function shareRoutes(s: Services, opts: ShareRoutesOptions): Hono {
   const signInLinks =
     opts.signInLinks ?? ((next: string) => [{ label: 'Sign in', href: `/login?next=${encodeURIComponent(next)}` }])
 
+  /** A refusal: a line of text for scripts, a notice page (src/http/notice-page.ts) for a browser. */
   const notice = (c: Context, status: number, text: string) => {
     c.header('cache-control', 'no-store')
     c.header('referrer-policy', 'no-referrer')
-    return c.text(`${text}\n`, status as 400)
+    if (!wantsPage({ accept: c.req.header('accept'), 'sec-fetch-dest': c.req.header('sec-fetch-dest') }, c.req.method))
+      return c.text(`${text}\n`, status as 400)
+    return c.html(statusNotice(status, text, { actions: [{ label: 'Open vegan', href: '/' }] }), status as 400)
   }
 
   /** The page for someone without a sign-in: whom to ask for their own link, and the ways to sign in. */
   const askForLink = async (c: Context, employeeId: string | undefined, next: string) => {
     const name = employeeId ? (await s.directory.employees.get(employeeId).catch(() => null))?.data.name : undefined
-    const who = name ? escapeHtml(name) : 'the employee who sent it'
     const links = signInLinks(next)
-      .map((l) => `<li><a href="${escapeHtml(l.href)}">${escapeHtml(l.label)}</a></li>`)
-      .join('')
     c.header('cache-control', 'no-store')
     c.header('referrer-policy', 'no-referrer')
     return c.html(
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Private preview</title></head><body><main><h1>This preview is private</h1><p>Ask ${who} in Slack for your link: it opens the app for you, no sign-in needed.</p>${links ? `<p>Have a sign-in here?</p><ul>${links}</ul>` : ''}</main></body></html>`,
+      noticePage({
+        title: 'This preview is private',
+        tone: 'info',
+        body: [
+          `Ask ${name ?? 'the employee who sent it'} in Slack for your link. It opens the app for you, no sign-in needed.`,
+          ...(links.length ? ['Have an account here? Sign in and it opens right away.'] : []),
+        ],
+        actions: links.map((l, i) => ({ label: l.label, href: l.href, primary: i === 0 })),
+      }),
       401,
     )
   }

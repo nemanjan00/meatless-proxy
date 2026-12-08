@@ -8,6 +8,7 @@ import { type EventBus, type Logger, errorMessage } from '@mp/core'
 import type { ContactData, Directory } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
 import { accessOf, guestable } from '../auth/access.ts'
+import { noticeCsp, noticePage, statusNotice, wantsPage } from '../http/notice-page.ts'
 import { type HostHandler, allowedSetCookie, parseCookies, previewRequestCookies, safeLocalPath } from '../previews/proxy.ts'
 import type { PreviewGrant, PreviewSigner } from '../previews/tokens.ts'
 
@@ -68,9 +69,6 @@ type Access =
   | { ok: true; viewer: Viewer; refresh: PreviewGrant | null }
   | { ok: false; status: number; message: string; bounce: boolean }
 
-const escapeHtml = (t: string) =>
-  t.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
-
 /** A page load the browser makes (not a frame's script, a fetch or a socket). */
 const isNavigation = (req: IncomingMessage) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false
@@ -79,18 +77,16 @@ const isNavigation = (req: IncomingMessage) => {
   return String(req.headers.accept ?? '').includes('text/html')
 }
 
-/** The small "Starting <name>…" page: it polls the app's status and reloads once it serves. */
+/** The small "Starting <name>…" page (a notice page, src/http/notice-page.ts): it polls the app's status and reloads once it serves. */
 export function startingPage(name: string, nonce: string): string {
-  const n = escapeHtml(name)
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Starting ${n}…</title><style nonce="${nonce}">
-:root{color-scheme:light dark;--bg:#fafaf9;--fg:#1c1917;--mut:#78716c;--acc:#16a34a}
-@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#f5f5f4;--mut:#a8a29e}}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,sans-serif}
-main{text-align:center;padding:24px 16px;max-width:28rem;box-sizing:border-box}h1,p{overflow-wrap:anywhere}.dot{width:12px;height:12px;border-radius:50%;background:var(--acc);margin:0 auto 16px;animation:p 1.2s ease-in-out infinite}
-@keyframes p{0%,100%{opacity:.25;transform:scale(.8)}50%{opacity:1;transform:scale(1.1)}}h1{font-size:20px;margin:0 0 6px}p{color:var(--mut);margin:0}
-</style></head><body><main><div class="dot" aria-hidden="true"></div><h1>Starting ${n}…</h1><p id="s">It was asleep. This takes a few seconds.</p></main><script nonce="${nonce}">
-(function(){var t=0;function poll(){fetch('${APP_STATUS_PATH}',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(j.status==='running'){location.reload();return}if(j.status==='failed'){document.getElementById('s').textContent='It did not start: '+(j.reason||'ask the employee who made it.');return}if(++t<120)setTimeout(poll,1000)}).catch(function(){if(++t<120)setTimeout(poll,2000)})}setTimeout(poll,800)})();
-</script></body></html>`
+  const code = `(function(){var t=0;function say(x){document.getElementById('s').textContent=x}function poll(){fetch('${APP_STATUS_PATH}',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(j.status==='running'){location.reload();return}if(j.status==='failed'){say('It didn\\u2019t start: '+(j.reason||'ask the employee who made it.'));return}if(++t<120)setTimeout(poll,1000);else say('It\\u2019s taking longer than usual. Reload the page in a minute.')}).catch(function(){if(++t<120)setTimeout(poll,2000)})}setTimeout(poll,800)})();`
+  return noticePage({
+    title: `Starting ${name}…`,
+    tone: 'progress',
+    body: 'It was asleep and is waking up. This takes a few seconds; the page opens by itself.',
+    bodyId: 's',
+    script: { nonce, code },
+  })
 }
 
 /**
@@ -131,9 +127,19 @@ export function createAppFront(deps: AppFrontDeps): HostHandler & { close(): voi
     // Nobody frames an app's own pages from another origin (the app's own policy still applies to what it serves).
     'content-security-policy': "frame-ancestors 'self'",
   })
+  /** A refusal: a line of text, or for a browser's page load a notice page (src/http/notice-page.ts). */
   const text = (req: IncomingMessage, res: ServerResponse, status: number, message: string, extra: OutgoingHttpHeaders = {}) => {
-    res.writeHead(status, { ...base(req), 'content-type': 'text/plain; charset=utf-8', ...extra })
-    res.end(`${message}\n`)
+    if (!wantsPage(req.headers, req.method)) {
+      res.writeHead(status, { ...base(req), 'content-type': 'text/plain; charset=utf-8', ...extra })
+      return res.end(`${message}\n`)
+    }
+    res.writeHead(status, {
+      ...base(req),
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': noticeCsp({ frameAncestors: "'self'" }),
+      ...extra,
+    })
+    res.end(req.method === 'HEAD' ? undefined : statusNotice(status, message))
   }
 
   const cookieHeader = (req: IncomingMessage, grant: { envId: string; contactId: string }) =>
@@ -320,7 +326,7 @@ export function createAppFront(deps: AppFrontDeps): HostHandler & { close(): voi
         ...base(req),
         'content-type': 'text/html; charset=utf-8',
         'retry-after': '5',
-        'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'self'`,
+        'content-security-policy': noticeCsp({ scriptNonce: nonce, frameAncestors: "'self'" }),
         ...(a.refresh ? { 'set-cookie': cookieHeader(req, a.refresh) } : {}),
       })
       return res.end(req.method === 'HEAD' ? undefined : startingPage(app.data.name, nonce))

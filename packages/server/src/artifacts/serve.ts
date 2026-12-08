@@ -19,6 +19,7 @@ import { escapeHtml, jsonForScript } from '@mp/artifacts'
 import { errorMessage, isMpError, type Logger, type MpError } from '@mp/core'
 import { downloadMime, isImageMime } from '@mp/files'
 import type { Config } from '../config.ts'
+import { noticeCsp, statusNotice, wantsPage } from '../http/notice-page.ts'
 import type { PreviewMode } from '../previews/origins.ts'
 import { previewMode, publicPreviewOrigin, splitHost } from '../previews/origins.ts'
 import { type ArtifactSigner, artifactCookieName } from './tokens.ts'
@@ -245,9 +246,23 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
     'cache-control': 'no-store',
   })
 
+  /** A refusal: a line of text, or for a browser's page load a notice page (src/http/notice-page.ts). */
   const plain = (req: IncomingMessage, res: ServerResponse, status: number, message: string) => {
-    res.writeHead(status, { ...baseHeaders(req), 'content-type': 'text/plain; charset=utf-8' })
-    res.end(req.method === 'HEAD' ? undefined : `${message}\n`)
+    if (!wantsPage(req.headers, req.method)) {
+      res.writeHead(status, { ...baseHeaders(req), 'content-type': 'text/plain; charset=utf-8' })
+      return res.end(req.method === 'HEAD' ? undefined : `${message}\n`)
+    }
+    const harness = deps.harnessOrigin(deps.hostOf(req))
+    res.writeHead(status, {
+      ...baseHeaders(req),
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': noticeCsp({ frameAncestors: harness ?? "'none'" }),
+    })
+    res.end(
+      req.method === 'HEAD'
+        ? undefined
+        : statusNotice(status, message, harness ? { actions: [{ label: 'Open vegan', href: `${harness}/artifacts` }] } : {}),
+    )
   }
 
   const redirect = (req: IncomingMessage, res: ServerResponse, location: string, extra: OutgoingHttpHeaders = {}) => {

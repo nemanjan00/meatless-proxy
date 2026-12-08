@@ -272,6 +272,25 @@ shadcn has no markdown editor and no tree view. The fork tree is built from
 tree roles; search highlights matched characters in the brand colour. The
 markdown editor is still an open question (see below).
 
+## Pages the server renders
+
+A few pages come from the server, not the web UI: refusals on the preview,
+artifact and apps origins (private, expired, not shared, gone), an app's
+"Starting <name>…" page, the private-preview page that says whom to ask for a
+link, and an app that can't connect with OAuth. They can't load the UI's
+stylesheet (another origin, a strict CSP), so they share one small template,
+`noticePage` in `packages/server/src/http/notice-page.ts`, in the house style:
+a 400 px card centred on bg level 1 (light) or 0 (dark) like the sign-in page,
+the leaf mark and the product name, a 32 px tone mark (info indigo, warning
+orange, error red, success green, a spinning progress ring), the title at
+20 px semibold, what happened and what to do next in text tertiary, and
+36 px full-width buttons (the first is primary). The system font stack (no web
+font), light and dark from `prefers-color-scheme`, no requests at all; the CSP
+allows the stylesheet by its hash and a script only by the page's nonce. Only a
+browser's page load gets the page: scripts, frames and API calls still get one
+line of text. Copy says what happened in plain words and what to do next, and
+says "vegan", never "the harness".
+
 ## Tokens
 
 The theme as shadcn CSS variables (Tailwind v4 `globals.css`). The `@theme

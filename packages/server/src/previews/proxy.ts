@@ -17,6 +17,7 @@ import type { StoredRecord } from '@mp/store'
 import { accessOf, atLeast } from '../auth/access.ts'
 import { RateLimiter } from '../auth/rate-limit.ts'
 import { resolveClientAddress, type TrustProxy } from '../http/client-address.ts'
+import { noticeCsp, statusNotice, wantsPage } from '../http/notice-page.ts'
 import {
   DESKTOP_COOKIE,
   DESKTOP_SOCKET,
@@ -332,9 +333,23 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
     'cache-control': 'no-store',
   })
 
+  /** A refusal: a line of text, or for a browser's page load a notice page (src/http/notice-page.ts) back to the harness. */
   const page = (req: IncomingMessage, res: ServerResponse, status: number, message: string) => {
-    res.writeHead(status, { ...baseHeaders(req), 'content-type': 'text/plain; charset=utf-8' })
-    res.end(`${message}\n`)
+    if (!wantsPage(req.headers, req.method)) {
+      res.writeHead(status, { ...baseHeaders(req), 'content-type': 'text/plain; charset=utf-8' })
+      return res.end(`${message}\n`)
+    }
+    const harness = deps.harnessOrigin(hostOf(req))
+    res.writeHead(status, {
+      ...baseHeaders(req),
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': noticeCsp({ frameAncestors: harness ?? "'none'" }),
+    })
+    res.end(
+      req.method === 'HEAD'
+        ? undefined
+        : statusNotice(status, message, harness ? { actions: [{ label: 'Open vegan', href: `${harness}/` }] } : {}),
+    )
   }
 
   /** Which preview a request is for, when the request says: the host in domain mode, else the where cookie. */

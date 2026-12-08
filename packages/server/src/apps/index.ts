@@ -11,6 +11,7 @@ import { authenticate, principalOf, type Principal } from '../auth/guard.ts'
 import { signInUrl } from '../auth/return-to.ts'
 import { ChatVisibility } from '../auth/visibility.ts'
 import { artifactViewFacts } from '../artifacts/index.ts'
+import { statusNotice } from '../http/notice-page.ts'
 import { BadRequestError, jsonBody } from '../http/util.ts'
 import type { Previews } from '../previews/index.ts'
 import { safeLocalPath } from '../previews/proxy.ts'
@@ -46,9 +47,6 @@ export const isAppsHost = (domain: string, host: string | undefined) => {
   const h = hostName(host)
   return h === domain || h.endsWith(`.${domain}`)
 }
-
-const escapeHtml = (t: string) =>
-  t.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
 
 /**
  * Apps on the harness and on their own origins (docs/spec.md "Apps"). The harness only mints short-lived tokens for
@@ -253,10 +251,7 @@ export function createAppServing(s: Services, previews: Previews): AppServing {
   const notice = (c: Context, status: number, body: string) => {
     c.header('cache-control', 'no-store')
     c.header('referrer-policy', 'no-referrer')
-    return c.html(
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>App</title></head><body><main><p>${escapeHtml(body)}</p></main></body></html>`,
-      status as 400,
-    )
+    return c.html(statusNotice(status, body, { actions: [{ label: 'Open vegan', href: '/apps' }] }), status as 400)
   }
 
   // Where an app origin sends someone without a cookie: signed in (Google, or Slack when that's how the app was shared)
@@ -264,7 +259,8 @@ export function createAppServing(s: Services, previews: Previews): AppServing {
   routes.get(HARNESS_APP_OPEN, async (c) => {
     const name = c.req.query('app') ?? ''
     const path = safeLocalPath(c.req.query('path') ?? '/')
-    if (!domain || !front) return notice(c, 503, 'Apps have no address here (APPS_DOMAIN is not set).')
+    if (!domain || !front)
+      return notice(c, 503, 'Apps have no address on this server yet: an admin sets up an apps domain (APPS_DOMAIN).')
     if (!/^[a-z0-9-]{1,63}$/.test(name) || !path) return notice(c, 400, 'Not an app link.')
     const app = await apps.byName(name)
     const p = await authenticate(c, s)
