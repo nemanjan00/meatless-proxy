@@ -90,7 +90,8 @@ first by a small built-in loader; variables already set win.
 | `ALERT_UNAVAILABLE_MINUTES` | `10` | …within this many minutes |
 | `PUBLIC_URL` | none | The URL people open, e.g. `https://mp.example.com`: sign-in links, the CSRF origin check, `Secure` cookies, the CSP's `connect-src`, and the address GitLab webhooks are registered at (without it [webhook provisioning](#gitlab-webhooks) is off) |
 | `COOKIE_SECURE` | `auto` | `Secure` on the session cookie: `auto` (when `PUBLIC_URL` or the request is https), `true` or `false` |
-| `TRUST_PROXY` | `false` | Trust `x-forwarded-for` (rate limits) and `x-forwarded-proto` (cookies) from a reverse proxy |
+| `TRUST_PROXY` | `false` | The reverse proxies in front: `true`/`1` (one hop, e.g. a single Traefik), a number of hops, or CIDRs (`10.0.0.0/8`, `loopback`, `private`). The client is the right-most `x-forwarded-for` address that isn't a trusted proxy (rate limits, audit); also trusts `x-forwarded-proto` (cookies) and `-host`. See docs/setup.md "Behind a reverse proxy" |
+| `TRUST_PROXY_HEADER` | `x-forwarded-for` | `x-real-ip`: take the client's address from the trusted proxy's `X-Real-IP` |
 | `ADMIN_EMAIL` | none | Email of the admin contact the first start creates (or the existing contact made admin) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URL` | none | Optional sign-in with an identity provider: all four or none. The redirect URL is `<PUBLIC_URL>/auth/oidc/callback` |
 | `OIDC_HOSTED_DOMAIN` | none | With the four above: only accounts of this Google Workspace domain sign in (a bare domain, e.g. `example.com`) |

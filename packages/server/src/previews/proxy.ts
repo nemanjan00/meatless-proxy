@@ -16,6 +16,7 @@ import type { ContactData, Directory } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
 import { accessOf, atLeast } from '../auth/access.ts'
 import { RateLimiter } from '../auth/rate-limit.ts'
+import { resolveClientAddress, type TrustProxy } from '../http/client-address.ts'
 import {
   DESKTOP_COOKIE,
   DESKTOP_SOCKET,
@@ -87,8 +88,8 @@ export interface PreviewProxyDeps {
   harnessOrigin: (previewHost: string) => string | null
   /** `Secure` on the preview cookie (https). */
   secure: (req: IncomingMessage) => boolean
-  /** Trust `x-forwarded-*` from a reverse proxy. */
-  trustProxy: boolean
+  /** The trusted reverse proxies (`x-forwarded-*`), or false. */
+  trustProxy: TrustProxy
   /** The desktop port that is view-only (its viewer page doesn't send input either). */
   desktopViewPort?: number
   /**
@@ -131,6 +132,15 @@ export function safeLocalPath(p: string | null | undefined): string | null {
     if (c < 0x20 || c === 0x7f) return null
   }
   return p
+}
+
+/** The client's address of a raw request (src/http/client-address.ts). */
+export function clientAddressOf(req: IncomingMessage, trust: TrustProxy): string {
+  return resolveClientAddress(
+    req.socket.remoteAddress,
+    { forwardedFor: req.headers['x-forwarded-for'], realIp: req.headers['x-real-ip'] },
+    trust,
+  )
 }
 
 /** The host a request was made to: the first `x-forwarded-host` behind a trusted proxy, else `Host`. */
@@ -217,14 +227,7 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
     return ok
   }
 
-  const clientOf = (req: IncomingMessage) => {
-    const fwd = deps.trustProxy
-      ? String(req.headers['x-forwarded-for'] ?? '')
-          .split(',')[0]
-          ?.trim()
-      : ''
-    return fwd || req.socket.remoteAddress || 'unknown'
-  }
+  const clientOf = (req: IncomingMessage) => clientAddressOf(req, deps.trustProxy)
 
   const viewerMayPreview = async (contactId: string) => {
     const hit = accessCache.get(contactId)
@@ -236,7 +239,7 @@ export function createPreviewProxy(deps: PreviewProxyDeps): {
     return ok
   }
 
-  const hostOf = (req: IncomingMessage) => requestHost(req, deps.trustProxy)
+  const hostOf = (req: IncomingMessage) => requestHost(req, !!deps.trustProxy)
 
   /** In domain mode the host names the preview; the grant must be for that very one. */
   const hostMatches = (req: IncomingMessage, scope: PreviewScope) => {

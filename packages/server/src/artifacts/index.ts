@@ -116,6 +116,7 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
         cdns: config.ARTIFACT_CDNS,
         harnessOrigin: (h) => previews.harnessOrigin(h),
         hostOf: (req) => previews.hostOf(req),
+        clientAddress: (req) => previews.clientAddress(req),
         secure: (req) => previews.secure(req),
         mayView,
         rpc: async (a, caller, call) => {

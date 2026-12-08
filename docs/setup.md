@@ -141,7 +141,14 @@ DOTENV_PATH=.env npm run evals                         # the model from a .env f
 
 Live previews of what employees are building are served on their own origin:
 port 3001 by default (`PREVIEW_HOST_PORT`), or `<env>-<port>.<PREVIEW_DOMAIN>`
-with a wildcard DNS name and certificate for production. A wildcard
+with a wildcard DNS name and certificate for production.
+
+**Port mode is for single-user or local use only.** Without `PREVIEW_DOMAIN`
+every preview, desktop and artifact is served from that one port, one origin,
+so code in one preview could read the other previews, desktops and artifacts
+the person viewing it can open. **A deployment more than one person uses must
+set `PREVIEW_DOMAIN`**, which gives each its own origin; the server logs a
+warning at startup when it's unset and more than one person can sign in. A wildcard
 certificate (`*.<PREVIEW_DOMAIN>`) can only come from an ACME **DNS-01**
 challenge, not HTTP-01: with Traefik, add a resolver with `dnsChallenge` and
 your DNS provider (e.g. `provider: cloudflare` with a token limited to DNS edit
@@ -159,6 +166,29 @@ and a Stop button.
 
 The app container manages project environments as sibling containers through
 the host's Docker socket, so run it on a host dedicated to it.
+
+## Behind a reverse proxy
+
+Rate limits and audit records key on the client's address. Behind a reverse
+proxy (Traefik, nginx, Caddy) the connection comes from the proxy, so set
+`TRUST_PROXY` to say which hops to trust; without it every request looks
+like the proxy and everyone shares one budget. The client is then the
+right-most `X-Forwarded-For` address that isn't a trusted proxy: the entries
+to its left are whatever the client sent and are never used.
+
+| `TRUST_PROXY` | Trusts | Typical setup |
+|---------------|--------|---------------|
+| unset, `false`, `0` | nothing: the connection's peer is the client | exposed directly |
+| `true` or `1` | one hop: the last `X-Forwarded-For` entry | **a single reverse proxy such as Traefik** |
+| `2`, `3`, … | that many hops: the Nth entry from the right | a CDN or load balancer in front of the proxy |
+| CIDRs, e.g. `10.0.0.0/8,192.0.2.7` | peers in those ranges, skipped from the right; the headers only when the connection comes from one | proxies with known addresses; also `loopback`, `private`, `linklocal` |
+
+`TRUST_PROXY` also trusts `X-Forwarded-Proto` and `X-Forwarded-Host` (secure
+cookies, preview hosts). Set `TRUST_PROXY_HEADER=x-real-ip` to take the
+address from the trusted proxy's `X-Real-IP` instead (nginx's
+`proxy_set_header X-Real-IP $remote_addr`); it is ignored otherwise. Count
+the hops exactly: one too many and clients choose their address again, one
+too few and everyone looks like the proxy. An invalid value stops startup.
 
 ## Installing the app and push notifications
 
@@ -408,7 +438,10 @@ Employees publish reports, dashboards and exports as **artifacts**, pages
 people open by link (`<PUBLIC_URL>/a/<id>`). They are served on the preview
 listener's origin (the preview port, or `artifacts.<PREVIEW_DOMAIN>`: add it
 to the wildcard DNS and proxy like the previews), never the harness's, and
-are private to the person the work was for and admins until shared.
+are private to the person the work was for and admins until shared. On the
+preview port they share one origin with every preview and desktop, so, as for
+previews, [set `PREVIEW_DOMAIN`](#live-previews-and-desktops) for any
+deployment more than one person uses.
 
 | Variable | Default | What it does |
 |----------|---------|--------------|

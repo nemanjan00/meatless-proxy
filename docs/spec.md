@@ -552,6 +552,19 @@ Everyone using the web UI, the API or the MCP server is signed in as a
   channel it was shared to, which the Slack integration answers
   (`slackChannelMember`, its `mayOpenAsSlackChannelMember`). Without that
   answer a Slack-channel share opens for the people named and admins only.
+- **The client's address.** Rate limits (sign-in attempts, bad tokens,
+  webhooks, OAuth, preview and artifact hand-offs) and audit records key on
+  the client's address, so it must be one the client can't pick. Without
+  `TRUST_PROXY` it is the connection's peer, and behind a reverse proxy every
+  request looks like the proxy (one shared budget). With `TRUST_PROXY` it is
+  the right-most `X-Forwarded-For` address that isn't a trusted proxy: `true`
+  or a number N trusts that many hops (one: the last entry; N: the Nth from
+  the right), a list of CIDRs skips addresses in those ranges from the right
+  and trusts the headers only when the connection comes from one of them. The
+  leftmost entries, which the client writes, are never used, so a forged
+  `X-Forwarded-For` doesn't get round a limit. An entry that isn't an address
+  stops the walk at the last good one. `X-Real-IP` counts only with
+  `TRUST_PROXY_HEADER=x-real-ip` (see [setup](setup.md#behind-a-reverse-proxy)).
 - **API tokens** for scripts and other agents, per contact, created and
   revoked in the UI. They're stored hashed, like MCP tokens, and are in fact
   the same tokens.
@@ -1612,7 +1625,8 @@ authorization spec describes (src/oauth).
   with the host they return to, the server, and when each was last used, and
   **Disconnect**. Admins see everyone's and disconnect any. Deactivating
   someone disconnects their apps.
-- **Limits and audit.** Every endpoint is rate limited per client address
+- **Limits and audit.** Every endpoint is rate limited per [client
+  address](#sign-in-and-roles) (behind a proxy, as `TRUST_PROXY` resolves it)
   (metadata 120, registration 20, authorization 30, token 120, revocation 60
   a minute). Registrations, approvals, denials, replayed codes and refresh
   tokens, and disconnections are `oauth_audit` records (and log lines). The
@@ -2630,7 +2644,17 @@ being built.
   viewer's session cookie. `httpOnly` doesn't prevent that and neither does
   `SameSite`, so an admin opening a preview would hand it admin rights. Instead:
   - Each preview gets its own origin, `<env>-<port>.<PREVIEW_DOMAIN>` (wildcard
-    DNS and certificate), or a dedicated port when no domain is set. It shares
+    DNS and certificate), or a dedicated port when no domain is set.
+  - **Port mode is for one person.** Without `PREVIEW_DOMAIN` every preview,
+    desktop and artifact shares that one port's origin, so a preview's code
+    could read the other previews, desktops and artifacts its viewer can open
+    (their pages, storage and cookies are same-origin to it). That is fine for
+    a single user or local use only. **Multi-user deployments must set
+    `PREVIEW_DOMAIN`** (wildcard DNS and a wildcard certificate from an ACME
+    DNS-01 resolver, see [setup](setup.md#live-previews-and-desktops)), which
+    gives each its own origin. The server logs a warning at startup when
+    `PREVIEW_DOMAIN` is unset and more than one person can sign in (two
+    people with an access, or Sign in with Slack). It shares
     no cookies with the harness. Behind a tunnel or proxy, the preview port
     gets an address of its own, `PREVIEW_PUBLIC_URL` (e.g. a second tunnel;
     a different host from `PUBLIC_URL`), and links use it: with only the
@@ -3539,7 +3563,10 @@ the artifact in a sandboxed frame.
   an employee wrote, so they are served only by the [preview
   listener](#live-previews), under its reserved prefix
   (`/__mp_preview/artifacts/`), at `artifacts.<PREVIEW_DOMAIN>` in domain mode
-  or the preview port otherwise. The listener runs for artifacts even when
+  or the preview port otherwise. The port is one origin shared with every
+  preview and desktop, so it is for single-user or local installs only:
+  multi-user deployments set `PREVIEW_DOMAIN` (see [live
+  previews](#live-previews)). The listener runs for artifacts even when
   live previews are off (no container runtime); `PREVIEW_PORT=0` turns both
   off, and artifacts then can't be opened. The harness never serves artifact
   bytes, and refuses requests from or to that origin like any preview's.
