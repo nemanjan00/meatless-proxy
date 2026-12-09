@@ -19,9 +19,7 @@ export const KEEPER_INTERVAL_MS = 60_000
  * Environments of sessions that moved on, and stopped ones that aren't kept alive, are left alone.
  * Returns what it did.
  */
-export async function keepEnvironments(
-  s: Services,
-): Promise<{ started: string[]; launched: string[]; removed?: string[] }> {
+export async function keepEnvironments(s: Services): Promise<{ started: string[]; launched: string[]; removed?: string[] }> {
   const rt = s.containers
   const out: { started: string[]; launched: string[]; removed?: string[] } = { started: [], launched: [] }
   if (!rt) return out
@@ -77,7 +75,8 @@ export async function keepEnvironments(
 }
 
 /** Errors of a container that can't start again whatever we do: its image or write layer is missing on disk. */
-export const BROKEN_CONTAINER = /RWLayer of container .* is unexpectedly nil|failed to mount .*no such file or directory|layer does not exist/i
+export const BROKEN_CONTAINER =
+  /RWLayer of container .* is unexpectedly nil|failed to mount .*no such file or directory|layer does not exist/i
 
 /** What a session reads when the keeper had to remove its broken environment. */
 export const brokenNote = (envName: string, err: string) =>
