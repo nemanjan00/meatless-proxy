@@ -2774,7 +2774,10 @@ keeps an environment's own processes up while the employee works:
   started since its commands were launched gets them launched again. A
   restart of the harness itself leaves the supervisors running in their
   containers, so nothing is launched twice. Stopped environments that aren't
-  kept alive are left alone.
+  kept alive are left alone. One whose containers can never start again (a
+  layer missing on disk, e.g. after the container runtime was restarted under
+  them) is removed instead of retried, and its session gets a note saying so
+  and that env.up starts a new one.
 
 #### The Environment page
 

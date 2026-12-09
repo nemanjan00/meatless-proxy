@@ -261,6 +261,45 @@ describe('the keeper: after a host reboot or a harness restart', () => {
     await plain.tool('env.down', {})
   })
 
+  it('removes a kept-alive environment whose containers can never start again, and tells its session once', async () => {
+    const kept = await newSession('Broken app')
+    const k = await kept.tool('env.up', { profile: 'default', keepAlive: true, start: ['node server.js'] })
+    rt.stop(k.envId)
+    const start = rt.startEnv!.bind(rt)
+    rt.startEnv = async () => {
+      throw new Error('docker: container /x-preview: (HTTP code 500) server error - RWLayer of container abc is unexpectedly nil')
+    }
+    try {
+      const r = await keepEnvironments(t.a.services)
+      expect(r.removed).toEqual([k.envId])
+      expect(await rt.getEnv(k.envId)).toBeNull()
+      const notes = JSON.stringify(await t.a.services.sessions.history(kept.id))
+      expect(notes).toContain('could not start again')
+      // Nothing left to retry on the next round.
+      expect((await keepEnvironments(t.a.services)).removed).toBeUndefined()
+    } finally {
+      rt.startEnv = start
+    }
+  })
+
+  it('keeps retrying (and leaves the environment) when starting fails for another reason', async () => {
+    const kept = await newSession('Flaky app')
+    const k = await kept.tool('env.up', { profile: 'default', keepAlive: true })
+    rt.stop(k.envId)
+    const start = rt.startEnv!.bind(rt)
+    rt.startEnv = async () => {
+      throw new Error('docker: daemon is busy')
+    }
+    try {
+      const r = await keepEnvironments(t.a.services)
+      expect(r.removed).toBeUndefined()
+      expect(await rt.getEnv(k.envId)).not.toBeNull()
+    } finally {
+      rt.startEnv = start
+    }
+    await kept.tool('env.down', {})
+  })
+
   it('runs when the server starts with workers', async () => {
     const rt2 = fakeRuntime()
     const t2 = await testApp({ workers: false, overrides: { containers: rt2 } })

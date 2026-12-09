@@ -670,7 +670,7 @@ export class IdleEnvironmentStopper {
 }
 
 /** A note from the harness in a session's history: now when it's idle, else at its active run's next step. */
-async function noteInSession(s: Services, sessionId: string, text: string, key: string, actor: Actor) {
+export async function noteInSession(s: Services, sessionId: string, text: string, key: string, actor: Actor) {
   const content = { source: 'harness', type: 'env.stopped', text, trusted: true, expectedToAct: false }
   if (!(await s.sessions.activeContinuingRun(sessionId))) {
     try {
