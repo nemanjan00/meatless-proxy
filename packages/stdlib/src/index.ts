@@ -114,5 +114,5 @@ export {
   type ProducedItem,
   type SessionOutcome,
 } from './session-outcomes.ts'
-export { BUILTIN_SKILLS, MINI_APPS_SKILL, type BuiltinSkill } from './builtin-skills.ts'
+export { BUILTIN_SKILLS, MINI_APPS_SKILL, type BuiltinSkill, UI_CHANGE_SKILL } from './builtin-skills.ts'
 export { PEOPLES_INPUT_NOTE } from './tools/artifacts.ts'

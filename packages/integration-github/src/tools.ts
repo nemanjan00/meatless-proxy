@@ -312,7 +312,8 @@ export function createGithubMcpServer(api: GithubClient): McpServer {
   tool(
     'create_pull_request',
     'Open a pull request from a branch you pushed (with git over SSH) into the base branch. ' +
-      'You can never merge it yourself: CI or people do that. Open it as a draft while work is unfinished.',
+      'You can never merge it yourself: CI or people do that. Open it as a draft while work is unfinished. ' +
+      'When it changes something people see, show it: before/after captures (env.capture) linked with comment_with_files.',
     {
       repo: repoArg,
       head_branch: z.string().min(1).describe('Your branch, already pushed (or "owner:branch" from a fork)'),

@@ -97,4 +97,57 @@ Publish it with capabilities { db: { notify: true }, viewer: {} }.
 `,
 }
 
-export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [MINI_APPS_SKILL]
+export const UI_CHANGE_SKILL: BuiltinSkill = {
+  name: 'Showing a UI change',
+  description:
+    'How to show reviewers what a change looks like: before/after screenshots and a short demo video of the running app (env.capture), checked for private data, posted on the merge request.',
+  whenToUse:
+    'When a merge request changes something people see (a page, a component, styles, copy), and when someone asks for a demo, a screenshot or a recording of a feature.',
+  body: `# Showing a UI change
+
+Reviewers understand a visible change faster from pictures than from a diff. When your merge request changes what
+people see, show it: the same steps on the base branch and on yours, side by side.
+
+## Capture
+
+1. Run the app in your environment: env.up with your checkout and a read-only copy of the base branch together,
+   repos: [<project>, { project: <project>, ref: '<base branch>' }] (expose the dev server's port if people should
+   watch it live). Start the dev server listening on 0.0.0.0 (start, or env.exec in the background).
+2. **After**: on your branch, env.capture { port, path, steps, name: '<what>-after' }. Steps reach the changed part
+   the way a person would: { click: 'Settings' }, { type: { into: 'Email', text: 'ana@example.com' } },
+   { press: 'Enter' }, { waitFor: 'Saved' }, { shot: 'saved' }. Keep it short (a few steps, well under a minute).
+   A phone-sized viewport ({ width: 390, height: 844 }) when the change is about small screens.
+3. **Before**: the base branch's copy is at /repos/<name>@<base> (read-only: copy it to /tmp first if its dev
+   server writes files, e.g. cp -r /repos/<name>@main /tmp/base). Run it on another port and capture it with the
+   same steps and viewport, name '<what>-before', so the pictures line up.
+4. A step failed: the result says which, with a screenshot of that moment. Fix the step (a better selector, a
+   waitFor before a click) rather than posting a broken demo.
+
+The browser reaches only your environment's own app: no internet, no cookies, no secrets. A page behind a sign-in
+shows its sign-in page unless the dev server has a local or seeded user: sign in with steps using test data only.
+
+## Check before posting
+
+Look at every screenshot with image.view, and think about what the video shows. Dev environments can hold real
+data (seeded from production, a colleague's account, tokens on a settings page). Never post one that shows private
+data, secrets or real customers: seed fake data (Ana, Bo, ana@example.com) and capture again.
+
+## Post
+
+- GitLab: mcp.gitlab.comment_with_files { project, iid, body, files } uploads them and shows them inline: a short
+  body saying what changed and what to look at, then before and after pictures, then demo.webm.
+  e.g. body "**Before / after**: the settings form now saves inline. The video shows saving a new email."
+- GitHub has no API for attachments: mcp.github.comment_with_files links the files in the harness; fs.share them
+  with the reviewers so the links open for them.
+- Elsewhere (Slack, chat): attach them to your reply (upload_file, chat attachments).
+
+Only comments: you never merge, approve or deploy.
+
+## Asked for a demo
+
+"Show me X", "a demo of the new page", "a screenshot of the dashboard": capture it the same way and answer where
+you were asked with the pictures and the video attached, plus one line on what it shows.
+`,
+}
+
+export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [MINI_APPS_SKILL, UI_CHANGE_SKILL]

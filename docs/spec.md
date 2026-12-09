@@ -1318,7 +1318,7 @@ Each integration has three parts:
 
 | | Slack | Telegram | Linear | GitLab | GitHub |
 |---|---|---|---|---|---|
-| Tools | post, reply in thread, read channel or thread, [search](#searching-slack), react, look up users, open DM, [ask with inputs and buttons](#interactive-questions-in-slack), post Block Kit, save a shared file into the employee's files, share a file from the employee's files | send, reply, edit its own message, react, look up a chat, read what the bot received (the Bot API has no history), save a file sent to the bot into the employee's files, send a file from them | search, get, create and update issues; comment; assign; set state and labels; list teams, projects and cycles; create sub-issues for [real forks](#real-forks-go-through-the-task-system) | projects, branches and files; create and update merge requests; comment on MRs and issues; pipeline status and job logs; issues | repositories, branches and files; create and update pull requests; comment and reply in review threads; Actions runs, checks and job logs; issues |
+| Tools | post, reply in thread, read channel or thread, [search](#searching-slack), react, look up users, open DM, [ask with inputs and buttons](#interactive-questions-in-slack), post Block Kit, save a shared file into the employee's files, share a file from the employee's files | send, reply, edit its own message, react, look up a chat, read what the bot received (the Bot API has no history), save a file sent to the bot into the employee's files, send a file from them | search, get, create and update issues; comment; assign; set state and labels; list teams, projects and cycles; create sub-issues for [real forks](#real-forks-go-through-the-task-system) | projects, branches and files; create and update merge requests; comment on MRs and issues, with screenshots and videos from the employee's files; pipeline status and job logs; issues | repositories, branches and files; create and update pull requests; comment and reply in review threads (a comment can link the employee's files); Actions runs, checks and job logs; issues |
 | Events in | Events API (messages, mentions, reactions, app DMs); interactivity (answers to questions asked with inputs) | webhook updates with a secret token (DMs, group messages, mentions and replies to the bot, edits, channel posts, reactions) | webhooks (issue created, updated or assigned; comments; state changes) | webhooks (MR opened or updated; comments; pipeline and job status; push; issues) | webhooks, HMAC-signed (pull request opened, updated, approved, merged or closed; reviews and comments; workflow runs, failed jobs and other apps' failed checks; push; issues), mapped to the same event types as GitLab's (`pull_request.*` for `merge_request.*`) |
 | Subjects | `slack:<channel>/<thread ts>` | `telegram:<chat id>/<first message id>` (a reply chain), `telegram:<chat id>/t<topic id>` (a forum topic) | `linear:<issue identifier>` | `gitlab:<project>!<mr iid>`, `gitlab:<project>#<issue iid>`, `gitlab:<project>@pipeline/<id>` | `github:<owner/repo>#<number>` (pull requests and issues share their numbers), `github:<owner/repo>@<branch>` |
 
@@ -1424,6 +1424,14 @@ Each integration has three parts:
   closed, as `create_merge_request` does. GitHub's client refuses merging,
   approving, auto-merge and writing commits or refs through the API (REST or
   GraphQL): commits reach GitHub only through `git.push`.
+- **Screenshots and videos on merge requests**
+  ([capturing a UI change](#capturing-a-ui-change)): GitLab's
+  `comment_with_files` uploads files from the employee's own files to the
+  project and posts one comment showing them inline (`upload_file` gives the
+  Markdown for one); GitHub's `comment_with_files` links them on the Files
+  page, since GitHub's API takes no attachments. The server does them (the
+  MCP servers have no files): only the employee's own files, never one shared
+  with it.
 - **Each employee has its own identity in each system**, like its own SSH
   key:
   - GitLab: a **service account** per employee, with its own token.
@@ -3039,6 +3047,87 @@ screenshots.
   - No VNC password is ever stored: the VNC servers only listen on localhost,
     and the signed, scoped preview cookie is what lets someone reach them.
 
+#### Capturing a UI change
+
+Reviewers understand a visible change faster from pictures than from a
+diff. `env.capture` records a short demo of the app running in the session's
+environment, the way a reviewer would see it: PNG screenshots and a WebM
+video, saved to the employee's files and posted on the merge request.
+
+- **The call.** `env.capture { port, path?: '/', steps?, screenshots?:
+  'end'|'each', video?: true, viewport?: { width, height } (1280×800),
+  name? }`. `port` defaults to the only exposed one; the app need not be
+  exposed, only listening on `0.0.0.0`. Steps, at most 30 and 60 seconds
+  together (opening the page included):
+  `{ goto: '/path' }`, `{ click: selector or visible text }`,
+  `{ type: { into: selector, label, placeholder or name, text } }`,
+  `{ press: 'Enter' | 'Tab' | 'Escape' | 'Control+a' … }`,
+  `{ wait: ms ≤ 5000 }`, `{ waitFor: selector or text }` (10 s),
+  `{ scroll: px }`, `{ shot: label }`. A selector is tried as CSS first, then
+  as the visible text of a button, link, label or any element; a click or a
+  field waits up to 5 seconds for it. Steps are checked before anything starts
+  (`parseCaptureSteps` in `@mp/screenshots`): unknown or mixed steps, a `goto`
+  that isn't a path on the app, waits over the budget, more than 30 steps.
+- **Where it runs.** A short-lived container from the screenshot image
+  (`SCREENSHOT_IMAGE`, `docker/screenshot`: Chromium, ffmpeg and
+  `mp-capture.mjs`) that **joins the environment's own private network and
+  nothing else** (`EnvSpec.joinEnv`: no network of its own, no egress proxy
+  settings, no direct network, no route out; a runtime says it can with
+  `features().joinEnv`). It opens `http://main:<port><path>`, served by the
+  environment's own dev server. Inside, only `main` resolves
+  (`--host-resolver-rules`) and every request to another host is refused
+  (request interception: an IP address skips the resolver), so a page's CDN
+  fonts or analytics don't load and are noted. No secrets, no mounts, no
+  cookies of anyone (a page behind a sign-in shows its sign-in page unless the
+  dev server has a local user), a read-only root filesystem with `/tmp` in
+  memory (768 MB), a non-root user, 1 CPU, 1.5 GiB, 512 processes. It is
+  removed after the capture whatever happened, with the environment when that
+  goes first (the runtime removes containers that joined an environment's
+  network before the network), and ones a crash left are swept at start.
+- **What comes back.** Over the process's stdout, in chunks: each step's
+  result, the screenshots (PNG, at most 2 MB each: scaled down until one
+  fits, else left out with a note; at most 40), and the video. The video is
+  the DevTools screencast (JPEG frames as the screen changes), kept at
+  10 frames a second, each held as long as it was on screen, plus a last
+  second, encoded to WebM (VP8) with a bit rate that fits **20 MB**; over it,
+  it is left out with a note. The steps have 60 seconds, encoding and sending
+  another 60.
+- **A failed step** stops the capture: the result says which (`failed:
+  { index, kind, error }`, index 0 being opening the page, e.g.
+  `ERR_CONNECTION_REFUSED` when nothing listens), with a screenshot of that
+  moment (`failed-<kind>-<n>`), and the video up to then.
+- **Saved in the employee's files** under `/captures/<date>-<name>/`
+  (`-2`, `-3`… when taken; `/files/captures/…` in the environment):
+  `step-NN-<label>.png`, `demo.webm` and `steps.json` (the URL, viewport,
+  steps, each step's result, the failure and notes, the files). The result
+  lists the files with their sizes and a short description, and tells the
+  model to look at every screenshot with `image.view` before posting it: a dev
+  environment can show private data. It only reads the session's own
+  environment and writes the employee's own files, so code may call it
+  without `allowWrites`, like `fs.write`.
+- **On the merge request.** GitLab's `comment_with_files { project, iid,
+  body, files }` uploads the files to the project (`POST
+  /projects/:id/uploads`, not a commit) and posts one comment with `body` and
+  the files after it, pictures and videos inline; `upload_file { project,
+  path }` gives the Markdown for one file. GitHub has no API for attachments
+  (its drag-and-drop uploads are browser-only), and committing pictures would
+  change the repository, so GitHub's `comment_with_files { repo, number, body,
+  files }` posts a comment that **links** each file on the harness's Files
+  page (absolute with `PUBLIC_URL`, which it needs), with a line saying so;
+  reviewers open them signed in, with access (the employee `fs.share`s them).
+  Both are done by the server, reading the employee's files: **only its own**
+  (a path under `/shared`, someone else's file, is refused), every file read
+  before anything is sent, at most 10 files, 25 MB each on GitLab. Only
+  comments and uploads: there is still no merge or approve tool.
+- **Guidance.** The built-in skill **Showing a UI change** says when (a merge
+  request that changes what people see, or someone asking for a demo or a
+  screenshot) and how: the same steps on the base branch (a read-only copy,
+  `repos: [{ project, ref }]`) and on the branch, before/after, checked for
+  private data, then a comment. `create_merge_request` and
+  `create_pull_request` point to it too.
+- **In the web UI** a step's screenshots show as pictures and `demo.webm`
+  as a player in the session history, and in the Files page's preview.
+
 #### Idle environments
 
 - **Idle environments stop by themselves.** One nobody used for
@@ -3556,7 +3645,10 @@ what was seeded). Today: **Building mini apps**, which says when to use an
 [design kit](#design-kit) and the [runtime](#artifact-runtime), and when a
 server app in its environment; the house style; where data lives (the
 artifact's database, seeded with `artifacts.data`); sharing where it was
-asked; a checklist before publishing; and a small example page.
+asked; a checklist before publishing; and a small example page. And
+**Showing a UI change**: before/after captures of a visible change with
+[`env.capture`](#capturing-a-ui-change), checked for private data, posted on
+the merge request.
 
 ### Employee filesystem
 
@@ -3648,14 +3740,18 @@ repository.
   and a download, not text. **Images** (PNG, JPEG, GIF and WebP, by their
   bytes, not their name) are shown inline, scaled to fit, with their
   dimensions, size and a download, and the file list shows a small lazy
-  thumbnail for image files up to 2 MB (an icon for bigger ones). **PDFs** are
+  thumbnail for image files up to 2 MB (an icon for bigger ones). **Videos**
+  (WebM and MP4, by their bytes, e.g. an [`env.capture`](#capturing-a-ui-change)'s
+  `demo.webm`) play inline with the browser's controls. **PDFs** are
   shown in the browser's own viewer, from the bytes already read (a blob URL;
   the raw endpoint still serves them only as attachments). SVG is shown
   as text with a download, never drawn: it can carry scripts. Shared files
   preview the same way, under the same grants. The bytes come from
   `GET /api/files/:employeeId/raw` (the read rules of `/content`; only those
-  four image types inline, everything else an attachment that a browser won't
-  render, with `nosniff` and a sandbox CSP; cached by the file's version).
+  four image types and WebM and MP4 videos inline, everything else an
+  attachment that a browser won't render, with `nosniff` and a sandbox CSP;
+  cached by the file's version; a video also in byte ranges, so a player can
+  seek).
   Uploading over the API is `PUT /api/files/:employeeId/content` with
   `encoding: 'base64'`; version `0` writes only if the file doesn't exist yet, and a file over 10 MB is 413.
 - **Upgrading.** Deployments from when files were records are migrated at
@@ -4429,6 +4525,9 @@ wiring in `@mp/server` (`src/thumbnails`).
   load, without a container runtime (development on the host, tests), and
   with the `thumbnails` [feature flag](#feature-flags) off ("Page
   thumbnails"), the cards draw their placeholder.
+- **The same image records UI changes.** [`env.capture`](#capturing-a-ui-change)
+  runs `mp-capture.mjs` from it, on an environment's network instead of
+  relayed requests.
 
 ### Time
 

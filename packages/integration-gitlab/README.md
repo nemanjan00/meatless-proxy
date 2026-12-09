@@ -76,6 +76,8 @@ back as `isError` results with `{ error, code, status? }`.
 | `list_merge_requests` | by `state` (default `opened`), `author`, `source_branch`, `target_branch`, `search` |
 | `merge_request_changes` | the diffs per file, within a budget (60 KB total, 20 KB per file), or one file by `path` |
 | `comment_merge_request` | a note on an MR |
+| `comment_with_files` | a note on an MR (or an issue) with files from the employee's own files uploaded to the project (`POST /projects/:id/uploads`, not a commit) and shown inline: at most 10, 25 MB each (`commentWithFiles`, `uploadToProject`). The harness does it, reading the files; called on this server alone it says so |
+| `upload_file` | one of the employee's own files uploaded to the project, for Markdown it writes: `{ markdown, url }`. Done by the harness, like `comment_with_files` |
 | `reply_discussion` | a reply in a discussion thread on an MR (default) or an issue (`on: 'issue'`) |
 | `pipeline_status` | the latest pipeline for an MR (`iid`) or a `ref` (default: the default branch), with its jobs and the failed ones |
 | `job_log` | the last `tail_kb` KB (default 32, max 512) of a job's trace, with ANSI codes and section markers removed |

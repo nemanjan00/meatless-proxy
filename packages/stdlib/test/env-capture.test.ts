@@ -1,5 +1,6 @@
 import { CAPTURE_LABEL, playEnvCaptures } from '@mp/screenshots'
 import { describe, expect, it } from 'vitest'
+import { BUILTIN_SKILLS, UI_CHANGE_SKILL } from '../src/builtin-skills.ts'
 import { CODE_OWN_FILE_WRITES, codeAccess } from '../src/code-mode.ts'
 import { DEFAULT_TOOLSET } from '../src/toolsets.ts'
 import { stack } from './helpers.ts'
@@ -89,5 +90,14 @@ describe('env.capture', () => {
     expect(codeAccess(t.tools.get('env.capture')!.def)).toBe('read')
     const off = await stack({ envCapture: false })
     expect(off.tools.get('env.capture')).toBeNull()
+  })
+})
+
+describe('the "Showing a UI change" skill', () => {
+  it('ships with the harness and says how: capture before and after, check for private data, comment on the MR', () => {
+    expect(BUILTIN_SKILLS).toContain(UI_CHANGE_SKILL)
+    for (const must of [/env\.capture/, /image\.view/, /comment_with_files/, /private\s+data/, /never\s+merge/])
+      expect(UI_CHANGE_SKILL.body).toMatch(must)
+    expect(UI_CHANGE_SKILL.whenToUse).toMatch(/demo/)
   })
 })

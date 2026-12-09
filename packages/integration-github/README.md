@@ -87,6 +87,7 @@ errors come back as `isError` results with `{ error, code, status? }`.
 | `list_pull_requests` | by `state` (`open` by default, `closed`, `merged`, `all`), `author`, `head_branch`, `base_branch`, `search` |
 | `pull_request_changes` | the diffs per file, within a budget (60 KB total, 20 KB per file), or one file by `path` |
 | `comment_pull_request` | a comment in a pull request's conversation |
+| `comment_with_files` | a comment linking files from the employee's own files on the harness's Files page (`commentWithLinks`): GitHub's API takes no attachments. The harness does it, reading the files; called on this server alone it says so |
 | `reply_review_comment` | a reply in a review thread, by the thread's first comment id |
 | `checks_status` | for a pull request (`number`) or a `ref` (default: the default branch): the latest Actions run of each workflow, the failed jobs (with the failed step and the id for `job_log`), other apps' check runs, and a `state` (`failed`, `running`, `succeeded`, `none`) |
 | `job_log` | the last `tail_kb` KB (default 32, max 512) of an Actions job's log, with timestamps, ANSI codes and group markers removed |

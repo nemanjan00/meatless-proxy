@@ -75,6 +75,10 @@ Per environment `<name>`:
   websockify on 6080 and 6081. Programs in the main container reach the display through its abstract X socket (shared
   with the network namespace), so any image works. The forwarder carries 6080 and 6081 like exposed ports.
   `screenshot` runs `mp-desktop-shot` (scrot, base64) in the sidecar. No service may be called `desktop` then.
+- with `joinEnv`: no network is made; the container runs on the joined environment's network (`NetworkMode` and an
+  endpoint without aliases: it is not that environment's `main`), only after checking that environment's main
+  container is this deployment's and running and its network is there. It is labelled `mp.joins=<that environment's
+  name>`, and destroying that environment removes it first (its network can't go while it's on it).
 - metrics: `stats` takes one sample per working container (`container.stats({ stream: false, 'one-shot': true })`)
   and works out CPU from the previous sample it saw (Docker's own `precpu_stats` when it has them); memory leaves out
   the page cache, like `docker stats`. `processes` asks `container.top` (the host's `ps -eo pid,user,pcpu,pmem,etime,args`),

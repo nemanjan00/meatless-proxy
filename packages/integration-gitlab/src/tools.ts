@@ -223,7 +223,8 @@ export function createGitlabMcpServer(api: GitlabClient): McpServer {
   tool(
     'create_merge_request',
     'Open a merge request from a branch you pushed (with git over SSH) into the target branch. ' +
-      'You can never merge it yourself: CI or people do that. Mark it draft while work is unfinished.',
+      'You can never merge it yourself: CI or people do that. Mark it draft while work is unfinished. ' +
+      'When it changes something people see, show it: before/after captures (env.capture) posted with comment_with_files.',
     {
       project: projectArg,
       source_branch: z.string().min(1).describe('Your branch, already pushed'),

@@ -38,6 +38,10 @@ The containers port (L1): isolated project environments and commands run in them
   `DESKTOP_PORTS` (`control` 6080, `view` 6081: its VNC server refuses input), reached like exposed ports through
   `previewTarget`. `invalidDesktop(desktop, expose)` checks sizes (320x240 to 3840x2160) and clashes with `expose`.
   `EnvInfo.desktop` says whether an environment has one, `features().desktop` whether the runtime can.
+- `EnvSpec.joinEnv?: string`: a helper container on an existing environment's private network instead of one of its
+  own (it reaches that environment's `main` and services, and nothing else: no egress, no internet, no direct network,
+  no services, ports or desktop of its own; `invalidNetworkSpec` refuses the mix). Removed with that environment.
+  `features().joinEnv` says whether the runtime can; `env.capture`'s browser uses it.
 - `screenshot?(envId)`: a PNG of the desktop (`NotFoundError` without one). `stats?(envId)`: `EnvStats` with one
   `ContainerStats` per working container (main, services, desktop): CPU %, memory and its limit, network rx/tx, pids,
   start time; null where unknown. `processes?(envId)`: `ContainerProcesses[]`, each container's top processes.

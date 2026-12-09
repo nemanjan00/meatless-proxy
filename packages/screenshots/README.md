@@ -1,7 +1,8 @@
 # @mp/screenshots
 
 Pictures of pages for the galleries (docs/spec.md "Page thumbnails"): artifacts after each version, apps after each
-release. The server wires it (`src/thumbnails`): what is captured, how its pages are fetched, and the API.
+release. The server wires it (`src/thumbnails`): what is captured, how its pages are fetched, and the API. And
+recordings of an environment's app for `env.capture` (docs/spec.md "Capturing a UI change").
 
 ## Where things are
 
@@ -21,6 +22,13 @@ release. The server wires it (`src/thumbnails`): what is captured, how its pages
   `many`, `drop`.
 - **`playScreenshots(fakeRuntime, opts)`**: plays `mp-shot.mjs` on the fake runtime for tests (requests through the
   relay, then an image, an error, an oversized image, garbage, a silent exit or a hang).
+- **`createEnvCapturer({ runtime, image, limits?, logger? })`** (`src/env-capture.ts`): `capture({ envId, port, path?,
+  steps?, screenshots?, video?, viewport? })` starts a container from the same image that **joins the environment's
+  network** (`EnvSpec.joinEnv`, nothing else: no egress, no internet, no env, no mounts), read-only, `/tmp` in memory,
+  uid 1000, limits, and runs `mp-capture.mjs` on `http://main:<port><path>`: the steps (at most 30, 60 s), PNG
+  screenshots (2 MB each) and a WebM video (10 fps, 20 MB). Returns the shots, the video, each step's result and the
+  step that failed (with its screenshot). `parseCaptureSteps` and `parseViewport` check the input; `sweep` removes
+  containers a crash left (label `mp.capture`). `playEnvCaptures(fakeRuntime, opts)` plays the script for tests.
 
 ## The protocol
 
@@ -35,12 +43,20 @@ request for 500 ms), `document.fonts.ready`, the page's own signal when it says 
 `<html>`, or `mp:ready`: the design kit's `<body data-kit>` pages, and pages with `data-mp-wait`; see `kit.ready()`),
 then two frames and `settleMs` (300 ms), all within the time limit.
 
+`mp-capture.mjs` speaks the same way: the harness sends `{ type: 'capture', url, host, steps, width, height,
+screenshots, video, fps, budgetMs, maxShotBytes, maxVideoBytes }`; the script sends `{ type: 'step', index, kind, ok, ms,
+error? }` per step (0 is opening the page), each file as `{ type: 'chunk', id, data }` lines then `{ type: 'file', id,
+kind: 'shot'|'video', name, mime, bytes, label?, step?, width?, height?, durationMs? }`, and ends with `{ type: 'done',
+ms, failed? }` or `{ type: 'error', message }`.
+
 `THUMBNAIL_CAPTURE_VERSION` is kept on each record: bump it when capturing gets better, and the server's hourly sweep
 takes every picture again, once.
 
 ## Tests
 
 `test/capture.test.ts` (the container spec, the relay, refusals, caps, every way it fails, the timeout, sweeping),
-`test/queue.test.ts`, `test/thumbnails.test.ts`. The server's `test/thumbnails.test.ts` runs artifacts and apps end to
+`test/queue.test.ts`, `test/thumbnails.test.ts`, `test/env-capture.test.ts` (step validation, the container spec on the
+environment's network only, caps, a failed step, every way it fails). The server's `test/thumbnails.test.ts` runs artifacts and apps end to
 end on the fake runtime; `test/thumbnails-docker.test.ts` (`MP_DOCKER_TEST=1`) builds the image and captures a real
-page.
+page; `test/env-capture-docker.test.ts` records a tiny app in a real environment (two screenshots and a video, set
+`MP_SHOT_OUT` to look at them).
