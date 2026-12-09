@@ -1,5 +1,6 @@
 import type { SessionListItem, SessionSort, SessionStartedFrom } from '@mp/api'
 import { STARTED_FROM as STARTED_FROM_LABEL } from '@/lib/glossary.ts'
+import { DAY_GROUPS, dayGroup } from '@/lib/session-story.ts'
 import { STATUS, STATUS_ORDER, type StatusKey, sessionStatusKey } from '@/lib/status.ts'
 
 /** The Sessions page's sort orders, in the order the menu shows them. */
@@ -31,7 +32,20 @@ export function compareSessions(sort: SessionSort): (a: SessionListItem, b: Sess
   return (a, b) => key[sort](a, b) || byte(b.session.createdAt, a.session.createdAt) || byte(a.session.id, b.session.id)
 }
 
-export type GroupBy = 'status' | 'employee' | 'tree'
+export type GroupBy = 'day' | 'status' | 'employee' | 'tree'
+
+/** The Sessions page's groupings, in the order its switch shows them. */
+export const GROUP_BYS: { value: GroupBy; label: string }[] = [
+  { value: 'day', label: 'Day' },
+  { value: 'status', label: 'Status' },
+  { value: 'employee', label: 'Employee' },
+  { value: 'tree', label: 'Tree' },
+]
+/** The day grouping's first group: sessions being worked on or waiting, whatever day they started. */
+export const IN_PROGRESS = 'In progress'
+const LIVE: StatusKey[] = ['running', 'queued', 'paused', 'suspended', 'waiting']
+
+export const isGroupBy = (v: string | null): v is GroupBy => GROUP_BYS.some((g) => g.value === v)
 
 export interface SessionGroup {
   key: string
@@ -41,12 +55,33 @@ export interface SessionGroup {
 }
 
 /**
- * Groups rows and sorts them. Groups keep their order (status order, employee name); rows
- * inside a group follow `sort`. Trees are ordered by their latest activity, and rows inside a
- * tree by depth, then `sort`.
+ * Groups rows and sorts them. Groups keep their order (Today, Yesterday, Earlier; status order; employee
+ * name); rows inside a group follow `sort`. Days go by the last activity (by when it started for the
+ * newest and oldest sorts, oldest day first for oldest). Trees are ordered by their latest activity,
+ * and rows inside a tree by depth, then `sort`.
  */
-export function groupSessions(rows: SessionListItem[], by: GroupBy, sort: SessionSort = 'activity'): SessionGroup[] {
+export function groupSessions(
+  rows: SessionListItem[],
+  by: GroupBy,
+  sort: SessionSort = 'activity',
+  now: number = Date.now(),
+): SessionGroup[] {
   const groups = new Map<string, SessionGroup>()
+  const cmp = compareSessions(sort)
+  if (by === 'day') {
+    const when = (r: SessionListItem) => (sort === 'newest' || sort === 'oldest' ? r.session.createdAt : r.lastActivityAt)
+    for (const r of rows) {
+      // What's being worked on or waits on someone comes first, whatever day it started.
+      const open = LIVE.includes(sessionStatusKey(r.session.data.status, r.runState))
+      const day = open ? IN_PROGRESS : dayGroup(when(r), now)
+      if (!groups.has(day)) groups.set(day, { key: day, label: day, rows: [] })
+      groups.get(day)!.rows.push(r)
+    }
+    const order = [IN_PROGRESS, ...(sort === 'oldest' ? [...DAY_GROUPS].reverse() : DAY_GROUPS)]
+    const list = order.flatMap((d) => (groups.has(d) ? [groups.get(d)!] : []))
+    for (const g of list) g.rows.sort(cmp)
+    return list
+  }
   for (const r of rows) {
     // A suspended run and a waiting session read the same ("Waiting"), so they share a group.
     const shown = sessionStatusKey(r.session.data.status, r.runState)
@@ -62,7 +97,6 @@ export function groupSessions(rows: SessionListItem[], by: GroupBy, sort: Sessio
     groups.get(key)!.rows.push(r)
   }
   const list = [...groups.values()]
-  const cmp = compareSessions(sort)
   if (by === 'tree') {
     const latest = (g: SessionGroup) => g.rows.reduce((m, r) => (r.lastActivityAt > m ? r.lastActivityAt : m), '')
     list.sort((a, b) => byte(latest(b), latest(a)) || a.label.localeCompare(b.label))

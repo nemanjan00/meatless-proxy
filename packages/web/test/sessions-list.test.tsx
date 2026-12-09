@@ -26,7 +26,7 @@ function renderAt(path: string) {
 }
 
 const search = () => new URLSearchParams(screen.getByTestId('location').textContent ?? '')
-const titles = () => screen.queryAllByTestId('session-row').map((r) => r.querySelector('span.truncate')?.textContent ?? '')
+const titles = () => screen.queryAllByTestId('session-title').map((r) => r.textContent ?? '')
 const pick = async (combobox: string, option: string | RegExp) => {
   await userEvent.click(screen.getByRole('combobox', { name: combobox }))
   await userEvent.click(await screen.findByRole('option', { name: option }))
@@ -49,8 +49,8 @@ describe('Sessions list: sort', () => {
     ])
     for (const s of sections) {
       const t = within(s)
-        .getAllByTestId('session-row')
-        .map((r) => r.querySelector('span.truncate')!.textContent!)
+        .getAllByTestId('session-title')
+        .map((r) => r.textContent!)
       expect(t).toEqual([...t].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })))
     }
     await pick('Sort', 'Recent activity')
@@ -152,11 +152,13 @@ describe('Sessions list: filters', () => {
     expect(screen.getByTestId('session-count').textContent).toMatch(new RegExp(`^${rows.length} session`))
   })
 
-  it('shows last activity with the exact time, and keeps rows 36 px', async () => {
+  it('shows last activity with the exact time, and tells who asked whom where', async () => {
     renderAt('/sessions?idle=1')
     const row = (await screen.findAllByTestId('session-row'))[0]!
-    expect(row.className).toContain('h-9')
     expect(row.querySelector('time')?.getAttribute('dateTime')).toMatch(/^\d{4}-/)
+    const payout = screen.getAllByTestId('session-row').find((r) => r.textContent?.includes('Weekly payout report'))!
+    expect(within(payout).getByTestId('who-asked')).toHaveTextContent('Ana Novak asked Billing Bot in Slack #billing')
+    expect(within(payout).getByTestId('session-status-text').textContent).toMatch(/^Done .* — Sent week 48/)
   })
 })
 

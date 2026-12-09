@@ -1,5 +1,5 @@
 import type { ApiRecord, ContactData, ProjectData, SessionListItem, SessionListQuery } from '@mp/api'
-import { GitFork, ListChecks, Repeat, Search, Workflow, X } from 'lucide-react'
+import { CalendarDays, GitFork, ListChecks, Repeat, Search, Workflow, X } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
@@ -8,6 +8,7 @@ import { Page } from '@/components/page.tsx'
 import { TermHint } from '@/components/term.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { RecordPicker } from '@/components/record-picker.tsx'
+import { AvatarPair, WhoAsked } from '@/components/session-story.tsx'
 import { StatusIcon } from '@/components/status-icon.tsx'
 import { Checkbox } from '@/components/ui/checkbox.tsx'
 import { Input } from '@/components/ui/input.tsx'
@@ -16,23 +17,47 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useLiveReload, useLoad } from '@/lib/api.tsx'
 import { useEmployees } from '@/lib/employees.tsx'
 import { formatDateTime, formatTokens, pluralize, timeAgo } from '@/lib/format.ts'
-import { type GroupBy, groupSessions, isSort, isStartedFrom, SORTS, STARTED_FROM } from '@/lib/session-list.ts'
+import { CONCEPTS } from '@/lib/glossary.ts'
+import {
+  GROUP_BYS,
+  groupSessions,
+  IN_PROGRESS,
+  isGroupBy,
+  isSort,
+  isStartedFrom,
+  SORTS,
+  STARTED_FROM,
+} from '@/lib/session-list.ts'
+import { statusSentence } from '@/lib/session-story.ts'
 import { type StatusKey, sessionStatusKey } from '@/lib/status.ts'
 import { cn } from '@/lib/utils.ts'
 
 export { groupSessions } from '@/lib/session-list.ts'
 
-const FILTERS: { key: string; label: string; statuses?: StatusKey[] }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'live', label: 'Live', statuses: ['running', 'suspended', 'waiting', 'paused', 'queued'] },
-  { key: 'contexts', label: 'Ongoing' },
-  { key: 'done', label: 'Done', statuses: ['completed', 'failed', 'cancelled'] },
+const FILTERS: { key: string; label: string; hint: string; statuses?: StatusKey[] }[] = [
+  { key: 'all', label: 'All', hint: 'Everything, newest activity first' },
+  {
+    key: 'working',
+    label: 'Working',
+    hint: 'Being worked on now, about to start, or paused',
+    statuses: ['running', 'queued', 'paused'],
+  },
+  {
+    key: 'waiting',
+    label: 'Waiting',
+    hint: 'Waiting for a person, a review or another session',
+    statuses: ['suspended', 'waiting'],
+  },
+  { key: 'done', label: 'Done', hint: 'Finished, failed or stopped', statuses: ['completed', 'failed', 'cancelled'] },
+  { key: 'contexts', label: 'Ongoing', hint: CONCEPTS.ongoing.explain },
 ]
+/** Old links: `?filter=live` is Working and Waiting together. */
+const LIVE_STATUSES: StatusKey[] = ['running', 'suspended', 'waiting', 'paused', 'queued']
 
 /** Rows per request; "Load more" asks for the next page. */
 export const SESSIONS_PAGE = 50
 /** URL parameters the filter bar owns ("Clear filters" removes them). */
-const FILTER_PARAMS = ['employee', 'project', 'requester', 'origin', 'retired', 'q']
+const FILTER_PARAMS = ['employee', 'project', 'requester', 'origin', 'retired', 'background', 'q']
 const ALL = 'all'
 
 export function SessionRow({ row, indent = 0 }: { row: SessionListItem; indent?: number }) {
@@ -41,84 +66,85 @@ export function SessionRow({ row, indent = 0 }: { row: SessionListItem; indent?:
   const loop = s.meta?.loop as { index: number; of: number } | undefined
   const { handle } = useEmployees()
   const activity = row.lastActivityAt ?? row.session.updatedAt
-  // What it waits for, else what it did last: a bare status doesn't say.
-  const waiting = row.outcome?.waitingFor?.[0]
-  const outcome = waiting ? `waiting for ${waiting}` : row.outcome?.lastOutcome
+  const sentence = statusSentence(status, { outcome: row.outcome, lastActivityAt: activity })
   return (
     <Link
       to={`/sessions/${row.session.id}`}
-      className="group flex h-9 min-w-0 items-center gap-3 pr-4 transition-quick [--row-pad:16px] hover:bg-secondary sm:pr-6 sm:[--row-pad:24px]"
+      className="group flex min-h-13 min-w-0 items-center gap-3 py-2 pr-4 transition-quick [--row-pad:16px] hover:bg-secondary sm:pr-6 sm:[--row-pad:24px]"
       style={{ paddingLeft: `calc(var(--row-pad) + ${indent * 20}px)` }}
       data-testid="session-row"
     >
-      <StatusIcon status={status} />
-      <span className="min-w-0 truncate text-fg-secondary group-hover:text-foreground">{s.title}</span>
-      {outcome && (
-        <span className="hidden min-w-0 shrink truncate text-micro text-fg-quaternary lg:inline" data-testid="session-outcome">
-          {outcome}
-        </span>
-      )}
-      <span className="hidden shrink-0 font-mono text-micro text-fg-quaternary md:inline">
-        @{handle(row.employee)}#{s.slug}
-      </span>
-      {loop && (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-sm border px-1 text-tiny text-fg-tertiary">
-          <Repeat className="size-3" />
-          {loop.index + 1}/{loop.of}
-        </span>
-      )}
-      {s.meta?.context === true && (
-        <span className="hidden shrink-0 rounded-sm border px-1 text-tiny text-fg-tertiary sm:inline">context</span>
-      )}
-      <span className="ml-auto flex shrink-0 items-center gap-3 text-micro text-fg-tertiary sm:gap-4">
-        {row.project && (
+      <StatusIcon status={status} className="self-start" />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-2">
           <span
-            className="hidden max-w-32 truncate rounded-sm border px-1 text-tiny text-fg-tertiary lg:inline"
-            data-testid="session-project"
+            className="min-w-0 truncate font-medium text-fg-secondary group-hover:text-foreground"
+            data-testid="session-title"
           >
-            {row.project.name}
+            {s.title}
           </span>
-        )}
-        {row.children > 0 && (
-          <span className="hidden items-center gap-1 sm:flex" title={`${row.children} forks`}>
-            <GitFork className="size-3.5" />
-            {row.children}
-          </span>
-        )}
-        {row.checklist && (
-          <span className="hidden items-center gap-1 tabular-nums sm:flex" title="Checklist">
-            <ListChecks className="size-3.5" />
-            {row.checklist.done}/{row.checklist.total}
-          </span>
-        )}
-        <span className="hidden w-12 text-right tabular-nums md:inline">{formatTokens(row.tokens.total)}</span>
-        <span className="flex w-4 justify-center">
-          {row.requester && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span data-testid="session-requester">
-                  <PersonAvatar name={row.requester.name} contactId={row.requester.id} className="size-4" />
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>Requested by {row.requester.name}</TooltipContent>
-            </Tooltip>
+          {loop && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-sm border px-1 text-tiny text-fg-tertiary">
+              <Repeat className="size-3" />
+              {loop.index + 1}/{loop.of}
+            </span>
+          )}
+          {row.project && (
+            <span
+              className="hidden max-w-40 shrink-0 truncate rounded-sm border px-1 text-tiny text-fg-tertiary md:inline"
+              data-testid="session-project"
+            >
+              {row.project.name}
+            </span>
           )}
         </span>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span>
-              <EmployeeAvatar name={row.employee.name} id={row.employee.id} className="size-4" />
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>{row.employee.name}</TooltipContent>
-        </Tooltip>
+        <span className="line-clamp-2 min-w-0 text-micro text-fg-tertiary sm:truncate" data-testid="session-story">
+          <WhoAsked requester={row.requester} employee={row.employee} place={row.place} startedFrom={row.startedFrom} />
+          <span className="text-fg-quaternary"> · </span>
+          <span data-testid="session-status-text">
+            <span className="text-fg-secondary">{sentence.lead}</span>
+            {sentence.rest && <span data-testid="session-outcome"> — {sentence.rest}</span>}
+          </span>
+        </span>
+      </span>
+      <span className="flex shrink-0 items-center gap-3 self-start pt-0.5 text-micro text-fg-tertiary sm:gap-4">
+        {row.children > 0 && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="hidden items-center gap-1 tabular-nums sm:flex">
+                <GitFork className="size-3.5" />
+                {row.children}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>{pluralize(row.children, 'session')} started from this one</TooltipContent>
+          </Tooltip>
+        )}
+        {row.checklist && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="hidden items-center gap-1 tabular-nums sm:flex">
+                <ListChecks className="size-3.5" />
+                {row.checklist.done}/{row.checklist.total}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>
+              Checklist: {row.checklist.done} of {row.checklist.total} done
+            </TooltipContent>
+          </Tooltip>
+        )}
+        <AvatarPair requester={row.requester} employee={row.employee} />
         <Tooltip>
           <TooltipTrigger asChild>
             <time dateTime={activity} className="w-8 text-right text-fg-quaternary tabular-nums">
               {timeAgo(activity)}
             </time>
           </TooltipTrigger>
-          <TooltipContent>Last activity {formatDateTime(activity)}</TooltipContent>
+          <TooltipContent className="text-micro">
+            Last activity {formatDateTime(activity)}
+            <div className="font-mono text-fg-tertiary">
+              @{handle(row.employee)}#{s.slug} · {formatTokens(row.tokens.total)} tokens
+            </div>
+          </TooltipContent>
         </Tooltip>
       </span>
     </Link>
@@ -195,7 +221,8 @@ function RequesterFilter({ id, onChange }: { id: string | null; onChange(id: str
 export function SessionsPage() {
   const [params, setParams] = useSearchParams()
   const filter = params.get('filter') ?? 'all'
-  const groupBy = (params.get('group') as GroupBy) ?? 'status'
+  const groupParam = params.get('group')
+  const groupBy = isGroupBy(groupParam) ? groupParam : 'day'
   const sortParam = params.get('sort')
   const sort = isSort(sortParam) ? sortParam : 'activity'
   const originParam = params.get('origin')
@@ -203,6 +230,9 @@ export function SessionsPage() {
   const projectId = params.get('project')
   const requesterId = params.get('requester')
   const showRetired = params.get('retired') === '1'
+  // Intakes and ongoing sessions are hidden unless asked for, or unless the view is about them.
+  const backgroundAsked = params.get('background') === '1'
+  const showBackground = backgroundAsked || filter === 'contexts' || origin === 'router'
   const [text, setText] = useState(params.get('q') ?? '')
   const { employees, currentId } = useEmployees()
   // The page's own ?employee= wins; without it the list follows the sidebar's employee switcher.
@@ -240,6 +270,7 @@ export function SessionsPage() {
     ...(origin ? { origin } : {}),
     sort,
     ...(showRetired ? { excludeRoles: 'none' } : {}),
+    ...(showBackground ? {} : { background: 'hide' as const }),
   }
   const queryKey = JSON.stringify(query)
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new filter starts from the first page again
@@ -302,8 +333,9 @@ export function SessionsPage() {
     const f = FILTERS.find((x) => x.key === filter)
     return (list.data?.items ?? []).filter((r) => {
       if (filter === 'contexts') return r.session.data.meta?.context === true
-      if (!f?.statuses) return true
-      return f.statuses.includes(sessionStatusKey(r.session.data.status, r.runState))
+      const statuses = filter === 'live' ? LIVE_STATUSES : f?.statuses
+      if (!statuses) return true
+      return statuses.includes(sessionStatusKey(r.session.data.status, r.runState))
     })
   }, [list.data, filter])
   const groups = useMemo(() => groupSessions(rows, groupBy, sort), [rows, groupBy, sort])
@@ -331,19 +363,25 @@ export function SessionsPage() {
       filters={
         <div className="flex w-full min-w-0 flex-col gap-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <div className="flex items-center gap-0.5">
+            <div className="-mx-1 flex max-w-full items-center gap-0.5 overflow-x-auto px-1" role="tablist" aria-label="Show">
               {FILTERS.map((f) => (
-                <button
-                  key={f.key}
-                  type="button"
-                  onClick={() => set('filter', f.key)}
-                  className={cn(
-                    'h-6 rounded-md border border-transparent px-2 text-fg-tertiary transition-quick hover:text-foreground',
-                    filter === f.key && 'border-border bg-secondary text-foreground',
-                  )}
-                >
-                  {f.label}
-                </button>
+                <Tooltip key={f.key}>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={filter === f.key || (filter === 'live' && f.key === 'working')}
+                      onClick={() => set('filter', f.key)}
+                      className={cn(
+                        'h-6 shrink-0 rounded-md border border-transparent px-2 text-fg-tertiary transition-quick hover:text-foreground',
+                        filter === f.key && 'border-border bg-secondary text-foreground',
+                      )}
+                    >
+                      {f.label}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>{f.hint}</TooltipContent>
+                </Tooltip>
               ))}
             </div>
             <div className="flex items-center gap-3 sm:ml-auto">
@@ -359,17 +397,18 @@ export function SessionsPage() {
               </div>
               <div className="flex items-center gap-1 text-micro text-fg-tertiary">
                 <span className="hidden sm:inline">Group by</span>
-                {(['status', 'employee', 'tree'] as const).map((g) => (
+                {GROUP_BYS.map((g) => (
                   <button
-                    key={g}
+                    key={g.value}
                     type="button"
-                    onClick={() => set('group', g)}
+                    onClick={() => update({ group: g.value === 'day' ? null : g.value })}
+                    aria-pressed={groupBy === g.value}
                     className={cn(
-                      'h-6 rounded-md px-1.5 capitalize hover:text-foreground',
-                      groupBy === g && 'bg-secondary text-foreground',
+                      'h-6 rounded-md px-1.5 hover:text-foreground',
+                      groupBy === g.value && 'bg-secondary text-foreground',
                     )}
                   >
-                    {g}
+                    {g.label}
                   </button>
                 ))}
               </div>
@@ -383,7 +422,7 @@ export function SessionsPage() {
                 <Input
                   value={text}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder="Filter by title, slug or text"
+                  placeholder="Search sessions"
                   aria-label="Search sessions"
                   className="h-7 pl-7 text-mini"
                 />
@@ -428,16 +467,29 @@ export function SessionsPage() {
               onChange={(v) => update({ origin: v === ALL ? null : v })}
               options={[{ value: ALL, label: 'Started from anywhere' }, ...STARTED_FROM]}
             />
-            <label htmlFor="sessions-hide-retired" className="flex h-7 items-center gap-1.5 text-micro text-fg-tertiary">
+            <label htmlFor="sessions-background" className="flex h-7 items-center gap-1.5 text-micro text-fg-tertiary">
               <Checkbox
-                id="sessions-hide-retired"
-                checked={!showRetired}
-                onCheckedChange={(v) => update({ retired: v === true ? null : '1' })}
-                aria-label="Hide old intakes"
+                id="sessions-background"
+                checked={showBackground}
+                disabled={filter === 'contexts' || origin === 'router'}
+                onCheckedChange={(v) => update({ background: v === true ? '1' : null })}
+                aria-label="Show background sessions"
               />
-              Hide old intakes
-              <TermHint concept="intake" />
+              Show background sessions
+              <TermHint concept="background" />
             </label>
+            {showBackground && (
+              <label htmlFor="sessions-hide-retired" className="flex h-7 items-center gap-1.5 text-micro text-fg-tertiary">
+                <Checkbox
+                  id="sessions-hide-retired"
+                  checked={!showRetired}
+                  onCheckedChange={(v) => update({ retired: v === true ? null : '1' })}
+                  aria-label="Hide old intakes"
+                />
+                Hide old intakes
+                <TermHint concept="intake" />
+              </label>
+            )}
           </FilterBar>
         </div>
       }
@@ -457,7 +509,14 @@ export function SessionsPage() {
             }
           />
         ) : (
-          <EmptyState text="No sessions yet." />
+          <EmptyState
+            text="No sessions yet. When someone asks an employee for something, the work shows up here."
+            action={
+              <Link to="/chat" className="text-[#828fff] hover:underline">
+                Ask an employee in Chat
+              </Link>
+            }
+          />
         )
       ) : (
         <div className="pb-10">
@@ -466,6 +525,12 @@ export function SessionsPage() {
               <h2 className="sticky top-0 z-10 flex h-9 items-center gap-2 bg-level-1 px-4 text-micro font-medium text-fg-secondary sm:px-6">
                 {g.status ? (
                   <StatusIcon status={g.status} tooltip={false} className="size-3.5" />
+                ) : groupBy === 'day' ? (
+                  g.key === IN_PROGRESS ? (
+                    <StatusIcon status="running" tooltip={false} className="size-3.5" />
+                  ) : (
+                    <CalendarDays className="size-3.5 text-fg-tertiary" />
+                  )
                 ) : groupBy === 'employee' ? (
                   <EmployeeAvatar name={g.label} id={g.key} className="size-4" />
                 ) : (
@@ -479,7 +544,7 @@ export function SessionsPage() {
               ))}
             </section>
           ))}
-          {hiddenRest > 0 && filter !== 'live' && (
+          {hiddenRest > 0 && !['live', 'working', 'waiting'].includes(filter) && (
             <div className="flex justify-center py-3">
               <button
                 type="button"
@@ -487,7 +552,7 @@ export function SessionsPage() {
                 className="h-7 rounded-md border px-3 text-mini text-fg-secondary transition-quick hover:bg-secondary hover:text-foreground"
                 data-testid="show-idle-sessions"
               >
-                {rows.length === 0 ? 'Nothing is being worked on now. ' : ''}Show idle and finished sessions ({hiddenRest})
+                {rows.length === 0 ? 'Nothing is being worked on right now. ' : ''}Show earlier sessions ({hiddenRest})
               </button>
             </div>
           )}

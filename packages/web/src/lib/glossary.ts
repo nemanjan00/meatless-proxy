@@ -19,6 +19,12 @@ export const CONCEPTS = {
     explain:
       'The employee’s intake reads everything that comes in for it and decides what to do: answer, start work, or hand it to an ongoing session.',
   },
+  /** Router contexts and context sessions together: what the Sessions list hides unless asked. */
+  background: {
+    label: 'Background sessions',
+    explain:
+      'Each employee’s intake and its ongoing sessions. They read and route what comes in, and the work people asked for is in sessions of its own.',
+  },
   /** A context session: one session a trigger delivers every matching event into. */
   ongoing: {
     label: 'Ongoing session',
