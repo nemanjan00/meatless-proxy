@@ -6,8 +6,8 @@
  */
 import type * as Api from '@mp/api'
 import { type FakeRuntime, fakeRuntime } from '@mp/containers'
-import { type PlayOptions, createScreenshotter, playScreenshots } from '@mp/screenshots'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { type PlayOptions, THUMBNAIL_CAPTURE_VERSION, createScreenshotter, playScreenshots } from '@mp/screenshots'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ArtifactSigner, THUMBNAIL_VIEWER } from '../src/artifacts/tokens.ts'
 import { type TestApp, testApp } from './helpers.ts'
 import { freePort, rawRequest, upstreamApp } from './preview-helpers.ts'
@@ -161,7 +161,7 @@ describe('page thumbnails', () => {
     expect(played.length).toBe(n + 1)
     expect((await t.a.services.thumbnails.get({ kind: 'artifact', id: a.id }))!.data).toMatchObject({
       status: 'ready',
-      capture: 2,
+      capture: THUMBNAIL_CAPTURE_VERSION,
     })
     // Once: the next sweep leaves it.
     t.a.thumbnails.start({ backfill: true })
@@ -243,6 +243,87 @@ describe('page thumbnails', () => {
     t.a.thumbnails.app(app.id, true)
     await settle()
     expect(played.length).toBe(n + 1)
+  })
+})
+
+describe('page thumbnails on an https artifact origin (PREVIEW_DOMAIN)', () => {
+  it('opens the page at the origin its CSP names, so the kit and its images load', async () => {
+    const rt = fakeRuntime()
+    const play: PlayOptions = { also: ['_kit/kit.css', '_kit/kit.js', '_kit/reveal.css', '_kit/inter.woff2'] }
+    const played = playScreenshots(rt, play)
+    const t = await testApp({
+      http: true,
+      env: { PREVIEW_DOMAIN: 'preview.test', PUBLIC_URL: 'https://mp.test', PREVIEW_PORT: String(await freePort()) },
+      overrides: { containers: rt, screenshotter: createScreenshotter({ runtime: rt, image: 'img' }), thumbnailDebounceMs: 0 },
+    })
+    try {
+      const employeeId = (await t.a.services.directory.employees.byHandle('meatless'))!.id
+      await t.a.services.files.forEmployee(employeeId).write('/decks/offsite.md', '# Offsite\n\n---\n\n## Day one\n\n- Lunch')
+      await t.a.services.artifacts.publish({ employeeId, title: 'Offsite', type: 'slides', path: '/decks/offsite.md' })
+      await t.a.thumbnails.idle()
+      const cap = played.at(-1)!
+      expect(cap.url).toMatch(/^https:\/\/artifacts\.preview\.test\/__mp_preview\/artifacts\/t\/[^/]+\/slides\.md$/)
+      for (const r of cap.requests) expect(r.status, r.url).toBe(200)
+      // The page's CSP allows the kit at the very origin and path the capture's page is at.
+      const csp = Object.fromEntries(cap.requests[0]!.headers!.map(([k, v]) => [k.toLowerCase(), v]))['content-security-policy']!
+      const base = cap.url.slice(0, cap.url.lastIndexOf('/') + 1)
+      expect(csp).toContain(`script-src ${base}_kit/`)
+      expect(csp).toContain(`style-src ${base}_kit/`)
+      expect(csp).toContain(`img-src ${base}`)
+    } finally {
+      await t.close()
+    }
+  })
+})
+
+describe('page thumbnails of a gallery of pictures', () => {
+  it("fetches the artifact's own images and the CDNs' (as its viewers' browsers may), nothing else", async () => {
+    const rt = fakeRuntime()
+    const played = playScreenshots(rt, {
+      also: ['img/ana.png', 'https://cdn.test/faces/bo.png', 'https://elsewhere.test/cyd.png'],
+    })
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+    const real = globalThis.fetch
+    const cdnCalls: string[] = []
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (!url.startsWith('https://cdn.test/')) return real(input, init)
+      cdnCalls.push(`${init?.method ?? 'GET'} ${url} ${JSON.stringify(init?.headers ?? {})}`)
+      return new Response(png, { status: 200, headers: { 'content-type': 'image/png', 'set-cookie': 'track=1' } })
+    })
+    const t = await testApp({
+      http: true,
+      env: { ARTIFACT_CDNS: 'https://cdn.test', PREVIEW_PORT: String(await freePort()) },
+      overrides: { containers: rt, screenshotter: createScreenshotter({ runtime: rt, image: 'img' }), thumbnailDebounceMs: 0 },
+    })
+    try {
+      const employeeId = (await t.a.services.directory.employees.byHandle('meatless'))!.id
+      await t.a.services.files.forEmployee(employeeId).write('/pics/img/ana.png', Buffer.from(png).toString('base64'), {
+        encoding: 'base64',
+      })
+      await t.a.services.artifacts.publish({
+        employeeId,
+        title: 'Team photos',
+        html: '<div class="grid"><img src="img/ana.png"><img src="https://cdn.test/faces/bo.png"></div>',
+        files: [{ path: '/pics/img/ana.png', as: 'img/ana.png' }],
+      })
+      await t.a.thumbnails.idle()
+      const r = played.at(-1)!.requests
+      expect(r[1]).toMatchObject({ status: 200 })
+      expect(Object.fromEntries(r[1]!.headers!)['content-type']).toBe('image/png')
+      expect(r[2]).toMatchObject({ status: 200 })
+      expect(r[2]!.headers!.map(([k]) => k)).not.toContain('set-cookie')
+      expect(r[3]).toMatchObject({ failed: 'blocked' })
+      expect(cdnCalls).toHaveLength(1)
+      expect(cdnCalls[0]).not.toMatch(/cookie|authorization/i)
+      // Refused requests are in the debug log, with their URL.
+      expect(t.logs.some((l) => l.msg === 'thumbnail request refused' && String(l.fields?.url).includes('elsewhere.test'))).toBe(
+        true,
+      )
+    } finally {
+      spy.mockRestore()
+      await t.close()
+    }
   })
 })
 

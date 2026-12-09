@@ -1,3 +1,4 @@
+import type { IncomingMessage } from 'node:http'
 import type * as Api from '@mp/api'
 import { ARTIFACT_RPC_OPS } from '@mp/api'
 import {
@@ -88,7 +89,7 @@ export interface ArtifactServing {
   thumbnailPage(
     artifactId: string,
     version: number,
-  ): Promise<{ base: string; path: string; host: string | null; release(): void } | null>
+  ): Promise<{ base: string; path: string; host: string | null; scheme: 'http' | 'https'; release(): void } | null>
 }
 
 /**
@@ -596,7 +597,11 @@ export function createArtifactServing(s: Services, previews: Previews): Artifact
       const { path, release } = signer.thumbnailPath({ artifactId, version })
       const entry = v.data.entry.split('/').map(encodeURIComponent).join('/')
       const base = `${ARTIFACT_PREFIX}t/${path}/`
-      return { base, path: `${base}${entry}`, host: artifactsHost(previews.mode), release }
+      // The scheme the listener believes the capture's requests came over (they carry no forwarding headers): the
+      // pages' CSP names their own origin with it, so the capture's page must be at exactly that origin, or the kit's
+      // scripts, styles and images are refused (https in domain mode and behind an https PUBLIC_URL).
+      const scheme = previews.secure({ headers: {} } as IncomingMessage) ? 'https' : 'http'
+      return { base, path: `${base}${entry}`, host: artifactsHost(previews.mode), scheme, release }
     },
   }
 }

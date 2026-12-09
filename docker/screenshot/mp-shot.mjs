@@ -13,7 +13,8 @@
 //                    { type: 'response', id, status, headers: [[name, value]…], body (base64) }
 //                    { type: 'fail', id, reason }
 //   here → harness   { type: 'request', id, url, method, headers: { … }, resourceType, body? }
-//                    { type: 'shot', mime: 'image/webp', data (base64), width, height }
+//                    { type: 'shot', mime: 'image/webp', data (base64), width, height, page }
+//                    (`page`: what the page looked like when shot: { ready, signalled, styleSheets, images, brokenImages })
 //                    { type: 'error', message }
 //                    { type: 'log', text }   (the page's errors and warnings, a few)
 //
@@ -233,12 +234,27 @@ async function capture(opts) {
     await quiet()
     await fonts()
   }
+  // Images decoded (a gallery of pictures is the page).
+  await evaluate(
+    'Promise.all([...document.images].map((i) => (i.complete ? null : i.decode().catch(() => null)))).then(() => true)',
+  )
   const settle = Math.min(opts.settleMs ?? 300, left())
   await evaluate(
     `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => r(true), ${settle}))))`,
     settle + 1000,
   )
 
+  // What the page looked like when it was shot, for the harness's log and tests: its own signal, the style sheets
+  // that loaded (one the CSP refused isn't there), its images and the ones that didn't load.
+  const pageInfo = await evaluate(
+    `({
+      signalled: document.documentElement.hasAttribute('data-mp-ready'),
+      styleSheets: document.styleSheets.length,
+      images: document.images.length,
+      brokenImages: [...document.images].filter((i) => i.complete && i.naturalWidth === 0).length,
+    })`,
+    2000,
+  )
   for (const quality of QUALITIES) {
     const { data } = await page('Page.captureScreenshot', {
       format: 'webp',
@@ -247,7 +263,14 @@ async function capture(opts) {
       captureBeyondViewport: false,
     })
     if (Buffer.byteLength(data, 'base64') <= maxBytes) {
-      send({ type: 'shot', mime: 'image/webp', data, width: Math.round(width * scale), height: Math.round(height * scale) })
+      send({
+        type: 'shot',
+        mime: 'image/webp',
+        data,
+        width: Math.round(width * scale),
+        height: Math.round(height * scale),
+        ...(pageInfo ? { page: { ...pageInfo, waited: signals === true } } : {}),
+      })
       cdp.kill()
       return
     }

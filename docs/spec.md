@@ -4375,8 +4375,14 @@ wiring in `@mp/server` (`src/thumbnails`).
     `board.open`, `board.pull`…): writes, uploads, questions and whiteboard
     presence are refused, so nothing the capture does is seen by anyone. It
     reads what everyone it is shared with sees (no one's own documents). Public
-    or private doesn't matter: the capture is internal. `ARTIFACT_CDNS` are
-    fetched too (GET only), as a viewer's browser would.
+    or private doesn't matter: the capture is internal. The page is opened at
+    the origin the listener names in its CSP (`https://artifacts.<PREVIEW_DOMAIN>`
+    in domain mode, the https preview origin behind an https `PUBLIC_URL`), so
+    the kit, the libraries and the version's own images load as they do for
+    viewers. Images and files from the runtime (uploads) come through its
+    reads. What viewers' browsers may load from elsewhere, the capture fetches
+    too: `ARTIFACT_CDNS` (GET only, no credentials, 15 MB, 10 seconds);
+    anything else the CSP refuses viewers is refused here as well.
   - An **app** is loaded at its container's internal address (no public hop,
     and its idle timer doesn't move) as an **anonymous viewer**: no
     `X-Vegan-User`, `X-Vegan-Thumbnail: 1` instead, no cookies; GET and HEAD
@@ -4391,8 +4397,11 @@ wiring in `@mp/server` (`src/thumbnails`).
   mounted (Univer's first frames), the board mounted with its shapes, grids,
   the runtime's first answer and live numbers. An employee's own page that
   draws later puts `data-mp-wait` on `<html>` and calls `kit.ready()` (or sets
-  the attribute) when drawn; one without it is taken after (1)-(3). Then two
-  frames painted and 300 ms. The page's errors go to the harness's debug log.
+  the attribute) when drawn; one without it is taken after (1)-(3). Then its
+  images decoded, two frames painted and 300 ms. The page's errors, the
+  requests refused or failed (with their URL and status), and what the page
+  looked like when shot (its signal, style sheets, images and broken images)
+  go to the harness's log.
 - **The picture.** A 1280×800 viewport, scaled to **640×400 WebP**, at most
   150 KB (a lower quality until it fits, else the capture fails). The bytes
   are checked to be an image and kept on the files volume under

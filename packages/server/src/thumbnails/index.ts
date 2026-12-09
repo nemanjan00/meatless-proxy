@@ -135,6 +135,22 @@ export function createThumbnailService(
   const enabled = !!shooter
   const cdns = new Set(config.ARTIFACT_CDNS)
 
+  /** A fetcher whose refused and failed requests are logged at debug, with their URL and status. */
+  const traced =
+    (about: Record<string, string>, f: PageFetcher): PageFetcher =>
+    async (r) => {
+      const url = r.url.slice(0, 300)
+      try {
+        const res = await f(r)
+        if (!res) log.debug('thumbnail request refused', { ...about, method: r.method, url })
+        else if (res.status >= 400) log.debug('thumbnail request failed', { ...about, method: r.method, url, status: res.status })
+        return res
+      } catch (e) {
+        log.debug('thumbnail request failed', { ...about, method: r.method, url, err: errorMessage(e) })
+        throw e
+      }
+    }
+
   // ── Artifacts ────────────────────────────────────────────────────────────
 
   async function captureArtifact(id: string) {
@@ -149,9 +165,11 @@ export function createThumbnailService(
       if (!page || !port) throw new Error('artifacts are not served here (the preview listener is off)')
       const target = { host: loopbackOf(config.HOST), port }
       const hostHeader = page.host ?? `${target.host}:${port}`
-      const origin = `http://${hostHeader}`
+      // The page's own origin, as the listener names it in the page's CSP (see `thumbnailPage`): nothing is resolved
+      // or connected to by this name, every request comes back here.
+      const origin = `${page.scheme}://${hostHeader}`
       const base = page.base
-      const fetchPage: PageFetcher = async (r) => {
+      const fetchPage = traced({ artifactId: id }, async (r) => {
         const u = new URL(r.url)
         if (u.origin === origin) {
           if (!u.pathname.startsWith(base)) return null
@@ -175,10 +193,15 @@ export function createThumbnailService(
           return { status: res.status, headers, body }
         }
         return null
-      }
+      })
       const shot = await shooter.capture({ url: `${origin}${page.path}`, fetch: fetchPage })
       await s.thumbnails.save(subject, version, shot)
-      log.info('artifact thumbnail taken', { artifactId: id, version, bytes: shot.bytes.length })
+      log.info('artifact thumbnail taken', {
+        artifactId: id,
+        version,
+        bytes: shot.bytes.length,
+        ...(shot.page ? { page: shot.page } : {}),
+      })
     } catch (e) {
       log.warn('artifact thumbnail failed', { artifactId: id, version, err: errorMessage(e) })
       await s.thumbnails.fail(subject, version, errorMessage(e))
@@ -199,9 +222,9 @@ export function createThumbnailService(
     try {
       const target = await s.apps.target(app)
       if (!target) throw new Error('the app is not running')
-      const shot = await shooter.capture({ url: appUrl(app), fetch: appFetcher(app, target) })
+      const shot = await shooter.capture({ url: appUrl(app), fetch: traced({ appId: id }, appFetcher(app, target)) })
       await s.thumbnails.save(subject, version, shot)
-      log.info('app thumbnail taken', { appId: id, version, bytes: shot.bytes.length })
+      log.info('app thumbnail taken', { appId: id, version, bytes: shot.bytes.length, ...(shot.page ? { page: shot.page } : {}) })
     } catch (e) {
       log.warn('app thumbnail failed', { appId: id, version, err: errorMessage(e) })
       await s.thumbnails.fail(subject, version, errorMessage(e))

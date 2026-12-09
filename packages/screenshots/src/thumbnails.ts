@@ -21,10 +21,11 @@ import type { Shot } from './capture.ts'
  */
 
 /**
- * How pictures are taken now. Bumped when that changes for the better (2: waiting for the page to be drawn): pictures
+ * How pictures are taken now. Bumped when that changes for the better (2: waiting for the page to be drawn; 3: the
+ * page at the origin its CSP names, so https deployments get the kit's styles, scripts and images): pictures
  * taken by an older one are taken again, once, by the hourly sweep. Records without it are 1.
  */
-export const THUMBNAIL_CAPTURE_VERSION = 2
+export const THUMBNAIL_CAPTURE_VERSION = 3
 
 /** The storage owner of every thumbnail's bytes. */
 export const THUMBNAILS_OWNER = 'thumbnails'

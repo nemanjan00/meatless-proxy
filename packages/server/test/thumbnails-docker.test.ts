@@ -7,6 +7,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
+import { deflateSync } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { PublishInput } from '@mp/artifacts'
@@ -156,6 +157,150 @@ setTimeout(() => {
           ],
         },
       }),
+    )
+  }, 120_000)
+})
+
+/** A solid-colour PNG, w×h. */
+function png(w: number, h: number, [r, g, b]: [number, number, number]): Uint8Array {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    return c >>> 0
+  })
+  const crc = (buf: Buffer) => {
+    let c = 0xffffffff
+    for (const x of buf) c = crcTable[(c ^ x) & 0xff]! ^ (c >>> 8)
+    return (c ^ 0xffffffff) >>> 0
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4)
+    len.writeUInt32BE(data.length)
+    const td = Buffer.concat([Buffer.from(type), data])
+    const c = Buffer.alloc(4)
+    c.writeUInt32BE(crc(td))
+    return Buffer.concat([len, td, c])
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(w, 0)
+  ihdr.writeUInt32BE(h, 4)
+  ihdr.set([8, 2, 0, 0, 0], 8)
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: w }, () => [r, g, b]).flat())])
+  const raw = Buffer.concat(Array.from({ length: h }, () => row))
+  return new Uint8Array(
+    Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk('IHDR', ihdr),
+      chunk('IDAT', deflateSync(raw)),
+      chunk('IEND', Buffer.alloc(0)),
+    ]),
+  )
+}
+
+// Production's shape: artifacts on their own https origin (PREVIEW_DOMAIN), so their pages' CSP names https.
+describe.skipIf(!ENABLED)('page thumbnails with real Docker, on an https artifact origin', () => {
+  let t: TestApp & { port: number | null }
+  const shotLog = memoryLogger()
+
+  beforeAll(async () => {
+    const image = process.env.MP_SCREENSHOT_IMAGE ?? 'mp-screenshot-test'
+    if (!process.env.MP_SCREENSHOT_IMAGE)
+      execFileSync('docker', ['build', '-q', '-t', image, join(import.meta.dirname, '../../../docker/screenshot')], {
+        stdio: 'ignore',
+      })
+    const runtime = dockerRuntime({ namePrefix: `${PREFIX}h-` })
+    t = await testApp({
+      http: true,
+      env: {
+        PREVIEW_DOMAIN: 'preview.test',
+        PUBLIC_URL: 'https://mp.test',
+        TRUST_PROXY: '1',
+        PREVIEW_PORT: String(await freePort()),
+      },
+      overrides: {
+        containers: runtime,
+        screenshotter: createScreenshotter({ runtime, image, limits: { timeoutMs: 60_000 }, logger: shotLog }),
+        thumbnailDebounceMs: 0,
+      },
+    })
+  }, 600_000)
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  /** Publishes, waits, and checks the page was drawn with its styles and images, nothing refused or failed. */
+  const drawn = async (name: string, input: Omit<PublishInput, 'employeeId'>, o: { images?: number; styled?: boolean } = {}) => {
+    const employeeId = (await t.a.services.directory.employees.byHandle('meatless'))!.id
+    const { artifact } = await t.a.services.artifacts.publish({ employeeId, ...input })
+    await t.a.thumbnails.idle()
+    const rec = await t.a.services.thumbnails.get({ kind: 'artifact', id: artifact.id })
+    expect(rec?.data.status, `${name}: ${rec?.data.error}`).toBe('ready')
+    const got = (await t.a.services.thumbnails.read({ kind: 'artifact', id: artifact.id }))!
+    if (process.env.MP_SHOT_OUT) writeFileSync(join(process.env.MP_SHOT_OUT, `host-${name}.webp`), got.bytes)
+    const troubles = t.logs.filter(
+      (l) => /^thumbnail request (refused|failed)$/.test(l.msg) && l.fields?.artifactId === artifact.id,
+    )
+    expect(troubles.map((l) => `${l.fields?.url} ${l.fields?.status ?? ''}`)).toEqual([])
+    const taken = t.logs.find((l) => l.msg === 'artifact thumbnail taken' && l.fields?.artifactId === artifact.id)
+    const page = taken?.fields?.page as
+      | { waited: boolean; signalled: boolean; styleSheets: number; images: number; brokenImages: number }
+      | undefined
+    const said = shotLog.lines.filter((l) => l.msg === 'screenshot page said').map((l) => l.fields?.text)
+    expect(page, JSON.stringify(said)).toBeTruthy()
+    if (o.styled !== false) expect(page!.styleSheets, JSON.stringify(said)).toBeGreaterThan(0)
+    expect(page!.brokenImages, JSON.stringify(said)).toBe(0)
+    if (o.images !== undefined) expect(page!.images).toBe(o.images)
+    if (page!.waited) expect(page!.signalled).toBe(true)
+    return page!
+  }
+
+  it('draws a Markdown deck with the kit and reveal.js', async () => {
+    const employeeId = (await t.a.services.directory.employees.byHandle('meatless'))!.id
+    await t.a.services.files
+      .forEmployee(employeeId)
+      .write('/decks/offsite.md', '# Team offsite\n\nThree days, one plan\n\n---\n\n## Day one\n\n- Arrive by noon\n- Lunch')
+    const page = await drawn('slides', { title: 'Offsite', type: 'slides', path: '/decks/offsite.md' })
+    expect(page.waited).toBe(true)
+  }, 120_000)
+
+  it('draws a dashboard with its charts', async () => {
+    await drawn('data', {
+      title: 'Q3 revenue',
+      type: 'data',
+      content: {
+        title: 'Q3 revenue',
+        stats: [{ label: 'Revenue', value: 120000, unit: '$' }],
+        charts: [{ title: 'Weekly', type: 'bar', labels: ['W1', 'W2', 'W3'], series: [{ name: 'Sales', values: [3, 5, 4] }] }],
+      },
+    })
+  }, 120_000)
+
+  it('draws a grid of pictures from its own files', async () => {
+    const employeeId = (await t.a.services.directory.employees.byHandle('meatless'))!.id
+    const f = t.a.services.files.forEmployee(employeeId)
+    const colours: [number, number, number][] = [
+      [94, 106, 210],
+      [76, 183, 130],
+      [235, 87, 87],
+      [242, 201, 76],
+    ]
+    for (const [i, c] of colours.entries())
+      await f.write(`/photos/p${i}.png`, Buffer.from(png(120, 120, c)).toString('base64'), { encoding: 'base64' })
+    const figures = colours
+      .map(
+        (_, i) =>
+          `<figure style="margin:0"><img src="p${i}.png" width="160" height="160" style="border-radius:8px"><figcaption>Person ${i + 1}</figcaption></figure>`,
+      )
+      .join('')
+    await drawn(
+      'images',
+      {
+        title: 'Team photos',
+        html: `<!doctype html><html><body style="margin:0;padding:24px;background:#fff;font:16px sans-serif"><h1>Team photos</h1><div style="display:grid;grid-template-columns:repeat(4,160px);gap:16px">${figures}</div></body></html>`,
+        files: colours.map((_, i) => `/photos/p${i}.png`),
+      },
+      // Inline styles only: no style sheets to count.
+      { images: 4, styled: false },
     )
   }, 120_000)
 })

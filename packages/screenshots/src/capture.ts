@@ -85,6 +85,19 @@ export interface Shot {
   mime: 'image/webp' | 'image/png'
   width: number
   height: number
+  /** What the page looked like when it was shot, as the script saw it (for logs and tests). */
+  page?: ShotPage
+}
+
+export interface ShotPage {
+  /** Whether it said it would signal it was drawn (`data-kit`, `data-mp-wait`), and whether it did. */
+  waited: boolean
+  signalled: boolean
+  /** Style sheets that loaded (one the page's CSP refused isn't counted). */
+  styleSheets: number
+  images: number
+  /** Images that finished without a picture (refused, missing, not an image). */
+  brokenImages: number
 }
 
 export interface Screenshotter {
@@ -138,7 +151,7 @@ interface Request {
 type Outgoing =
   | { type: 'log'; text: string }
   | Request
-  | { type: 'shot'; mime: string; data: string; width: number; height: number }
+  | { type: 'shot'; mime: string; data: string; width: number; height: number; page?: ShotPage }
   | { type: 'error'; message: string }
 
 export function createScreenshotter(deps: ScreenshotterDeps): Screenshotter {
@@ -199,7 +212,12 @@ export function createScreenshotter(deps: ScreenshotterDeps): Screenshotter {
       })
       work.catch(() => undefined)
       const shot = await within(work, limits.timeoutMs, 'the screenshot')
-      log.debug('screenshot taken', { url: u.origin, bytes: shot.bytes.length, ms: Math.round(performance.now() - started) })
+      log.debug('screenshot taken', {
+        url: u.origin,
+        bytes: shot.bytes.length,
+        ms: Math.round(performance.now() - started),
+        ...(shot.page ? { page: shot.page } : {}),
+      })
       return shot
     } finally {
       clearTimeout(timer)
@@ -288,7 +306,24 @@ export function createScreenshotter(deps: ScreenshotterDeps): Screenshotter {
         if (!mime) return finish(new ValidationError('the screenshot is not an image'))
         if (bytes.length > limits.maxBytes)
           return finish(new LimitError(`the screenshot is ${bytes.length} bytes, more than ${limits.maxBytes}`))
-        finish(null, { bytes, mime, width: Math.round(view.width * view.scale), height: Math.round(view.height * view.scale) })
+        const p = msg.page
+        const page: ShotPage | null =
+          p && typeof p === 'object'
+            ? {
+                waited: p.waited === true,
+                signalled: p.signalled === true,
+                styleSheets: Number(p.styleSheets) || 0,
+                images: Number(p.images) || 0,
+                brokenImages: Number(p.brokenImages) || 0,
+              }
+            : null
+        finish(null, {
+          bytes,
+          mime,
+          width: Math.round(view.width * view.scale),
+          height: Math.round(view.height * view.scale),
+          ...(page ? { page } : {}),
+        })
       }
     }
 
