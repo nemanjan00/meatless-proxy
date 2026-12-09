@@ -1,4 +1,14 @@
-import type { ApiEntry, Checklist, LiveEvent, Run, RunState, SessionDetail, SessionModelSource, SessionTreeNode } from '@mp/api'
+import type {
+  ApiEntry,
+  Checklist,
+  LiveEvent,
+  Run,
+  RunState,
+  SessionDetail,
+  SessionModelSource,
+  SessionTreeNode,
+  Subscription,
+} from '@mp/api'
 import { TERMINAL_RUN_STATES } from '@mp/api'
 import {
   ChevronRight,
@@ -101,6 +111,90 @@ const MODEL_SOURCE_LABEL: Record<SessionModelSource, string> = {
  * ones first, newest first; anything else alone. A long DM follows one thread per top-level message, which would
  * otherwise list the same "DM with …" dozens of times.
  */
+/** How many follows rows show before "Show more", and how many threads of one DM or channel. */
+const FOLLOWS_SHOWN = 5
+const GROUP_THREADS_SHOWN = 10
+
+/** A session's follows, grouped per conversation (`followGroups`), a few at a time. */
+export function FollowsList({
+  subs,
+  threads,
+  sessionId,
+}: {
+  subs: Subscription[]
+  threads: Parameters<typeof threadSubject>[1]
+  sessionId: string
+}) {
+  const [all, setAll] = useState(false)
+  const groups = followGroups(subs)
+  const shown = all ? groups : groups.slice(0, FOLLOWS_SHOWN)
+  const row = (sub: Subscription, extra?: React.ReactNode) => (
+    <div key={sub.id} className="flex h-7 items-center gap-2 px-1 text-mini">
+      <span className={cn('size-1.5 rounded-full', sub.data.active ? 'bg-[var(--green)]' : 'bg-[var(--fg-quaternary)]')} />
+      <SubjectLink subject={threadSubject(sub.data.subject, threads)} sessionId={sessionId} />
+      {extra}
+      <span className="ml-auto shrink-0 text-tiny text-fg-quaternary" title={sub.data.subject.system}>
+        {systemLabel(sub.data.subject.system)}
+      </span>
+      <span className="shrink-0 text-tiny text-fg-tertiary" title={subscriptionRole(sub.data.primary).explain}>
+        {subscriptionRole(sub.data.primary).label}
+      </span>
+    </div>
+  )
+  return (
+    <div data-testid="follows">
+      {shown.map((group) =>
+        group.length === 1 ? (
+          row(group[0]!)
+        ) : (
+          // Many threads of one DM or channel (each top-level DM message is a thread): one row, opened on demand.
+          <Collapsible key={group[0]!.id} data-testid="follow-group">
+            {row(
+              group[0]!,
+              <CollapsibleTrigger className="shrink-0 rounded px-1 text-tiny text-fg-tertiary hover:text-foreground">
+                {group.length} threads
+              </CollapsibleTrigger>,
+            )}
+            <CollapsibleContent className="ml-3 border-l pl-2">
+              <GroupThreads rest={group.slice(1)} row={row} />
+            </CollapsibleContent>
+          </Collapsible>
+        ),
+      )}
+      {groups.length > FOLLOWS_SHOWN && (
+        <button
+          type="button"
+          className="mt-1 px-1 text-micro text-fg-tertiary hover:text-foreground"
+          onClick={() => setAll((v) => !v)}
+          data-testid="follows-more"
+        >
+          {all ? 'Show fewer' : `Show ${groups.length - FOLLOWS_SHOWN} more`}
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** The other threads of one conversation, ten at a time. */
+function GroupThreads({ rest, row }: { rest: Subscription[]; row: (sub: Subscription) => React.ReactNode }) {
+  const [n, setN] = useState(GROUP_THREADS_SHOWN)
+  return (
+    <>
+      {rest.slice(0, n).map((sub) => row(sub))}
+      {rest.length > n && (
+        <button
+          type="button"
+          className="px-1 text-micro text-fg-tertiary hover:text-foreground"
+          onClick={() => setN((v) => v + GROUP_THREADS_SHOWN * 3)}
+          data-testid="follow-group-more"
+        >
+          Show more ({rest.length - n})
+        </button>
+      )}
+    </>
+  )
+}
+
 export function followGroups<
   T extends { id: string; createdAt: string; data: { active: boolean; subject: { system: string; ref: string } } },
 >(subs: T[]): T[][] {
@@ -788,38 +882,7 @@ export function SessionDetailPage() {
             {(subs.data ?? []).length === 0 ? (
               <p className="text-fg-quaternary">Doesn’t follow any thread or issue.</p>
             ) : (
-              followGroups(subs.data!).map((group) => {
-                const row = (sub: (typeof group)[number], extra?: React.ReactNode) => (
-                  <div key={sub.id} className="flex h-7 items-center gap-2 px-1 text-mini">
-                    <span
-                      className={cn('size-1.5 rounded-full', sub.data.active ? 'bg-[var(--green)]' : 'bg-[var(--fg-quaternary)]')}
-                    />
-                    <SubjectLink subject={threadSubject(sub.data.subject, d.threads)} sessionId={id} />
-                    {extra}
-                    <span className="ml-auto shrink-0 text-tiny text-fg-quaternary" title={sub.data.subject.system}>
-                      {systemLabel(sub.data.subject.system)}
-                    </span>
-                    <span className="shrink-0 text-tiny text-fg-tertiary" title={subscriptionRole(sub.data.primary).explain}>
-                      {subscriptionRole(sub.data.primary).label}
-                    </span>
-                  </div>
-                )
-                if (group.length === 1) return row(group[0]!)
-                // Many threads of one DM or channel (each top-level DM message is a thread): one row, opened on demand.
-                return (
-                  <Collapsible key={group[0]!.id} data-testid="follow-group">
-                    {row(
-                      group[0]!,
-                      <CollapsibleTrigger className="shrink-0 rounded px-1 text-tiny text-fg-tertiary hover:text-foreground">
-                        {group.length} threads
-                      </CollapsibleTrigger>,
-                    )}
-                    <CollapsibleContent className="ml-3 border-l pl-2">
-                      {group.slice(1).map((sub) => row(sub))}
-                    </CollapsibleContent>
-                  </Collapsible>
-                )
-              })
+              <FollowsList subs={subs.data!} threads={d.threads} sessionId={id} />
             )}
 
             <Collapsible className="mt-5 border-t pt-4" data-testid="session-details">

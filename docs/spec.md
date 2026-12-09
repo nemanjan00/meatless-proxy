@@ -5923,7 +5923,8 @@ first and says what it does; resuming doesn't ask.
   properties panel keeps status, employee, who asked, where, the checklist,
   when it started and last changed, the environment, links and follows (one
   row per DM or channel, with "N threads" that opens to each, active and newest
-  first: a DM follows one thread per top-level message); the
+  first: a DM follows one thread per top-level message; five rows, then "Show N
+  more", and an opened conversation ten threads at a time); the
   engineering details (handle, run, context size, tokens, model, tools,
   default run mode, dates, the session id and the fork tree) are under a
   closed **Details** section.

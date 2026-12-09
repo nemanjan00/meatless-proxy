@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from '../src/app.tsx'
 import { pairToolResults, Timeline } from '../src/components/history.tsx'
 import { planChat } from '../src/lib/chat-messages.ts'
-import { followGroups } from '../src/pages/session-detail.tsx'
+import { FollowsList, followGroups } from '../src/pages/session-detail.tsx'
 import { describeWork, errorLine, errorTitle, producedFiles, segmentHistory } from '../src/lib/history-steps.ts'
 import { groupSessions } from '../src/lib/session-list.ts'
 import { dayGroup, isBackground, statusSentence, statusText, wherePhrase } from '../src/lib/session-story.ts'
@@ -287,5 +287,38 @@ describe('follows grouped by conversation', () => {
     expect(dm.map((s) => s.id)).toEqual(['s2', 's1', 's3'])
     expect(groups).toHaveLength(4)
     expect(groups.filter((g) => g[0]!.data.subject.system === 'gitlab')).toHaveLength(2)
+  })
+})
+
+describe('follows, a few at a time', () => {
+  const sub = (id: string, ref: string, i: number) =>
+    ({
+      id,
+      kind: 'subscription',
+      version: 1,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+      updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+      data: { sessionId: 'ses_x', subject: { system: 'slack', ref }, primary: true, active: true },
+    }) as unknown as Parameters<typeof FollowsList>[0]['subs'][number]
+
+  it('shows five rows and "Show N more"; a DM with many threads opens ten of them, then "Show more"', async () => {
+    const subs = [
+      ...Array.from({ length: 25 }, (_, i) => sub(`dm${i}`, `D0TEST0001/17000000${String(i).padStart(2, '0')}.000100`, i)),
+      ...Array.from({ length: 7 }, (_, i) => sub(`ch${i}`, `C0TEST${i}/1700000000.000100`, 100 + i)),
+    ]
+    render(
+      <MemoryRouter>
+        <FollowsList subs={subs} threads={[]} sessionId="ses_x" />
+      </MemoryRouter>,
+    )
+    const list = screen.getByTestId('follows')
+    // 8 conversations (the DM + 7 channels): 5 shown.
+    expect(within(list).getByTestId('follows-more')).toHaveTextContent('Show 3 more')
+    fireEvent.click(within(list).getByTestId('follows-more'))
+    expect(within(list).getByTestId('follows-more')).toHaveTextContent('Show fewer')
+    // The DM: its row says 25 threads; opened, 10 of the other 24, then "Show more (14)".
+    const group = within(list).getByTestId('follow-group')
+    fireEvent.click(within(group).getByText('25 threads'))
+    await waitFor(() => expect(within(group).getByTestId('follow-group-more')).toHaveTextContent('Show more (14)'))
   })
 })
