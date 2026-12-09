@@ -292,6 +292,14 @@ with its one-line explanation.
   one.
 - **New / Add** buttons in a page header or section are outline, small, with a
   `plus` icon; the empty state's own button is the primary one.
+- **Settings screens** (Settings, an app's settings) use `components/settings-ui.tsx`:
+  a centred column (880 px) with the title and one line under it; each
+  section a 13 px heading with one line of help, then a card (bg card, 12 px
+  radius, hairlines between rows). A row is the label and its help on the
+  left, the control on the right (switches, selects, short inputs), or the
+  control under them for text areas and lists. A long form keeps its Save in
+  a bar stuck to the bottom. Raw names (environment variables, flags) go in
+  a footnote or a tooltip, never as the label.
 - **Confirm** what can't be undone or stops everyone (delete, Pause all) in a
   dialog that says what happens, never the browser's `confirm()`.
 

@@ -820,6 +820,43 @@
   root.kit = kit
   if (!doc) return
 
+  // ── Ready: when the page is drawn (docs/spec.md "Page thumbnails") ─────
+  // The harness's thumbnail capture waits for `data-mp-ready` on <html> (and the `mp:ready` event) on the pages it
+  // renders (`<body data-kit>`), and on any page that says it will signal (`<html data-mp-wait>`); an employee's own
+  // page calls `kit.ready()` once it has drawn. Work the boot starts is tracked; ready is when all of it settled and
+  // the fonts and two frames are in. Under `prefers-reduced-motion: reduce` (the capture emulates it) nothing animates.
+  const reducedMotion = () => !!root.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  const pending = new Set()
+  /** Tracks work the page's first drawing waits for (its failure counts as done: the page shows its fallback). */
+  const track = (p) => {
+    const q = Promise.resolve(p).then(
+      () => undefined,
+      () => undefined,
+    )
+    pending.add(q)
+    q.then(() => pending.delete(q))
+    return p
+  }
+  const frames = (ms = 0) =>
+    new Promise((resolve) => {
+      const raf = root.requestAnimationFrame?.bind(root) ?? ((f) => root.setTimeout(f, 16))
+      raf(() => raf(() => root.setTimeout(resolve, ms)))
+    })
+  let readyDone = false
+  kit.ready = () => {
+    if (readyDone) return
+    readyDone = true
+    doc.documentElement.setAttribute('data-mp-ready', '')
+    root.dispatchEvent?.(new root.Event('mp:ready'))
+  }
+  /** Signals ready once everything tracked settled (more may be tracked meanwhile), the fonts loaded and it painted. */
+  const readyWhenSettled = async () => {
+    while (pending.size) await Promise.all([...pending])
+    await Promise.resolve(doc.fonts?.ready).catch(() => undefined)
+    await frames()
+    kit.ready()
+  }
+
   // ── DOM helpers ────────────────────────────────────────────────────────
   /** An element: `h('div', { class: 'x', onclick }, child, 'text')`. Text is always text. */
   const h = (tag, attrs, ...children) => {
@@ -1065,7 +1102,14 @@
       },
       valueFormatter: (v) => fmt(Array.isArray(v) ? v[1] : v),
     }
-    const base = { color: colors, textStyle: { fontFamily: font }, animationDuration: 350, tooltip, legend: { show: false } }
+    const base = {
+      color: colors,
+      textStyle: { fontFamily: font },
+      animation: !reducedMotion(),
+      animationDuration: 350,
+      tooltip,
+      legend: { show: false },
+    }
     if (round)
       return {
         ...base,
@@ -1164,6 +1208,11 @@
     el.replaceChildren(...(legend ? [legend] : []), box)
     return loadChart().then((echarts) => {
       const chart = echarts.init(canvas, null, { renderer: 'svg' })
+      // Resolves once the first drawing (and its animation) finished: a capture waits for it.
+      const drawn = new Promise((resolve) => {
+        chart.on('finished', resolve)
+        root.setTimeout(resolve, 3000)
+      })
       chart.setOption(chartOption(current))
       if (root.ResizeObserver) new root.ResizeObserver(() => chart.resize()).observe(box)
       theme.onChange(() => {
@@ -1172,7 +1221,7 @@
         if (l) el.prepend(l)
         chart.setOption(chartOption(current), true)
       })
-      return {
+      return drawn.then(() => ({
         get chart() {
           return chart
         },
@@ -1180,7 +1229,7 @@
           current = { ...current, ...next }
           chart.setOption(chartOption(current), true)
         },
-      }
+      }))
     })
   }
 
@@ -1235,48 +1284,52 @@
       const card = doc.querySelector(`[data-kit-grid="${g.index}"]`)
       const scroll = card?.querySelector('.kit-scroll')
       if (!card || !scroll) return
-      runAdapters('table', {
-        'ag-grid': () => {
-          const search = h('input', {
-            class: 'kit-input',
-            type: 'search',
-            placeholder: 'Search…',
-            'aria-label': 'Search the table',
-          })
-          const stage = h('div', { class: 'kit-grid-wrap' })
-          return mountGrid(stage, { columns: g.columns, rows: g.rows, search }).then((api) => {
-            scroll.replaceWith(h('div', { class: 'kit-sheet-bar' }, search), stage)
-            return api
-          })
-        },
-        // Without the grid: every row as HTML.
-        kit: () => {
-          const body = scroll.querySelector('tbody')
-          body?.replaceChildren(
-            ...g.rows.map((r) =>
-              h(
-                'tr',
-                null,
-                g.columns.map((c, k) =>
-                  h(
-                    'td',
-                    { class: NUMERIC.includes(c.type) ? 'kit-n' : undefined },
-                    isNum(r[k]) ? formatNumber(r[k], c.format) : (r[k] ?? ''),
+      track(
+        runAdapters('table', {
+          'ag-grid': () => {
+            const search = h('input', {
+              class: 'kit-input',
+              type: 'search',
+              placeholder: 'Search…',
+              'aria-label': 'Search the table',
+            })
+            const stage = h('div', { class: 'kit-grid-wrap' })
+            return mountGrid(stage, { columns: g.columns, rows: g.rows, search }).then((api) => {
+              scroll.replaceWith(h('div', { class: 'kit-sheet-bar' }, search), stage)
+              return api
+            })
+          },
+          // Without the grid: every row as HTML.
+          kit: () => {
+            const body = scroll.querySelector('tbody')
+            body?.replaceChildren(
+              ...g.rows.map((r) =>
+                h(
+                  'tr',
+                  null,
+                  g.columns.map((c, k) =>
+                    h(
+                      'td',
+                      { class: NUMERIC.includes(c.type) ? 'kit-n' : undefined },
+                      isNum(r[k]) ? formatNumber(r[k], c.format) : (r[k] ?? ''),
+                    ),
                   ),
                 ),
               ),
-            ),
-          )
-        },
-      })
+            )
+          },
+        }),
+      )
     })
     const charts = new Map()
     ;(data.charts || []).forEach((c, i) => {
       const el = doc.querySelector(`[data-kit-chart="${i}"]`)
       if (!el) return
-      kit.chart(el, c).then(
-        (ch) => charts.set(c.id ?? `#${i}`, ch),
-        () => el.replaceChildren(h('div', { class: 'kit-notice' }, 'The chart could not be drawn.')),
+      track(
+        kit.chart(el, c).then(
+          (ch) => charts.set(c.id ?? `#${i}`, ch),
+          () => el.replaceChildren(h('div', { class: 'kit-notice' }, 'The chart could not be drawn.')),
+        ),
       )
     })
     if (!data.live) return
@@ -1325,15 +1378,18 @@
       const stamp = doc.querySelector('[data-kit-updated]')
       if (stamp) stamp.textContent = `Live · updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
     }
-    runtimeReady().then((hello) => {
-      if (!has(hello, 'db')) return
-      const db = root.vegan.use('db')
-      db.get('data', 'spec').then(
-        (d) => d && apply(d.value),
-        () => {},
-      )
-      db.subscribe('data', (docs) => apply(docs.find((d) => d.id === 'spec')?.value), { intervalMs: 10000 })
-    })
+    track(
+      runtimeReady().then((hello) => {
+        if (!has(hello, 'db')) return
+        const db = root.vegan.use('db')
+        db.subscribe('data', (docs) => apply(docs.find((d) => d.id === 'spec')?.value), { intervalMs: 10000 })
+        // The live numbers as they are now: the page counts as drawn with them.
+        return db.get('data', 'spec').then(
+          (d) => d && apply(d.value),
+          () => {},
+        )
+      }),
+    )
   }
 
   // ── Sheet ──────────────────────────────────────────────────────────────
@@ -1982,7 +2038,7 @@
         controlsTutorial: false,
         progress: true,
         slideNumber: 'c/t',
-        transition: 'fade',
+        transition: reducedMotion() ? 'none' : 'fade',
         transitionSpeed: 'fast',
         backgroundTransition: 'none',
         keyboard: true,
@@ -2405,7 +2461,7 @@
     if (!host) return
     const fail = (message) =>
       host.replaceChildren(h('div', { class: 'kit-board-loading' }, h('div', { class: 'kit-notice' }, message)))
-    runAdapters('whiteboard', {
+    const drawn = runAdapters('whiteboard', {
       tldraw: () =>
         Promise.all([
           within(Promise.all([loadCss('whiteboard.css'), loadModule('whiteboard.js', 'kitWhiteboard')]), 25000, 'the board'),
@@ -2432,6 +2488,8 @@
           })
         }),
     }).catch((e) => fail(e?.message || 'The board could not be shown.'))
+    // tldraw draws its shapes in the frames after it mounts.
+    track(drawn.then(() => frames(500)))
   }
 
   // ── Boot ───────────────────────────────────────────────────────────────
@@ -2444,21 +2502,31 @@
       else if (type === 'data' && data) bootData(data)
       else if (type === 'sheet' && data) {
         const host = doc.querySelector('[data-kit-sheet]')
-        if (host && data.table) bootTable(data, host)
+        if (host && data.table) track(bootTable(data, host))
         else if (host)
-          runAdapters('sheet', {
-            univer: () => bootUniverSheet(data, host),
-            kit: () => bootSheet(data, host),
-          })
+          // Univer draws on a canvas in the frames after it mounts.
+          track(
+            runAdapters('sheet', {
+              univer: () => bootUniverSheet(data, host),
+              kit: () => bootSheet(data, host),
+            }).then(() => frames(400)),
+          )
       } else if (type === 'slides' && data)
-        runAdapters('slides', {
-          reveal: () => bootReveal(data),
-          kit: () => bootSlides(data),
-        })
+        track(
+          runAdapters('slides', {
+            reveal: () => bootReveal(data),
+            kit: () => bootSlides(data),
+          }).then(() => frames(150)),
+        )
       else if (type === 'form' && data) bootForm(data)
       else if (type === 'whiteboard' && data) bootBoard(data)
     } catch (e) {
       root.console?.error?.('kit:', e)
+    }
+    // The pages the harness renders say when they are drawn; an employee's own page says it itself (kit.ready()).
+    if (type) {
+      track(runtimeReady())
+      void readyWhenSettled()
     }
   }
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', boot)

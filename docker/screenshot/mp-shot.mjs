@@ -6,11 +6,16 @@
 // own origin) and refuses the rest. One JSON object per line, both ways.
 //
 //   harness → here   { type: 'capture', url, width, height, scale, maxBytes, settleMs, timeoutMs }
+//
+// It shoots once the page is ready: loaded, the network quiet (counting the relayed requests), the fonts in, the
+// page's own signal when it says it gives one (`data-mp-ready` on <html>, or the `mp:ready` event: the design kit's
+// pages, and pages with `data-mp-wait`), two frames painted and a short settle; under `prefers-reduced-motion: reduce`.
 //                    { type: 'response', id, status, headers: [[name, value]…], body (base64) }
 //                    { type: 'fail', id, reason }
 //   here → harness   { type: 'request', id, url, method, headers: { … }, resourceType, body? }
 //                    { type: 'shot', mime: 'image/webp', data (base64), width, height }
 //                    { type: 'error', message }
+//                    { type: 'log', text }   (the page's errors and warnings, a few)
 //
 // No dependencies: Node's own modules and Chromium.
 
@@ -131,9 +136,23 @@ async function capture(opts) {
   let lastActivity = Date.now()
   let loaded = false
   let seq = 0
+  let logged = 0
   cdp.on((msg) => {
     if (msg.sessionId !== sessionId) return
     if (msg.method === 'Page.loadEventFired') loaded = true
+    // The page's errors and warnings, a few, for the harness's debug log.
+    if (
+      (msg.method === 'Runtime.consoleAPICalled' && /^(error|warning)$/.test(msg.params.type)) ||
+      msg.method === 'Runtime.exceptionThrown'
+    ) {
+      if (logged++ < 20) {
+        const text =
+          msg.method === 'Runtime.exceptionThrown'
+            ? (msg.params.exceptionDetails?.exception?.description ?? msg.params.exceptionDetails?.text)
+            : (msg.params.args ?? []).map((a) => a.value ?? a.description ?? '').join(' ')
+        send({ type: 'log', text: String(text ?? '').slice(0, 500) })
+      }
+    }
     if (msg.method !== 'Fetch.requestPaused') return
     const { requestId, request, resourceType } = msg.params
     const id = ++seq
@@ -167,14 +186,58 @@ async function capture(opts) {
   await page('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] })
   await page('Page.enable')
   await page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  // Pages show their final state: no animations, transitions or charts growing in.
+  await page('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await page('Runtime.enable')
   await page('Page.navigate', { url: opts.url })
 
-  // Loaded, then quiet: no request in flight for a moment, and the page given time to draw (charts animate in).
+  // Ready, all within the deadline: (1) the load event, (2) the network quiet (no relayed request for 500 ms),
+  // (3) the fonts, (4) the page's own signal when it gives one (`data-mp-ready` on <html>: the kit's pages, and any
+  // page with `data-mp-wait`), then quiet and fonts again; and always two frames painted and a short settle.
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-  while (Date.now() < deadline && !loaded) await sleep(50)
-  while (Date.now() < deadline && (inflight > 0 || Date.now() - lastActivity < 500)) await sleep(50)
-  const settle = Math.min(opts.settleMs ?? 1200, Math.max(0, deadline - Date.now()))
-  await sleep(settle)
+  const left = () => Math.max(0, deadline - Date.now())
+  const until = async (cond) => {
+    while (Date.now() < deadline && !cond()) await sleep(50)
+  }
+  const quiet = () => until(() => inflight === 0 && Date.now() - lastActivity >= 500)
+  /** A value from the page (an expression, awaited), or undefined when it fails or takes longer than `ms`. */
+  const evaluate = (expression, ms = left()) =>
+    Promise.race([
+      page('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }).then(
+        (r) => r?.result?.value,
+        () => undefined,
+      ),
+      sleep(ms).then(() => undefined),
+    ])
+  const fonts = () => evaluate('document.fonts ? document.fonts.ready.then(() => true) : true')
+
+  await until(() => loaded)
+  await quiet()
+  await fonts()
+  const signals = await evaluate(
+    "!!(document.body && document.body.hasAttribute('data-kit')) || document.documentElement.hasAttribute('data-mp-wait')",
+    2000,
+  )
+  if (signals === true) {
+    const ms = left()
+    await evaluate(
+      `new Promise((resolve) => {
+        const done = () => document.documentElement.hasAttribute('data-mp-ready')
+        if (done()) return resolve(true)
+        const t = setInterval(() => done() && (clearInterval(t), resolve(true)), 50)
+        addEventListener('mp:ready', () => (clearInterval(t), resolve(true)))
+        setTimeout(() => (clearInterval(t), resolve(false)), ${ms})
+      })`,
+      ms,
+    )
+    await quiet()
+    await fonts()
+  }
+  const settle = Math.min(opts.settleMs ?? 300, left())
+  await evaluate(
+    `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => r(true), ${settle}))))`,
+    settle + 1000,
+  )
 
   for (const quality of QUALITIES) {
     const { data } = await page('Page.captureScreenshot', {

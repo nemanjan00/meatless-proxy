@@ -4378,8 +4378,19 @@ wiring in `@mp/server` (`src/thumbnails`).
     and its idle timer doesn't move) as an **anonymous viewer**: no
     `X-Vegan-User`, `X-Vegan-Thumbnail: 1` instead, no cookies; GET and HEAD
     only.
-- **The picture.** A 1280×800 viewport, after the page loaded and went quiet
-  (plus a moment for charts to draw), scaled to **640×400 WebP**, at most
+- **When the page is ready.** Under `prefers-reduced-motion: reduce` (no
+  animations: the kit's charts draw at once, decks don't fade), within the
+  capture's 20 seconds: (1) the load event, (2) the network quiet (no relayed
+  request for 500 ms), (3) `document.fonts.ready`, (4) the page's own signal
+  when it gives one: `data-mp-ready` on `<html>` (and the `mp:ready` event).
+  The design kit's pages (`<body data-kit>`) give it once what they started is
+  drawn: charts finished, the deck laid out (reveal.js ready), the sheet
+  mounted (Univer's first frames), the board mounted with its shapes, grids,
+  the runtime's first answer and live numbers. An employee's own page that
+  draws later puts `data-mp-wait` on `<html>` and calls `kit.ready()` (or sets
+  the attribute) when drawn; one without it is taken after (1)-(3). Then two
+  frames painted and 300 ms. The page's errors go to the harness's debug log.
+- **The picture.** A 1280×800 viewport, scaled to **640×400 WebP**, at most
   150 KB (a lower quality until it fits, else the capture fails). The bytes
   are checked to be an image and kept on the files volume under
   `thumbnails/<kind>/<id>/<version>.webp`, with a `thumbnail` record per
@@ -4392,7 +4403,10 @@ wiring in `@mp/server` (`src/thumbnails`).
   compare-and-swap claim on the record; a claim older than two minutes is
   taken over). A version that failed is tried again after six hours at the
   earliest. Where the workers run, at start and then hourly, artifacts and
-  running apps whose current version has no picture are queued.
+  running apps whose current version has no picture are queued, and so are
+  pictures an older way of capturing took (the record keeps its capture
+  version, `THUMBNAIL_CAPTURE_VERSION`: bumping it takes every picture again,
+  once).
 - **Served by the harness**, `GET /api/artifacts/:id/thumbnail` and
   `GET /api/apps/:id/thumbnail`, to whoever may open the artifact or app (404
   otherwise, like the thing itself), as `image/webp` with `nosniff`, a

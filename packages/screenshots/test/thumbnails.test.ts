@@ -3,7 +3,7 @@ import { memoryStorage } from '@mp/files'
 import { createRecords } from '@mp/records'
 import { memoryStore } from '@mp/store'
 import { describe, expect, it } from 'vitest'
-import { FAKE_WEBP, THUMBNAILS_OWNER, type Shot, createThumbnails } from '../src/index.ts'
+import { FAKE_WEBP, THUMBNAIL_CAPTURE_VERSION, THUMBNAILS_OWNER, type Shot, createThumbnails } from '../src/index.ts'
 
 const art = { kind: 'artifact' as const, id: 'art_01TEST' }
 const shot = (n = 0): Shot => {
@@ -42,6 +42,21 @@ describe('thumbnails', () => {
     clock.advance(3600_000)
     expect(await t.claim(art, 1, { by: 'i' })).toBe(true)
     expect((await t.get(art))!.data.error).toBeUndefined()
+  })
+
+  it('takes a picture made by an older capture again, once', async () => {
+    const { t, records } = setup()
+    expect(await t.claim(art, 1, { by: 'i' })).toBe(true)
+    await t.save(art, 1, shot())
+    expect((await t.get(art))!.data.capture).toBe(THUMBNAIL_CAPTURE_VERSION)
+    // As one taken before capture versions existed (or by an older one).
+    const cur = (await t.get(art))!
+    const { capture: _c, ...old } = cur.data
+    await records.update('thumbnail', cur.id, old, { replace: true })
+    expect(await t.claim(art, 1, { by: 'i', onlyIfMissing: true })).toBe(true)
+    await t.save(art, 1, shot())
+    expect(await t.claim(art, 1, { by: 'i' })).toBe(false)
+    expect(await t.claim(art, 1, { by: 'i', onlyIfMissing: true })).toBe(false)
   })
 
   it('takes over a stale claim (its instance died)', async () => {

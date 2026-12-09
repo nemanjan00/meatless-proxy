@@ -8,6 +8,7 @@ import {
   type PageRequest,
   type PageResponse,
   type Screenshotter,
+  THUMBNAIL_CAPTURE_VERSION,
   type Thumbnail,
   type ThumbnailSubject,
   createCaptureQueue,
@@ -70,7 +71,7 @@ const MAX_BODY = 15 * 1024 * 1024
 /** One relayed request at most. */
 const REQUEST_TIMEOUT_MS = 10_000
 /** The request headers passed on from the page (no cookies: it has none, and the harness adds no credentials). */
-const PASS_HEADERS = ['accept', 'accept-language', 'user-agent', 'content-type', 'sec-fetch-dest', 'sec-fetch-mode']
+const PASS_HEADERS = ['accept', 'origin', 'accept-language', 'user-agent', 'content-type', 'sec-fetch-dest', 'sec-fetch-mode']
 
 /** An HTTP request to `host:port`, the whole body read (at most `MAX_BODY`). */
 function httpFetch(
@@ -278,12 +279,15 @@ export function createThumbnailService(
 
   /**
    * Artifacts and running apps whose current version has no picture: made before thumbnails or while they were off,
-   * or whose capture failed (tried again once `Thumbnails.claim` allows it).
+   * whose capture failed (tried again once `Thumbnails.claim` allows it), or whose picture an older capture took.
    */
   async function backfill() {
     if (!(await s.features.enabled('thumbnails'))) return
     const missing = (t: Thumbnail | undefined, version: number | undefined) =>
-      !t || (t.data.status === 'failed' && t.data.version === version && t.data.image?.version !== version)
+      !t ||
+      (t.data.status === 'failed' && t.data.version === version && t.data.image?.version !== version) ||
+      // Taken the old way (before the capture waited for the page to be drawn): once more.
+      (t.data.status !== 'pending' && (t.data.capture ?? 1) < THUMBNAIL_CAPTURE_VERSION)
     const arts = await s.artifacts.list({ limit: 200 })
     const have = await s.thumbnails.many(
       'artifact',
