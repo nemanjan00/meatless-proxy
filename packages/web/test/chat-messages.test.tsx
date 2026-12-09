@@ -279,7 +279,7 @@ describe('the conversation across a history', () => {
   })
 
   it('shows messages as chat, other entries as they were, and a failed post as a tool call with its error', () => {
-    render(<Timeline entries={history} chatContext={{ employee: { id: 'emp_1', name: 'Billing Bot' } }} />)
+    render(<Timeline entries={history} chatContext={{ employee: { id: 'emp_1', name: 'Billing Bot' } }} technical />)
     const msgs = screen.getAllByTestId('chat-message')
     expect(msgs.map((m) => m.dataset.direction)).toEqual(['in', 'out', 'in'])
     expect(within(msgs[0]!).getByText('Ana Novak')).toBeTruthy()
@@ -299,7 +299,7 @@ describe('the conversation across a history', () => {
   })
 
   it('shows the raw event and the tool call behind their toggles', () => {
-    render(<Timeline entries={history} />)
+    render(<Timeline entries={history} technical />)
     const [incoming, outgoing] = screen.getAllByTestId('chat-message')
     fireEvent.click(within(incoming!).getByRole('button', { name: 'Details' }))
     expect(within(incoming!).getByTestId('chat-raw').textContent).toContain('[integration:slack message.direct slack:D0TEST/1.1')

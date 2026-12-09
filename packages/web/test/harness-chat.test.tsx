@@ -298,6 +298,7 @@ describe('a harness chat conversation in the history', () => {
           attachmentUrl: (id) => `/api/chat/attachments/${id}`,
           chat: { threads, channels },
         }}
+        technical
       />,
     )
     const msgs = screen.getAllByTestId('chat-message')

@@ -1,4 +1,4 @@
-import type { ApiEntry, Checklist, LiveEvent, Run, RunState, SessionDetail, SessionModelSource, SessionOutcome } from '@mp/api'
+import type { ApiEntry, Checklist, LiveEvent, Run, RunState, SessionDetail, SessionModelSource, SessionTreeNode } from '@mp/api'
 import { TERMINAL_RUN_STATES } from '@mp/api'
 import {
   ChevronRight,
@@ -6,7 +6,6 @@ import {
   CirclePlay,
   GitFork,
   Link2,
-  ListChecks,
   MessagesSquare,
   Send,
   ShieldCheck,
@@ -31,8 +30,8 @@ import {
 import { PreviewPanel } from '@/components/preview-panel.tsx'
 import { RecentRuns } from '@/components/recent-runs.tsx'
 import { useChatContext } from '@/components/chat-bubble.tsx'
-import { Timeline } from '@/components/history.tsx'
-import { SessionArtifacts } from '@/components/artifacts.tsx'
+import { pairToolResults, TechnicalToggle, Timeline, useTechnicalDetails } from '@/components/history.tsx'
+import { PlaceText, SessionSummary } from '@/components/session-story.tsx'
 import { SessionFeedback } from '@/components/feedback.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { SplitView } from '@/components/split-view.tsx'
@@ -54,6 +53,7 @@ import { hrefFor, linkRole } from '@/lib/doclinks.ts'
 import { useEmployees } from '@/lib/employees.tsx'
 import { threadSubject } from '@/lib/links.ts'
 import {
+  agoPhrase,
   duration,
   formatCostOf,
   pluralize,
@@ -67,10 +67,23 @@ import {
 import { fillRows, intervalFor } from '@/lib/usage-series.ts'
 import { sessionStatusKey } from '@/lib/status.ts'
 import { subscriptionRole, systemLabel } from '@/lib/glossary.ts'
+import { planChat } from '@/lib/chat-messages.ts'
 import { cn } from '@/lib/utils.ts'
 
 const TABS = ['history', 'preview', 'branches', 'tree', 'runs', 'checklist', 'threads', 'usage'] as const
 type Tab = (typeof TABS)[number]
+
+/** Each tab in plain words, with what it holds (the URL keeps the key). */
+const TAB_LABEL: Record<Tab, { label: string; hint: string }> = {
+  history: { label: 'History', hint: 'Everything that happened, in order' },
+  preview: { label: 'Preview', hint: 'The app or desktop this session is running' },
+  branches: { label: 'Versions', hint: 'Every version of the history, with the parts that were rewound or set aside' },
+  tree: { label: 'Related', hint: 'Sessions this one started, and the one it came from' },
+  runs: { label: 'Work log', hint: 'Each time the employee worked on this, and how it went' },
+  checklist: { label: 'Checklist', hint: 'What has to be done before the work counts as finished' },
+  threads: { label: 'Conversations', hint: 'Chat threads this session is part of' },
+  usage: { label: 'Cost', hint: 'Tokens and money this session used' },
+}
 
 /** Where a session's model comes from (`SessionDetail.model.source`). */
 const MODEL_SOURCE_LABEL: Record<SessionModelSource, string> = {
@@ -81,47 +94,22 @@ const MODEL_SOURCE_LABEL: Record<SessionModelSource, string> = {
   default: 'deployment default',
 }
 
+/** A session's title from its fork tree, by id. */
+function findTitle(node: SessionTreeNode, id: string): string | undefined {
+  if (node.id === id) return node.title
+  for (const c of node.children) {
+    const t = findTitle(c, id)
+    if (t) return t
+  }
+  return undefined
+}
+
 function Prop({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="grid min-h-7 grid-cols-[96px_1fr] items-center gap-2">
       <span className="text-fg-tertiary">{label}</span>
       <span className="min-w-0 truncate text-fg-secondary">{children}</span>
     </div>
-  )
-}
-
-/** What the session did and waits for: the same the employee's sessions.get shows. */
-function OutcomeView({ outcome }: { outcome: SessionOutcome }) {
-  const waiting = outcome.waitingFor ?? []
-  const produced = outcome.produced ?? []
-  if (!waiting.length && !outcome.lastOutcome && !produced.length) return null
-  return (
-    <>
-      <SectionTitle className="mt-5 mb-2">Outcome</SectionTitle>
-      <div className="flex flex-col gap-2 text-micro" data-testid="session-outcome">
-        {waiting.map((w) => (
-          <p key={w} className="text-fg-secondary" data-testid="waiting-for">
-            <span className="text-fg-tertiary">Waiting for </span>
-            {w}
-          </p>
-        ))}
-        {outcome.lastOutcome && (
-          <p className="line-clamp-3 text-fg-secondary" title={outcome.lastOutcome}>
-            <span className="text-fg-tertiary">Last run: </span>
-            {outcome.lastOutcome}
-          </p>
-        )}
-        {produced.length > 0 && (
-          <ul className="flex flex-col gap-0.5">
-            {produced.map((p) => (
-              <li key={p} className="truncate font-mono text-fg-tertiary" title={p}>
-                {p}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </>
   )
 }
 
@@ -200,7 +188,7 @@ function RunsView({ runs, sessionId }: { runs: Run[]; sessionId: string }) {
   )
 }
 
-function Composer({ sessionId, onSent }: { sessionId: string; onSent(): void }) {
+function Composer({ sessionId, employee, onSent }: { sessionId: string; employee: string; onSent(): void }) {
   const api = useApi()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -224,7 +212,7 @@ function Composer({ sessionId, onSent }: { sessionId: string; onSent(): void }) 
         onKeyDown={(e) => {
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send()
         }}
-        placeholder="Message this session… it's delivered like any other event"
+        placeholder={`Write to ${employee} about this work… (⌘↵ sends)`}
         className="min-h-16 resize-none border-0 bg-transparent text-small shadow-none focus-visible:border-0 dark:bg-transparent"
         aria-label="Message"
       />
@@ -282,6 +270,11 @@ export function SessionDetailPage() {
   )
   const { handle } = useEmployees()
   const chatContext = useChatContext(d?.employee, history.data)
+  const chatPlan = useMemo(
+    () => (history.data ? planChat(pairToolResults(history.data), chatContext.chat) : undefined),
+    [history.data, chatContext.chat],
+  )
+  const [technical, setTechnical] = useTechnicalDetails()
   const [streaming, setStreaming] = useState<{ content: string; reasoning: string } | null>(null)
 
   const onLive = useCallback(
@@ -403,6 +396,18 @@ export function SessionDetailPage() {
   const done = d.checklist?.data.items.filter((i) => i.checked).length ?? 0
   // A checklist with no items is no checklist.
   const checklist = d.checklist?.data.items.length ? d.checklist : null
+  // Tabs with nothing in them stay out of the way (the one asked for in the URL always shows).
+  const hasTab: Record<Tab, boolean> = {
+    history: true,
+    preview: hasPreview,
+    branches: true,
+    tree: !stats || stats.sessions > 1,
+    runs: !runs.data || runs.data.length > 0,
+    checklist: !!checklist,
+    threads: d.threads.length > 0,
+    usage: d.tokens.calls > 0,
+  }
+  const shownTabs = TABS.filter((t) => t === tab || hasTab[t])
 
   return (
     <Page
@@ -458,21 +463,17 @@ export function SessionDetailPage() {
         sideMax={420}
         main={
           <div className={cn('mx-auto px-6 pt-8 pb-16', tab === 'tree' ? 'max-w-[1120px]' : 'max-w-[720px]')}>
-            <div className="mb-1 flex min-w-0 items-center gap-2 text-micro text-fg-tertiary">
-              <StatusIcon status={status} />
-              <span className="min-w-0 truncate font-mono">
-                @{handle(d.employee)}#{s.slug}
-              </span>
-              {s.parent && (
-                <>
-                  <span className="shrink-0">· forked from</span>
-                  <Link to={`/sessions/${s.parent.sessionId}`} className="truncate hover:text-foreground">
-                    {names.get(s.parent.sessionId) ?? shortId(s.parent.sessionId)}
-                  </Link>
-                </>
-              )}
-            </div>
-            <h2 className="mb-5 text-title3 font-semibold text-foreground">{s.title}</h2>
+            <SessionSummary d={d} status={status} runs={runs.data} history={history.data} plan={chatPlan} live={!!live} />
+            {s.parent && (
+              <p className="-mt-3 mb-5 text-micro text-fg-tertiary">
+                Started from{' '}
+                <Link to={`/sessions/${s.parent.sessionId}`} className="text-fg-secondary hover:text-foreground">
+                  {names.get(s.parent.sessionId) ??
+                    (tree.data && findTitle(tree.data, s.parent.sessionId)) ??
+                    shortId(s.parent.sessionId)}
+                </Link>
+              </p>
+            )}
             <DocumentEditor
               value={s.document}
               title={s.title}
@@ -482,9 +483,9 @@ export function SessionDetailPage() {
             />
             <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
               <TabsList variant="line" className="h-8 w-full justify-start gap-3 overflow-x-auto overflow-y-hidden border-b pb-0">
-                {TABS.filter((t) => t !== 'preview' || hasPreview).map((t) => (
-                  <TabsTrigger key={t} value={t} className="flex-none px-0 capitalize">
-                    {t}
+                {shownTabs.map((t) => (
+                  <TabsTrigger key={t} value={t} className="flex-none px-0" title={TAB_LABEL[t].hint}>
+                    {TAB_LABEL[t].label}
                     {t === 'checklist' && checklist && (
                       <span className="text-fg-quaternary tabular-nums">
                         {done}/{checklist.data.items.length}
@@ -500,18 +501,28 @@ export function SessionDetailPage() {
               <TabsContent value="history" className="pt-3">
                 {history.data ? (
                   <>
+                    <div className="mb-1 flex justify-end">
+                      <TechnicalToggle on={technical} onChange={setTechnical} />
+                    </div>
                     <Timeline
                       entries={history.data}
                       aside={entryTree.data?.entries}
+                      technical={technical}
                       runStart={activeRun?.data.base ?? null}
-                      runLabel={activeRun ? `${activeRun.data.mode} run · ${activeRun.data.state} · not committed yet` : null}
+                      runLabel={
+                        activeRun
+                          ? technical
+                            ? `${activeRun.data.mode} run · ${activeRun.data.state} · not committed yet`
+                            : 'Still working: this part isn’t saved to the history yet'
+                          : null
+                      }
                       streaming={live ? streaming : null}
                       onShowBranch={showBranch}
                       chatContext={chatContext}
                     />
                     {runs.data && <RecentRuns runs={runs.data} />}
                     <Can fallback={<ReadOnlyNote />}>
-                      <Composer sessionId={id} onSent={history.reload} />
+                      <Composer sessionId={id} employee={d.employee.name} onSent={history.reload} />
                     </Can>
                   </>
                 ) : (
@@ -673,45 +684,19 @@ export function SessionDetailPage() {
                   {d.employee.name}
                 </span>
               </Prop>
-              <Prop label="Slug">
-                <span className="font-mono text-micro">{s.slug}</span>
-              </Prop>
-              {activeRun && (
-                <Prop label="Run">
-                  <span className="inline-flex items-center gap-1.5">
-                    <StatusIcon status={activeRun.data.state} className="size-3.5" />
-                    {activeRun.data.mode} · {pluralize(activeRun.data.steps, 'step')}
-                  </span>
+              {d.requester && (
+                <Prop label="Asked by">
+                  <Link
+                    to={hrefFor('contact', d.requester.id)}
+                    className="inline-flex items-center gap-1.5 hover:text-foreground"
+                  >
+                    <PersonAvatar name={d.requester.name} contactId={d.requester.id} className="size-4" />
+                    {d.requester.name}
+                  </Link>
                 </Prop>
               )}
-              {contextRun?.data.context && (
-                <Prop label="Context">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="tabular-nums" data-testid="context-size">
-                        {formatTokens(contextRun.data.context.tokens)} / {formatTokens(contextRun.data.context.window)}
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-72 text-micro">
-                      Prompt tokens at the latest model call ({contextRun.data.context.model}), against its context window. The
-                      model is told at 70%; near the limit the harness compacts automatically.
-                    </TooltipContent>
-                  </Tooltip>
-                </Prop>
-              )}
-              <Prop label="Tokens">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span className="tabular-nums">
-                      {formatTokens(d.tokens.total)}
-                      {unpriced(d.tokens) ? '' : ` · ${formatCostOf(d.tokens)}`}
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent className="font-mono text-micro">
-                    in {formatTokens(d.tokens.input)} · cached {formatTokens(d.tokens.cached)} · out{' '}
-                    {formatTokens(d.tokens.output)}
-                  </TooltipContent>
-                </Tooltip>
+              <Prop label="Where">
+                <PlaceText place={d.place} />
               </Prop>
               {checklist && (
                 <Prop label="Checklist">
@@ -723,44 +708,15 @@ export function SessionDetailPage() {
                   </button>
                 </Prop>
               )}
-              <Prop label="Model">
-                {d.model ? (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span data-testid="session-model">
-                        <span className="font-mono text-micro">{d.model.name}</span>
-                        <span className="text-fg-tertiary"> · {MODEL_SOURCE_LABEL[d.model.source]}</span>
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-72 text-micro">
-                      The model this session's runs call now. Precedence: the session's own pin (a scheduled task's), the intake
-                      or assistant model, the employee's model, the deployment default.
-                    </TooltipContent>
-                  </Tooltip>
-                ) : (
-                  (s.model ?? 'employee default')
-                )}
+              <Prop label="Started">
+                <span title={formatDateTime(d.session.createdAt)}>{agoPhrase(d.session.createdAt)}</span>
               </Prop>
-              <Prop label="Tools">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span>{s.toolset.length} fixed at creation</span>
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-72 font-mono text-micro">{s.toolset.join(', ')}</TooltipContent>
-                </Tooltip>
+              <Prop label="Last change">
+                <span title={formatDateTime(d.session.updatedAt)}>{agoPhrase(d.session.updatedAt)}</span>
               </Prop>
-              <Prop label="Default run">{s.defaultRunMode ?? 'continuing'}</Prop>
-              <Prop label="Created">{formatDateTime(d.session.createdAt)}</Prop>
-              <Prop label="Updated">{timeAgo(d.session.updatedAt)} ago</Prop>
             </div>
-
-            {d.outcome && <OutcomeView outcome={d.outcome} />}
 
             <SessionFeedback sessionId={id} />
-
-            <div className="mt-5">
-              <SessionArtifacts sessionId={id} />
-            </div>
 
             {env && (
               <>
@@ -827,20 +783,101 @@ export function SessionDetailPage() {
               ))
             )}
 
-            <Collapsible defaultOpen className="mt-5">
+            <Collapsible className="mt-5 border-t pt-4" data-testid="session-details">
               <CollapsibleTrigger className="group flex w-full items-center gap-1 text-micro font-medium text-fg-tertiary hover:text-foreground">
                 <ChevronRight className="size-3 transition-quick group-data-[state=open]:rotate-90" />
-                Fork tree
-                {stats && <span className="ml-auto text-fg-quaternary">{stats.sessions}</span>}
+                Details
+                <span className="ml-auto font-normal text-fg-quaternary">for engineers</span>
               </CollapsibleTrigger>
-              <CollapsibleContent className="mt-1">
-                {tree.data ? <TreeOutline root={tree.data} currentId={id} /> : null}
+              <CollapsibleContent className="mt-2 flex flex-col">
+                <Prop label="Handle">
+                  <span className="font-mono text-micro">
+                    @{handle(d.employee)}#{s.slug}
+                  </span>
+                </Prop>
+                {activeRun && (
+                  <Prop label="Run">
+                    <span className="inline-flex items-center gap-1.5">
+                      <StatusIcon status={activeRun.data.state} className="size-3.5" />
+                      {activeRun.data.mode} · {pluralize(activeRun.data.steps, 'step')}
+                    </span>
+                  </Prop>
+                )}
+                {contextRun?.data.context && (
+                  <Prop label="Context">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="tabular-nums" data-testid="context-size">
+                          {formatTokens(contextRun.data.context.tokens)} / {formatTokens(contextRun.data.context.window)}
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-72 text-micro">
+                        Prompt tokens at the latest model call ({contextRun.data.context.model}), against its context window. The
+                        model is told at 70%; near the limit the harness compacts automatically.
+                      </TooltipContent>
+                    </Tooltip>
+                  </Prop>
+                )}
+                <Prop label="Tokens">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="tabular-nums">
+                        {formatTokens(d.tokens.total)}
+                        {unpriced(d.tokens) ? '' : ` · ${formatCostOf(d.tokens)}`}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent className="font-mono text-micro">
+                      in {formatTokens(d.tokens.input)} · cached {formatTokens(d.tokens.cached)} · out{' '}
+                      {formatTokens(d.tokens.output)}
+                    </TooltipContent>
+                  </Tooltip>
+                </Prop>
+                <Prop label="Model">
+                  {d.model ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span data-testid="session-model">
+                          <span className="font-mono text-micro">{d.model.name}</span>
+                          <span className="text-fg-tertiary"> · {MODEL_SOURCE_LABEL[d.model.source]}</span>
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-72 text-micro">
+                        The model this session's runs call now. Precedence: the session's own pin (a scheduled task's), the intake
+                        or assistant model, the employee's model, the deployment default.
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : (
+                    (s.model ?? 'employee default')
+                  )}
+                </Prop>
+                <Prop label="Tools">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span>{s.toolset.length} fixed at creation</span>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-72 font-mono text-micro">{s.toolset.join(', ')}</TooltipContent>
+                  </Tooltip>
+                </Prop>
+                <Prop label="Default run">{s.defaultRunMode ?? 'continuing'}</Prop>
+                <Prop label="Created">{formatDateTime(d.session.createdAt)}</Prop>
+                <Prop label="Updated">{timeAgo(d.session.updatedAt)} ago</Prop>
+                <Prop label="Session id">
+                  <span className="font-mono text-micro" title={d.session.id}>
+                    {d.session.id}
+                  </span>
+                </Prop>
+                <Collapsible defaultOpen className="mt-3">
+                  <CollapsibleTrigger className="group flex w-full items-center gap-1 text-micro font-medium text-fg-tertiary hover:text-foreground">
+                    <ChevronRight className="size-3 transition-quick group-data-[state=open]:rotate-90" />
+                    Fork tree
+                    {stats && <span className="ml-auto text-fg-quaternary">{stats.sessions}</span>}
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="mt-1">
+                    {tree.data ? <TreeOutline root={tree.data} currentId={id} /> : null}
+                  </CollapsibleContent>
+                </Collapsible>
               </CollapsibleContent>
             </Collapsible>
-            <div className="mt-5 flex items-center gap-2 text-micro text-fg-quaternary">
-              <ListChecks className="size-3.5" />
-              <span className="font-mono">{d.session.id}</span>
-            </div>
           </aside>
         }
       />

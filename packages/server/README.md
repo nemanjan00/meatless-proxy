@@ -157,10 +157,13 @@ Exactly the routes of `@mp/api` (`ROUTES`), plus:
 
 - `GET /api/sessions` (`src/http/session-list.ts`) filters by `employeeId`, `status`, `rootId`, `text`, `projectId`
   (sessions linked to the project with any role but `mentions`), `requesterId` (a `requested_by` link, or a run they
-  requested), `origin` (`chat`, `procedure`, `trigger`, `handoff`, `session`, `manual`, `router`) and
-  `excludeRoles` (session `meta.role`s, comma-separated; default `router-retired`, `none` for nothing), and sorts
+  requested), `origin` (`chat`, `procedure`, `trigger`, `handoff`, `session`, `manual`, `router`),
+  `excludeRoles` (session `meta.role`s, comma-separated; default `router-retired`, `none` for nothing) and
+  `background=hide` (no intakes and no context sessions, `meta.context`), and sorts
   by `sort` (`activity`: `updatedAt` desc, the default; `newest`; `oldest`; `title`), ties broken by id so pages
-  don't overlap. Rows carry `lastActivityAt`, `startedFrom`, `requester`, `project` and `outcome` (the stdlib's
+  don't overlap. Rows carry `lastActivityAt`, `startedFrom`, `requester`, `project`, `place` (`Views.place`:
+  where the work came in, from the event of the first run or of the run that handed it over; a harness chat
+  channel the viewer can't see keeps its system only) and `outcome` (the stdlib's
   `sessionOutcome`, `services.sessionOutcome`; also on `GET /api/sessions/:id`; left out for a redacted private session). Where a session came from is
   its role (router contexts), its meta (procedures), else its first run's cause: a fork or loop by a router's run
   is a hand-off and by any other session's is `session`, an event from `chat` is `chat`, from `ui` is manual, from

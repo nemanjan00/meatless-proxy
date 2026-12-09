@@ -411,7 +411,7 @@ describe('the session page', () => {
 
   it('opens the desktop from a deep link, in the Preview tab', async () => {
     renderAt(`/sessions/${SES.pay140Repro}?tab=preview&desktop=1`)
-    expect(await screen.findByRole('tab', { name: 'preview' })).toHaveAttribute('data-state', 'active')
+    expect(await screen.findByRole('tab', { name: 'Preview' })).toHaveAttribute('data-state', 'active')
     const frame = await screen.findByTestId('desktop-frame')
     expect(frame).toHaveAttribute('sandbox', PREVIEW_SANDBOX)
     expect(within(screen.getByTestId('desktop-viewer')).getByTestId('desktop-mode')).toHaveTextContent('View only')

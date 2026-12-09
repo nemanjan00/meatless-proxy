@@ -31,13 +31,13 @@ const page = (f: HTMLIFrameElement) => decodeURIComponent(f.getAttribute('src')!
 describe('live preview', () => {
   it('shows a Preview tab only for sessions whose environment exposes ports', async () => {
     renderAt(`/sessions/${SES.pay123}`)
-    expect(await screen.findByRole('tab', { name: 'preview' })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: 'Preview' })).toBeInTheDocument()
   })
 
   it('has no Preview tab without an environment, even when the link asks for it', async () => {
     renderAt(`/sessions/${SES.inc42}?tab=preview`)
     await screen.findByTestId('timeline')
-    expect(screen.queryByRole('tab', { name: 'preview' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Preview' })).toBeNull()
     expect(screen.queryByTestId('preview-panel')).toBeNull()
   })
 

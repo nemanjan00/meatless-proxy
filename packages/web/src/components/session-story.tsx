@@ -199,7 +199,7 @@ export function SessionSummary({
           ))}
       </div>
       <h2 className="text-title3 font-semibold text-foreground">{s.title}</h2>
-      <div className="mt-2 flex min-w-0 items-center gap-2 text-mini text-fg-tertiary">
+      <div className="mt-2 flex min-w-0 items-start gap-2 text-mini text-fg-tertiary [&>span:first-child]:mt-px">
         <AvatarPair requester={d.requester} employee={d.employee} />
         <span className="min-w-0">
           <WhoAsked requester={d.requester} employee={d.employee} place={d.place} />

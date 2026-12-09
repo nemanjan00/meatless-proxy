@@ -33,7 +33,7 @@ describe('pages against the mock API', () => {
     expect(within(card).getByText('Streaming hello')).toBeInTheDocument()
   })
 
-  it('Sessions groups rows by status and filters', async () => {
+  it('Sessions groups rows by day and filters', async () => {
     renderAt('/sessions')
     // Only what's being worked on loads at first; the rest is one click away.
     const working = (await screen.findAllByTestId('session-row')).length
@@ -41,8 +41,11 @@ describe('pages against the mock API', () => {
     await waitFor(() => expect(screen.getAllByTestId('session-row').length).toBeGreaterThan(working))
     const rows = screen.getAllByTestId('session-row')
     expect(rows.length).toBeGreaterThan(15)
-    expect(screen.getByRole('heading', { name: /Running/ })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Ongoing' }))
+    // What's being worked on first, then the days.
+    const headings = [...document.querySelectorAll('section > h2')].map((h) => h.textContent)
+    expect(headings[0]).toMatch(/^In progress/)
+    expect(headings.some((h) => /^(Today|Yesterday|Earlier)/.test(h ?? ''))).toBe(true)
+    fireEvent.click(screen.getByRole('tab', { name: 'Ongoing' }))
     await waitFor(() => expect(screen.getAllByTestId('session-row').length).toBeLessThan(rows.length))
   })
 
@@ -50,15 +53,21 @@ describe('pages against the mock API', () => {
     renderAt(`/sessions/${SES.pay123}`)
     expect(await screen.findByRole('heading', { level: 2, name: 'PAY-123: refund a double charge' })).toBeInTheDocument()
     await screen.findByTestId('timeline')
+    // Tool calls are folded into steps; the technical view shows each one.
+    expect(screen.getAllByTestId('work-step').length).toBeGreaterThan(0)
+    expect(screen.queryAllByTestId('tool-call')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('switch', { name: 'Show technical details' }))
     expect(screen.getAllByTestId('tool-call').length).toBeGreaterThan(2)
     expect(screen.getByTestId('pointer-entry')).toBeInTheDocument()
     expect(within(screen.getByTestId('properties')).getByText('Billing Bot')).toBeInTheDocument()
-    // The model its runs call, and where that comes from.
+    // The model its runs call, and where that comes from: under Details.
+    expect(screen.queryByTestId('session-model')).toBeNull()
+    fireEvent.click(within(screen.getByTestId('properties')).getByRole('button', { name: /Details/ }))
     expect(screen.getByTestId('session-model')).toHaveTextContent(
       /·\s*(pinned on this session|employee's model|deployment default)/,
     )
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'tree' }))
-    fireEvent.click(screen.getByRole('tab', { name: 'tree' }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Related' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }))
     const tree = await screen.findByTestId('session-tree')
     expect(within(tree).getAllByTestId('tree-node').length).toBe(9)
   })
@@ -66,16 +75,16 @@ describe('pages against the mock API', () => {
   it('Session detail and the list say what a session waits for, not just its status', async () => {
     renderAt(`/sessions/${SES.deploy214}`)
     const outcome = await screen.findByTestId('session-outcome')
-    expect(within(outcome).getByTestId('waiting-for')).toHaveTextContent(
+    expect(within(outcome).getByTestId('summary-status')).toHaveTextContent(
       'Waiting for review of mp/fix-login in local project portal',
     )
   })
 
-  it('Session rows show an outcome line', async () => {
+  it('Session rows say how they stand in words', async () => {
     renderAt('/sessions')
     await screen.findAllByTestId('session-row')
-    const lines = screen.getAllByTestId('session-outcome').map((x) => x.textContent)
-    expect(lines).toContain('waiting for review of mp/fix-login in local project portal')
+    const lines = screen.getAllByTestId('session-status-text').map((x) => x.textContent)
+    expect(lines).toContain('Waiting for review of mp/fix-login in local project portal')
   })
 
   it('Session tree collapses a subtree', async () => {

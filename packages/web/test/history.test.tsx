@@ -75,7 +75,7 @@ describe('calls from code in the history', () => {
   })
 
   it('shows the count on the call, collapsed', () => {
-    render(<Timeline entries={[assistant, result]} aside={[n1, n2]} />)
+    render(<Timeline entries={[assistant, result]} aside={[n1, n2]} technical />)
     expect(screen.getByTestId('nested-count').textContent).toBe('2 calls from code')
     expect(screen.getAllByTestId('tool-call')).toHaveLength(1)
   })
