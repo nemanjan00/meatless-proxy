@@ -135,6 +135,8 @@ export const LABEL_EXPOSE = 'mp.expose'
 export const LABEL_BUILD = 'mp.build'
 /** On a main container whose image was built: the Dockerfile's base image (its last stage's FROM). */
 export const LABEL_BUILD_BASE = 'mp.build.base'
+/** On a container that joined another environment's network (`EnvSpec.joinEnv`): that environment's name. */
+export const LABEL_JOINS = 'mp.joins'
 /** The preview forwarder's name suffix (container and network), and the service name it takes. */
 export const PREVIEW_SUFFIX = 'preview'
 /** `mp.role` of a shared direct network (`EnvSpec.direct`). */
@@ -508,19 +510,47 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
     attached.add(previewNet)
   }
 
+  /**
+   * The network of the environment a spec joins (`EnvSpec.joinEnv`): its main container must be this deployment's
+   * and running, and its private network there. `NotFoundError` otherwise.
+   */
+  async function joinedNetwork(envId: string): Promise<string> {
+    let c: ContainerInspectLike
+    try {
+      c = await docker.getContainer(envId).inspect()
+    } catch (e) {
+      if (statusOf(e) === 404) throw new NotFoundError('environment', envId)
+      throw mapError(e, `environment ${envId}`)
+    }
+    if (!owns(c.Config.Labels) || c.Config.Labels?.[LABEL_ROLE] !== 'main') throw new NotFoundError('environment', envId)
+    if (!c.State?.Running) throw new ConflictError(`environment ${envId} is not running`)
+    const net = networkName(envName(envId))
+    try {
+      if (!owns((await docker.getNetwork(net).inspect()).Labels)) throw new NotFoundError('network of environment', envId)
+    } catch (e) {
+      if (e instanceof MpError) throw e
+      if (statusOf(e) === 404) throw new NotFoundError('network of environment', envId)
+      throw mapError(e, `network ${net}`)
+    }
+    return net
+  }
+
   async function create(spec: EnvSpec, labels: Record<string, string>): Promise<void> {
     const { image, base } = await ensureImage(spec)
     for (const svc of spec.services ?? []) await pullIfMissing(svc.image)
     if (spec.egress || spec.expose?.length || spec.desktop) await pullIfMissing(proxyImage)
     if (spec.desktop) await pullIfMissing(desktopImage)
-    const net = networkName(spec.name)
-    await docker.createNetwork({
-      Name: net,
-      Driver: 'bridge',
-      Internal: !spec.allowInternet,
-      CheckDuplicate: true,
-      Labels: labels,
-    })
+    // Joining another environment: its network, nothing of its own (validate() refused everything that needs one).
+    const joined = spec.joinEnv ? await joinedNetwork(spec.joinEnv) : null
+    const net = joined ?? networkName(spec.name)
+    if (!joined)
+      await docker.createNetwork({
+        Name: net,
+        Driver: 'bridge',
+        Internal: !spec.allowInternet,
+        CheckDuplicate: true,
+        Labels: labels,
+      })
     if (spec.egress) await createProxy(spec, net, labels)
     const direct = spec.direct ? directNetworkName(spec.direct.network) : null
     if (direct) await ensureDirectNetwork(direct)
@@ -552,6 +582,7 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
       Labels: {
         ...labels,
         [LABEL_ROLE]: 'main',
+        ...(joined ? { [LABEL_JOINS]: envName(spec.joinEnv!) } : {}),
         ...(forwardedPorts(spec).length ? { [LABEL_EXPOSE]: forwardedPorts(spec).join(',') } : {}),
         ...(spec.desktop ? { [LABEL_DESKTOP]: 'true' } : {}),
         ...(spec.build ? { [LABEL_BUILD]: 'dockerfile', ...(base ? { [LABEL_BUILD_BASE]: base.slice(0, 250) } : {}) } : {}),
@@ -595,7 +626,8 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
         ...limits(spec),
         ...(spec.limits?.pids ? { PidsLimit: spec.limits.pids } : {}),
       },
-      NetworkingConfig: { EndpointsConfig: { [net]: { Aliases: ['main'] } } },
+      // A container that joined another environment is not that environment's `main`.
+      NetworkingConfig: { EndpointsConfig: { [net]: joined ? {} : { Aliases: ['main'] } } },
     })
     if (direct) await docker.getNetwork(direct).connect({ Container: mainName(spec.name) })
     await main.start()
@@ -646,6 +678,19 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
         all: true,
         filters: { label: [`${LABEL_MANAGED}=true`, `${LABEL_ENV}=${name}`] },
       })
+    } catch (e) {
+      throw mapError(e, `environment ${name}`)
+    }
+    // Containers of other environments that joined this one's network go first: its network can't go with them on it.
+    try {
+      const joiners = await docker.listContainers({
+        all: true,
+        filters: { label: [`${LABEL_MANAGED}=true`, `${LABEL_JOINS}=${name}`] },
+      })
+      for (const j of joiners.filter((c) => owns(c.Labels))) {
+        const other = j.Labels[LABEL_ENV]
+        if (other && other !== name) await removeAll(other)
+      }
     } catch (e) {
       throw mapError(e, `environment ${name}`)
     }
@@ -1296,7 +1341,7 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
 
     async features(): Promise<RuntimeFeatures> {
       features ??= docker.version().then(
-        (v) => ({ volumeSubpath: apiAtLeast(v.ApiVersion, VOLUME_SUBPATH_API), desktop: true }),
+        (v) => ({ volumeSubpath: apiAtLeast(v.ApiVersion, VOLUME_SUBPATH_API), desktop: true, joinEnv: true }),
         (e) => {
           features = null
           throw mapError(e, 'docker version')

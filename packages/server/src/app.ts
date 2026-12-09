@@ -354,6 +354,10 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
         keeper.start()
         appKeeper.start()
         thumbnails.start({ backfill: true })
+        // Capture containers a crash left (older than any capture runs, so another instance's stays).
+        void services.envCapturer
+          ?.sweep({ createdBefore: services.clock.now() - 30 * 60_000 })
+          .catch((err) => log.warn('could not sweep capture containers', { err: errorMessage(err) }))
         // People's profile pictures from Slack: the ones missing or a week old, one lookup a second, then daily.
         stopAvatars = services.integrations?.avatars.start() ?? null
       }

@@ -22,6 +22,8 @@ export interface RuntimeFeatures {
   volumeSubpath: boolean
   /** `EnvSpec.desktop` works. Optional: runtimes that don't say have none. */
   desktop?: boolean
+  /** `EnvSpec.joinEnv` works. Optional: runtimes that don't say can't. */
+  joinEnv?: boolean
 }
 
 export interface EnvSpec {
@@ -79,6 +81,15 @@ export interface EnvSpec {
    * harness's own networks. Can't be combined with `egress` or `allowInternet`.
    */
   direct?: { network: string }
+  /**
+   * Joins an existing environment's private network (that environment's id) instead of making one of its own: the
+   * container reaches that environment's main container as `main` (and its services by name), and nothing else the
+   * runtime adds: no egress proxy settings, no direct network, no route out of its own. For short-lived helpers
+   * next to an environment, e.g. a browser recording its dev server (`env.capture`). It goes when that environment
+   * is destroyed, if not before. Excludes `egress`, `allowInternet`, `direct`, `services`, `expose`, `desktop` and
+   * persistent volumes. Needs `features().joinEnv`.
+   */
+  joinEnv?: string
   /**
    * Ports the main container serves, e.g. a dev server on 5173, for live previews. Nothing is
    * published on the host: the harness reaches them through `previewTarget`.
@@ -205,9 +216,23 @@ export function invalidExpose(expose: unknown): string[] {
 /** What a direct network's name may be (before the runtime's prefix). */
 export const DIRECT_NETWORK_RE = /^[a-z0-9][a-z0-9_.-]{0,55}$/
 
-/** Problems with a spec's network settings: `egress`, `allowInternet` and `direct` exclude each other. */
-export function invalidNetworkSpec(spec: Pick<EnvSpec, 'egress' | 'allowInternet' | 'direct'>): string[] {
+/**
+ * Problems with a spec's network settings: `egress`, `allowInternet` and `direct` exclude each other, and `joinEnv`
+ * excludes all of them and anything that needs a network of its own (services, exposed ports, a desktop).
+ */
+export function invalidNetworkSpec(
+  spec: Pick<EnvSpec, 'egress' | 'allowInternet' | 'direct'> &
+    Partial<Pick<EnvSpec, 'joinEnv' | 'services' | 'expose' | 'desktop' | 'persistentVolumes'>>,
+): string[] {
   const issues: string[] = []
+  if (spec.joinEnv !== undefined) {
+    if (typeof spec.joinEnv !== 'string' || !spec.joinEnv) issues.push('joinEnv must be an environment id')
+    for (const k of ['egress', 'allowInternet', 'direct', 'desktop'] as const)
+      if (spec[k]) issues.push(`joinEnv and ${k} exclude each other`)
+    if (spec.services?.length) issues.push('joinEnv and services exclude each other')
+    if (spec.expose?.length) issues.push('joinEnv and expose exclude each other')
+    if (spec.persistentVolumes?.length) issues.push('joinEnv and persistentVolumes exclude each other')
+  }
   if (spec.egress && spec.allowInternet) issues.push('egress and allowInternet exclude each other')
   if (spec.direct !== undefined) {
     if (spec.egress) issues.push('egress and direct exclude each other')

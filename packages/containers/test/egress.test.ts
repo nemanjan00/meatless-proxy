@@ -150,6 +150,29 @@ describe('invalidNetworkSpec', () => {
       'allowInternet and direct exclude each other',
     ])
   })
+
+  it('lets joinEnv stand alone: no way out, no network of its own', async () => {
+    const { invalidNetworkSpec } = await import('../src/index.ts')
+    expect(invalidNetworkSpec({ joinEnv: 'mp-ana-env' })).toEqual([])
+    expect(
+      invalidNetworkSpec({
+        joinEnv: 'mp-ana-env',
+        allowInternet: true,
+        direct: { network: 'a-direct' },
+        services: [{ name: 'db', image: 'postgres' }],
+        expose: [3000],
+        desktop: {},
+      }),
+    ).toEqual([
+      'joinEnv and allowInternet exclude each other',
+      'joinEnv and direct exclude each other',
+      'joinEnv and desktop exclude each other',
+      'joinEnv and services exclude each other',
+      'joinEnv and expose exclude each other',
+      'allowInternet and direct exclude each other',
+    ])
+    expect(invalidNetworkSpec({ joinEnv: '' })).toEqual(['joinEnv must be an environment id'])
+  })
 })
 
 describe('intersectEgress', () => {

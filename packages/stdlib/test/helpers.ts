@@ -2,6 +2,7 @@ import { ManualClock, NotFoundError, createEventBus, createHooks, memoryLogger, 
 import { createChat, createChatAttachments, createImageDescriber, type ImageDescribeMode } from '@mp/chat'
 import { createChecklists } from '@mp/checklists'
 import { fakeRuntime } from '@mp/containers'
+import { createEnvCapturer } from '@mp/screenshots'
 import { createDirectory } from '@mp/directory'
 import { createEvents } from '@mp/events'
 import { createApps } from '@mp/apps'
@@ -93,6 +94,8 @@ export interface StackOptions {
   previewDomain?: string
   /** Tool calls one code.run cell may make (code mode). Default: the stdlib's (200). */
   codeMaxToolCalls?: number
+  /** env.capture (a capturer on the fake runtime: play it with `playEnvCaptures`). Default on. */
+  envCapture?: boolean
 }
 
 /** Where a session's checkout is on disk (git.checkout no longer says: it isn't a path for the model). */
@@ -266,6 +269,9 @@ export async function stack(opts: StackOptions = {}) {
     ...(describer ? { describer } : {}),
     ...(opts.git === false ? {} : { git }),
     ...(opts.containers === false ? {} : { containers }),
+    ...(opts.containers === false || opts.envCapture === false
+      ? {}
+      : { envCapture: createEnvCapturer({ runtime: containers, image: 'mp-screenshot' }) }),
     ...(opts.sandbox === false ? {} : { sandbox }),
     ...(opts.localProjects === false ? {} : { localProjects }),
     ...(opts.envSecrets ? { envSecrets: opts.envSecrets } : {}),

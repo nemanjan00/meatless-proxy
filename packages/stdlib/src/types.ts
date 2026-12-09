@@ -131,6 +131,11 @@ export interface StdlibDeps {
   /** Optional: without them the git and env tools aren't registered. */
   git?: GitCache
   containers?: ContainerRuntime
+  /**
+   * env.capture: screenshots and a video of an environment's app, by a short-lived browser on that environment's
+   * network (`@mp/screenshots`). Optional: without it env.capture isn't registered.
+   */
+  envCapture?: import('@mp/screenshots').EnvCapturer
   /** Runs code for `code.run` (Python and Node kernels in a sandbox container). Optional: without it the code tools aren't registered. */
   sandbox?: Sandbox
   /**

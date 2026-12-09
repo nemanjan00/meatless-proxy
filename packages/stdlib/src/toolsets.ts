@@ -58,6 +58,7 @@ export const DEFAULT_TOOLSET: readonly string[] = [
   'docs.search',
   'docs.write',
   'docs.write_chapter',
+  'env.capture',
   'env.down',
   'env.exec',
   'env.logs',

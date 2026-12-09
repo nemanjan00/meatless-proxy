@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
-import type { Json } from '@mp/core'
+import { errorMessage, type Json } from '@mp/core'
+import { type CaptureStep, invalidAppPath, parseCaptureSteps, parseViewport } from '@mp/screenshots'
 import { createRedactor } from '@mp/secrets'
 import {
   DESKTOP_DISPLAY,
@@ -1351,6 +1352,156 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       return ok(output)
     },
   )
+
+  const capturer = kit.deps.envCapture
+  if (capturer)
+    kit.tool(
+      {
+        name: 'env.capture',
+        description: `Record a short demo of your environment's app, like a reviewer would see it: a browser next to the environment opens http://main:<port><path> (the dev server must listen on 0.0.0.0), follows steps, and saves PNG screenshots and a WebM video to your files under /captures/<date>-<name>/ (/files/captures/… in the environment), with steps.json. Steps (at most ${capturer.limits.maxSteps}, ${Math.round(capturer.limits.budgetMs / 1000)} s together): { goto: '/path' }, { click: 'CSS selector or visible text' }, { type: { into: 'selector, label or placeholder', text } }, { press: 'Enter' | 'Tab' | 'Escape' | 'Control+a' … }, { wait: ms ≤ ${capturer.limits.maxWaitMs} }, { waitFor: 'selector or text' }, { scroll: px }, { shot: 'label' }. screenshots: 'end' (default: one at the end, plus each shot step) or 'each' (after every step). The browser reaches only the environment's own app: no internet, no cookies, no secrets, so a page that needs a sign-in shows its sign-in page unless the dev server lets it in. A failed step stops the capture and says which, with a screenshot of that moment. Look at the screenshots with image.view before posting them anywhere: they come from a dev environment and can show private data. For a merge request, capture the base branch and yours with the same steps and post them as a before/after comment (skill "Showing a UI change").`,
+        effect: 'non_idempotent',
+        params: {
+          properties: {
+            port: { type: 'number', description: 'The port the app listens on. Default: the only exposed port.' },
+            path: { type: 'string', description: "Where to open, e.g. '/settings'. Default '/'." },
+            steps: {
+              type: 'array',
+              items: { type: 'object' },
+              description:
+                "e.g. [{ click: 'Settings' }, { type: { into: 'Email', text: 'ana@example.com' } }, { press: 'Enter' }, { waitFor: 'Saved' }, { shot: 'saved' }]",
+            },
+            screenshots: { type: 'string', enum: ['end', 'each'] },
+            video: { type: 'boolean', description: 'Record a video (demo.webm). Default true.' },
+            viewport: {
+              type: 'object',
+              properties: { width: { type: 'number' }, height: { type: 'number' } },
+              description: 'Default 1280×800; e.g. 390×844 for a phone.',
+            },
+            name: { type: 'string', description: "Names the folder, e.g. 'login-before'. Default 'capture'." },
+          },
+        },
+      },
+      async (a, ctx) => {
+        const session = await kit.ownSession(undefined, ctx)
+        const env = envOf(session)
+        if (!env) return fail('this session has no environment: env.up first, with the app running (start or env.exec)')
+        const ports = exposedOf(env)
+        const port = a.port ?? (ports.length === 1 ? ports[0] : undefined)
+        if (port === undefined)
+          return fail(
+            ports.length ? 'which port? the environment exposes several' : 'port is required: the port your app listens on',
+            { ports },
+          )
+        if (!Number.isInteger(port) || port < 1 || port > 65535) return fail('port must be 1–65535')
+        const path = str(a.path) ?? '/'
+        const badPath = invalidAppPath(path)
+        if (badPath) return fail(`path ${badPath}`)
+        let steps: CaptureStep[]
+        let viewport: { width: number; height: number }
+        try {
+          steps = parseCaptureSteps(a.steps, capturer.limits)
+          viewport = parseViewport(a.viewport)
+        } catch (e) {
+          return fail(errorMessage(e), { issues: ((e as { issues?: string[] }).issues ?? []) as Json })
+        }
+        if (a.screenshots !== undefined && a.screenshots !== 'end' && a.screenshots !== 'each')
+          return fail("screenshots must be 'end' or 'each'")
+        const info = await runtime.getEnv(env.id)
+        if (info?.status !== 'running') return fail('the environment is not running: env.up starts it again')
+        const output = await kit.once('env.capture', ctx, async () => {
+          const r = await capturer.capture({
+            envId: env.id,
+            port,
+            path,
+            steps,
+            screenshots: a.screenshots ?? 'end',
+            video: a.video !== false,
+            viewport,
+          })
+          const dir = await captureDir(ctx.employeeId, ctx.clock.iso(), str(a.name) ?? 'capture')
+          const write = async (name: string, bytes: Uint8Array, mime: string) => {
+            const f = await kit.deps.files.write(ctx.employeeId, `${dir}/${name}`, Buffer.from(bytes).toString('base64'), {
+              encoding: 'base64',
+              mime,
+              actor: kit.actor(ctx),
+            })
+            return f.path
+          }
+          const files: Record<string, Json>[] = []
+          const seen = new Set<string>()
+          for (const s of r.shots) {
+            let name = `step-${String(s.step).padStart(2, '0')}-${s.label}.png`
+            for (let n = 2; seen.has(name); n++) name = `step-${String(s.step).padStart(2, '0')}-${s.label}-${n}.png`
+            seen.add(name)
+            files.push({
+              path: await write(name, s.bytes, 'image/png'),
+              kind: 'screenshot',
+              label: s.label,
+              step: s.step,
+              bytes: s.bytes.length,
+              width: s.width,
+              height: s.height,
+            })
+          }
+          if (r.video)
+            files.push({
+              path: await write('demo.webm', r.video.bytes, 'video/webm'),
+              kind: 'video',
+              bytes: r.video.bytes.length,
+              seconds: Math.round(r.video.durationMs / 100) / 10,
+            })
+          const record = {
+            url: r.url,
+            viewport: r.viewport,
+            at: ctx.clock.iso(),
+            steps: steps as unknown as Json,
+            results: r.steps as unknown as Json,
+            ...(r.failed ? { failed: r.failed } : {}),
+            ...(r.notes.length ? { notes: r.notes } : {}),
+            files: files.map((f) => f.path),
+          }
+          const stepsPath = await write(
+            'steps.json',
+            new TextEncoder().encode(`${JSON.stringify(record, null, 2)}\n`),
+            'application/json',
+          )
+          const shots = files.filter((f) => f.kind === 'screenshot').length
+          const said = [
+            `${shots} screenshot${shots === 1 ? '' : 's'}`,
+            ...(r.video ? [`a ${Math.max(1, Math.round(r.video.durationMs / 1000))} s video`] : []),
+          ].join(' and ')
+          return {
+            dir,
+            files: files as Json,
+            stepsFile: stepsPath,
+            url: r.url,
+            steps: r.steps.map((s) => ({ index: s.index, kind: s.kind, ok: s.ok, ...(s.error ? { error: s.error } : {}) })),
+            ...(r.failed ? { failed: r.failed } : {}),
+            ...(r.notes.length ? { notes: r.notes } : {}),
+            description: r.failed
+              ? `Stopped at step ${r.failed.index} (${r.failed.kind}): ${r.failed.error}. Saved ${said} in ${dir}; the last screenshot shows that moment.`
+              : `Captured ${r.url} (${r.viewport.width}×${r.viewport.height}, ${steps.length} step${steps.length === 1 ? '' : 's'}): ${said} in ${dir} (${FILES_MOUNT}${dir} in the environment).`,
+            note: `Look at each screenshot with image.view { path } before you post it: a dev environment can show private data. Attach them with chat.post/Slack upload_file, or to a merge request with mcp.gitlab.comment_with_files (GitHub: mcp.github.comment_with_files links them).`,
+          } as Json
+        })
+        return ok(output)
+      },
+    )
+
+  /** A new folder for a capture: /captures/<date>-<name>, with -2, -3… when it is taken. */
+  const captureDir = async (employeeId: string, at: string, name: string) => {
+    const slug =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'capture'
+    const base = `/captures/${at.slice(0, 10)}-${slug}`
+    const taken = new Set((await kit.deps.files.list(employeeId, '/captures').catch(() => [])).map((e) => e.path))
+    let dir = base
+    for (let n = 2; taken.has(dir); n++) dir = `${base}-${n}`
+    return dir
+  }
 
   kit.tool(
     {

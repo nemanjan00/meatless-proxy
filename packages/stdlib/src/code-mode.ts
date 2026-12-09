@@ -50,8 +50,11 @@ export const CODE_READS: readonly string[] = [
   'proposals.status',
 ]
 
-/** Writes to the employee's own filesystem: the point of code mode, so they need no `allowWrites`. */
-export const CODE_OWN_FILE_WRITES: readonly string[] = ['fs.write', 'fs.move', 'fs.delete']
+/**
+ * Writes to the employee's own filesystem: the point of code mode, so they need no `allowWrites`. env.capture is one:
+ * it only reads the session's own environment and writes the pictures and the video into the employee's files.
+ */
+export const CODE_OWN_FILE_WRITES: readonly string[] = ['fs.write', 'fs.move', 'fs.delete', 'env.capture']
 
 /**
  * How code may call a tool:

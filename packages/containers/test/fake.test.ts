@@ -44,6 +44,25 @@ describe('fakeRuntime environments', () => {
     expect((await rt.getEnv(env.id))!.labels.session).toBe('ses_1')
   })
 
+  it("joins another environment's network: it must be running, nothing else, and goes with it", async () => {
+    const rt = fakeRuntime()
+    await expect(rt.createEnv({ name: 'cap', image: 'shot', joinEnv: 'env_missing' })).rejects.toBeInstanceOf(NotFoundError)
+    const env = await rt.createEnv(spec)
+    await expect(rt.createEnv({ name: 'cap', image: 'shot', joinEnv: env.id, allowInternet: true })).rejects.toBeInstanceOf(
+      ValidationError,
+    )
+    const cap = await rt.createEnv({ name: 'cap', image: 'shot', joinEnv: env.id })
+    expect(rt.egressAllowed(cap.id, 'example.com', 443)).toBe(false)
+    await rt.destroyEnv(env.id)
+    expect(await rt.getEnv(cap.id)).toBeNull()
+    const stopped = await rt.createEnv({ ...spec, name: 'ses-3' })
+    rt.stop(stopped.id)
+    await expect(rt.createEnv({ name: 'cap2', image: 'shot', joinEnv: stopped.id })).rejects.toBeInstanceOf(ConflictError)
+    const off = fakeRuntime({ features: { volumeSubpath: true, joinEnv: false } })
+    const e2 = await off.createEnv(spec)
+    await expect(off.createEnv({ name: 'cap', image: 'shot', joinEnv: e2.id })).rejects.toBeInstanceOf(ValidationError)
+  })
+
   it('keeps logs with tail', async () => {
     const rt = fakeRuntime()
     const env = await rt.createEnv(spec)

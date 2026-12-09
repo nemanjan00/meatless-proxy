@@ -30,7 +30,8 @@
     "@mp/runner": "0.0.0",
     "@mp/model": "0.0.0",
     "@mp/sandbox": "0.0.0",
-    "@mp/artifacts": "0.0.0"
+    "@mp/artifacts": "0.0.0",
+    "@mp/screenshots": "0.0.0"
   },
   "devDependencies": {
     "@mp/mcp": "0.0.0"

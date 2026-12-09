@@ -378,6 +378,43 @@ describe('destroyEnv', () => {
     expect(await r.getEnv('mp-ses-abc')).toBeNull()
   })
 
+  it("joins another environment's network without one of its own, and goes with that environment", async () => {
+    const r = rt()
+    await r.createEnv({ name: 'app', image: 'node:22' })
+    await expect(r.createEnv({ name: 'cap', image: 'shot', joinEnv: 'mp-nope' })).rejects.toBeInstanceOf(NotFoundError)
+    await expect(
+      r.createEnv({ name: 'cap', image: 'shot', joinEnv: 'mp-app', direct: { network: 'a-direct' } }),
+    ).rejects.toBeInstanceOf(ValidationError)
+    const cap = await r.createEnv({
+      name: 'cap',
+      image: 'shot',
+      joinEnv: 'mp-app',
+      readOnlyRootfs: true,
+      user: '1000:1000',
+      tmpfs: { '/tmp': { sizeMb: 64 } },
+    })
+    expect(cap.labels).toMatchObject({ 'mp.joins': 'app' })
+    // No network of its own: the app's, and nothing else (no alias: it is not that environment's `main`).
+    expect([...docker.networks.keys()].sort()).toEqual(['mp-app'])
+    const c = docker
+      .callsTo('createContainer')
+      .map((a) => a[0] as Record<string, any>)
+      .find((x) => x.name === 'mp-cap')!
+    expect(c.HostConfig.NetworkMode).toBe('mp-app')
+    expect(c.NetworkingConfig.EndpointsConfig).toEqual({ 'mp-app': {} })
+    expect(c.HostConfig.ReadonlyRootfs).toBe(true)
+    expect(docker.callsTo('network.connect')).toEqual([])
+    // The environment it joined goes, and takes it along; its own removal leaves the app's network alone.
+    await r.destroyEnv('mp-app')
+    expect([...docker.containers.values()].filter((x) => !x.removed)).toEqual([])
+    expect(docker.networks.size).toBe(0)
+    await r.createEnv({ name: 'app2', image: 'node:22' })
+    await r.createEnv({ name: 'cap2', image: 'shot', joinEnv: 'mp-app2' })
+    await r.destroyEnv('mp-cap2')
+    expect([...docker.networks.keys()]).toEqual(['mp-app2'])
+    expect(await r.getEnv('mp-app2')).toBeTruthy()
+  })
+
   it('cleans up a half-created environment whose main container is gone', async () => {
     const r = rt()
     await r.createEnv(spec)

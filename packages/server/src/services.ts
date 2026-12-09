@@ -23,7 +23,7 @@ import { createDirectory, watchesChannel, type Directory, type Employee } from '
 import { createEvents, createScheduledTasks, type Events, type MpEvent, type ScheduledTasks } from '@mp/events'
 import { createApps, type Apps } from '@mp/apps'
 import { createArtifacts, type Artifacts } from '@mp/artifacts'
-import { createThumbnails, type Screenshotter, type Thumbnails } from '@mp/screenshots'
+import { createEnvCapturer, createThumbnails, type EnvCapturer, type Screenshotter, type Thumbnails } from '@mp/screenshots'
 import { artifactOriginLinks } from './artifacts/serve.ts'
 import { createFiles, directoryStorage, migrateFileRecords, type FileStorage, type FilesService } from '@mp/files'
 import type { GitCache, LocalRepos } from '@mp/git'
@@ -143,6 +143,11 @@ export interface AppOverrides {
    * (tests). Default: headless Chromium through the container runtime, when it has one.
    */
   screenshotter?: Screenshotter | null
+  /**
+   * env.capture's browser (docs/spec.md "Capturing a UI change"): null turns it off; another one replaces the
+   * container's (tests). Default: headless Chromium (SCREENSHOT_IMAGE) on the environment's network.
+   */
+  envCapturer?: EnvCapturer | null
   /** How long a thumbnail's subject waits for more changes before it is captured (ms). Default 5 s. */
   thumbnailDebounceMs?: number
   store?: Store
@@ -191,6 +196,8 @@ export interface Services {
   /** The harness's own bare repositories, for local projects (src/local-projects). */
   localRepos: LocalRepos
   containers: ContainerRuntime | null
+  /** env.capture's browser next to an environment, when the container runtime can run one. */
+  envCapturer: EnvCapturer | null
   /** code.run's sandboxes, when containers are enabled and SANDBOX_ENABLED. */
   sandbox: Sandbox | null
   secrets: SecretStore
@@ -380,6 +387,18 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
           clock,
         })
       : null)
+
+  // env.capture: headless Chromium from the screenshot image, on the captured environment's network.
+  const envCapturer =
+    o.envCapturer !== undefined
+      ? o.envCapturer
+      : containers?.spawn
+        ? createEnvCapturer({
+            runtime: containers,
+            image: config.SCREENSHOT_IMAGE,
+            logger: logger.child({ component: 'env-capture' }),
+          })
+        : null
 
   // ── Domain ───────────────────────────────────────────────────────────────
   const records = createRecords({ store, bus })
@@ -995,6 +1014,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     gitStores,
     localRepos,
     containers,
+    envCapturer,
     sandbox,
     secrets,
     capturedSecrets,
@@ -1093,6 +1113,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         : {}),
       git,
       ...(containers ? { containers } : {}),
+      ...(envCapturer ? { envCapture: envCapturer } : {}),
       // Work a router context starts gets the employee's full toolset, not the router's routing-only one.
       toolsetFor: async (employeeId: string) => tools.allowed(await toolListsFor(employeeId)).map((t) => t.name),
       // tools.find and tools.load: not an integration's tools while the employee has no token for it (they can only fail).

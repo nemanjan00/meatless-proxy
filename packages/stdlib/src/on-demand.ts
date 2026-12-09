@@ -178,9 +178,10 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
   },
   {
     name: 'environments',
-    about: 'live previews, revoking shares, desktop screenshots, logs, stopping',
+    about:
+      'live previews, revoking shares, desktop screenshots, capturing a UI change (screenshots and a demo video), logs, stopping',
     tools: ['env.*'],
-    list: 'env.status/preview/unshare/screenshot/logs/down',
+    list: 'env.status/preview/unshare/screenshot/capture/logs/down',
   },
   {
     name: 'skills',

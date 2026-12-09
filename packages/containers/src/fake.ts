@@ -294,6 +294,14 @@ export function fakeRuntime(opts: FakeRuntimeOptions = {}): FakeRuntime {
         throw new ValidationError('volume subpaths are not supported by this runtime')
       if ([...envs.values()].some((e) => e.info.name === spec.name))
         throw new ConflictError(`environment ${spec.name} already exists`)
+      if (spec.joinEnv !== undefined) {
+        if (!(opts.features?.joinEnv ?? true))
+          throw new ValidationError('joining an environment is not supported by this runtime')
+        // Like Docker: the network to join must be there (and running) now.
+        const target = envs.get(spec.joinEnv)
+        if (!target) throw new NotFoundError('environment', spec.joinEnv)
+        if (target.info.status !== 'running') throw new ConflictError(`environment ${spec.joinEnv} is not running`)
+      }
       const info: EnvInfo = {
         id: newId('env', clock.now()),
         name: spec.name,
@@ -405,6 +413,8 @@ export function fakeRuntime(opts: FakeRuntimeOptions = {}): FakeRuntime {
       const gone = envs.get(envId)
       if (gone) saveVolumes(gone)
       envs.delete(envId)
+      // Containers that joined its network go with it.
+      for (const e of [...envs.values()]) if (e.spec.joinEnv === envId) await runtime.destroyEnv(e.info.id)
       screenshots.delete(envId)
       for (const k of [...statOverrides.keys()]) if (k.startsWith(`${envId}:`)) statOverrides.delete(k)
       for (const k of [...previewTargets.keys()]) if (k.startsWith(`${envId}:`)) previewTargets.delete(k)
@@ -582,7 +592,7 @@ export function fakeRuntime(opts: FakeRuntimeOptions = {}): FakeRuntime {
     running: () => live_,
 
     async features() {
-      return { volumeSubpath: true, desktop: true, ...opts.features }
+      return { volumeSubpath: true, desktop: true, joinEnv: true, ...opts.features }
     },
 
     async screenshot(envId) {
