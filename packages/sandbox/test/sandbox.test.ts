@@ -251,6 +251,22 @@ describe('kernels', () => {
     expect(await t.sandbox.reset('ses_1')).toEqual([])
   })
 
+  it('say so when a session marked done comes back and its kernel is gone', async () => {
+    const t = await setup()
+    await t.run('var x = 1')
+    await t.sandbox.endSession('ses_1')
+    // A follow-up reopens the session a minute later: the cell says why x is gone.
+    const after = await t.run('typeof x')
+    expect(after.result).toBe('"undefined"')
+    expect(after.state_lost).toBe(true)
+    expect(JSON.stringify(after)).toContain('stopped when the session was marked done')
+    const next = await t.run('1')
+    expect(next.state_lost).toBeUndefined()
+    // An explicit reset was asked for, so the next cell gets no note.
+    await t.sandbox.reset('ses_1')
+    expect((await t.run('1')).state_lost).toBeUndefined()
+  })
+
   it('recreate a dead container, and replace ones left by an earlier process', async () => {
     const t = await setup()
     await t.run('var x = 1')

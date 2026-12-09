@@ -4610,8 +4610,9 @@ hand.
   description tells the model, for long data jobs, to set `timeoutMs` and to
   write partial results to a file as it goes, so a timeout loses nothing
   already fetched. `fresh: true` runs in a throwaway kernel. Kernels stop after 15 minutes idle and when
-  their session ends; the session's next cell then runs in a new kernel and its
-  result says so (`state_lost`, and a note that earlier variables are gone and
+  their session ends (marked done or abandoned; a follow-up often reopens it
+  minutes later); the session's next cell then runs in a new kernel and its
+  result says so, naming which (`state_lost`, and a note that earlier variables are gone and
   files are kept), instead of a bare NameError.
 - **Files.** The working directory is `/work/files`: the employee's own files,
   the same ones as `fs.*`. A chart saved there (`plt.savefig('chart.png')`) is
