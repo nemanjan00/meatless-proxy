@@ -38,6 +38,8 @@ describe('env.capture', () => {
 
     // The browser ran next to the environment, on its network, and is gone.
     expect(played[0]!.envId).not.toBe(up.envId)
+    // 24 fps unless asked otherwise.
+    expect(played[0]!.job).toMatchObject({ fps: 24 })
     const spec = t.containers.created.find((s) => s.labels?.[CAPTURE_LABEL])!
     expect(spec.joinEnv).toBe(up.envId)
     expect(spec.allowInternet).toBeFalsy()

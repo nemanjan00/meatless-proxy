@@ -48,8 +48,10 @@ export interface CaptureLimits {
   maxVideoBytes: number
   /** Screenshots per capture at most. Default 40. */
   maxShots: number
-  /** The video's frame rate. Default 10. */
+  /** The video's frame rate when a capture doesn't ask: default 24. A capture may ask for 1–`maxFps`. */
   fps: number
+  /** The highest frame rate a capture may ask for. Default 30. */
+  maxFps: number
   /** Time to start the container (pulling its image the first time). Default 5 minutes. */
   startTimeoutMs: number
   /** Time to encode the video and send the files, after the steps. Default 60 s. */
@@ -66,7 +68,8 @@ export const DEFAULT_CAPTURE_LIMITS: CaptureLimits = {
   maxShotBytes: 2 * 1024 * 1024,
   maxVideoBytes: 20 * 1024 * 1024,
   maxShots: 40,
-  fps: 10,
+  fps: 24,
+  maxFps: 30,
   startTimeoutMs: 5 * 60_000,
   finishTimeoutMs: 60_000,
   memoryMb: 1536,
@@ -180,6 +183,14 @@ export function parseViewport(v: unknown): { width: number; height: number } {
   return { width: o.width as number, height: o.height as number }
 }
 
+/** Checks a frame rate: an integer 1–`maxFps`; none gives the default. */
+export function parseFps(v: unknown, limits: Pick<CaptureLimits, 'fps' | 'maxFps'> = DEFAULT_CAPTURE_LIMITS): number {
+  if (v === undefined || v === null) return limits.fps
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > limits.maxFps)
+    throw new ValidationError(`fps must be a whole number from 1 to ${limits.maxFps}`)
+  return v
+}
+
 export interface EnvCaptureInput {
   /** The environment (its id): the capture joins its network. */
   envId: string
@@ -193,6 +204,8 @@ export interface EnvCaptureInput {
   /** Record a video. Default true. */
   video?: boolean
   viewport?: { width: number; height: number }
+  /** The video's frame rate, 1–30. Default 24: smooth enough for scrolling and animations; 10 keeps long ones small. */
+  fps?: number
 }
 
 export interface CapturedShot {
@@ -302,6 +315,7 @@ export function createEnvCapturer(deps: EnvCapturerDeps): EnvCapturer {
     if (badPath) throw new ValidationError(`path ${badPath}`)
     const steps = parseCaptureSteps(input.steps ?? [], limits)
     const viewport = parseViewport(input.viewport)
+    const fps = parseFps(input.fps, limits)
     if (!(await runtime.features?.())?.joinEnv)
       throw new UnavailableError("this container runtime can't join an environment's network")
     const url = `http://${CAPTURE_HOST}:${input.port}${path}`
@@ -330,7 +344,7 @@ export function createEnvCapturer(deps: EnvCapturerDeps): EnvCapturer {
       const env = await within(created, limits.startTimeoutMs, 'starting the capture container')
       const work = run(
         env.id,
-        { url, steps, viewport, screenshots: input.screenshots ?? 'end', video: input.video !== false },
+        { url, steps, viewport, fps, screenshots: input.screenshots ?? 'end', video: input.video !== false },
         (p) => {
           proc = p
         },
@@ -363,6 +377,7 @@ export function createEnvCapturer(deps: EnvCapturerDeps): EnvCapturer {
       url: string
       steps: CaptureStep[]
       viewport: { width: number; height: number }
+      fps: number
       screenshots: 'end' | 'each'
       video: boolean
     },
@@ -501,7 +516,7 @@ export function createEnvCapturer(deps: EnvCapturerDeps): EnvCapturer {
         height: job.viewport.height,
         screenshots: job.screenshots,
         video: job.video,
-        fps: limits.fps,
+        fps: job.fps,
         budgetMs: limits.budgetMs,
         maxShotBytes: limits.maxShotBytes,
         maxVideoBytes: limits.maxVideoBytes,

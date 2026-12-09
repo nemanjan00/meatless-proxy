@@ -26,7 +26,7 @@ recordings of an environment's app for `env.capture` (docs/spec.md "Capturing a 
   steps?, screenshots?, video?, viewport? })` starts a container from the same image that **joins the environment's
   network** (`EnvSpec.joinEnv`, nothing else: no egress, no internet, no env, no mounts), read-only, `/tmp` in memory,
   uid 1000, limits, and runs `mp-capture.mjs` on `http://main:<port><path>`: the steps (at most 30, 60 s), PNG
-  screenshots (2 MB each) and a WebM video (10 fps, 20 MB). Returns the shots, the video, each step's result and the
+  screenshots (2 MB each) and a WebM video (24 fps by default, `fps` 1–30; 20 MB). Returns the shots, the video, each step's result and the
   step that failed (with its screenshot). `parseCaptureSteps` and `parseViewport` check the input; `sweep` removes
   containers a crash left (label `mp.capture`). `playEnvCaptures(fakeRuntime, opts)` plays the script for tests.
 

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { errorMessage, type Json } from '@mp/core'
-import { type CaptureStep, invalidAppPath, parseCaptureSteps, parseViewport } from '@mp/screenshots'
+import { type CaptureStep, invalidAppPath, parseCaptureSteps, parseFps, parseViewport } from '@mp/screenshots'
 import { createRedactor } from '@mp/secrets'
 import {
   DESKTOP_DISPLAY,
@@ -1372,6 +1372,10 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
             },
             screenshots: { type: 'string', enum: ['end', 'each'] },
             video: { type: 'boolean', description: 'Record a video (demo.webm). Default true.' },
+            fps: {
+              type: 'number',
+              description: 'The video frame rate, 1–30. Default 24; 10 keeps a long recording small.',
+            },
             viewport: {
               type: 'object',
               properties: { width: { type: 'number' }, height: { type: 'number' } },
@@ -1398,9 +1402,11 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
         if (badPath) return fail(`path ${badPath}`)
         let steps: CaptureStep[]
         let viewport: { width: number; height: number }
+        let fps: number
         try {
           steps = parseCaptureSteps(a.steps, capturer.limits)
           viewport = parseViewport(a.viewport)
+          fps = parseFps(a.fps, capturer.limits)
         } catch (e) {
           return fail(errorMessage(e), { issues: ((e as { issues?: string[] }).issues ?? []) as Json })
         }
@@ -1417,6 +1423,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
             screenshots: a.screenshots ?? 'end',
             video: a.video !== false,
             viewport,
+            fps,
           })
           const dir = await captureDir(ctx.employeeId, ctx.clock.iso(), str(a.name) ?? 'capture')
           const write = async (name: string, bytes: Uint8Array, mime: string) => {

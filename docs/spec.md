@@ -3088,7 +3088,8 @@ video, saved to the employee's files and posted on the merge request.
   result, the screenshots (PNG, at most 2 MB each: scaled down until one
   fits, else left out with a note; at most 40), and the video. The video is
   the DevTools screencast (JPEG frames as the screen changes), kept at
-  10 frames a second, each held as long as it was on screen, plus a last
+  24 frames a second (`fps` 1–30 asks for another rate; 10 keeps a long
+  recording small), each held as long as it was on screen, plus a last
   second, encoded to WebM (VP8) with a bit rate that fits **20 MB**; over it,
   it is left out with a note. The steps have 60 seconds, encoding and sending
   another 60.

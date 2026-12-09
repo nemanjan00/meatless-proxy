@@ -7,11 +7,21 @@ import {
   FAKE_WEBM,
   createEnvCapturer,
   parseCaptureSteps,
+  parseFps,
   parseViewport,
   playEnvCaptures,
 } from '../src/index.ts'
 
 const appEnv = async (rt: ReturnType<typeof fakeRuntime>) => (await rt.createEnv({ name: 'ana-ses', image: 'node:22' })).id
+
+describe('frame rate', () => {
+  it('is 24 by default, any whole 1–30 when asked, and refuses anything else', () => {
+    expect(parseFps(undefined)).toBe(24)
+    expect(parseFps(10)).toBe(10)
+    expect(parseFps(30)).toBe(30)
+    for (const bad of [0, 31, 12.5, '24', -1]) expect(() => parseFps(bad)).toThrow(/fps must be a whole number from 1 to 30/)
+  })
+})
 
 describe('capture steps', () => {
   it('takes every kind of step, normalising labels', () => {
@@ -103,7 +113,7 @@ describe('env captures', () => {
     expect(r.steps.map((s) => s.kind)).toEqual(['open', 'click', 'shot', 'scroll'])
     expect(r.failed).toBeUndefined()
     expect(r.notes).toEqual(['refused a request to cdn.example.com'])
-    expect(played[0]!.job).toMatchObject({ url: 'http://main:5173/login', host: 'main', video: true, fps: 10, budgetMs: 60_000 })
+    expect(played[0]!.job).toMatchObject({ url: 'http://main:5173/login', host: 'main', video: true, fps: 24, budgetMs: 60_000 })
 
     const spec = rt.created.find((s) => s.labels?.[CAPTURE_LABEL])!
     expect(spec.joinEnv).toBe(envId)
