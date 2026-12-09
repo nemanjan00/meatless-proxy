@@ -102,8 +102,33 @@ function sniffBinary(b: Uint8Array, ext: string | undefined): string | null {
   if (startsWith(b, [0x1f, 0x8b])) return 'application/gzip'
   if (startsWith(b, [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c])) return 'application/x-7z-compressed'
   if (startsWith(b, ascii('ustar'), 257)) return 'application/x-tar'
+  const video = sniffVideo(b)
+  if (video) return video
   return null
 }
+
+/** Video types a browser plays in a `<video>` (WebM, MP4), by their bytes. */
+export const VIDEO_MIMES = ['video/webm', 'video/mp4'] as const
+
+/**
+ * A video container by its magic bytes: Matroska's EBML header (`video/webm` when its DocType says `webm`), or an ISO
+ * media file's `ftyp` box (`video/mp4`; `video/quicktime` for QuickTime; AVIF and HEIF pictures are no video).
+ */
+function sniffVideo(b: Uint8Array): string | null {
+  if (startsWith(b, [0x1a, 0x45, 0xdf, 0xa3])) {
+    const head = String.fromCharCode(...b.subarray(0, 64))
+    return head.includes('webm') ? 'video/webm' : 'video/x-matroska'
+  }
+  if (startsWith(b, ascii('ftyp'), 4)) {
+    const brand = String.fromCharCode(...b.subarray(8, 12))
+    if (/^(avif|avis|heic|heix|heim|heis|hevc|mif1|msf1)$/.test(brand)) return null
+    return brand === 'qt  ' ? 'video/quicktime' : 'video/mp4'
+  }
+  return null
+}
+
+/** Whether a type is a video a browser plays inline (WebM, MP4). */
+export const isVideoMime = (mime: string) => (VIDEO_MIMES as readonly string[]).includes(mime)
 
 /** What some bytes are (see `FileInfo`). `name` only types text by its extension, or a script by its `#!` line. */
 export function sniffFile(bytes: Uint8Array, name?: string): FileInfo {
@@ -155,9 +180,13 @@ export function extensionFor(mime: string): string | undefined {
   const text = Object.entries(TEXT_MIME).find(([, m]) => m === mime)?.[0]
   if (text) return text
   return (
-    { 'application/pdf': 'pdf', 'application/zip': 'zip', 'application/gzip': 'gz', 'application/x-tar': 'tar' } as Record<
-      string,
-      string
-    >
+    {
+      'application/pdf': 'pdf',
+      'application/zip': 'zip',
+      'application/gzip': 'gz',
+      'application/x-tar': 'tar',
+      'video/webm': 'webm',
+      'video/mp4': 'mp4',
+    } as Record<string, string>
   )[mime]
 }

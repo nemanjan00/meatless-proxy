@@ -25,6 +25,8 @@ export type Query = Record<string, string | number | boolean | string[] | undefi
 export interface RequestOptions {
   query?: Query
   body?: Record<string, unknown>
+  /** A multipart body (an upload), instead of `body`. */
+  form?: FormData
   /** Return the body as text instead of parsing JSON (raw files, job traces). */
   raw?: boolean
 }
@@ -129,7 +131,7 @@ export function createGitlabClient(opts: GitlabClientOptions): GitlabClient {
             accept: ro.raw ? '*/*' : 'application/json',
             ...(ro.body ? { 'content-type': 'application/json' } : {}),
           },
-          ...(ro.body ? { body: JSON.stringify(ro.body) } : {}),
+          ...(ro.body ? { body: JSON.stringify(ro.body) } : ro.form ? { body: ro.form } : {}),
           signal: AbortSignal.timeout(timeoutMs),
         })
       } catch (e) {

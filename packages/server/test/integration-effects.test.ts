@@ -29,8 +29,8 @@ const KNOWN_READS: Record<string, string[]> = {
 const KNOWN_WRITES: Record<string, string[]> = {
   slack: ['post_message', 'reply', 'ask', 'upload_file', 'react'],
   linear: ['create_issue', 'comment', 'update_issue'],
-  gitlab: ['create_merge_request', 'comment_issue', 'update_merge_request'],
-  github: ['create_pull_request', 'comment_issue', 'update_pull_request'],
+  gitlab: ['create_merge_request', 'comment_issue', 'update_merge_request', 'comment_with_files', 'upload_file'],
+  github: ['create_pull_request', 'comment_issue', 'update_pull_request', 'comment_with_files'],
   telegram: ['send_message', 'reply', 'upload_file'],
 }
 

@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createGithubIntegration, type GithubIntegration, TOOL_NAMES } from '../src/index.ts'
+import { commentWithLinks, createGithubIntegration, type GithubIntegration, TOOL_NAMES } from '../src/index.ts'
 import { type FakeGithub, startFakeGithub, TOKEN } from './fake-github.ts'
 
 let fake: FakeGithub
@@ -267,6 +267,38 @@ describe('pull requests', () => {
     const one = await ok('pull_request_changes', { repo, number: 12, path: 'docs/new.md', max_bytes: 100_000 })
     expect(one).toMatchObject({ files: 1, changes: [{ path: 'docs/new.md' }] })
     expect(one.truncated).toBeUndefined()
+  })
+
+  it('comment_with_files is the harness’s; commentWithLinks posts one comment linking the files', async () => {
+    const r = await call('comment_with_files', { repo, number: 12, body: 'Before/after', files: ['/captures/a.png'] })
+    expect(r.isError).toBe(true)
+    expect(r.data.error).toMatch(/only works in the harness/)
+    expect(fake.requests.filter((x) => x.method === 'POST')).toEqual([])
+
+    const c = await commentWithLinks(integration.client, {
+      repo,
+      number: 12,
+      body: '**Before / after**',
+      where: 'Vegan',
+      files: [
+        {
+          name: 'step-03-after.png',
+          url: 'https://vegan.example.com/files/emp_1/captures/x/step-03-after.png',
+          kind: 'image',
+          bytes: 120_000,
+        },
+        { name: 'demo.webm', url: 'https://vegan.example.com/files/emp_1/captures/x/demo.webm', kind: 'video', bytes: 3_400_000 },
+      ],
+    })
+    const sent = lastRequest('POST', '/issues/12/comments').body.body as string
+    expect(sent).toBe(c.body)
+    expect(sent).toContain('**Before / after**')
+    expect(sent).toContain(
+      '- [step-03-after.png](https://vegan.example.com/files/emp_1/captures/x/step-03-after.png) (image, 117 KB)',
+    )
+    expect(sent).toContain('- [demo.webm](https://vegan.example.com/files/emp_1/captures/x/demo.webm) (video, 3.2 MB)')
+    expect(sent).toMatch(/GitHub can't take attachments from its API/)
+    await expect(commentWithLinks(integration.client, { repo, number: 12, body: 'x', files: [] })).rejects.toThrow(/empty/)
   })
 
   it('comment_pull_request comments in the conversation; reply_review_comment answers in a thread', async () => {

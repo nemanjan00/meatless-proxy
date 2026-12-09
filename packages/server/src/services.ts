@@ -1252,6 +1252,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         directory,
         records,
         files,
+        ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
         clock,
         logger,
         // Slack as a home: the Home tab, unfurls and the welcome (src/integrations/slack-home.ts).

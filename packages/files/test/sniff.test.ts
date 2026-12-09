@@ -34,6 +34,17 @@ describe('sniffFile', () => {
     })
     expect(sniffFile(enc('a\u0000b'), 'a.txt').text).toBe(false)
   })
+
+  it('finds videos by their container: WebM, MP4 and QuickTime; Matroska otherwise; AVIF and HEIF are no video', () => {
+    const ebml = (docType: string) => new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x84, ...enc(docType), 0, 0])
+    const ftyp = (brand: string) => new Uint8Array([0, 0, 0, 0x18, ...enc('ftyp'), ...enc(brand), 0, 0, 0, 0])
+    expect(sniffFile(ebml('webm'), 'x.txt')).toEqual({ mime: 'video/webm', kind: 'file', text: false })
+    expect(sniffFile(ebml('matroska'), 'x').mime).toBe('video/x-matroska')
+    expect(sniffFile(ftyp('isom'), 'x').mime).toBe('video/mp4')
+    expect(sniffFile(ftyp('qt  '), 'x').mime).toBe('video/quicktime')
+    expect(sniffFile(ftyp('avif'), 'x').mime).toBe('application/octet-stream')
+    expect(extensionFor('video/webm')).toBe('webm')
+  })
 })
 
 describe('mime helpers', () => {

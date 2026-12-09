@@ -17,6 +17,7 @@ import { defineInteractionKind, interactionStore, noteAnswerEvent, registerAskPo
 import { registerPersonalLinkPolicy } from './personal-links.ts'
 import { registerIntegrationPolicies } from './policies.ts'
 import type { ProvisioningOptions } from './provisioning.ts'
+import { githubCommentWithFilesHandler, gitlabCommentWithFilesHandler, gitlabUploadFileHandler } from './git-host-files.ts'
 import { slackGetFileHandler, slackUploadFileHandler } from './slack-files.ts'
 import { createSlackMembership, type SlackMembership } from './slack-members.ts'
 import { INTEGRATION_SPECS, integrationEffect, type IntegrationSpec } from './specs.ts'
@@ -91,6 +92,8 @@ export interface IntegrationsDeps {
    * reads a file's metadata and upload_file refuses.
    */
   files?: FilesService
+  /** The harness's public address (`PUBLIC_URL`): GitHub's comment_with_files links files on its Files page. */
+  publicUrl?: string
   /** The Home tab's and unfurls' content of an employee's Slack app (src/integrations/slack-home.ts). */
   slackSurfaces?: (employeeId: string | undefined) => SlackSurfaces | undefined
   /** After a Slack event of a person is stored: the welcome on their first message (src/integrations/slack-home.ts). */
@@ -219,6 +222,20 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
     }
     serverHandlers[`mcp.${specs.slack.name}.get_file`] = slackGetFileHandler(slackFileDeps)
     serverHandlers[`mcp.${specs.slack.name}.upload_file`] = slackUploadFileHandler(slackFileDeps)
+  }
+  // Files on merge requests (src/integrations/git-host-files.ts): GitLab uploads them, GitHub links them.
+  if (specs.gitlab && deps.files) {
+    const gl = { instanceFor: (employeeId: string) => instanceFor(specs.gitlab!, employeeId), files: deps.files, logger }
+    serverHandlers[`mcp.${specs.gitlab.name}.upload_file`] = gitlabUploadFileHandler(gl)
+    serverHandlers[`mcp.${specs.gitlab.name}.comment_with_files`] = gitlabCommentWithFilesHandler(gl)
+  }
+  if (specs.github && deps.files) {
+    serverHandlers[`mcp.${specs.github.name}.comment_with_files`] = githubCommentWithFilesHandler({
+      instanceFor: (employeeId: string) => instanceFor(specs.github!, employeeId),
+      files: deps.files,
+      logger,
+      ...(deps.publicUrl ? { publicUrl: deps.publicUrl } : {}),
+    })
   }
   if (specs.telegram) {
     // Telegram's read_messages reads the stored events (bots have no chat history); its files go through the employee's files.

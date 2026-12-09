@@ -1,4 +1,5 @@
 export * from './client.ts'
+export * from './file-links.ts'
 export * from './hooks.ts'
 export * from './integration.ts'
 export { createGithubMcpServer, LIMITS, SERVER_NAME, TOOL_NAMES } from './tools.ts'

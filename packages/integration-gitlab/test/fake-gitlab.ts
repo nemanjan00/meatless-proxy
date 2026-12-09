@@ -308,6 +308,8 @@ export function seed() {
     issues,
     notes,
     nextId: 10_000,
+    /** Files uploaded with POST /projects/:id/uploads. */
+    uploads: [] as { name: string; size: number }[],
   }
 }
 
@@ -340,7 +342,12 @@ export async function startFakeGitlab(opts: { prefix?: string } = {}): Promise<F
     const rawPath = url.pathname.slice(apiBase.length)
     const segments = rawPath.split('/').slice(1).map(decodeURIComponent)
     let body: any = null
-    if (raw) {
+    const multipart = /^multipart\/form-data/.test(String(req.headers['content-type'] ?? ''))
+    // An upload: the file part's name and size are enough here.
+    if (multipart) {
+      const name = /filename="([^"]*)"/.exec(raw)?.[1] ?? ''
+      body = { upload: { filename: name, size: Buffer.concat(chunks).length } }
+    } else if (raw) {
       try {
         body = JSON.parse(raw)
       } catch {
@@ -490,6 +497,22 @@ function route(s: FakeState, method: string, seg: string[], q: URLSearchParams, 
   const p = [s.project, ...s.otherProjects].find((x) => b === String(x.id) || b === x.path_with_namespace)
   if (!p) return notFound(res, '404 Project Not Found')
   if (method === 'GET' && !c) return send(res, 200, p)
+  // Uploads (docs.gitlab.com/api/project_markdown_uploads): images and videos come back as `![…](…)`, the rest as links.
+  if (method === 'POST' && c === 'uploads' && !d) {
+    const name = body?.upload?.filename
+    if (!name) return send(res, 400, { error: 'file is missing' })
+    const secret = `0123456789abcdef${String(s.nextId++)}`
+    const url = `/uploads/${secret}/${name}`
+    const shown = /\.(png|jpe?g|gif|webp|webm|mp4)$/i.test(name)
+    s.uploads.push({ name, size: body.upload.size })
+    return send(res, 201, {
+      id: s.nextId++,
+      alt: name.replace(/\.[^.]+$/, ''),
+      url,
+      full_path: `/-/project/${p.id}${url}`,
+      markdown: `${shown ? '!' : ''}[${name.replace(/\.[^.]+$/, '')}](${url})`,
+    })
+  }
   if (c === 'hooks') {
     if (s.tokens[token] !== 'maintainer') return send(res, 403, { message: '403 Forbidden' })
     return hooksRoute(s, p, method, d, q, body, res)

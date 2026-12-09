@@ -32,6 +32,8 @@ export const TOOL_NAMES = [
   'list_merge_requests',
   'merge_request_changes',
   'comment_merge_request',
+  'comment_with_files',
+  'upload_file',
   'reply_discussion',
   'pipeline_status',
   'job_log',
@@ -406,6 +408,39 @@ export function createGitlabMcpServer(api: GitlabClient): McpServer {
     'Post a comment (a note) on a merge request. To answer a review thread, use reply_discussion instead.',
     { project: projectArg, iid: iidArg('merge request'), body: z.string().min(1).describe('Markdown') },
     async ({ project, iid, body }) => f.note(await api.post(`${mrPath(project, iid)}/notes`, { body })),
+  )
+
+  // These two read the employee's own files, which this server doesn't have: the harness does them.
+  const harnessOnly = (name: string) => async () => {
+    throw new MpError(
+      'not_supported',
+      `${name} only works in the harness, which reads the files from the employee's files: this MCP server has no file store`,
+    )
+  }
+  tool(
+    'comment_with_files',
+    "Post a comment on a merge request (or an issue, on: 'issue') with files from your filesystem attached: screenshots and videos show inline (e.g. an env.capture's before/after pictures and demo.webm). files are paths in your filesystem (/captures/…, as fs.list shows; /files/… in an environment is the same), at most 10, 25 MB each; only your own files, never /shared. Check every picture with image.view first: captures come from dev environments and can show private data. Only a comment: nothing is merged or approved.",
+    {
+      project: projectArg,
+      iid: iidArg('merge request or issue'),
+      body: z.string().min(1).describe('Markdown, before the files'),
+      files: z
+        .array(z.string().min(1))
+        .min(1)
+        .max(10)
+        .describe('Paths in your filesystem, e.g. /captures/2026-12-09-login/step-03-after.png'),
+      on: z.enum(['merge_request', 'issue']).optional().describe('Default: merge_request'),
+    },
+    harnessOnly('comment_with_files'),
+  )
+  tool(
+    'upload_file',
+    "Upload one file from your filesystem to a project, for Markdown you write yourself (a merge request's description, a comment): returns { markdown, url }, e.g. ![after](/uploads/…/after.png). path is in your filesystem (your own files only, at most 25 MB). An upload is not a commit. To post pictures in a comment, comment_with_files does both.",
+    {
+      project: projectArg,
+      path: z.string().min(1).describe('The file in your filesystem, e.g. /captures/2026-12-09-login/demo.webm'),
+    },
+    harnessOnly('upload_file'),
   )
 
   tool(

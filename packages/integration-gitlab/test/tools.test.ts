@@ -1,7 +1,14 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createGitlabIntegration, type GitlabIntegration, TOOL_NAMES } from '../src/index.ts'
+import {
+  commentWithFiles,
+  createGitlabIntegration,
+  GITLAB_UPLOAD_MAX_BYTES,
+  type GitlabIntegration,
+  TOOL_NAMES,
+  uploadToProject,
+} from '../src/index.ts'
 import { type FakeGitlab, startFakeGitlab, TOKEN } from './fake-gitlab.ts'
 
 let fake: FakeGitlab
@@ -331,6 +338,56 @@ describe('merge requests', () => {
     const one = await ok('merge_request_changes', { project: 42, iid: 12, path: 'src/app.ts' })
     expect(one.files).toBe(1)
     expect(one.truncated).toBeUndefined()
+  })
+
+  it('comment_with_files and upload_file are the harness’s: called here, they say so and send nothing', async () => {
+    for (const [name, args] of [
+      ['comment_with_files', { project: 42, iid: 12, body: 'Before/after', files: ['/captures/a.png'] }],
+      ['upload_file', { project: 42, path: '/captures/a.png' }],
+    ] as const) {
+      const r = await call(name, args)
+      expect(r.isError).toBe(true)
+      expect(r.data.error).toMatch(/only works in the harness/)
+    }
+    expect(fake.requests.filter((r) => r.method === 'POST')).toEqual([])
+  })
+
+  it('uploads files and posts them in one comment, pictures and video inline; refuses empty, too many and too big', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+    const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 4, 5])
+    const r = await commentWithFiles(integration.client, {
+      project: 42,
+      iid: 12,
+      body: '**Before / after**',
+      files: [
+        { name: 'step-03-after.png', bytes: png, mime: 'image/png' },
+        { name: 'demo video.webm', bytes: webm, mime: 'video/webm' },
+      ],
+    })
+    expect(r.uploads.map((u) => u.markdown)).toEqual([
+      expect.stringMatching(/^!\[step-03-after\]\(\/uploads\/[0-9a-f]+\/step-03-after\.png\)$/),
+      expect.stringMatching(/^!\[demo_video\]\(\/uploads\/[0-9a-f]+\/demo_video\.webm\)$/),
+    ])
+    expect(r.uploads[0]!.fullUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/-\/project\/42\/uploads\//)
+    expect(fake.state.uploads).toEqual([
+      { name: 'step-03-after.png', size: expect.any(Number) },
+      { name: 'demo_video.webm', size: expect.any(Number) },
+    ])
+    expect(lastRequest('POST', '/uploads').headers['content-type']).toMatch(/^multipart\/form-data; boundary=/)
+    const note = lastRequest('POST', '/notes')
+    expect(note.path).toBe('/projects/42/merge_requests/12/notes')
+    expect(note.body.body).toBe(`**Before / after**\n\n${r.uploads[0]!.markdown}\n\n${r.uploads[1]!.markdown}\n`)
+    expect(r.note.id).toBeGreaterThan(0)
+
+    const posts = fake.requests.length
+    await expect(commentWithFiles(integration.client, { project: 42, iid: 12, body: 'x', files: [] })).rejects.toThrow(/empty/)
+    const eleven = Array.from({ length: 11 }, (_, i) => ({ name: `${i}.png`, bytes: png }))
+    await expect(commentWithFiles(integration.client, { project: 42, iid: 12, body: 'x', files: eleven })).rejects.toThrow(
+      /at most 10/,
+    )
+    const big = { name: 'big.webm', bytes: new Uint8Array(GITLAB_UPLOAD_MAX_BYTES + 1) }
+    await expect(uploadToProject(integration.client, 42, big)).rejects.toThrow(/limit/)
+    expect(fake.requests.length).toBe(posts)
   })
 
   it('comment_merge_request posts a note; reply_discussion answers a thread', async () => {

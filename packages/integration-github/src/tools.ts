@@ -32,6 +32,7 @@ export const TOOL_NAMES = [
   'list_pull_requests',
   'pull_request_changes',
   'comment_pull_request',
+  'comment_with_files',
   'reply_review_comment',
   'checks_status',
   'job_log',
@@ -547,6 +548,28 @@ export function createGithubMcpServer(api: GithubClient): McpServer {
     'Post a comment on a pull request (in its conversation). To answer a review comment on a line, use reply_review_comment instead.',
     { repo: repoArg, number: numberArg('pull request'), body: z.string().min(1).describe('Markdown') },
     async ({ repo, number, body }) => f.comment(await api.post(`${issuePath(repo, number)}/comments`, { body })),
+  )
+
+  tool(
+    'comment_with_files',
+    "Post a comment on a pull request (or an issue) that links files from your filesystem, e.g. an env.capture's before/after screenshots and demo.webm. GitHub has no API to attach files to a comment, so they stay in the harness and the comment links to them: reviewers open them signed in to the harness, so fs.share them with the reviewers (or say who to ask). files are paths in your filesystem (/captures/…; /files/… in an environment is the same), at most 10; only your own files. Check every picture with image.view first: captures come from dev environments and can show private data. Only a comment: nothing is merged, approved or committed.",
+    {
+      repo: repoArg,
+      number: numberArg('pull request or issue'),
+      body: z.string().min(1).describe('Markdown, before the links'),
+      files: z
+        .array(z.string().min(1))
+        .min(1)
+        .max(10)
+        .describe('Paths in your filesystem, e.g. /captures/2026-12-09-login/step-03-after.png'),
+    },
+    // It reads the employee's own files, which this server doesn't have: the harness does it.
+    async () => {
+      throw new MpError(
+        'not_supported',
+        "comment_with_files only works in the harness, which reads the files from the employee's files: this MCP server has no file store",
+      )
+    },
   )
 
   tool(
