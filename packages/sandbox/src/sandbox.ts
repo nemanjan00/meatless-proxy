@@ -201,6 +201,8 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
   const maxTimeoutMs = Math.max(1000, opts.maxTimeoutMs ?? MAX_TIMEOUT_MS)
   const boxes = new Map<string, BoxState>()
   const kernels = new Map<string, KernelState>()
+  /** Kernels stopped for being idle, by key, with when: the session's next cell says its variables are gone. */
+  const reaped = new Map<string, number>()
   const bySession = lockMap()
   const byEmployee = lockMap()
   const syncLock = lockMap()
@@ -330,7 +332,15 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
       notes.push(`the ${req.language} kernel had stopped, so a new one was started: variables from earlier cells are gone`)
       lost = true
       await killKernel(key)
+    } else if (reaped.has(key)) {
+      // Live, a model reused variables from cells half an hour earlier and got a bare NameError.
+      const minutes = Math.round(idleMs / 60_000)
+      notes.push(
+        `this session's ${req.language} kernel stopped after ${minutes} minutes without use, so this cell ran in a new one: variables, imports and functions from earlier cells are gone (files in /work/files are kept)`,
+      )
+      lost = true
     }
+    reaped.delete(key)
     const kernel = await Kernel.start(runtime, box.envId, req.language, { workdir: FILES_DIR, maxChars: maxOutput })
     kernels.set(key, { kernel, employeeId: box.employeeId, sessionId: req.sessionId, lastUsed: clock.now() })
     return { kernel, lost }
@@ -449,12 +459,15 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
 
     async reapIdle() {
       const now = clock.now()
+      // Forget idle stops a day old: a session back after that gets no note (its history says when it last ran).
+      for (const [key, at] of reaped) if (now - at > 24 * 60 * 60_000) reaped.delete(key)
       let k = 0
       let c = 0
       for (const [key, st] of [...kernels]) {
         const box = boxes.get(st.employeeId)
         if (now - st.lastUsed < idleMs || (box && box.busy > 0)) continue
         await bySession(st.sessionId, () => killKernel(key))
+        reaped.set(key, now)
         k++
       }
       for (const [employeeId, box] of [...boxes]) {

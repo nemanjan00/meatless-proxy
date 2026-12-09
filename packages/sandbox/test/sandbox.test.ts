@@ -225,8 +225,16 @@ describe('kernels', () => {
     expect(t.rt.running()).toBe(0)
     expect(t.rt.envs()).toHaveLength(0)
     expect(t.sandbox.hasSession('ses_1')).toBe(false)
-    expect((await t.run('typeof x')).result).toBe('"undefined"')
+    const after = await t.run('typeof x')
+    expect(after.result).toBe('"undefined"')
+    // The cell says why: the kernel stopped for being idle, and earlier variables are gone.
+    expect(after.state_lost).toBe(true)
+    expect(JSON.stringify(after)).toContain('stopped after 15 minutes without use')
     expect(t.rt.envs()).toHaveLength(1)
+    // Only once: the next cell runs in the same kernel, with no note.
+    const next = await t.run('1')
+    expect(next.state_lost).toBeUndefined()
+    expect(JSON.stringify(next)).not.toContain('without use')
   })
 
   it('reset a session and end it', async () => {
