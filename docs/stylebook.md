@@ -146,18 +146,63 @@ The app is dense, like Linear's app. The layout follows its patterns:
     Artifacts
   - **Workspace**: Usage, Docs, Settings
 - **Lists**, for sessions, projects, contacts and memories:
-  - rows 36 px high, 13 px text
+  - rows 36 px high, 13 px text (sessions: two lines, below)
   - a status icon, then the title in text secondary
   - metadata (links, avatars, timestamps) right-aligned in text tertiary
   - a hairline border between groups, not between rows
   - grouping and filters in a bar above the list
+- **Session rows** tell a story, so they are two lines (52 px): the status
+  icon and the title (medium, text secondary) with its loop and project
+  badges, then in `micro` text tertiary who asked whom and where ("Ana Novak
+  asked Billing Bot `hash` in Slack #billing", the place's icon in text
+  quaternary) and how it stands in plain words, the lead in text secondary
+  ("Done 2h ago — sent the report", "Waiting for review of …", "Failed —
+  couldn't reach Stripe"). On the right: forks and checklist counts, the
+  requester's 20 px picture with the employee's avatar over its corner (a
+  2 px ring in the background colour), and the time. The slug and tokens are
+  the time's tooltip. Grouped by day by default (In progress, Today,
+  Yesterday, Earlier, each header with a `calendar-days` icon, In progress
+  with the running icon). On a phone the second line may wrap to two.
 - **Detail view**, like a Linear issue: the document takes the main column
   (max 720 px, 15 px reading text). A right-hand **properties panel**
   (280 px) shows the record's fields (core and extension fields, from the
   schema) and its links, edited inline.
-- **Session view:** the history is a timeline of entries (messages, tool calls
-  collapsed to one line, summaries and pointers marked). The fork tree is in a
-  side panel, and threads and usage are in tabs. Slack, Telegram and harness
+- **Session view:** the page opens with a summary in words: the plain status
+  (`mini`, medium, in the status colour, after its icon), the title (title 3),
+  the avatar pair and "Ana Novak asked Billing Bot in #billing · 3h ago", the
+  request as a quote (a 2 px left border in border secondary, 14 px text
+  secondary, up to four lines), the last result or what went wrong in a
+  bordered box on bg level 1 (12 px radius), what it made as cards in a
+  two-column grid (merge requests, branches, files, conversations, then its
+  artifacts), and one `micro` line in text quaternary with the people
+  involved (overlapping 20 px pictures), how long it worked and its cost
+  (tokens on hover). Tabs use plain words with a tooltip each (History,
+  Preview, Versions, Related, Work log, Checklist, Conversations, Cost), and a
+  tab with nothing in it is hidden. The properties panel keeps what people
+  ask about (status, employee, asked by, where, checklist, started, last
+  change, environment, links, follows); the engineering facts (handle, run,
+  context, tokens, model, tools, default run, dates, session id, fork tree)
+  are under a **Details** collapsible at its end, closed, "for engineers" in
+  text quaternary.
+- **History** reads like a story by default. Tool calls and reasoning between
+  two messages fold into one step on the rail (a `wrench`, a spinner while a
+  call runs): "**Worked:** searched Slack ×2, read 2 files, ran code" in
+  `micro`, the step count and how long it took on the right (the time hidden
+  on a phone); it opens to every call as the technical view draws it. A
+  failed call shows under its step while folded, as a callout (red at 30 %
+  border, 5 % fill, 6 px radius): a `circle-alert`, what went wrong in words
+  ("Couldn't reach Stripe") and its error line, with **Show error** for the
+  raw output. Files a step made show under it (images previewed, up to
+  192 px high, the rest as file chips), unless a chat message already shows
+  them. The employee's words have its avatar on the rail; its answer, the last
+  words of a turn in which it posted no chat message, is in a box on the
+  accent tint with an indigo border at 30 % and an **Answer** label. System
+  entries are one folded line ("Instructions", "Note") with the text in text
+  quaternary. A gap of 30 minutes or more is a centred hairline with "2 hours
+  later · Dec 9, 14:05". **Show technical details** (a small switch at the
+  top right of the history, remembered per viewer in this browser) draws the
+  timeline as it is: every entry, tool calls on one line each, token counts
+  and raw labels. Slack, Telegram and harness
   chat messages in it are chat bubbles (14 px): a person's on the left on bg level 1 with
   their 24 px picture, the employee's on the right on the accent tint with a
   border of indigo at 30 %, each with a 12 px radius (4 px at the corner by

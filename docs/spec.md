@@ -5844,8 +5844,21 @@ first and says what it does; resuming doesn't ask.
   "Forwarded by @employee#router" or "From @employee#slug"; the dashboard
   assistant's question to an employee (`assistant.ask_employee`) is the
   assistant's message with the employee's answer under it.
-- **Sessions list.** Every session, in status tabs (All, Live, Ongoing, Done)
-  and grouped by status, employee or fork tree. A filter bar narrows it by
+- **Sessions list.** Every session, told in words a non-engineer follows: each
+  row says who asked which employee and where ("Ana Novak asked Billing Bot in
+  Slack #billing", "Billing Bot · on a schedule"; the place is the
+  session's `place`, else how it started), how it stands in plain words
+  ("Working on it", "Waiting for review of …", "Done 2h ago — sent the
+  report", "Failed — couldn't reach the backup host", from its status and
+  [outcome](#outcomes-and-who-asked)), the requester's and employee's
+  pictures and the last activity. In status tabs (All, Working, Waiting, Done,
+  Ongoing, each with a tooltip saying what's in it) and grouped by day (the
+  default: In progress first, whatever day it started, then Today, Yesterday,
+  Earlier), status, employee or fork tree. **Background sessions** (each
+  employee's intake and the ongoing context sessions) are hidden
+  (`background=hide`) unless **Show background sessions** is on
+  (`?background=1`), the Ongoing tab is open or the "started from" filter asks
+  for intakes. A filter bar narrows it by
   employee, project (sessions linked to it, except by a passing mention),
   requested by (the session's `requested_by` person, or whoever asked for one
   of its runs), started from (a chat thread, a procedure, a trigger or
@@ -5864,8 +5877,38 @@ first and says what it does; resuming doesn't ask.
   rows in depth order. Filters and sort live in the URL, so a filtered list can
   be shared, and "Clear filters" resets them. The server filters, sorts and
   pages (`GET /api/sessions`), so long lists stay fast: the page shows the count
-  and loads more on request. Each row shows the last activity (the exact time on
-  hover), the requester's avatar and the project.
+  and loads more on request. Each row shows the last activity (the exact time,
+  the `@employee#slug` and tokens on hover), the requester's avatar and the
+  project. A row's `place` is where the work came in, from the event that
+  started the session's first run (or, for work an intake or another session
+  handed over, the event that started that run): the system, and for Slack,
+  Telegram and harness chat the channel's name or that it's a DM. A harness
+  chat channel the viewer can't see keeps its system, not its name.
+- **Session page.** It opens with a summary in words: how it stands, the
+  title, who asked whom and where and when, the request as it was written
+  (the first message that came in), the last result or what went wrong, what
+  it made (merge requests, branches, files, its conversations and artifacts),
+  the people involved, how long the employee worked on it and what it cost.
+  Tabs are named in plain words (History, Preview, Versions, Related, Work
+  log, Checklist, Conversations, Cost; the URL keeps `history`, `branches`,
+  `tree`, `runs`, `threads`, `usage`) and empty ones are hidden. The
+  properties panel keeps status, employee, who asked, where, the checklist,
+  when it started and last changed, the environment, links and follows; the
+  engineering details (handle, run, context size, tokens, model, tools,
+  default run mode, dates, the session id and the fork tree) are under a
+  closed **Details** section.
+- **The history, folded.** By default the history reads like a story: the
+  employee's tool calls and reasoning between two messages are one step that
+  says what was done ("Worked: searched Slack ×2, read 2 files, ran code"),
+  which opens to every call as before; a failed call shows under its step as
+  a callout in words ("Couldn't reach Stripe" and the error's line, the raw
+  error one click away); files and images a step made are shown; system
+  entries are one folded line; a gap of 30 minutes or more is marked ("2
+  hours later"); the employee's answer to each request (its last words in a
+  turn where it posted no chat message) stands out. **Show technical
+  details** shows every entry as it is, with token counts per step and raw
+  labels; the choice is remembered per viewer in the browser. Nothing is
+  left out, only folded.
 - **Session trees.** Forks and loops are shown as a tree. You can navigate from
   a session to its parent, its children, and linked sessions, and see at a
   glance which branches are running, waiting, done or failed.
