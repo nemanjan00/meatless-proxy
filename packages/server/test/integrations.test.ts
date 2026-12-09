@@ -1089,10 +1089,10 @@ function integrationSuite(backend: Backend) {
 
     const r = await link('slack:C1/1700000009.000100', `sessionId=${session.id}`)
     expect(r.status).toBe(200)
-    // The conversation in Slack's web client, in the bot's workspace.
-    expect(r.body).toEqual({ url: 'https://app.slack.com/client/T0TEST0001/C1', permalink: true })
+    // The thread in Slack's web client, in the bot's workspace.
+    expect(r.body).toEqual({ url: 'https://app.slack.com/client/T0TEST0001/C1/thread/C1-1700000009.000100', permalink: true })
     expect((await link('slack:C404/1700000009.000200', `sessionId=${session.id}`)).body).toEqual({
-      url: 'https://app.slack.com/client/T0TEST0001/C404',
+      url: 'https://app.slack.com/client/T0TEST0001/C404/thread/C404-1700000009.000200',
       permalink: true,
     })
     expect(JSON.stringify(r.body)).not.toContain('xoxb')

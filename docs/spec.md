@@ -5921,13 +5921,17 @@ first and says what it does; resuming doesn't ask.
   log, Checklist, Conversations, Cost; the URL keeps `history`, `branches`,
   `tree`, `runs`, `threads`, `usage`) and empty ones are hidden. The
   properties panel keeps status, employee, who asked, where, the checklist,
-  when it started and last changed, the environment, links and follows; the
+  when it started and last changed, the environment, links and follows (one
+  row per DM or channel, with "N threads" that opens to each, active and newest
+  first: a DM follows one thread per top-level message); the
   engineering details (handle, run, context size, tokens, model, tools,
   default run mode, dates, the session id and the fork tree) are under a
   closed **Details** section.
 - **The history, folded.** By default the history reads like a story: the
   employee's tool calls and reasoning between two messages are one step that
-  says what was done ("Worked: searched Slack ×2, read 2 files, ran code"),
+  says what was done ("Worked: searched Slack ×2, read 2 files, ran code";
+  calls the model made by their provider names, `mcp__slack__search`, read as
+  `mcp.slack.search`, and its Slack posts show as its chat messages),
   which opens to every call as before; a failed call shows under its step as
   a callout in words ("Couldn't reach Stripe" and the error's line, the raw
   error one click away); files and images a step made are shown; system
@@ -6079,10 +6083,11 @@ in a new tab, without the opener. Unknown subjects stay plain text.
 - **Slack permalinks** come from `GET /api/subjects/permalink?subject=slack:<channel>/<ts>`
   with the `sessionId` (the subject must be one of its subscriptions) or the
   `eventId` (the event's subject) it belongs to, and that session's or event's
-  visibility. The link is the conversation in Slack's web client,
-  `https://app.slack.com/client/<team>/<channel>` (the workspace from the bot's
-  `auth.test`, asked once); Slack's own `archives/…` permalinks didn't open
-  reliably. Without a token, or when the workspace is unknown, it answers
+  visibility. The link is the conversation in Slack's web client with the thread
+  open, `https://app.slack.com/client/<team>/<channel>/thread/<channel>-<ts>` (the
+  workspace from the bot's `auth.test`, asked once; without a thread `ts`, the
+  conversation), so each thread of a DM links to itself; Slack's own
+  `archives/…` permalinks didn't open reliably. Without a token, or when the workspace is unknown, it answers
   `https://slack.com/app_redirect?channel=<C>`, which opens the channel. The UI
   asks only when a link is about to be used (hover, focus, press), once per
   subject; until then the link opens the channel. A thread in a DM or a group

@@ -143,8 +143,12 @@ function openLink(m: ChatMessage, ctx: ChatContext): string | undefined {
   if (m.link) return m.link
   if (m.platform === 'chat' && m.chat?.channelId && m.chat.threadId)
     return `/chat/${encodeURIComponent(m.chat.channelId)}/${encodeURIComponent(m.chat.threadId)}`
-  if (m.platform === 'slack' && ctx.slackTeamId && m.channel.id && /^[A-Z0-9]+$/.test(m.channel.id))
-    return `https://app.slack.com/client/${encodeURIComponent(ctx.slackTeamId)}/${m.channel.id}`
+  if (m.platform === 'slack' && ctx.slackTeamId && m.channel.id && /^[A-Z0-9]+$/.test(m.channel.id)) {
+    const base = `https://app.slack.com/client/${encodeURIComponent(ctx.slackTeamId)}/${m.channel.id}`
+    // The thread itself when the message is in one, else the message as the root of its own thread.
+    const root = m.inThread ? m.threadKey.split('/')[1] : m.ts
+    return root && /^\d+\.\d+$/.test(root) ? `${base}/thread/${m.channel.id}-${root}` : base
+  }
   return undefined
 }
 

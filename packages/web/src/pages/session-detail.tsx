@@ -95,6 +95,27 @@ const MODEL_SOURCE_LABEL: Record<SessionModelSource, string> = {
 }
 
 /** A session's title from its fork tree, by id. */
+
+/**
+ * A session's follows grouped by conversation: a Slack or Telegram channel's (or DM's) threads together, active
+ * ones first, newest first; anything else alone. A long DM follows one thread per top-level message, which would
+ * otherwise list the same "DM with …" dozens of times.
+ */
+export function followGroups<
+  T extends { id: string; createdAt: string; data: { active: boolean; subject: { system: string; ref: string } } },
+>(subs: T[]): T[][] {
+  const groups = new Map<string, T[]>()
+  const ordered = [...subs].sort(
+    (a, b) => Number(b.data.active) - Number(a.data.active) || b.createdAt.localeCompare(a.createdAt),
+  )
+  for (const sub of ordered) {
+    const { system, ref } = sub.data.subject
+    const key = system === 'slack' || system === 'telegram' ? `${system}:${ref.split('/')[0]}` : `${system}:${ref}:${sub.id}`
+    groups.set(key, [...(groups.get(key) ?? []), sub])
+  }
+  return [...groups.values()]
+}
+
 function findTitle(node: SessionTreeNode, id: string): string | undefined {
   if (node.id === id) return node.title
   for (const c of node.children) {
@@ -767,20 +788,38 @@ export function SessionDetailPage() {
             {(subs.data ?? []).length === 0 ? (
               <p className="text-fg-quaternary">Doesn’t follow any thread or issue.</p>
             ) : (
-              subs.data!.map((sub) => (
-                <div key={sub.id} className="flex h-7 items-center gap-2 px-1 text-mini">
-                  <span
-                    className={cn('size-1.5 rounded-full', sub.data.active ? 'bg-[var(--green)]' : 'bg-[var(--fg-quaternary)]')}
-                  />
-                  <SubjectLink subject={threadSubject(sub.data.subject, d.threads)} sessionId={id} />
-                  <span className="ml-auto shrink-0 text-tiny text-fg-quaternary" title={sub.data.subject.system}>
-                    {systemLabel(sub.data.subject.system)}
-                  </span>
-                  <span className="shrink-0 text-tiny text-fg-tertiary" title={subscriptionRole(sub.data.primary).explain}>
-                    {subscriptionRole(sub.data.primary).label}
-                  </span>
-                </div>
-              ))
+              followGroups(subs.data!).map((group) => {
+                const row = (sub: (typeof group)[number], extra?: React.ReactNode) => (
+                  <div key={sub.id} className="flex h-7 items-center gap-2 px-1 text-mini">
+                    <span
+                      className={cn('size-1.5 rounded-full', sub.data.active ? 'bg-[var(--green)]' : 'bg-[var(--fg-quaternary)]')}
+                    />
+                    <SubjectLink subject={threadSubject(sub.data.subject, d.threads)} sessionId={id} />
+                    {extra}
+                    <span className="ml-auto shrink-0 text-tiny text-fg-quaternary" title={sub.data.subject.system}>
+                      {systemLabel(sub.data.subject.system)}
+                    </span>
+                    <span className="shrink-0 text-tiny text-fg-tertiary" title={subscriptionRole(sub.data.primary).explain}>
+                      {subscriptionRole(sub.data.primary).label}
+                    </span>
+                  </div>
+                )
+                if (group.length === 1) return row(group[0]!)
+                // Many threads of one DM or channel (each top-level DM message is a thread): one row, opened on demand.
+                return (
+                  <Collapsible key={group[0]!.id} data-testid="follow-group">
+                    {row(
+                      group[0]!,
+                      <CollapsibleTrigger className="shrink-0 rounded px-1 text-tiny text-fg-tertiary hover:text-foreground">
+                        {group.length} threads
+                      </CollapsibleTrigger>,
+                    )}
+                    <CollapsibleContent className="ml-3 border-l pl-2">
+                      {group.slice(1).map((sub) => row(sub))}
+                    </CollapsibleContent>
+                  </Collapsible>
+                )
+              })
             )}
 
             <Collapsible className="mt-5 border-t pt-4" data-testid="session-details">

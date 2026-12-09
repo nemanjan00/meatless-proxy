@@ -107,8 +107,8 @@ export interface SlackIntegration extends Integration {
    */
   uploadFile(input: SlackUploadInput, opts?: { maxBytes?: number; signal?: AbortSignal }): Promise<SlackUploadResult>
   /**
-   * Where a message's conversation opens, for links in the UI: `https://app.slack.com/client/<team>/<channel>`
-   * (the workspace from auth.test). Throws when the workspace is unknown.
+   * Where a message's conversation opens, for links in the UI: `https://app.slack.com/client/<team>/<channel>`, with
+   * `/thread/<channel>-<ts>` for a thread (the workspace from auth.test). Throws when the workspace is unknown.
    */
   permalink(channel: string, ts: string): Promise<string>
   /** A channel's name without the `#` (`conversations.info`, cached), or undefined for DMs and failures. */
@@ -604,13 +604,15 @@ export function createSlackIntegration(opts: SlackIntegrationOptions): SlackInte
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     ...(apiHost ? { allowHost: (host: string) => host === apiHost } : {}),
   }
-  // The conversation in Slack's web client, app.slack.com/client/<team>/<channel>: it opens in the browser
-  // and the app alike. Slack's own permalinks (archives/…) didn't open reliably.
-  const permalink: SlackIntegration['permalink'] = async (channel) => {
+  // The conversation in Slack's web client, app.slack.com/client/<team>/<channel>, with the thread open when there is
+  // one (…/thread/<channel>-<ts>): it opens in the browser and the app alike. Slack's own permalinks (archives/…)
+  // didn't open reliably. Without the thread, every thread of a DM linked to the same place.
+  const permalink: SlackIntegration['permalink'] = async (channel, ts) => {
     const { teamId } = await ownIdentity()
     if (!teamId) throw new Error('slack: the workspace id is unknown (auth.test failed)')
     if (!/^[A-Z0-9]+$/.test(channel)) throw new Error(`slack: not a channel id: ${channel}`)
-    return `https://app.slack.com/client/${teamId}/${channel}`
+    const base = `https://app.slack.com/client/${teamId}/${channel}`
+    return ts && /^\d+\.\d+$/.test(ts) ? `${base}/thread/${channel}-${ts}` : base
   }
 
   // What searches read, shared by every connection to this instance (one bot token).

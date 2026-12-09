@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { App } from '../src/app.tsx'
 import { pairToolResults, Timeline } from '../src/components/history.tsx'
 import { planChat } from '../src/lib/chat-messages.ts'
+import { followGroups } from '../src/pages/session-detail.tsx'
 import { describeWork, errorLine, errorTitle, producedFiles, segmentHistory } from '../src/lib/history-steps.ts'
 import { groupSessions } from '../src/lib/session-list.ts'
 import { dayGroup, isBackground, statusSentence, statusText, wherePhrase } from '../src/lib/session-story.ts'
@@ -263,5 +264,28 @@ describe('the sessions list', () => {
     expect(titles()).toContain('Weekly payout report')
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show background sessions' }))
     await waitFor(() => expect(titles()).toContain('Billing intake'))
+  })
+})
+
+describe('follows grouped by conversation', () => {
+  const sub = (id: string, ref: string, active = true, createdAt = '2026-01-01T00:00:00.000Z', system = 'slack') => ({
+    id,
+    createdAt,
+    data: { active, subject: { system, ref } },
+  })
+
+  it("puts a DM's many threads in one group, active and newest first, and leaves other subjects alone", () => {
+    const groups = followGroups([
+      sub('s1', 'D0TEST0001/1.1', true, '2026-01-01T00:00:01.000Z'),
+      sub('s2', 'D0TEST0001/1.2', true, '2026-01-01T00:00:03.000Z'),
+      sub('s3', 'D0TEST0001/1.3', false, '2026-01-01T00:00:05.000Z'),
+      sub('s4', 'C0TEST0002/2.1'),
+      sub('s5', 'acme/app!12', true, '2026-01-01T00:00:00.000Z', 'gitlab'),
+      sub('s6', 'acme/app!13', true, '2026-01-01T00:00:00.000Z', 'gitlab'),
+    ])
+    const dm = groups.find((g) => g[0]!.data.subject.ref.startsWith('D0TEST0001'))!
+    expect(dm.map((s) => s.id)).toEqual(['s2', 's1', 's3'])
+    expect(groups).toHaveLength(4)
+    expect(groups.filter((g) => g[0]!.data.subject.system === 'gitlab')).toHaveLength(2)
   })
 })
