@@ -19,7 +19,7 @@ pushes to a protected branch, and secrets never reach the model.
 
 All from the web UI's mock mode, with made-up data.
 
-| Now: what every employee is doing | A session: a Slack DM and a channel thread, tool calls between |
+| Now: what every employee is doing | A session: who asked, where, what it did, and how it ended |
 |---|---|
 | ![Now](docs/images/now.webp) | ![Session](docs/images/session.webp) |
 | **Artifacts: a dashboard an employee published** | **Apps: small server apps, each at its own address** |
