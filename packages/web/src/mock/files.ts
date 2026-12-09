@@ -21,6 +21,9 @@ export function mockSniff(f: Pick<FileContent, 'path' | 'content' | 'encoding'>)
   if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { mime: 'image/jpeg' }
   if (b.length >= 12 && ascii(b, 0, 4) === 'RIFF' && ascii(b, 8, 4) === 'WEBP') return { mime: 'image/webp' }
   if (b.length >= 5 && ascii(b, 0, 5) === '%PDF-') return { mime: 'application/pdf' }
+  if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3)
+    return { mime: ascii(b, 0, Math.min(64, b.length)).includes('webm') ? 'video/webm' : 'video/x-matroska' }
+  if (b.length >= 12 && ascii(b, 4, 4) === 'ftyp') return { mime: 'video/mp4' }
   if (f.encoding === 'base64') return { mime: 'application/octet-stream' }
   if (/\.json$/i.test(f.path)) return { mime: 'application/json' }
   if (/\.svg$/i.test(f.path)) return { mime: 'image/svg+xml' }
@@ -28,11 +31,12 @@ export function mockSniff(f: Pick<FileContent, 'path' | 'content' | 'encoding'>)
   return { mime: 'text/plain' }
 }
 
-/** The mock's `fileUrl`: a data URL of the bytes (only images get their type; the rest are downloads). */
+/** The mock's `fileUrl`: a data URL of the bytes (only images and videos get their type; the rest are downloads). */
 export function mockFileUrl(f: FileContent | undefined): string {
   if (!f) return ''
   const { mime = 'application/octet-stream' } = mockSniff(f)
-  const type = mime.startsWith('image/') && mime !== 'image/svg+xml' ? mime : 'application/octet-stream'
+  const shown = (mime.startsWith('image/') && mime !== 'image/svg+xml') || mime === 'video/webm' || mime === 'video/mp4'
+  const type = shown ? mime : 'application/octet-stream'
   let bin = ''
   if (f.encoding !== 'base64') for (const x of new TextEncoder().encode(f.content)) bin += String.fromCharCode(x)
   const b64 = f.encoding === 'base64' ? f.content : btoa(bin)

@@ -72,6 +72,8 @@ function kindLabel(kind: PreviewKind, f: FileContent): string {
   switch (kind) {
     case 'image':
       return `${f.mime?.replace('image/', '').toUpperCase() ?? ext} image`
+    case 'video':
+      return `${f.mime === 'video/mp4' ? 'MP4' : 'WebM'} video`
     case 'pdf':
       return 'PDF document'
     case 'svg':
@@ -245,6 +247,7 @@ export function FileViewer({
       </div>
     )
   else if (kind === 'image') body = <ImageFile employeeId={employeeId} file={file} name={name} />
+  else if (kind === 'video') body = <VideoFile employeeId={employeeId} file={file} />
   else if (kind === 'pdf') body = <PdfFile file={file} name={name} />
   else if (kind === 'binary') body = <BinaryCard file={file} name={name} size={size} />
   else if (text !== null && part) {
@@ -412,6 +415,23 @@ function ImageFile({ employeeId, file, name }: { employeeId: string; file: FileC
         decoding="async"
         className="max-h-[70vh] max-w-full object-contain"
         data-testid="image-preview"
+      />
+    </div>
+  )
+}
+
+/** A WebM or MP4 (by its bytes), with the browser's own controls, streamed from the raw endpoint. */
+function VideoFile({ employeeId, file }: { employeeId: string; file: FileContent }) {
+  const api = useApi()
+  return (
+    <div className="flex justify-center rounded-xl border bg-level-1 p-4" data-testid="video-file">
+      {/* biome-ignore lint/a11y/useMediaCaption: a silent screen recording has nothing to caption */}
+      <video
+        src={api.fileUrl(employeeId, file.path, versionOpt(file.version))}
+        controls
+        preload="metadata"
+        className="max-h-[70vh] max-w-full rounded-lg"
+        data-testid="video-preview"
       />
     </div>
   )

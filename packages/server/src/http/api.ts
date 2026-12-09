@@ -5,7 +5,7 @@ import type { Checklist as DomainChecklist } from '@mp/checklists'
 import { ConflictError, DeniedError, NotFoundError, ValidationError, errorMessage, isMpError, type Json } from '@mp/core'
 import { invalidNetwork, projectRoleProblem } from '@mp/directory'
 import { invalidBranchPattern } from '@mp/git'
-import { downloadMime, sniffFile } from '@mp/files'
+import { downloadMime, isVideoMime, sniffFile } from '@mp/files'
 import type { MpEvent } from '@mp/events'
 import type { SlackIntegration } from '@mp/integration-slack'
 import type { SecretScope as DomainScope } from '@mp/secrets'
@@ -1388,9 +1388,10 @@ export function apiRoutes(deps: ApiDeps): Hono {
     return c.json((await employeeFiles(s, principalOf(c), employeeId).read(path)) satisfies Api.FileContent)
   })
 
-  // The bytes, for <img src> and downloads: the same read permissions as /content. The type comes from the
-  // bytes: PNG, JPEG, GIF and WebP are inline; everything else (SVG, HTML, PDF, text…) is an attachment, never
-  // with a type a browser would run or render. Cached by the file's version.
+  // The bytes, for <img src>, <video src> and downloads: the same read permissions as /content. The type comes from
+  // the bytes: PNG, JPEG, GIF and WebP images and WebM and MP4 videos are inline; everything else (SVG, HTML, PDF,
+  // text…) is an attachment, never with a type a browser would run or render. Cached by the file's version. A video
+  // can be asked for in ranges (`Range: bytes=a-b`), so players can seek.
   app.get('/api/files/:employeeId/raw', async (c) => {
     const path = requireString(c.req.query('path'), 'path')
     const employeeId = c.req.param('employeeId')
@@ -1398,7 +1399,8 @@ export function apiRoutes(deps: ApiDeps): Hono {
     const f = await employeeFiles(s, principalOf(c), employeeId).read(path)
     const bytes = bytesOf(f)
     const info = sniffFile(bytes, path)
-    const inline = info.kind === 'image' && c.req.query('download') !== '1'
+    const shown = info.kind === 'image' || isVideoMime(info.mime)
+    const inline = shown && c.req.query('download') !== '1'
     const etag = `"${f.version}"`
     const headers: Record<string, string> = {
       etag,
@@ -1409,13 +1411,33 @@ export function apiRoutes(deps: ApiDeps): Hono {
     }
     if (c.req.header('if-none-match') === etag) return new Response(null, { status: 304, headers })
     const name = path.slice(path.lastIndexOf('/') + 1) || 'file'
+    const type = shown ? info.mime : downloadMime(info.mime)
+    const disposition = contentDisposition(inline ? 'inline' : 'attachment', name)
+    const range = isVideoMime(info.mime) ? byteRange(c.req.header('range'), bytes.length) : null
+    if (range === 'unsatisfiable')
+      return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${bytes.length}` } })
+    if (range) {
+      const part = bytes.subarray(range.start, range.end + 1)
+      return new Response(part as Uint8Array<ArrayBuffer>, {
+        status: 206,
+        headers: {
+          ...headers,
+          'content-type': type,
+          'content-length': String(part.length),
+          'content-range': `bytes ${range.start}-${range.end}/${bytes.length}`,
+          'accept-ranges': 'bytes',
+          'content-disposition': disposition,
+        },
+      })
+    }
     return new Response(bytes as Uint8Array<ArrayBuffer>, {
       status: 200,
       headers: {
         ...headers,
-        'content-type': info.kind === 'image' ? info.mime : downloadMime(info.mime),
+        'content-type': type,
         'content-length': String(bytes.length),
-        'content-disposition': contentDisposition(inline ? 'inline' : 'attachment', name),
+        'content-disposition': disposition,
+        ...(isVideoMime(info.mime) ? { 'accept-ranges': 'bytes' } : {}),
       },
     })
   })
@@ -1567,4 +1589,22 @@ export function apiRoutes(deps: ApiDeps): Hono {
   })
 
   return app
+}
+
+/**
+ * One byte range of a `Range` header (`bytes=a-b`, `bytes=a-`, `bytes=-n`), within `size`: null for none or one this
+ * doesn't serve (several ranges, other units: the whole file then), `unsatisfiable` past the end.
+ */
+export function byteRange(header: string | undefined, size: number): { start: number; end: number } | 'unsatisfiable' | null {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header?.trim() ?? '')
+  if (!m || (!m[1] && !m[2])) return null
+  if (!m[1]) {
+    const n = Number(m[2])
+    if (!n) return 'unsatisfiable'
+    return { start: Math.max(0, size - n), end: size - 1 }
+  }
+  const start = Number(m[1])
+  const end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1
+  if (start >= size || end < start) return 'unsatisfiable'
+  return { start, end }
 }

@@ -208,6 +208,44 @@ describe('the history folded into steps', () => {
     expect(screen.getByTestId('time-gap')).toHaveTextContent('An hour later')
   })
 
+  it("previews a capture's screenshots and plays its video in the step", () => {
+    n = 0
+    const out = {
+      dir: '/captures/2026-12-09-login',
+      files: [
+        { path: '/captures/2026-12-09-login/step-01-end.png', kind: 'screenshot' },
+        { path: '/captures/2026-12-09-login/demo.webm', kind: 'video' },
+      ],
+    }
+    const entries = [
+      e('user', { text: 'Show me the new login page.' }, 1),
+      e('assistant', { text: null, toolCalls: [call('k', 'env.capture', { port: 5173, steps: [] })] }, 2, usage),
+      result('k', 'env.capture', out, 2),
+      e('assistant', { text: 'Here it is.' }, 3, usage),
+    ]
+    const items = pairToolResults(entries)
+    const work = segmentHistory(items, planChat(items)).find((s) => s.kind === 'work')!
+    if (work.kind !== 'work') throw new Error('not a step')
+    expect(producedFiles(work.calls)).toEqual([
+      { path: '/captures/2026-12-09-login/step-01-end.png', image: true },
+      { path: '/captures/2026-12-09-login/demo.webm', image: false, video: true },
+    ])
+    render(
+      <Timeline
+        entries={entries}
+        chatContext={{ employee: { id: 'emp_1', name: 'Billing Bot' }, fileUrl: (p) => `/files${p}` }}
+      />,
+    )
+    const step = screen.getByTestId('work-step')
+    expect(within(step).getByTestId('produced-preview').getAttribute('src')).toBe(
+      '/files/captures/2026-12-09-login/step-01-end.png',
+    )
+    const video = within(step).getByTestId('produced-video')
+    expect(video.tagName).toBe('VIDEO')
+    expect(video).toHaveAttribute('controls')
+    expect(video.getAttribute('src')).toBe('/files/captures/2026-12-09-login/demo.webm')
+  })
+
   it('shows everything as it is with technical details on', () => {
     render(<Timeline entries={history()} technical />)
     expect(screen.queryByTestId('work-step')).toBeNull()

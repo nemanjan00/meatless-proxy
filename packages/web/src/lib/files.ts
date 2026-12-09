@@ -78,16 +78,19 @@ export const isRelativeLink = (url: string) =>
 // ─── previews ───────────────────────────────────────────────────────────────
 
 /** How a file is shown. */
-export type PreviewKind = 'image' | 'pdf' | 'svg' | 'markdown' | 'csv' | 'tsv' | 'json' | 'code' | 'binary'
+export type PreviewKind = 'image' | 'video' | 'pdf' | 'svg' | 'markdown' | 'csv' | 'tsv' | 'json' | 'code' | 'binary'
 
 /** Types shown inline (by the bytes, as the server sniffs them). SVG is not one: it is a document that can carry scripts. */
 export const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+/** Videos played inline (by the bytes): an env.capture's demo.webm, an MP4. */
+export const VIDEO_MIMES = ['video/webm', 'video/mp4']
 
 /** The preview for a file: by its bytes first (images, PDF, binary), then by its name. */
 export function previewKind(f: Pick<FileContent, 'path' | 'encoding' | 'mime' | 'content'>): PreviewKind {
   const ext = extOf(f.path)
   if (f.encoding === 'base64') {
     if (f.mime && IMAGE_MIMES.includes(f.mime)) return 'image'
+    if (f.mime && VIDEO_MIMES.includes(f.mime)) return 'video'
     if (f.mime === 'application/pdf' || (!f.mime && ext === 'pdf' && f.content.startsWith('JVBER'))) return 'pdf'
     return 'binary'
   }

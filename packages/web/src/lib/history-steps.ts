@@ -238,16 +238,25 @@ export function outputOf(result?: ApiEntry): unknown {
 
 const FILE = /\.[a-z0-9]{1,6}$/i
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i
-const MAKES = /(write|upload|publish|export|save|render|screenshot|chart|code\.run|run_code|python)/i
+const VIDEO = /\.(webm|mp4)$/i
+const MAKES = /(write|upload|publish|export|save|render|screenshot|capture|chart|code\.run|run_code|python)/i
+
+/** A file a step made: images and videos are previewed. */
+export interface ProducedFile {
+  path: string
+  image: boolean
+  /** A WebM or MP4 (an env.capture's demo): shown as a player. */
+  video?: boolean
+}
 
 /** Files a step made: a written or uploaded file's path, and the `files` a call's result lists. */
-export function producedFiles(calls: WorkCall[]): { path: string; image: boolean }[] {
+export function producedFiles(calls: WorkCall[]): ProducedFile[] {
   const seen = new Set<string>()
-  const out: { path: string; image: boolean }[] = []
+  const out: ProducedFile[] = []
   const add = (p: unknown) => {
     if (typeof p !== 'string' || !p.startsWith('/') || !FILE.test(p) || seen.has(p)) return
     seen.add(p)
-    out.push({ path: p, image: IMAGE.test(p) })
+    out.push({ path: p, image: IMAGE.test(p), ...(VIDEO.test(p) ? { video: true } : {}) })
   }
   for (const c of calls) {
     if (failed(c.result)) continue

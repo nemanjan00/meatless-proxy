@@ -33,6 +33,7 @@ import {
   GAP_MS,
   gapPhrase,
   outputOf,
+  type ProducedFile,
   producedFiles,
   type Segment,
   segmentHistory,
@@ -590,16 +591,28 @@ function ErrorCallout({ call }: { call: WorkCall }) {
   )
 }
 
-/** Files a step made: images previewed, the rest as chips. */
-function ProducedFiles({ files, ctx }: { files: { path: string; image: boolean }[]; ctx: ChatContext }) {
+/** Files a step made: images and videos previewed, the rest as chips. */
+function ProducedFiles({ files, ctx }: { files: ProducedFile[]; ctx: ChatContext }) {
   const [broken, setBroken] = useState<Set<string>>(new Set())
   return (
     <div className="mt-1.5 flex flex-wrap gap-1.5" data-testid="produced-files">
       {files.map((f) => {
         const name = f.path.split('/').at(-1)!
         const src = f.image && !broken.has(f.path) ? ctx.fileUrl?.(f.path) : undefined
+        const video = f.video && !broken.has(f.path) ? ctx.fileUrl?.(f.path) : undefined
         return (
           <div key={f.path} className="flex max-w-full flex-col gap-1">
+            {video && (
+              // biome-ignore lint/a11y/useMediaCaption: a silent screen recording has nothing to caption
+              <video
+                src={video}
+                controls
+                preload="metadata"
+                className="max-h-64 max-w-full rounded-lg border bg-level-1"
+                onError={() => setBroken((b) => new Set(b).add(f.path))}
+                data-testid="produced-video"
+              />
+            )}
             {src && (
               <img
                 src={src}

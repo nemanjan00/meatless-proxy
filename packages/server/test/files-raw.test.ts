@@ -47,6 +47,19 @@ const PNG = Buffer.from([
   4,
 ])
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1])
+/** The start of a WebM: the EBML header with its DocType, then some bytes. */
+const WEBM = Buffer.from([
+  0x1a,
+  0x45,
+  0xdf,
+  0xa3,
+  0x9f,
+  0x42,
+  0x82,
+  0x84,
+  ...Buffer.from('webm'),
+  ...Array.from({ length: 20 }, (_, i) => i),
+])
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><circle r="4"/></svg>'
 
 const raw = (h: Record<string, string>, path: string, query = '', extra: Record<string, string> = {}) =>
@@ -72,6 +85,7 @@ beforeAll(async () => {
   // The name says image; the bytes are not one.
   await s.files.write(employeeId, '/pics/fake.png', Buffer.from('not an image').toString('base64'), b64)
   await s.files.write(employeeId, '/pics/icon.svg', SVG)
+  await s.files.write(employeeId, '/captures/demo.webm', WEBM.toString('base64'), b64)
   await s.files.write(employeeId, '/pics/page.html', '<script>alert(1)</script>')
   await s.files.write(employeeId, '/notes/a.md', '# A')
   await s.files.share(employeeId, '/pics', bobId, 'read')
@@ -112,6 +126,27 @@ describe('file bytes over the API', () => {
       expect(res.headers.get('content-security-policy')).toContain('sandbox')
     }
     expect((await bytes(await raw(admin, '/pics/icon.svg'))).toString()).toBe(SVG)
+  })
+
+  it('serves a WebM inline as a video, in ranges for seeking', async () => {
+    const res = await raw(admin, '/captures/demo.webm')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('video/webm')
+    expect(res.headers.get('content-disposition')).toMatch(/^inline; filename="demo.webm"/)
+    expect(res.headers.get('accept-ranges')).toBe('bytes')
+    expect(res.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox")
+    expect((await bytes(res)).equals(WEBM)).toBe(true)
+    const part = await raw(admin, '/captures/demo.webm', '', { range: 'bytes=4-11' })
+    expect(part.status).toBe(206)
+    expect(part.headers.get('content-range')).toBe(`bytes 4-11/${WEBM.length}`)
+    expect((await bytes(part)).equals(WEBM.subarray(4, 12))).toBe(true)
+    const tail = await raw(admin, '/captures/demo.webm', '', { range: 'bytes=-4' })
+    expect((await bytes(tail)).equals(WEBM.subarray(-4))).toBe(true)
+    const past = await raw(admin, '/captures/demo.webm', '', { range: `bytes=${WEBM.length}-` })
+    expect(past.status).toBe(416)
+    // Ranges are for videos only; an image comes whole.
+    expect((await raw(admin, '/pics/logo.png', '', { range: 'bytes=0-3' })).status).toBe(200)
+    expect((await raw(admin, '/captures/demo.webm', '&download=1')).headers.get('content-disposition')).toMatch(/^attachment/)
   })
 
   it('makes an image an attachment on request', async () => {

@@ -75,6 +75,20 @@ describe('image previews in files', () => {
     expect(screen.queryByTestId('code-view')).not.toBeInTheDocument()
   })
 
+  it('plays a WebM inline with controls, from the raw bytes', async () => {
+    const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d, 1, 2, 3])
+    const { api } = renderAt(`/files?employee=${EMP.billing}&path=/captures/demo.webm`, (db) =>
+      put(db, '/captures/demo.webm', webm),
+    )
+    const video = (await screen.findByTestId('video-preview')) as HTMLVideoElement
+    expect(video.tagName).toBe('VIDEO')
+    expect(video).toHaveAttribute('controls')
+    expect(video.src).toBe(api.fileUrl(EMP.billing, '/captures/demo.webm', { version: 3 }))
+    expect(video.src).toMatch(/^data:video\/webm;base64,/)
+    expect(screen.getByTestId('file-meta')).toHaveTextContent('WebM video')
+    expect(screen.queryByTestId('binary-file')).not.toBeInTheDocument()
+  })
+
   it('decides by the bytes: an image name with other bytes is a binary file', async () => {
     renderAt(`/files?employee=${EMP.billing}&path=/drafts/fake.png`, (db) =>
       put(db, '/drafts/fake.png', new Uint8Array([0, 1, 2, 0xff])),
