@@ -24,7 +24,7 @@
 export const FRAME_MARK = '\x1e'
 
 export const PYTHON_DRIVER = String.raw`
-import ast, asyncio, inspect, io, json, linecache, os, sys, threading, traceback
+import ast, asyncio, inspect, io, json, keyword, linecache, os, re, sys, threading, traceback
 
 TOKEN = sys.argv[1]
 MAX = int(sys.argv[2]) if len(sys.argv) > 2 else 20000
@@ -160,8 +160,19 @@ class _Namespace:
         # Only for names that aren't there: say so plainly, rather than "'_Tools' object has no attribute".
         if name.startswith('_'):
             raise AttributeError(name)
+        # A server or tool by its real name (getattr(tools, 'clients-db'), tools['clients-db']): the binding's
+        # identifier is that name with other characters as _ (clients_db), as in tools.search's call column.
+        alt = re.sub(r'[^A-Za-z0-9_]', '_', name) or '_'
+        if alt[0].isdigit():
+            alt = '_' + alt
+        if keyword.iskeyword(alt):
+            alt = alt + '_'
+        if alt != name and alt in vars(self):
+            return vars(self)[alt]
         path = '.'.join(['tools'] + self._path + [name])
         raise NoToolError("%s: no such tool here (not in this session's tools). tools.search('%s') lists what code can call" % (path, name))
+
+_Namespace.__getitem__ = lambda self, name: getattr(self, name)
 
 class _Tools(_Namespace):
     """The tools of this session, callable from code: tools.<namespace>.<tool>(arg=...). The value is the
@@ -357,6 +368,10 @@ export const NODE_TOOLS = String.raw`(function makeTools(list, call, ToolError) 
     return new Proxy(obj, {
       get(t, k, r) {
         if (typeof k !== 'string' || k in t || PASS.has(k) || k.startsWith('_') || k.startsWith('@@')) return Reflect.get(t, k, r)
+        // A server or tool by its real name (tools['clients-db']): its binding is the identifier (clients_db).
+        let alt = k.replace(/[^A-Za-z0-9_]/g, '_') || '_'
+        if (/^[0-9]/.test(alt)) alt = '_' + alt
+        if (alt !== k && alt in t) return Reflect.get(t, alt, r)
         throw new ToolError(['tools'].concat(path, k).join('.') + ": no such tool here (not in this session's tools). tools.search('" + k + "') lists what code can call")
       },
     })

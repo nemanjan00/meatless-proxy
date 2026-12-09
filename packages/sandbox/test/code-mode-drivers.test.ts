@@ -247,6 +247,7 @@ describe.skipIf(!PYTHON)('code mode in the Python driver', () => {
           "    out.append('missing: %s' % e)",
           "out.append(hasattr(tools.sessions, 'list'))",
           "out.append(getattr(tools, 'nowhere', 'default'))",
+          "out.append(getattr(tools, 'shop-db') is tools.shop_db and tools['shop-db'] is tools.shop_db and getattr(tools.mcp, 'shop-db') is tools.mcp.shop_db)",
           "out.append([t['tool'] for t in tools.search('')])",
           "out.append(tools.describe('sessions.finish').splitlines()[0])",
           'out',
@@ -259,7 +260,7 @@ describe.skipIf(!PYTHON)('code mode in the Python driver', () => {
     expect(f.error).toBeUndefined()
     expect(f.result).toContain(`refused: ${REFUSED}`)
     expect(f.result).toContain("missing: tools.sessions.list: no such tool here (not in this session's tools)")
-    expect(f.result).toContain("False, 'default'")
+    expect(f.result).toContain("False, 'default', True")
     expect(f.result).toContain("['mcp.shop_db.rows', 'directory.names', 'chat.post']")
     expect(f.result).toContain('tools.sessions.finish(*, output: str) -> Any')
     // Refused in the cell: nothing reached the harness.
@@ -367,6 +368,7 @@ describe('code mode in the Node driver', () => {
           'try { await tools.sessions.list({ limit: 100 }) } catch (e) { out.push(e.name + ": " + e.message) }',
           "out.push('list' in tools.sessions, typeof (await tools.directory), JSON.stringify(Object.keys(tools)))",
           "out.push(tools.search('').map((t) => t.tool).join(','))",
+          "out.push(tools['shop-db'] === tools.shop_db && tools.mcp['shop-db'] === tools.mcp.shop_db)",
           'console.log(JSON.stringify(out))',
         ].join('\n'),
         10_000,
@@ -380,6 +382,8 @@ describe('code mode in the Node driver', () => {
     expect(out[1]).toContain("ToolError: tools.sessions.list: no such tool here (not in this session's tools)")
     expect(out.slice(2, 5)).toEqual([false, 'object', '["shop_db","mcp","directory","chat","sessions"]'])
     expect(out[5]).toBe('mcp.shop_db.rows,directory.names,chat.post')
+    // A server by its real name (with a hyphen) reaches the same binding.
+    expect(out[6]).toBe(true)
     expect(calls).toHaveLength(0)
   })
 

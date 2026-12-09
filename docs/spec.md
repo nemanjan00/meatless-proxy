@@ -4553,7 +4553,9 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   `from_`); an MCP tool `mcp.<server>.<tool>` is `tools.<server>.<tool>`
   (or only `tools.mcp.<server>.<tool>` when the server's name is one of the
   harness's namespaces), and always also `tools.mcp.<server>.<tool>`, the form
-  its name suggests (`tools.search` results list it under `also`). The value is the tool's output, JSON text parsed;
+  its name suggests (`tools.search` results list it under `also`). A segment by
+  its real name reaches the same binding too (`getattr(tools, 'clients-db')`,
+  `tools['clients-db']`). The value is the tool's output, JSON text parsed;
   a failure raises `tools.ToolError` with the tool's error. Discovery inside
   code, not in the prompt: `tools.search(words)`, `tools.describe(name)`
   (the signature and description), and `tools.list()` / `tools.help()`.
