@@ -424,9 +424,21 @@ export function outputObject(output: unknown): Record<string, unknown> {
 
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1) || path
 
+/**
+ * A tool's harness name from the name the model called it by: models call tools by their provider names, where the
+ * dots are `__` (`mcp__slack__post_message` → `mcp.slack.post_message`, `git__read_file` → `git.read_file`). An MCP
+ * tool's own name may hold `__` too (`mcp__acme-crm__db__query` → `mcp.acme-crm.db__query`): only the server's is a dot.
+ */
+export function harnessToolName(name: string): string {
+  if (name.includes('.') || !name.includes('__')) return name
+  const parts = name.split('__')
+  if (parts[0] === 'mcp' && parts.length >= 3) return `mcp.${parts[1]}.${parts.slice(2).join('__')}`
+  return `${parts[0]}.${parts.slice(1).join('__')}`
+}
+
 /** Whether a call posts to chat (the tools `chatMessageFromCall` turns into messages). */
-export const isChatTool = (name: string) => {
-  const m = TOOL.exec(name)
+export const isChatTool = (raw: string) => {
+  const m = TOOL.exec(harnessToolName(raw))
   if (!m) return false
   return m[1] === 'slack' ? SLACK_POSTING.has(m[2]!) : TELEGRAM_POSTING.has(m[2]!)
 }
@@ -438,9 +450,10 @@ const TELEGRAM_POSTING = new Set(['send_message', 'reply', 'edit_message', 'uplo
  * tool call with its error), or arguments that don't read.
  */
 export function chatMessageFromCall(call: { name: string; arguments: string }, result?: ApiEntry): ChatMessage | null {
-  const m = TOOL.exec(call.name)
-  const harness = HARNESS_TOOL.exec(call.name)
-  if (!harness && (!m || !isChatTool(call.name))) return null
+  const name = harnessToolName(call.name)
+  const m = TOOL.exec(name)
+  const harness = HARNESS_TOOL.exec(name)
+  if (!harness && (!m || !isChatTool(name))) return null
   if (!result) return null
   if (result.kind === 'tool_result' && (result.content as unknown as ToolResultContent).isError) return null
   if (result.kind !== 'tool_result' && result.kind !== 'pointer') return null

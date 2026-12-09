@@ -2,7 +2,14 @@ import type { ApiEntry, Json } from '@mp/api'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { Timeline } from '../src/components/history.tsx'
-import { chatMessageFromCall, chatMessageFromEvent, parseEventHeader, planChat } from '../src/lib/chat-messages.ts'
+import {
+  chatMessageFromCall,
+  chatMessageFromEvent,
+  harnessToolName,
+  parseEventHeader,
+  planChat,
+} from '../src/lib/chat-messages.ts'
+import { describeWork } from '../src/lib/history-steps.ts'
 
 const HEAD = (type: string, subject: string) =>
   `[integration:slack ${type} slack:${subject}; from a person; Tue 2026-09-29 12:07 UTC]\n`
@@ -161,6 +168,19 @@ describe('outgoing messages from tool calls', () => {
     expect(m).toMatchObject({ direction: 'out', text: 'hi *all*', ts: '1.9', threadKey: 'slack:C0TEST/1.9', inThread: false })
   })
 
+  it('reads a call made under its provider name (mcp__slack__post_message), as the model names it', () => {
+    const m = chatMessageFromCall(
+      { name: 'mcp__slack__post_message', arguments: args({ channel: 'D0TEST', text: 'Both. Run it twice.' }) },
+      ok({ ts: '1.3' }),
+    )
+    expect(m).toMatchObject({ direction: 'out', text: 'Both. Run it twice.', channel: { label: 'DM', dm: true } })
+    expect(harnessToolName('mcp__slack__post_message')).toBe('mcp.slack.post_message')
+    expect(harnessToolName('git__read_file')).toBe('git.read_file')
+    expect(harnessToolName('mcp__acme-crm__db__query')).toBe('mcp.acme-crm.db__query')
+    expect(harnessToolName('mcp.slack.search')).toBe('mcp.slack.search')
+    expect(describeWork([{ name: 'mcp__slack__search' }, { name: 'git__read_file' }])).toBe('searched Slack, read a file')
+  })
+
   it('puts a reply in its thread, and a DM post in the DM', () => {
     expect(
       chatMessageFromCall(
@@ -317,7 +337,9 @@ describe('the conversation across a history', () => {
     render(<Timeline entries={[e]} chatContext={{ slackTeamId: 'T0TEST' }} />)
     expect(screen.getByTestId('chat-untrusted')).toBeTruthy()
     expect(screen.getByText('context only')).toBeTruthy()
-    expect(screen.getByTestId('chat-open').getAttribute('href')).toBe('https://app.slack.com/client/T0TEST/C0TEST')
+    expect(screen.getByTestId('chat-open').getAttribute('href')).toBe(
+      'https://app.slack.com/client/T0TEST/C0TEST/thread/C0TEST-3.1',
+    )
   })
 
   it('previews an uploaded image from the employee files, and uses the contact picture and name', () => {

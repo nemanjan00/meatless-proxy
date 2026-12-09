@@ -1,5 +1,5 @@
 import type { ApiEntry, AssistantContent, PointerContent, ToolResultContent } from '@mp/api'
-import type { ChatPlan } from '@/lib/chat-messages.ts'
+import { type ChatPlan, harnessToolName } from '@/lib/chat-messages.ts'
 
 /**
  * A session's history folded for people (the history's friendly view): the employee's tool calls between two
@@ -111,7 +111,7 @@ const NAMED: Record<string, string> = {
 
 /** The system a tool belongs to: `mcp.slack.search` → Slack, `billing.list_charges` → billing. */
 export function toolSystem(name: string): string {
-  const parts = name.split('.')
+  const parts = harnessToolName(name).split('.')
   const ns = (parts[0] === 'mcp' && parts.length > 2 ? parts[1] : parts.length > 1 ? parts[0] : '') ?? ''
   return NAMED[ns.toLowerCase()] ?? ns.replace(/[_-]/g, ' ').toLowerCase()
 }
@@ -127,7 +127,8 @@ export interface CallPhrase {
   system: string
 }
 
-export function callPhrase(name: string): CallPhrase {
+export function callPhrase(raw: string): CallPhrase {
+  const name = harnessToolName(raw)
   const n = name.toLowerCase()
   const action = n.split('.').at(-1) ?? n
   const sys = toolSystem(name)
