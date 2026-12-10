@@ -3129,7 +3129,12 @@ video, saved to the employee's files and posted on the merge request.
   screenshot) and how: the same steps on the base branch (a read-only copy,
   `repos: [{ project, ref }]`) and on the branch, before/after, checked for
   private data, then a comment. `create_merge_request` and
-  `create_pull_request` point to it too.
+  `create_pull_request` point to it too. Its sibling **Showing a structural
+  change** does the same for structure: [Projections](https://github.com/githubnext/projections)
+  diagrams (dependencies, public API, database schema, CI pipelines, services)
+  of the merge base against the branch, rendered to PNG in the environment
+  (the CLI checked against its release checksum, built-in projections only,
+  never `--trust`), checked with `image.view`, posted with `comment_with_files`.
 - **In the web UI** a step's screenshots show as pictures and `demo.webm`
   as a player in the session history, and in the Files page's preview.
 
@@ -3653,7 +3658,8 @@ artifact's database, seeded with `artifacts.data`); sharing where it was
 asked; a checklist before publishing; and a small example page. And
 **Showing a UI change**: before/after captures of a visible change with
 [`env.capture`](#capturing-a-ui-change), checked for private data, posted on
-the merge request.
+the merge request. And **Showing a structural change**: Projections diagrams of
+what a merge request does to the system's structure, posted the same way.
 
 ### Employee filesystem
 

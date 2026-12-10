@@ -1,6 +1,6 @@
 import { CAPTURE_LABEL, playEnvCaptures } from '@mp/screenshots'
 import { describe, expect, it } from 'vitest'
-import { BUILTIN_SKILLS, UI_CHANGE_SKILL } from '../src/builtin-skills.ts'
+import { BUILTIN_SKILLS, STRUCTURE_CHANGE_SKILL, UI_CHANGE_SKILL } from '../src/builtin-skills.ts'
 import { CODE_OWN_FILE_WRITES, codeAccess } from '../src/code-mode.ts'
 import { DEFAULT_TOOLSET } from '../src/toolsets.ts'
 import { stack } from './helpers.ts'
@@ -101,5 +101,27 @@ describe('the "Showing a UI change" skill', () => {
     for (const must of [/env\.capture/, /image\.view/, /comment_with_files/, /private\s+data/, /never\s+merge/])
       expect(UI_CHANGE_SKILL.body).toMatch(must)
     expect(UI_CHANGE_SKILL.whenToUse).toMatch(/demo/)
+  })
+})
+
+describe('the "Showing a structural change" skill', () => {
+  it('ships with the harness and says how: Projections of the merge base against the branch, checked, posted on the MR', () => {
+    expect(BUILTIN_SKILLS).toContain(STRUCTURE_CHANGE_SKILL)
+    const body = STRUCTURE_CHANGE_SKILL.body
+    for (const must of [
+      /projections compare origin\/<base>\.\.\.HEAD/,
+      /--png \/files\/projections\//,
+      /sha256sum --check/,
+      /image\.view/,
+      /comment_with_files/,
+      /never merge/,
+    ])
+      expect(body).toMatch(must)
+    // Repository code never runs: no --trust, and nothing is committed to the repository.
+    expect(body).toMatch(/Never pass --trust/)
+    expect(body).toMatch(/never commit it/)
+    expect(STRUCTURE_CHANGE_SKILL.whenToUse).toMatch(/schema/)
+    // Code spans render as code: the template keeps its backticks.
+    expect(body).toContain('`projections list`')
   })
 })

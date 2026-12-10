@@ -150,4 +150,73 @@ you were asked with the pictures and the video attached, plus one line on what i
 `,
 }
 
-export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [MINI_APPS_SKILL, UI_CHANGE_SKILL]
+export const STRUCTURE_CHANGE_SKILL: BuiltinSkill = {
+  name: 'Showing a structural change',
+  description:
+    'How to show reviewers what a change does to a system’s structure (dependencies, API, database schema, CI pipeline, service wiring) without reading the code: Projections diagrams of the base branch against yours, posted on the merge request.',
+  whenToUse:
+    'When a merge request changes how a system fits together (modules and their dependencies, a public API, a database schema or migration, CI workflows, services or infrastructure), and when someone asks what a change does to the architecture.',
+  body: `# Showing a structural change
+
+There is more code than anyone can read line by line. Reviewers still need to know what a change does to the system:
+which modules depend on what now, which API calls break, which tables gain a column, which CI job runs after which.
+[Projections](https://github.com/githubnext/projections) (GitHub Next, MIT, an early prototype) draws that: it
+extracts a structure from the code at two revisions and renders the difference. Attach those pictures to your merge
+request, next to a sentence on what to look at.
+
+## Set up (once per environment)
+
+1. env.up with your checkout (it needs the git history of both branches: your branch's checkout has it; fetch the
+   base branch with git.fetch if it's missing).
+2. Install the CLI if \`projections --version\` prints nothing: the static Linux build from the latest release,
+   checked against its .sha256:
+   \`\`\`sh
+   cd /tmp && base=https://github.com/githubnext/projections/releases/latest/download
+   curl -fsSLO $base/gh-projections-linux-amd64 -fsSLO $base/gh-projections-linux-amd64.sha256
+   sha256sum --check gh-projections-linux-amd64.sha256 && install -m 755 gh-projections-linux-amd64 /tmp/projections
+   \`\`\`
+   (arm64 machines: gh-projections-linux-arm64). Install it outside the repository and never commit it.
+3. Pictures need a headless browser. If \`--png\` says there is none, install Chromium in the environment (e.g.
+   \`npx -y playwright install --with-deps chromium\`), or restart it with an image that has one.
+
+## Pick what to show
+
+- \`projections list\` shows the projections the repository defines. None? \`projections explore --list\` proposes
+  built-in ones that fit (dependencies per language, TypeScript public API, database schema, CI pipelines, …). Use
+  them as they are; don't adopt or commit definitions to the repository unless someone asked for that.
+- \`projections compare origin/<base>...HEAD --all --json\` (three dots: from the merge base, like the merge request)
+  says which projections your change moved. Show the one to three that changed and matter; skip noise (a lockfile's
+  version bumps).
+- Never pass --trust: it runs code from the repository (custom extractors). Built-in projections need no trust. If
+  the useful projection needs it, say so on the merge request instead of running it.
+
+## Render
+
+\`\`\`sh
+mkdir -p /files/projections/<mr-or-branch>
+projections compare origin/<base>...HEAD -p <id> --png /files/projections/<mr-or-branch>/<id>.png --theme light --scale 2
+\`\`\`
+--mode side-by-side for a before/after pair; the default is the renderer's own diff view. /files is your filesystem,
+so the pictures are your files at /projections/…. The text output of compare is a good summary to quote: "OrderService
+removed; CheckoutService and OrderQueries added; 4 breaking API changes".
+
+## Check before posting
+
+Open every picture with image.view: it must be readable (not empty, not a sign of a failed render) and show nothing
+private. Structure diagrams rarely hold data, but a schema or a config one can name things that aren't for everyone.
+
+## Post
+
+- GitLab: mcp.gitlab.comment_with_files { project, iid, body, files }: a short body (what moved, what to look at, and
+  that the picture is generated from the code), then the pictures.
+  e.g. body "**Structure**: checkout no longer goes through OrderService: CheckoutService and OrderQueries replace it.
+  The diagram is drawn from the code of both branches."
+- GitHub: mcp.github.comment_with_files links them in the harness; fs.share them with the reviewers.
+- Combine with **Showing a UI change** when a change does both.
+
+Only comments: you never merge, approve or deploy. If Projections can't run (no release for the platform, no
+network, the projection fails), say so in one line and describe the structural change in words instead.
+`,
+}
+
+export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [MINI_APPS_SKILL, UI_CHANGE_SKILL, STRUCTURE_CHANGE_SKILL]
