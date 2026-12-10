@@ -6,6 +6,7 @@ import type { Actor, Entry, Ref } from '@mp/store'
 import type { EffectClass, ToolContext, ToolRegistry, ToolResult } from '@mp/tools'
 import { checkForkLimits } from '@mp/usage'
 import { employeePrompt } from './prompt.ts'
+import { channelSkillsEntry, placeLabeler, placesOfSession } from './channel-skills.ts'
 import { projectsEntry } from './projects-entry.ts'
 import { requesterEntry } from './requester-entry.ts'
 import type { StdlibDeps } from './types.ts'
@@ -166,6 +167,8 @@ export interface Kit {
   promptFor(employeeId: string, projectIds?: string[]): Promise<string>
   /** Projects linked to a session, then the ones its employee works on. */
   projectsOf(session: Session): Promise<string[]>
+  /** The conversation places a session works in (`slack:<channel id>`…), for channel skills; see channel-skills.ts. */
+  placesOf(session: Session): Promise<string[]>
   contactsOf(session: Session): Promise<string[]>
   /** Where to fork "at the current point": the run's tip, minus the assistant message that made this call. */
   currentPoint(ctx: ToolContext): Promise<string | null>
@@ -337,6 +340,21 @@ export function createKit(registry: ToolRegistry, deps: StdlibDeps): Kit {
 
   const assignedProjects = (employee: Employee) => assignedProjectsOf(deps, employee)
 
+  /** The channel skills entry for a session's new run, or null (none there, unchanged, or they couldn't be read). */
+  const startChannelSkills = async (target: Session) => {
+    try {
+      const places = await placesOfSession(deps, target)
+      if (!places.length) return null
+      return await channelSkillsEntry({ ...deps, label: placeLabeler(deps) }, target.id, {
+        places,
+        projectIds: await kit.projectsOf(target),
+      })
+    } catch (err) {
+      deps.logger.warn('could not add the channel skills to a run', { sessionId: target.id, err: String(err) })
+      return null
+    }
+  }
+
   const kit: Kit = {
     deps,
     registry,
@@ -407,6 +425,8 @@ export function createKit(registry: ToolRegistry, deps: StdlibDeps): Kit {
       const emp = await directory.employees.get(session.data.employeeId)
       return [...new Set([...linked.map((l) => l.record.id), ...(emp ? await assignedProjects(emp) : [])])]
     },
+
+    placesOf: (session) => placesOfSession(deps, session),
 
     async contactsOf(session) {
       const linked = await records.linked({ kind: 'session', id: session.id }, { direction: 'out', kind: 'contact' })
@@ -480,8 +500,11 @@ export function createKit(registry: ToolRegistry, deps: StdlibDeps): Kit {
       const projects = o.type === 'loop' ? null : await projectsEntry(deps, target.data.employeeId, sessionId)
       // Who asked and how to work with them, once per person per session (unless their contact changed).
       const requester = o.type === 'loop' || !ctx.requesterId ? null : await requesterEntry(deps, ctx.requesterId, sessionId)
+      // The skills of the channel it works in (the subject it was just handed, or its parent's), once until they change.
+      const channel = o.type === 'loop' ? null : await startChannelSkills(target)
       const input = [
         ...(projects ? [projects] : []),
+        ...(channel ? [channel] : []),
         ...(requester ? [requester] : []),
         ...(origin ? [{ kind: 'event' as const, content: origin.entry, meta: { origin: true } }] : []),
         ...(o.instruction ? [{ kind: 'user' as const, content: { text: o.instruction } }] : []),

@@ -1,5 +1,5 @@
 import { DeniedError, type Json, ValidationError } from '@mp/core'
-import { formatSourceRef, parseSourceRef } from '@mp/skills'
+import { formatSourceRef, parseSkillPlace, parseSourceRef } from '@mp/skills'
 import type { ToolContext } from '@mp/tools'
 import { Roles, fail, line, ok, str, type Kit } from '../kit.ts'
 import {
@@ -44,7 +44,7 @@ export function registerSkillSourceTools(kit: Kit): void {
 
   /** Installed skills by `repo:path`, with their scope. */
   const installed = async () => {
-    const out = new Map<string, { name: string; scope: { type: string; projectId?: string } }[]>()
+    const out = new Map<string, { name: string; scope: { type: string; projectId?: string; place?: string } }[]>()
     for (const k of await skills.list()) {
       const src = k.data.source
       if (!src) continue
@@ -97,13 +97,23 @@ export function registerSkillSourceTools(kit: Kit): void {
     {
       name: 'skills.propose_install',
       description:
-        'Propose installing a public skill (an id from skills.search_public, owner/repo/path or a GitHub folder URL) for an admin to approve, for the person who asked. Company-wide by default, or for one project. Say why. Its decision comes back to this session. With pack: true, a folder holding several skills and the folders they share (templates…) is proposed as one pack, so links between them keep working.',
+        'Propose installing a public skill (an id from skills.search_public, owner/repo/path or a GitHub folder URL) for an admin to approve, for the person who asked. Company-wide by default, for one project, or for one channel (channel: "here" for the channel this work is in, or slack:<channel id>, telegram:<chat id>, chat:<channel id>): a channel skill is offered only in work in that channel, and replaces a skill of the same name there. Say why. Its decision comes back to this session. With pack: true, a folder holding several skills and the folders they share (templates…) is proposed as one pack, so links between them keep working. For a channel, alwaysApply makes one skill the channel\'s entry point, its instructions given to every run there: true for a single skill, or the name of one skill of the pack (e.g. its orchestrator).',
       effect: 'idempotent',
       params: {
         properties: {
           skill: { type: 'string', description: 'The skill: an id from skills.search_public, owner/repo/path, or a GitHub URL.' },
           pack: { type: 'boolean', description: 'Install the whole folder as a pack (every skill under it).' },
           project: { type: 'string', description: 'A project id, to install it for that project only.' },
+          channel: {
+            type: 'string',
+            description:
+              'To install it for one channel only: "here" (the channel this work is in), or slack:<channel id>, telegram:<chat id>, chat:<channel id>.',
+          },
+          alwaysApply: {
+            type: ['boolean', 'string'],
+            description:
+              'With channel: apply it always there (true), or for a pack the name of the skill to apply always (its entry point).',
+          },
           reason: { type: 'string', description: 'Why it helps, in plain words, for the admin.' },
         },
         required: ['skill', 'reason'],
@@ -115,6 +125,21 @@ export function registerSkillSourceTools(kit: Kit): void {
       const ref = parseSourceRef(str(a.skill) ?? '')
       const project = str(a.project)?.trim()
       if (project && !(await directory.projects.get(project))) throw new ValidationError(`project ${project} not found`)
+      const channelArg = str(a.channel)?.trim()
+      if (project && channelArg) throw new ValidationError('a skill is for a project or for a channel, not both')
+      let place: string | undefined
+      if (channelArg === 'here') {
+        const places = await kit.placesOf(await kit.ownSession(undefined, ctx))
+        place = places[0]
+        if (!place)
+          return fail(
+            'this work is in no channel (no Slack, Telegram or harness chat thread): name the channel as slack:<channel id>',
+          )
+      } else if (channelArg) {
+        if (!parseSkillPlace(channelArg))
+          throw new ValidationError('channel is "here", slack:<channel id>, telegram:<chat id> or chat:<channel id>')
+        place = channelArg
+      }
       const pack = a.pack === true
       const where = { repo: ref.repo, ...(ref.ref ? { ref: ref.ref } : {}), path: ref.path ?? '' }
       const fetched = pack
@@ -126,11 +151,21 @@ export function registerSkillSourceTools(kit: Kit): void {
             description: line(`A pack of ${p.skills.length} skills: ${p.skills.map((k) => k.name).join(', ')}`, 400),
             url: p.url,
             files: p.files,
+            skillNames: p.skills.map((k) => k.name),
           }))
         : await deps.skillSources.fetch(where)
-      const scope = project ? { type: 'project' as const, projectId: project } : { type: 'company' as const }
-      const same = (s: { type: string; projectId?: string }) =>
-        s.type === scope.type && s.projectId === (scope as { projectId?: string }).projectId
+      const entry = typeof a.alwaysApply === 'string' ? a.alwaysApply.trim() : ''
+      if (entry && 'skillNames' in fetched && !fetched.skillNames.some((n) => n.toLowerCase() === entry.toLowerCase()))
+        return fail(`the pack has no skill ${entry}: its skills are ${fetched.skillNames.join(', ')}`)
+      const scope = place
+        ? { type: 'channel' as const, place }
+        : project
+          ? { type: 'project' as const, projectId: project }
+          : { type: 'company' as const }
+      const same = (s: { type: string; projectId?: string; place?: string }) =>
+        s.type === scope.type &&
+        s.projectId === (scope as { projectId?: string }).projectId &&
+        s.place === (scope as { place?: string }).place
       const already = (await installed())
         .get(pack ? `${fetched.repo}:pack:${fetched.path}` : `${fetched.repo}:${fetched.path}`)
         ?.find((i) => same(i.scope))
@@ -144,6 +179,9 @@ export function registerSkillSourceTools(kit: Kit): void {
         description: fetched.description,
         reason: str(a.reason),
         ...(pack ? { pack: true } : {}),
+        ...(a.alwaysApply === true || (typeof a.alwaysApply === 'string' && a.alwaysApply.trim())
+          ? { alwaysApply: a.alwaysApply }
+          : {}),
       })
       // One pending proposal per skill and scope: asking again returns it.
       const pending = (

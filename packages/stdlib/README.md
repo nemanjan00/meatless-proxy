@@ -29,6 +29,14 @@ table), [docs/employee.md](../../docs/employee.md) (the rules in the prompt),
   older ones are compared with the procedure's revisions) and `start(procedureId, { work?, requesterId?, actor })`
   (Run now: a fork, the checklist, links, a queued `manual` run). `procedures.run` uses `ensure`, and refuses an
   archived procedure. The server keeps one as `services.procedureContexts`.
+- Channel skills (`channel-skills.ts`, docs/spec.md "Channel skills"): `placeOfSubject` / `placeOfEvent` (the channel
+  part: `slack:<channel>`, `telegram:<chat>`, `chat:<channel>` for a harness thread), `placesOfSession` (its
+  subscriptions, the places noted in `meta.channelPlaces` by `rememberPlaces`, then its fork ancestors'), `kit.placesOf`.
+  `skills.list` and `skills.load` resolve with them (`for: #name` on a channel's). `channelSkillsEntry(deps, sessionId,
+  { places, projectIds })`: the `system` entry listing the channel's skills with the always-applied instructions (meta
+  `channelSkillsEntry`), null when the session's last one says the same (or there are none and never were); `kit.startRun`
+  adds it to new sessions' runs, the server to router-started runs. `routerChannelSkillsEntry(deps, place)`: names and
+  descriptions only, for a router run. `skills.propose_install` takes `channel` (`here` or a place) and `alwaysApply`.
 - "Your projects" (`projects-entry.ts`): `currentProjects(directory, employeeId)`
   (the projects its AI contact is linked to: name, id, roles owner first,
   repository URLs, owner or `you`, who to ask, a one-line description), `projectsText(lines)`

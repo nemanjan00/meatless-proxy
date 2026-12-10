@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto'
+import { parseSkillPlace } from '@mp/api'
 import { ConflictError, NotFoundError, ValidationError, type KindSchema } from '@mp/core'
 import type { Records } from '@mp/records'
 import type { Actor, StoredRecord } from '@mp/store'
+
+export { parseSkillPlace }
 
 /** `Omit` that keeps known keys of types with an index signature. */
 type Without<T, K extends PropertyKey> = { [P in keyof T as P extends K ? never : P]: T[P] }
@@ -9,7 +12,8 @@ type Without<T, K extends PropertyKey> = { [P in keyof T as P extends K ? never 
 export const skillSchema: KindSchema = {
   kind: 'skill',
   prefix: 'skl',
-  description: 'A packaged playbook: instructions for doing one kind of work well, company-wide or for one project.',
+  description:
+    'A packaged playbook: instructions for doing one kind of work well, company-wide, for one project or for one channel.',
   titleField: 'name',
   core: [
     { name: 'name', type: 'string', required: true },
@@ -21,8 +25,13 @@ export const skillSchema: KindSchema = {
       type: 'object',
       required: true,
       fields: [
-        { name: 'type', type: 'enum', values: ['company', 'project'], required: true },
+        { name: 'type', type: 'enum', values: ['company', 'project', 'channel'], required: true },
         { name: 'projectId', type: 'ref', ref: 'project' },
+        {
+          name: 'place',
+          type: 'string',
+          description: 'For a channel: slack:<channel id>, telegram:<chat id> or chat:<harness channel id>.',
+        },
       ],
     },
     {
@@ -48,6 +57,13 @@ export const skillSchema: KindSchema = {
         { name: 'id', type: 'ref', ref: 'skill_pack', required: true },
         { name: 'dir', type: 'string', required: true },
       ],
+    },
+    {
+      name: 'apply',
+      type: 'enum',
+      values: ['offered', 'always'],
+      description:
+        'For a channel skill: always gives its instructions to every run working in that channel; offered (default) lists it.',
     },
     { name: 'enabled', type: 'boolean', description: 'False switches it off: no session sees or loads it. Default true.' },
     {
@@ -76,8 +92,13 @@ export const skillPackSchema: KindSchema = {
       type: 'object',
       required: true,
       fields: [
-        { name: 'type', type: 'enum', values: ['company', 'project'], required: true },
+        { name: 'type', type: 'enum', values: ['company', 'project', 'channel'], required: true },
         { name: 'projectId', type: 'ref', ref: 'project' },
+        {
+          name: 'place',
+          type: 'string',
+          description: 'For a channel: slack:<channel id>, telegram:<chat id> or chat:<harness channel id>.',
+        },
       ],
     },
     {
@@ -97,10 +118,19 @@ export const skillPackSchema: KindSchema = {
   ],
 }
 
+/**
+ * Where a skill applies: everywhere (`company`), in work on one project, or in work in one conversation place
+ * (`channel`, with `place` the channel part of the subjects there: `slack:<channel id>`, `telegram:<chat id>`,
+ * `chat:<harness channel id>`).
+ */
 export interface SkillScope {
-  type: 'company' | 'project'
+  type: 'company' | 'project' | 'channel'
   projectId?: string
+  place?: string
 }
+
+/** How a channel skill reaches sessions there: listed (`offered`, default), or its instructions given up front. */
+export type SkillApply = 'offered' | 'always'
 
 /**
  * A file of a skill, at a path relative to its folder: text kept inline (`content`, what people write on the
@@ -186,6 +216,8 @@ export interface SkillData extends Record<string, unknown> {
   whenToUse?: string
   body: string
   scope: SkillScope
+  /** For a channel skill only: `always` puts its instructions in every run working in the channel. Default offered. */
+  apply?: SkillApply
   files?: SkillFile[]
   /** False: switched off (not listed or loaded anywhere). Default true. */
   enabled?: boolean
@@ -205,7 +237,9 @@ export interface SkillSummary {
   whenToUse?: string
   version: number
   scope: SkillScope
-  /** The company skill this project skill overrides, if any. */
+  /** A channel skill applied always there. */
+  apply?: SkillApply
+  /** The skill of the same name this one replaces here (a company one for a project skill; either for a channel skill). */
   overrides?: string
   /** Installed from a public source: external content, not the company's own. */
   external?: boolean
@@ -221,9 +255,11 @@ export interface LoadedSkill {
   source?: SkillSource
 }
 
-/** Where a session is: its projects decide which project skills it sees. */
+/** Where a session is: its projects decide which project skills it sees, its places which channel skills. */
 export interface SkillContext {
   projectIds?: string[]
+  /** The conversation places it works in (`slack:<channel id>`…), the first one winning a name between them. */
+  places?: string[]
 }
 
 export interface SkillsService {
@@ -231,11 +267,11 @@ export interface SkillsService {
   create(data: Without<SkillData, 'scope'> & { scope?: SkillScope }, opts?: { actor?: Actor }): Promise<Skill>
   update(id: string, patch: Partial<SkillData>, opts?: { actor?: Actor; expectedVersion?: number }): Promise<Skill>
   get(id: string): Promise<Skill | null>
-  /** All skills, or only company skills (`{ type: 'company' }`) or one project's. */
+  /** All skills, or only company skills (`{ type: 'company' }`), one project's or one channel's (`{ type: 'channel', place }`). */
   list(filter?: { scope?: SkillScope }): Promise<Skill[]>
   /**
-   * Company skills plus the skills of `projectIds`, one per name. A project
-   * skill overrides a company skill with the same name; between projects, the
+   * Company skills plus the skills of `projectIds` and of `places`, one per name. A channel skill overrides a
+   * project or company skill with the same name, a project skill a company one; between projects (or places), the
    * one listed first wins. Switched-off skills (`enabled: false`) are left out, and don't override.
    */
   available(ctx?: SkillContext): Promise<SkillSummary[]>
@@ -268,21 +304,44 @@ export function skillContentHash(d: Pick<SkillData, 'description' | 'whenToUse' 
     .digest('hex')
 }
 
+/** The part of a record key that names the scope: `company`, the project id, or `channel:<place>`. */
+const scopeKey = (scope: SkillScope) =>
+  scope.type === 'company' ? 'company' : scope.type === 'channel' ? `channel:${scope.place}` : scope.projectId
+
 function skillKey(d: Pick<SkillData, 'name' | 'scope'>): string {
-  return `${d.scope.type === 'company' ? 'company' : d.scope.projectId}:${normName(d.name)}`
+  return `${scopeKey(d.scope)}:${normName(d.name)}`
 }
 
-const packKey = (d: Pick<SkillPackData, 'name' | 'scope'>) =>
-  `${d.scope.type === 'company' ? 'company' : d.scope.projectId}:${normName(d.name)}`
+const packKey = (d: Pick<SkillPackData, 'name' | 'scope'>) => `${scopeKey(d.scope)}:${normName(d.name)}`
 
-function checkScope(scope: SkillScope | undefined, what: string) {
-  if (scope?.type === 'project' && !scope.projectId) throw new ValidationError(`a project ${what} needs scope.projectId`)
-  if (scope?.type === 'company' && scope.projectId) throw new ValidationError(`a company ${what} has no scope.projectId`)
+/** Whether two scopes are the same place (company, one project, one channel). */
+export const sameSkillScope = (a: SkillScope, b: SkillScope) =>
+  a.type === b.type && (a.projectId ?? '') === (b.projectId ?? '') && (a.place ?? '') === (b.place ?? '')
+
+/** `ValidationError` unless the scope is company, a project (with its id) or a channel (with a valid place). */
+export function checkSkillScope(scope: SkillScope | undefined, what = 'skill') {
+  if (!scope) return
+  if (scope.type !== 'company' && scope.type !== 'project' && scope.type !== 'channel')
+    throw new ValidationError(`a ${what}'s scope is company, project or channel`)
+  if (scope.type === 'project' && !scope.projectId) throw new ValidationError(`a project ${what} needs scope.projectId`)
+  if (scope.type !== 'project' && scope.projectId) throw new ValidationError(`a ${scope.type} ${what} has no scope.projectId`)
+  if (scope.type === 'channel' && !parseSkillPlace(scope.place))
+    throw new ValidationError(
+      `a channel ${what} needs scope.place: slack:<channel id>, telegram:<chat id> or chat:<harness channel id>`,
+    )
+  if (scope.type !== 'channel' && scope.place !== undefined)
+    throw new ValidationError(`a ${scope.type} ${what} has no scope.place`)
 }
+
+const checkScope = checkSkillScope
 
 function checkData(d: SkillData) {
   if (!d.name?.trim()) throw new ValidationError('skill name is required')
   checkScope(d.scope, 'skill')
+  if (d.apply !== undefined && d.apply !== 'offered' && d.apply !== 'always')
+    throw new ValidationError('apply is offered or always')
+  if (d.apply === 'always' && d.scope.type !== 'channel')
+    throw new ValidationError('only a channel skill can apply always: a company or project skill is offered')
   const paths = (d.files ?? []).map((f) => f.path)
   if (new Set(paths).size !== paths.length) throw new ValidationError('skill file paths must be unique')
   for (const f of d.files ?? [])
@@ -297,6 +356,7 @@ const summary = (s: Skill, overrides?: string): SkillSummary => ({
   ...(s.data.whenToUse ? { whenToUse: s.data.whenToUse } : {}),
   version: s.version,
   scope: s.data.scope,
+  ...(s.data.scope.type === 'channel' && s.data.apply === 'always' ? { apply: 'always' as const } : {}),
   ...(overrides ? { overrides } : {}),
   ...(s.data.source ? { external: true } : {}),
 })
@@ -313,17 +373,22 @@ export function createSkills({ records }: SkillsDeps): SkillsService {
     )
     const out = new Map<string, { skill: Skill; overrides?: string }>()
     for (const s of all) if (s.data.scope.type === 'company') out.set(normName(s.data.name), { skill: s })
-    const claimed = new Set<string>()
-    for (const pid of ctx.projectIds ?? []) {
-      for (const s of all) {
-        if (s.data.scope.type !== 'project' || s.data.scope.projectId !== pid) continue
-        const n = normName(s.data.name)
-        if (claimed.has(n)) continue
-        claimed.add(n)
-        const company = out.get(n)
-        out.set(n, { skill: s, ...(company ? { overrides: company.skill.id } : {}) })
+    // Each layer overrides the one below it (company < project < channel); inside a layer the first listed wins.
+    const layer = (keys: string[], matches: (s: Skill, key: string) => boolean) => {
+      const claimed = new Set<string>()
+      for (const key of keys) {
+        for (const s of all) {
+          if (!matches(s, key)) continue
+          const n = normName(s.data.name)
+          if (claimed.has(n)) continue
+          claimed.add(n)
+          const below = out.get(n)
+          out.set(n, { skill: s, ...(below ? { overrides: below.skill.id } : {}) })
+        }
       }
     }
+    layer(ctx.projectIds ?? [], (s, pid) => s.data.scope.type === 'project' && s.data.scope.projectId === pid)
+    layer(ctx.places ?? [], (s, place) => s.data.scope.type === 'channel' && s.data.scope.place === place)
     return out
   }
 
@@ -339,8 +404,13 @@ export function createSkills({ records }: SkillsDeps): SkillsService {
       }
     },
 
-    async update(id, patch, opts = {}) {
+    async update(id, input, opts = {}) {
       const current = await records.require<SkillData>('skill', id)
+      // Moved out of a channel: `apply` only means something there, so it goes (unless the patch sets it).
+      const patch: Partial<SkillData> =
+        input.scope && input.scope.type !== 'channel' && current.data.apply !== undefined && !('apply' in input)
+          ? { ...input, apply: undefined }
+          : input
       const next = { ...current.data, ...patch } as SkillData
       checkData(next)
       const key = skillKey(next)
@@ -364,6 +434,7 @@ export function createSkills({ records }: SkillsDeps): SkillsService {
       if (filter.scope) {
         where['scope.type'] = filter.scope.type
         if (filter.scope.projectId) where['scope.projectId'] = filter.scope.projectId
+        if (filter.scope.place) where['scope.place'] = filter.scope.place
       }
       return (await records.query<SkillData>('skill', { where, orderBy: { field: 'createdAt' } })).items
     },

@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { MemoryCleanupProposal } from '@/components/memory-cleanup.tsx'
+import { channelLabel } from '@/components/new-skill-dialog.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { ExternalNote, SkillPreviewDialog } from '@/components/skill-catalog.tsx'
@@ -68,7 +69,13 @@ function SkillProposalSection({ skill }: { skill: SkillInstallProposal }) {
           {skill.path ? `/${skill.path}` : ''}
           {skill.ref ? `@${skill.ref}` : ''} <ExternalLink className="size-3" />
         </a>
-        <span className="text-micro text-fg-tertiary">Applies {skill.project ? `to ${skill.project.name}` : 'company-wide'}</span>
+        <span className="text-micro text-fg-tertiary">
+          Applies{' '}
+          {skill.project ? `to ${skill.project.name}` : skill.channel ? `in ${channelLabel(skill.channel)} only` : 'company-wide'}
+          {skill.channel && skill.alwaysApply
+            ? `; ${skill.alwaysApply === true ? 'it is' : `${skill.alwaysApply} is`} applied always there`
+            : ''}
+        </span>
       </div>
       {skill.reason && (
         <p className="text-mini text-fg-secondary">

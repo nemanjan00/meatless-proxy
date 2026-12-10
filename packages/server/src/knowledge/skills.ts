@@ -1,6 +1,7 @@
 import type * as Api from '@mp/api'
 import { ConflictError, NotFoundError, isMpError } from '@mp/core'
 import type { ProcedureData } from '@mp/directory'
+import { parseSkillPlace } from '@mp/api'
 import { type Skill, type SkillData, type SkillScope, type SkillUpstreamStatus, planSkillTree } from '@mp/skills'
 import { type Context, Hono } from 'hono'
 import { principalOf } from '../auth/guard.ts'
@@ -8,11 +9,12 @@ import { BadRequestError, boolParam, jsonBody, requireString } from '../http/uti
 import { actorOf } from '../http/views.ts'
 import type { Services } from '../services.ts'
 import { DirectorySnapshot, changedFields, readAll } from './names.ts'
+import { knownSkillChannels } from './skill-channels.ts'
 import { type KnowledgeUse, byTarget, usesOf } from './use.ts'
 
 /**
- * The skills API (docs/spec.md "Skills" and "Web UI › Skills", `@mp/api` knowledge.ts): company
- * and project skills with who used them lately, their versions (restorable), and switching one
+ * The skills API (docs/spec.md "Skills" and "Web UI › Skills", `@mp/api` knowledge.ts): company,
+ * project and channel skills with who used them lately, their versions (restorable), and switching one
  * off. Reads for everyone signed in, writes for members.
  */
 
@@ -51,6 +53,8 @@ export class SkillViews {
     private readonly uses: Map<string, KnowledgeUse[]>,
     /** Each enabled skill's folder in the skill tree, by id. */
     private readonly folders: Map<string, string>,
+    /** The places channel skills are for, with their names. */
+    private readonly channels: Map<string, Api.SkillChannel>,
   ) {}
 
   static async load(s: Services): Promise<SkillViews> {
@@ -62,7 +66,19 @@ export class SkillViews {
       s.skills.listPacks(),
     ])
     const folders = planSkillTree(all, packs).folders
-    return new SkillViews(s, names, all, byTarget(uses), folders)
+    const channels = all.some((k) => k.data.scope.type === 'channel')
+      ? new Map((await knownSkillChannels(s)).map((c) => [c.place, c]))
+      : new Map<string, Api.SkillChannel>()
+    return new SkillViews(s, names, all, byTarget(uses), folders, channels)
+  }
+
+  /** A place as the API shows it, with its name when known. */
+  channel(place: string | undefined): Api.SkillChannel | null {
+    if (!place) return null
+    const known = this.channels.get(place)
+    if (known) return known
+    const p = parseSkillPlace(place)
+    return p ? { place, integration: p.integration, channel: p.channel } : null
   }
 
   get skills(): Skill[] {
@@ -88,8 +104,10 @@ export class SkillViews {
   async item(k: Skill): Promise<Api.SkillListItem> {
     const scope = k.data.scope
     const project = scope.type === 'project' && scope.projectId ? this.names.ref('project', scope.projectId) : null
+    // What it replaces where it applies: a project skill a company one; a channel skill a company one (or, in work on
+    // a project, that project's: the page names the company one, which it always replaces in the channel).
     const company =
-      scope.type === 'project'
+      scope.type === 'project' || scope.type === 'channel'
         ? this.all.find((o) => o.data.scope.type === 'company' && norm(o.data.name) === norm(k.data.name))
         : undefined
     const revs = await this.s.records.revisions('skill', k.id)
@@ -103,6 +121,7 @@ export class SkillViews {
         : scope.projectId
           ? { id: scope.projectId, name: scope.projectId }
           : null,
+      channel: scope.type === 'channel' ? this.channel(scope.place) : null,
       overrides: company ? { id: company.id, name: company.data.name } : null,
       usedBy: this.usedBy(k.id),
       updatedBy: last ? { type: last.actor.type, id: last.actor.id, name: this.names.actorName(last.actor) } : null,
@@ -131,6 +150,34 @@ export class SkillViews {
   }
 }
 
+/**
+ * A scope from a request: `{ type: company }`, `{ type: project, projectId }` (an existing project) or
+ * `{ type: channel, place }` (`slack:<channel id>`, `telegram:<chat id>` or `chat:<channel id>` of an existing harness
+ * channel). `BadRequestError` otherwise; undefined when none was given.
+ */
+export async function parseSkillScope(s: Services, raw: unknown): Promise<SkillScope | undefined> {
+  if (raw === undefined || raw === null) return undefined
+  const type = (raw as { type?: unknown }).type
+  const projectId = (raw as { projectId?: unknown }).projectId
+  const place = (raw as { place?: unknown }).place
+  if (type === 'company') return { type: 'company' }
+  if (type === 'project' && typeof projectId === 'string' && projectId) {
+    await s.directory.projects.require(projectId)
+    return { type: 'project', projectId }
+  }
+  if (type === 'channel') {
+    const p = parseSkillPlace(typeof place === 'string' ? place.trim() : place)
+    if (!p)
+      throw new BadRequestError(
+        'a channel scope is { type: channel, place }, the place being slack:<channel id>, telegram:<chat id> or chat:<channel id>',
+      )
+    if (p.integration === 'chat' && !(await s.chat.getChannel(p.channel)))
+      throw new BadRequestError(`there is no harness channel ${p.channel}`)
+    return { type: 'channel', place: `${p.integration}:${p.channel}` }
+  }
+  throw new BadRequestError('scope is { type: company }, { type: project, projectId } or { type: channel, place }')
+}
+
 export function skillRoutes(s: Services): Hono {
   const app = new Hono()
   const actor = (c: Context) => actorOf(principalOf(c).contactId)
@@ -140,16 +187,12 @@ export function skillRoutes(s: Services): Hono {
     return k
   }
 
-  const parseScope = async (raw: unknown): Promise<SkillScope | undefined> => {
+  const parseScope = (raw: unknown) => parseSkillScope(s, raw)
+
+  const parseApply = (raw: unknown): SkillData['apply'] | undefined => {
     if (raw === undefined || raw === null) return undefined
-    const type = (raw as { type?: unknown }).type
-    const projectId = (raw as { projectId?: unknown }).projectId
-    if (type === 'company') return { type: 'company' }
-    if (type === 'project' && typeof projectId === 'string' && projectId) {
-      await s.directory.projects.require(projectId)
-      return { type: 'project', projectId }
-    }
-    throw new BadRequestError('scope is { type: company } or { type: project, projectId }')
+    if (raw !== 'offered' && raw !== 'always') throw new BadRequestError('apply is offered or always')
+    return raw
   }
 
   const parseFiles = (raw: unknown): SkillData['files'] => {
@@ -182,11 +225,19 @@ export function skillRoutes(s: Services): Hono {
     })
     const items: Api.SkillListItem[] = []
     for (const k of shown) items.push(await v.item(k))
-    // Company skills first, then per project (by project name), each by name.
-    const group = (i: Api.SkillListItem) => (i.project ? `1${i.project.name.toLowerCase()}` : '0')
+    // Company skills first, then per project (by project name), then per channel (by name), each by name.
+    const group = (i: Api.SkillListItem) =>
+      i.project
+        ? `1${i.project.name.toLowerCase()}`
+        : i.channel
+          ? `2${(i.channel.name ?? `~${i.channel.place}`).toLowerCase()}`
+          : '0'
     items.sort((a, b) => group(a).localeCompare(group(b)) || a.skill.data.name.localeCompare(b.skill.data.name))
     return c.json(items)
   })
+
+  // The places a channel skill can be for (the channel chooser).
+  app.get('/api/skill-channels', async (c) => c.json(await knownSkillChannels(s)))
 
   app.get('/api/skills/:id', async (c) => {
     const k = await requireSkill(c.req.param('id'))
@@ -200,10 +251,20 @@ export function skillRoutes(s: Services): Hono {
     const whenToUse = optLine(body.whenToUse, 'whenToUse')
     const text = requireString(body.body, 'body')
     const scope = (await parseScope(body.scope)) ?? { type: 'company' as const }
+    const apply = parseApply(body.apply)
+    if (apply === 'always' && scope.type !== 'channel') throw new BadRequestError('only a channel skill can apply always')
     const files = parseFiles(body.files)
     const k = await named(name, () =>
       s.skills.create(
-        { name, description, body: text, scope, ...(whenToUse ? { whenToUse } : {}), ...(files?.length ? { files } : {}) },
+        {
+          name,
+          description,
+          body: text,
+          scope,
+          ...(whenToUse ? { whenToUse } : {}),
+          ...(apply && scope.type === 'channel' ? { apply } : {}),
+          ...(files?.length ? { files } : {}),
+        },
         { actor: actor(c) },
       ),
     )
@@ -224,6 +285,12 @@ export function skillRoutes(s: Services): Hono {
     if (body.body !== undefined) patch.body = requireString(body.body, 'body')
     const scope = await parseScope(body.scope)
     if (scope) patch.scope = scope.type === 'company' ? { type: 'company' } : scope
+    const apply = parseApply(body.apply)
+    if (apply) {
+      if (apply === 'always' && (scope ?? k.data.scope).type !== 'channel')
+        throw new BadRequestError('only a channel skill can apply always')
+      patch.apply = apply
+    }
     if (typeof body.enabled === 'boolean') patch.enabled = body.enabled
     if (!Object.keys(patch).length) throw new BadRequestError('nothing to change')
     const next = await named(patch.name ?? k.data.name, async () => {

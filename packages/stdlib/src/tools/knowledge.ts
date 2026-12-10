@@ -10,6 +10,7 @@ import { checkRef, clip, fail, line, ok, str, type Kit } from '../kit.ts'
 import { SANDBOX_PATHS_NOTE } from './chat.ts'
 import { harnessUrl } from './env.ts'
 import { withProduced } from '../session-outcomes.ts'
+import { placeLabeler } from '../channel-skills.ts'
 
 /** Shown with a skill installed from a public source when it is loaded. */
 export const EXTERNAL_SKILL_NOTE =
@@ -391,21 +392,27 @@ export function registerKnowledgeTools(kit: Kit): void {
   kit.tool(
     {
       name: 'skills.list',
-      description: 'Skills available in this session (company skills plus those of its projects), with one-line descriptions.',
+      description:
+        'Skills available in this session (company skills, those of its projects, and those of the channel it works in), with one-line descriptions. A channel skill replaces a project or company skill of the same name there.',
       effect: 'read',
     },
     async (_a, ctx) => {
       const session = await kit.ownSession(undefined, ctx)
-      const list = await skills.available({ projectIds: await kit.projectsOf(session) })
-      return ok({
-        skills: list.map((s) => ({
+      const places = await kit.placesOf(session)
+      const list = await skills.available({ projectIds: await kit.projectsOf(session), places })
+      const label = placeLabeler(kit.deps)
+      const out: Json[] = []
+      for (const s of list)
+        out.push({
           name: s.name,
           description: s.description,
           ...(s.whenToUse ? { whenToUse: s.whenToUse } : {}),
           ...(s.scope.type === 'project' ? { projectId: s.scope.projectId! } : {}),
+          ...(s.scope.type === 'channel' && s.scope.place ? { for: await label(s.scope.place), place: s.scope.place } : {}),
+          ...(s.apply === 'always' ? { appliedAlways: true } : {}),
           ...(s.external ? { external: true } : {}),
-        })),
-      })
+        })
+      return ok({ skills: out })
     },
   )
 
@@ -425,7 +432,7 @@ export function registerKnowledgeTools(kit: Kit): void {
     },
     async (a, ctx) => {
       const session = await kit.ownSession(undefined, ctx)
-      const loaded = await skills.load(a.name, { projectIds: await kit.projectsOf(session) })
+      const loaded = await skills.load(a.name, { projectIds: await kit.projectsOf(session), places: await kit.placesOf(session) })
       await kit.patchMeta(session.id, (m) => ({
         ...m,
         skills: { ...((m.skills as Record<string, Json>) ?? {}), [loaded.skill.data.name]: loaded.version },

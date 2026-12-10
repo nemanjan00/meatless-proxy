@@ -189,10 +189,53 @@ export interface CreatedMemory {
 
 // ─── Skills ─────────────────────────────────────────────────────────────────
 
-/** Where a skill applies: every employee's work, or work on one project. */
+/** Where a skill applies: every employee's work, work on one project, or work in one conversation place (a channel). */
 export interface SkillScope {
-  type: 'company' | 'project'
+  type: 'company' | 'project' | 'channel'
   projectId?: string
+  /**
+   * For a channel skill: the place, as the channel part of the subjects there: `slack:<channel id>`,
+   * `telegram:<chat id>` or `chat:<harness channel id>` (see `parseSkillPlace`).
+   */
+  place?: string
+}
+
+/** How a channel skill reaches sessions there: listed to load when needed (default), or its instructions given up front. */
+export type SkillApply = 'offered' | 'always'
+
+/** The integrations a channel skill can be for, and the folder under `/skills/channels/` each one's skills go in. */
+export const SKILL_PLACE_INTEGRATIONS = ['slack', 'telegram', 'chat'] as const
+export type SkillPlaceIntegration = (typeof SKILL_PLACE_INTEGRATIONS)[number]
+
+const PLACE_ID: Record<SkillPlaceIntegration, RegExp> = {
+  // Slack channel ids: C… (public), G… (private), D… (a DM).
+  slack: /^[A-Z0-9]{2,30}$/,
+  // Telegram chat ids: a number, negative for groups and channels.
+  telegram: /^-?\d{1,20}$/,
+  // Harness chat channel ids (`chn_…`).
+  chat: /^[A-Za-z0-9_-]{2,64}$/,
+}
+
+/** A channel scope's place split in two (`slack:C0TEST0001` → slack, C0TEST0001), or null when it isn't a valid place. */
+export function parseSkillPlace(place: unknown): { integration: SkillPlaceIntegration; channel: string } | null {
+  if (typeof place !== 'string') return null
+  const i = place.indexOf(':')
+  if (i < 1) return null
+  const integration = place.slice(0, i) as SkillPlaceIntegration
+  const channel = place.slice(i + 1)
+  if (!SKILL_PLACE_INTEGRATIONS.includes(integration) || !PLACE_ID[integration].test(channel)) return null
+  return { integration, channel }
+}
+
+/** A conversation place where channel skills can apply, with its name when known. `GET /api/skill-channels`. */
+export interface SkillChannel {
+  /** `slack:<channel id>`, `telegram:<chat id>` or `chat:<channel id>`. */
+  place: string
+  integration: SkillPlaceIntegration
+  /** The channel id in its integration. */
+  channel: string
+  /** Its name without `#`, when known. */
+  name?: string
 }
 
 /** Kind `skill`, as `@mp/skills` stores it. */
@@ -203,6 +246,8 @@ export interface SkillRecordData extends Record<string, unknown> {
   whenToUse?: string
   body: string
   scope: SkillScope
+  /** A channel skill: `always` gives its instructions to every run working in that channel; `offered` (default) lists it. */
+  apply?: SkillApply
   /** Text files inline (`content`), or files of any kind kept as blobs (installed ones). */
   files?: { path: string; content?: string; blob?: string; size?: number }[]
   /** False: switched off, no employee sees it. Default true. */
@@ -261,7 +306,12 @@ export interface SkillListItem {
   skill: ApiRecord<SkillRecordData>
   /** The project of a project skill. */
   project: { id: string; name: string } | null
-  /** A project skill with the same name as a company skill replaces it in that project's work. */
+  /** The channel of a channel skill, with its name when known. */
+  channel?: SkillChannel | null
+  /**
+   * A project skill with the same name as a company skill replaces it in that project's work; a channel skill
+   * replaces a project or company skill of the same name in that channel.
+   */
   overrides: { id: string; name: string } | null
   /** Employees that loaded it in the last 30 days, most recent first. */
   usedBy: SkillUse[]
@@ -298,6 +348,8 @@ export interface CreateSkillBody {
   body: string
   /** Default: company. */
   scope?: SkillScope
+  /** For a channel skill only. Default: offered. */
+  apply?: SkillApply
   files?: { path: string; content: string }[]
 }
 
@@ -308,6 +360,8 @@ export interface UpdateSkillBody {
   whenToUse?: string
   body?: string
   scope?: SkillScope
+  /** For a channel skill only (moving a skill out of a channel drops it). */
+  apply?: SkillApply
   enabled?: boolean
   /** The version the edit is based on: 409 when it has changed since. */
   version?: number
@@ -352,6 +406,8 @@ export interface CatalogInstall {
   skillId: string
   name: string
   project: { id: string; name: string } | null
+  /** Installed for a channel. */
+  channel?: SkillChannel
   updateAvailable: boolean
 }
 
@@ -406,6 +462,11 @@ export interface InstallSkillBody {
   name?: string
   /** Install the folder as a pack: every skill under it, with the folders they share (templates…). */
   pack?: boolean
+  /**
+   * For a channel scope: which skill to apply always there (its instructions given to every run in the channel, the
+   * channel's entry point). For a single skill `true`; for a pack the name of one of its skills.
+   */
+  alwaysApply?: boolean | string
 }
 
 /** One changed part of a skill: a field or a file. */
@@ -721,6 +782,7 @@ export const KNOWLEDGE_ROUTES = {
   inspectSkillSource: ['GET', '/api/skill-catalog/inspect'],
   previewCatalogSkill: ['GET', '/api/skill-catalog/preview'],
   installCatalogSkill: ['POST', '/api/skill-catalog/install'],
+  skillChannels: ['GET', '/api/skill-channels'],
   listPeople: ['GET', '/api/people'],
   personAvatars: ['GET', '/api/people/avatars'],
   getPerson: ['GET', '/api/people/:id'],
@@ -782,6 +844,8 @@ export interface KnowledgeApi {
   previewCatalogSkill(ref: string): Promise<SkillPreview>
   /** `POST /api/skill-catalog/install` → 201 with the installed skill (admins). 409 when the name is taken in that scope. */
   installCatalogSkill(body: InstallSkillBody): Promise<SkillDetail>
+  /** `GET /api/skill-channels` → the channels a channel skill can be for (harness channels, Slack and Telegram ones seen), with names. */
+  skillChannels(): Promise<SkillChannel[]>
 
   /** `GET /api/people?text=&type=&access=&team=&deactivated=` → people, AI employees and agents, by name. */
   people(q?: PeopleQuery): Promise<PersonItem[]>
@@ -838,6 +902,7 @@ export function knowledgeMethods(call: Call): KnowledgeApi {
     inspectSkillSource: (ref) => call('inspectSkillSource', undefined, { ref }),
     previewCatalogSkill: (ref) => call('previewCatalogSkill', undefined, { ref }),
     installCatalogSkill: (body) => call('installCatalogSkill', undefined, undefined, body),
+    skillChannels: () => call('skillChannels'),
     people: (q = {}) => call('listPeople', undefined, { ...q }),
     personAvatars: () => call('personAvatars'),
     person: (id) => call('getPerson', { id }),

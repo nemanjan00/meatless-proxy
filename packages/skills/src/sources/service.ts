@@ -21,6 +21,7 @@ import {
   type SkillScope,
   type SkillSource,
   type SkillsService,
+  checkSkillScope,
   skillContentHash,
 } from '../skills.ts'
 import { type DiffLine, compactDiff, diffLines } from './diff.ts'
@@ -195,6 +196,11 @@ export interface InstallSkillInput {
    * repository's structure. Without it, a folder that isn't itself a skill is refused.
    */
   pack?: boolean
+  /**
+   * For a channel scope: the skill to apply always there (`apply: 'always'`), the channel's entry point. `true` for a
+   * single skill; for a pack, the name (or folder in the pack) of one of its skills. `ValidationError` otherwise.
+   */
+  alwaysApply?: boolean | string
 }
 
 /** What installing a folder as a pack would install. */
@@ -780,6 +786,15 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
     return { data, source }
   }
 
+  /** The `alwaysApply` asked for, checked: only in a channel. */
+  const alwaysEntry = (input: InstallSkillInput, scope: SkillScope): boolean | string | undefined => {
+    const a = input.alwaysApply
+    if (a === undefined || a === false || a === '') return undefined
+    if (scope.type !== 'channel') throw new ValidationError('only a channel skill can apply always')
+    if (a !== true && typeof a !== 'string') throw new ValidationError('alwaysApply is true or the name of a skill of the pack')
+    return a
+  }
+
   const installPack = async (input: InstallSkillInput, actor?: Actor): Promise<Skill> => {
     const scope = input.scope ?? { type: 'company' as const }
     const fetched = await fetchPack(input)
@@ -789,6 +804,15 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
         .filter((k) => k.data.scope.type === scope.type)
         .map((k) => k.data.name.trim().toLowerCase()),
     )
+    const entry = alwaysEntry(input, scope)
+    const entrySkill =
+      typeof entry === 'string'
+        ? fetched.skills.find((s) => s.name.toLowerCase() === entry.toLowerCase() || s.dir === entry)
+        : undefined
+    if (typeof entry === 'string' && !entrySkill)
+      throw new ValidationError(
+        `the pack has no skill ${entry} to apply always: its skills are ${fetched.skills.map((s) => s.name).join(', ')}`,
+      )
     const clash = fetched.skills.filter((s) => taken.has(s.name.toLowerCase())).map((s) => s.name)
     if (clash.length)
       throw new ConflictError(`skills named ${clash.join(', ')} already exist in this scope: remove or rename them first`)
@@ -800,7 +824,10 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
     try {
       for (const s of fetched.skills) {
         const { data, source } = packSkillData(s, fetched.source)
-        created.push(await d.skills.create({ name: s.name, ...data, scope, pack: { id: pack.id, dir: s.dir }, source }, o))
+        const apply = s === entrySkill ? { apply: 'always' as const } : {}
+        created.push(
+          await d.skills.create({ name: s.name, ...data, scope, ...apply, pack: { id: pack.id, dir: s.dir }, source }, o),
+        )
       }
     } catch (e) {
       // All or nothing: a pack half installed would show some skills and miss others.
@@ -898,6 +925,7 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
     planPack,
 
     async install(input, opts = {}) {
+      checkSkillScope(input.scope)
       const path = safeRepoPath(input.path)
       if (input.pack) return installPack({ ...input, path }, opts.actor)
       let r: Awaited<ReturnType<typeof readSkill>>
@@ -937,8 +965,10 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
         contentHash: skillContentHash(data),
         skillMdBlob: md.sha,
       }
+      const entry = alwaysEntry(input, input.scope ?? { type: 'company' })
+      if (typeof entry === 'string') throw new ValidationError('alwaysApply names a skill of a pack: for one skill it is true')
       const skill = await d.skills.create(
-        { name, ...data, ...(input.scope ? { scope: input.scope } : {}), source },
+        { name, ...data, ...(input.scope ? { scope: input.scope } : {}), ...(entry ? { apply: 'always' as const } : {}), source },
         opts.actor ? { actor: opts.actor } : {},
       )
       logger.info('public skill installed', { skillId: skill.id, source: r.entry.id, commitSha: r.entry.commitSha })

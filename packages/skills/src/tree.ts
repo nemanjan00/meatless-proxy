@@ -1,4 +1,4 @@
-import { skillMarkdown } from '@mp/api'
+import { parseSkillPlace, skillMarkdown } from '@mp/api'
 import { type EventBus, type Logger, NotFoundError, errorMessage, silentLogger } from '@mp/core'
 import { type SkillBlobStore, type SkillTreeStorage, sha256Hex } from './blobs.ts'
 import { type Skill, type SkillPack, type SkillSource, type SkillsService, skillContentHash } from './skills.ts'
@@ -10,6 +10,7 @@ import { type Skill, type SkillPack, type SkillSource, type SkillsService, skill
  *   /skills/<name>/                         a company skill: SKILL.md, its files, EXTERNAL.md when installed
  *   /skills/<pack>/…                        a pack: the repository folder as it is, one SKILL.md per skill
  *   /skills/projects/<projectId>/<name>/    a project skill (and project packs)
+ *   /skills/channels/<integration>/<channel id>/<name>/   a channel skill (and channel packs)
  */
 
 /** The storage owner the tree is written under (the files storage mounts it at `/skills`). */
@@ -18,6 +19,8 @@ export const SKILLS_TREE_OWNER = 'skills'
 export const SKILLS_TREE_DIR = '/skills'
 /** The folder under the tree for project skills: `/skills/projects/<projectId>/<name>/`. */
 export const SKILLS_PROJECTS_DIR = 'projects'
+/** The folder under the tree for channel skills: `/skills/channels/<integration>/<channel id>/<name>/`. */
+export const SKILLS_CHANNELS_DIR = 'channels'
 /** The most files skills.load lists for a skill. */
 export const SKILL_LISTING_MAX = 200
 
@@ -72,17 +75,27 @@ export function externalNote(src: { repo: string; url: string; commitSha: string
 const byCreated = <T extends { createdAt: string; id: string }>(a: T, b: T) =>
   a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1
 
-const scopeBase = (scope: { type: string; projectId?: string }) =>
-  scope.type === 'company'
-    ? ''
-    : `/${SKILLS_PROJECTS_DIR}/${/^[A-Za-z0-9_-]+$/.test(scope.projectId ?? '') ? scope.projectId : skillSlug(scope.projectId ?? 'project')}`
+const SAFE_DIR = /^[A-Za-z0-9_-]+$/
+
+/** A scope's folder under the tree: '' for the company, `/projects/<id>`, `/channels/<integration>/<channel id>`. */
+export function skillScopeDir(scope: { type: string; projectId?: string; place?: string }): string {
+  if (scope.type === 'company') return ''
+  if (scope.type === 'channel') {
+    const p = parseSkillPlace(scope.place)
+    if (!p) return `/${SKILLS_CHANNELS_DIR}/unknown/${skillSlug(scope.place ?? 'channel')}`
+    return `/${SKILLS_CHANNELS_DIR}/${p.integration}/${SAFE_DIR.test(p.channel) ? p.channel : skillSlug(p.channel)}`
+  }
+  return `/${SKILLS_PROJECTS_DIR}/${SAFE_DIR.test(scope.projectId ?? '') ? scope.projectId : skillSlug(scope.projectId ?? 'project')}`
+}
+
+const scopeBase = skillScopeDir
 
 const unmodified = (k: Skill, src: SkillSource) => skillContentHash(k.data) === src.contentHash
 
 /**
  * Where each skill and pack goes and what each file holds, from the records alone. Folder names are slugs of the
- * names, unique per scope in the order things were created (a later clash gets `-2`); `projects` is kept for project
- * skills. A switched-off skill keeps its name reserved, so switching it on doesn't move others.
+ * names, unique per scope in the order things were created (a later clash gets `-2`); `projects` and `channels` are
+ * kept for project and channel skills. A switched-off skill keeps its name reserved, so switching it on doesn't move others.
  */
 export function planSkillTree(skills: Skill[], packs: SkillPack[]): SkillTreePlan {
   const plan: SkillTreePlan = { files: new Map(), folders: new Map(), packs: new Map() }
@@ -90,7 +103,7 @@ export function planSkillTree(skills: Skill[], packs: SkillPack[]): SkillTreePla
   const claim = (base: string, name: string) => {
     let set = used.get(base)
     if (!set) {
-      set = new Set(base === '' ? [SKILLS_PROJECTS_DIR] : [])
+      set = new Set(base === '' ? [SKILLS_PROJECTS_DIR, SKILLS_CHANNELS_DIR] : [])
       used.set(base, set)
     }
     const slug = skillSlug(name)

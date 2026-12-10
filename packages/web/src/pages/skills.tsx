@@ -1,4 +1,12 @@
-import { ApiRequestError, type SkillDetail, type SkillListItem, type SkillScope, type SkillVersion, skillMarkdown } from '@mp/api'
+import {
+  ApiRequestError,
+  type SkillApply,
+  type SkillDetail,
+  type SkillListItem,
+  type SkillScope,
+  type SkillVersion,
+  skillMarkdown,
+} from '@mp/api'
 import {
   BookOpen,
   ChevronRight,
@@ -6,6 +14,7 @@ import {
   Download,
   FileUp,
   FolderKanban,
+  Hash,
   History,
   MoreHorizontal,
   Pencil,
@@ -20,7 +29,7 @@ import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { ConfirmDialog, DetailSection, Field, SidePanel, Tag, errorText } from '@/components/knowledge-ui.tsx'
 import { Markdown } from '@/components/markdown.tsx'
-import { NewSkillDialog, ScopePicker } from '@/components/new-skill-dialog.tsx'
+import { NewSkillDialog, ScopePicker, channelLabel, scopeProblem } from '@/components/new-skill-dialog.tsx'
 import { ExternalNote, SkillBrowsePage, SkillSourcePanel } from '@/components/skill-catalog.tsx'
 import { Page } from '@/components/page.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
@@ -85,8 +94,15 @@ function SkillRow({ item }: { item: SkillListItem }) {
         <span className="flex min-w-0 items-center gap-2">
           <span className="shrink-0 font-medium text-fg-secondary group-hover:text-foreground">{k.data.name}</span>
           {off && <Tag>off</Tag>}
+          {k.data.scope.type === 'channel' && k.data.apply === 'always' && (
+            <Tag title={`Its instructions are given to every run working in ${channelLabel(item.channel)}`}>always</Tag>
+          )}
           {item.overrides && (
-            <Tag title={`Replaces the company skill ${item.overrides.name} in this project's work`}>replaces company</Tag>
+            <Tag
+              title={`Replaces the company skill ${item.overrides.name} in ${item.channel ? `${channelLabel(item.channel)}` : "this project's work"}`}
+            >
+              replaces company
+            </Tag>
           )}
           {k.data.source && (
             <Tag title={`Installed from ${k.data.source.repo}${k.data.source.path ? `/${k.data.source.path}` : ''}`}>public</Tag>
@@ -168,18 +184,19 @@ function InstalledSkills({ tabs }: { tabs: ReactNode }) {
   const shown = (list.data ?? []).filter(
     (i) =>
       !q ||
-      `${i.skill.data.name} ${i.skill.data.description} ${i.skill.data.whenToUse ?? ''} ${i.project?.name ?? ''}`
+      `${i.skill.data.name} ${i.skill.data.description} ${i.skill.data.whenToUse ?? ''} ${i.project?.name ?? ''} ${i.channel?.name ?? ''}`
         .toLowerCase()
         .includes(q),
   )
   const groups = useMemo(() => {
-    const out = new Map<string, { key: string; label: string; projectId?: string; rows: SkillListItem[] }>()
+    const out = new Map<string, { key: string; label: string; projectId?: string; channel?: boolean; rows: SkillListItem[] }>()
     for (const i of shown) {
-      const key = i.project?.id ?? 'company'
+      const key = i.project?.id ?? i.channel?.place ?? 'company'
       const g = out.get(key) ?? {
         key,
-        label: i.project ? i.project.name : 'Company-wide',
+        label: i.project ? i.project.name : i.channel ? channelLabel(i.channel) : 'Company-wide',
         ...(i.project ? { projectId: i.project.id } : {}),
+        ...(i.channel ? { channel: true } : {}),
         rows: [],
       }
       g.rows.push(i)
@@ -223,8 +240,9 @@ function InstalledSkills({ tabs }: { tabs: ReactNode }) {
     >
       <p className="border-b px-4 py-3 text-mini text-fg-tertiary sm:px-6" data-testid="skills-explainer">
         A skill is reusable know-how for one kind of work, like cutting a release or writing a migration. Company skills apply
-        everywhere; a project's skills only in work on that project. Employees see each skill's name and description, and load the
-        full instructions when a task calls for them.
+        everywhere; a project's skills only in work on that project; a channel's only in work in that channel, where one can be
+        applied always. Employees see each skill's name and description, and load the full instructions when a task calls for
+        them.
       </p>
       {list.error && !list.data ? (
         <ErrorState error={list.error} retry={list.reload} />
@@ -254,6 +272,8 @@ function InstalledSkills({ tabs }: { tabs: ReactNode }) {
               <h2 className="sticky top-0 z-10 flex h-9 items-center gap-2 bg-level-1 px-4 text-micro font-medium text-fg-secondary sm:px-6">
                 {g.projectId ? (
                   <FolderKanban className="size-3.5 text-fg-tertiary" />
+                ) : g.channel ? (
+                  <Hash className="size-3.5 text-fg-tertiary" />
                 ) : (
                   <Sparkles className="size-3.5 text-fg-tertiary" />
                 )}
@@ -297,11 +317,13 @@ function EditSkillDialog({
   const [description, setDescription] = useState(k.data.description)
   const [whenToUse, setWhenToUse] = useState(k.data.whenToUse ?? '')
   const [scope, setScope] = useState<SkillScope>(k.data.scope)
+  const [apply, setApply] = useState<SkillApply>(k.data.apply ?? 'offered')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const save = async () => {
     if (!name.trim() || !description.trim()) return setError('A name and what it helps with are both needed.')
-    if (scope.type === 'project' && !scope.projectId) return setError('Pick the project.')
+    const problem = scopeProblem(scope)
+    if (problem) return setError(problem)
     setBusy(true)
     try {
       onSaved(
@@ -310,6 +332,7 @@ function EditSkillDialog({
           description: description.trim(),
           whenToUse: whenToUse.trim(),
           scope,
+          ...(scope.type === 'channel' ? { apply } : {}),
           version: k.version,
         }),
       )
@@ -330,6 +353,7 @@ function EditSkillDialog({
           setDescription(k.data.description)
           setWhenToUse(k.data.whenToUse ?? '')
           setScope(k.data.scope)
+          setApply(k.data.apply ?? 'offered')
           setError(null)
         }
         onOpenChange(o)
@@ -353,7 +377,7 @@ function EditSkillDialog({
             <Input id="es-when" value={whenToUse} onChange={(e) => setWhenToUse(e.target.value)} />
           </Field>
           <Field label="Where it applies">
-            <ScopePicker value={scope} onChange={setScope} id="es-project" />
+            <ScopePicker value={scope} onChange={setScope} id="es-project" apply={apply} onApplyChange={setApply} />
           </Field>
           {error && (
             <p role="alert" className="text-micro text-[var(--red)]">
@@ -654,7 +678,13 @@ export function SkillPage() {
               </p>
             )}
             <div className="mb-8 flex flex-wrap items-center gap-x-4 gap-y-1 text-mini text-fg-tertiary">
-              <span>{detail.project ? `Project skill of ${detail.project.name}` : 'Company-wide'}</span>
+              <span>
+                {detail.project
+                  ? `Project skill of ${detail.project.name}`
+                  : detail.channel
+                    ? `Channel skill of ${channelLabel(detail.channel)}${k.data.apply === 'always' ? ', applied always' : ''}`
+                    : 'Company-wide'}
+              </span>
               <span>
                 Updated {agoPhrase(k.updatedAt)}
                 {detail.updatedBy ? ` by ${detail.updatedBy.name}` : ''}
@@ -683,6 +713,18 @@ export function SkillPage() {
                   <FolderKanban className="size-3.5 text-fg-tertiary" />
                   {detail.project.name}
                 </Link>
+              ) : detail.channel ? (
+                <div className="flex flex-col gap-1" data-testid="skill-channel">
+                  <span className="flex items-center gap-1.5 text-mini text-fg-secondary" title={detail.channel.place}>
+                    <Hash className="size-3.5 text-fg-tertiary" />
+                    {channelLabel(detail.channel)}
+                  </span>
+                  <p className="text-micro text-fg-tertiary">
+                    {k.data.apply === 'always'
+                      ? 'Applied always: its instructions are given to every run working in this channel.'
+                      : 'Offered in work in this channel: employees load it when a task calls for it.'}
+                  </p>
+                </div>
               ) : (
                 <p className="text-mini text-fg-secondary">Every employee's work</p>
               )}
@@ -700,7 +742,7 @@ export function SkillPage() {
                   <Link to={`/skills/${detail.overrides.id}`} className="text-[#828fff] hover:underline">
                     {detail.overrides.name}
                   </Link>{' '}
-                  in this project's work.
+                  {detail.channel ? 'in this channel (and a project skill of the same name there).' : "in this project's work."}
                 </p>
               )}
             </SidePanel>
@@ -775,6 +817,7 @@ export function SkillPage() {
           ...(k.data.whenToUse ? { whenToUse: k.data.whenToUse } : {}),
           body: k.data.body,
           scope: k.data.scope,
+          ...(k.data.apply ? { apply: k.data.apply } : {}),
         }}
       />
       <ConfirmDialog

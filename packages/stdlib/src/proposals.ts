@@ -1,5 +1,5 @@
 import { ValidationError, globMatch, type Json, type KindSchema } from '@mp/core'
-import { parseSourceRef, safeRepoPath } from '@mp/skills'
+import { parseSkillPlace, parseSourceRef, safeRepoPath } from '@mp/skills'
 
 /**
  * Proposals (docs/spec.md#proposals): an employee drafts a change for a person, e.g. a new employee
@@ -501,7 +501,7 @@ export interface SkillInstallPayload extends Record<string, unknown> {
   ref?: string
   /** Its folder in the repository ('' for the root). */
   path: string
-  scope: { type: 'company' | 'project'; projectId?: string }
+  scope: { type: 'company' | 'project' | 'channel'; projectId?: string; place?: string }
   /** The name it is installed under (the source's, unless an admin changes it). */
   name: string
   /** What it helps with, as the source says (shown to the admin). */
@@ -510,6 +510,8 @@ export interface SkillInstallPayload extends Record<string, unknown> {
   reason?: string
   /** Install the folder as a pack: every skill under it, with the folders they share. */
   pack?: boolean
+  /** For a channel: the skill applied always there (`true` for a single skill, a skill's name for a pack). */
+  alwaysApply?: boolean | string
 }
 
 /** Checks a `skill.install` payload, as proposed or as an admin edited it. */
@@ -531,7 +533,19 @@ export function parseSkillInstall(raw: unknown): SkillInstallPayload {
   if (sc.type === 'company') scope = { type: 'company' }
   else if (sc.type === 'project' && typeof sc.projectId === 'string' && /^[A-Za-z0-9_-]+$/.test(sc.projectId))
     scope = { type: 'project', projectId: sc.projectId }
-  else throw new ValidationError('scope is { type: company } or { type: project, projectId }')
+  else if (sc.type === 'channel' && parseSkillPlace(sc.place)) scope = { type: 'channel', place: sc.place as string }
+  else
+    throw new ValidationError(
+      'scope is { type: company }, { type: project, projectId } or { type: channel, place } (slack:<channel id>, telegram:<chat id>, chat:<channel id>)',
+    )
+  const always = r.alwaysApply
+  if (always !== undefined && always !== null && typeof always !== 'boolean' && typeof always !== 'string')
+    throw new ValidationError('alwaysApply is true, or for a pack the name of one of its skills')
+  const alwaysApply =
+    typeof always === 'string' ? textOf(always, 'alwaysApply', 80) || undefined : always === true ? true : undefined
+  if (alwaysApply !== undefined && scope.type !== 'channel') throw new ValidationError('only a channel skill can apply always')
+  if (typeof alwaysApply === 'string' && r.pack !== true)
+    throw new ValidationError('alwaysApply names a skill of a pack: for one skill it is true')
   return {
     repo: parsed.repo,
     ...(parsed.ref ? { ref: parsed.ref } : {}),
@@ -541,5 +555,6 @@ export function parseSkillInstall(raw: unknown): SkillInstallPayload {
     description,
     ...(reason ? { reason } : {}),
     ...(r.pack === true ? { pack: true } : {}),
+    ...(alwaysApply !== undefined ? { alwaysApply } : {}),
   }
 }

@@ -3564,10 +3564,15 @@ for it, so skills cost almost no context until they're used.
 - **Project-level skills** belong to a [project](#projects). They're offered
   only in sessions that work on that project, and they can refine or override
   a company skill with the same name.
+- **Channel skills** belong to one conversation place: a Slack channel, a
+  Telegram chat or a harness chat channel. They're offered only in work in
+  that channel, and one can be applied always there (see
+  [channel skills](#channel-skills)).
 - A skill is a record with an extendable schema: `name`, `description` (used
   to decide relevance), `whenToUse` (optional, the situations that call for it,
   shown with the description), `body` (markdown instructions, which can link to
-  docs, contacts and procedures), `scope` (company or a project id), `enabled`
+  docs, contacts and procedures), `scope` (company, a project id, or a
+  channel's `place`), `apply` (a channel skill only: `offered` or `always`), `enabled`
   (false switches it off: no session lists or loads it, and a switched-off
   project skill doesn't override the company one), and optional attached files
   (scripts, templates, data, images: text written on the Skills page is kept
@@ -3584,10 +3589,10 @@ for it, so skills cost almost no context until they're used.
 
 | Tool         | What it does                                                  |
 |--------------|---------------------------------------------------------------|
-| list skills  | skills available here (company plus the session's projects), with descriptions |
+| list skills  | skills available here (company, the session's projects and its channels), with descriptions; a channel's marked `for: #name` |
 | load skill   | load a skill's instructions, with its folder under `/skills` and the files in it (`skills.load`) |
 | search public skills | search the public skill catalog (`skills.search_public`) |
-| propose a public skill | propose installing one (or a pack, `pack: true`), for an admin to approve (`skills.propose_install`) |
+| propose a public skill | propose installing one (or a pack, `pack: true`), company-wide, for a project or for a channel (`channel: "here"` or a place, with `alwaysApply`), for an admin to approve (`skills.propose_install`) |
 
 The Skills page and these tools are the **skill manager**: installing and
 updating from git, custom skills, versions, scope, the on/off switch and the
@@ -3604,6 +3609,7 @@ not text pasted into context:
 /skills/<name>/                          a company skill
 /skills/<pack>/…                         a pack: the repository folder as it is
 /skills/projects/<project id>/<name>/    a project skill (and project packs)
+/skills/channels/<integration>/<channel id>/<name>/   a channel skill (and channel packs)
 ```
 
 - **What a folder holds:** `SKILL.md` (front matter `name`, `description`,
@@ -3614,7 +3620,8 @@ not text pasted into context:
   `EXTERNAL.md` at the folder's root saying where it came from and that it is
   external content. Folder names are slugs of the names (`Release notes` is
   `release-notes`), unique per scope in the order the skills were made (a
-  later clash gets `-2`); `projects` is kept for project skills. A file whose
+  later clash gets `-2`); `projects` and `channels` are kept for project and
+  channel skills (a company skill named `channels` gets `channels-2`). A file whose
   path would leave the folder (`..`, absolute) is never written.
 - **Records are the source of truth.** Install, update, edit, enable,
   disable, rename and delete each re-sync the tree (the tree watches every
@@ -3640,10 +3647,10 @@ not text pasted into context:
   mount is read-only. An employee's own top-level `skills` directory from
   before is hidden by the tree (as `shared` is), so it is moved to
   `/my-skills` (or `/my-skills-2`…) with its grants, once, by the reconcile.
-- **Project skills:** every project's folders are readable by every employee
-  (they are the company's instructions, not private data), but `skills.list`
-  and `skills.load` offer only the company's and those of the session's
-  projects, as before.
+- **Project and channel skills:** every project's and channel's folders are
+  readable by every employee (they are the company's instructions, not private
+  data), but `skills.list` and `skills.load` offer only the company's, those of
+  the session's projects and those of the channels it works in.
 - **`skills.load`** returns the instructions (clipped at 20,000 characters as
   before), `path` (the folder, e.g. `/skills/release-notes`), its files with
   sizes (at most 200 listed, `filesTotal` beyond), for a skill of a pack the
@@ -3658,6 +3665,62 @@ not text pasted into context:
   default: off, the note says they must not be run; on, that they may be run
   only inside an environment (`env.exec`), never anything else. Nothing runs
   them automatically.
+
+#### Channel skills
+
+A skill (or a [pack](#skill-packs)) can be scoped to **one channel**: how work
+in #product runs, how support requests in a Telegram group are taken.
+
+- **The scope** is `{ type: 'channel', place }`, the place being the channel
+  part of the subjects there: `slack:<channel id>` (Slack subjects are
+  `slack:<channel>/<thread ts>`), `telegram:<chat id>` (`telegram:<chat id>/…`)
+  or `chat:<channel id>` for a harness channel (whose threads are
+  `mp:<message id>`, the channel read from the thread). A place is checked
+  for its format (a Slack id is capital letters and digits, a Telegram id a
+  number, a harness channel must exist). Names are unique per channel.
+- **Where a session works.** A session works in the places of the threads it
+  owns or follows (its subscriptions), of the events it was given (noted in
+  its meta as `channelPlaces` when the router starts a run for one), and of the
+  sessions it was forked from, so a fork carries on in its parent's channel. A
+  session tied to none of them never sees the channel's skills.
+- **Modes** (`apply`): `offered` (the default) lists it in `skills.list`, marked
+  `for: #name`, and `skills.load` loads it, like any skill. `always` makes it
+  the channel's entry point: its instructions (clipped like `skills.load`'s,
+  marked external for an installed one, with its folder) are given to every
+  run working in the channel. Only a channel skill applies always; moving one
+  out of its channel drops it.
+- **The channel skills entry.** When the router starts a run for a delivery,
+  and when a tool starts a session's run (a router handing a thread over), a
+  system entry after the session's history lists the channel skills of every
+  place it works in (name, description, "applied always" or "replaces the skill
+  of the same name") followed by the always-applied instructions. It isn't
+  added again while the session's last such entry says the same, so the history
+  doesn't grow and the cached prefix (the system prompt, which never lists
+  channel skills) stays; a change to a skill, or a skill switched off, makes
+  the next run get the new list (or "none now", once). A fork sees its
+  parent's entry in its history and isn't told again.
+- **Precedence:** in that channel, a channel skill replaces a project or
+  company skill with the same name (a project skill replaces a company one);
+  between channels, the one the session worked in first wins.
+- **The router** handling an event from a channel gets, in that run only, the
+  names and descriptions of that channel's skills (no instructions), so it
+  routes with them in mind; nothing of other channels, and nothing when the
+  channel has none (one query). Its runs are ephemeral, so nothing stays.
+- **Packs:** a pack installed for a channel (`POST /api/skill-catalog/install`
+  with `scope: { type: 'channel', place }` and `pack: true`) gives all its
+  skills that scope, under `/skills/channels/<integration>/<channel id>/<pack>/…`
+  with the repository's structure, so relative links still resolve.
+  `alwaysApply` names the skill applied always (its orchestrator, say), the
+  others offered; for a single skill it is `true`. A name the pack lacks, or
+  `alwaysApply` outside a channel, is refused and nothing is installed. Updates
+  keep each skill's `apply`. Several packs and skills can share a channel.
+- **Proposals:** `skills.propose_install` takes `channel` (`here`, the first
+  channel the session works in, or a place) and `alwaysApply`; the review page
+  shows the channel by name and the entry skill.
+- `GET /api/skill-channels` lists the places a channel skill can be for, by
+  name: harness channels, Slack and Telegram channels seen in recent events,
+  the Slack channels employees watch, and the places skills already have. The
+  Skills page picks from it, or takes a Slack channel id typed in.
 
 #### Skill packs
 
@@ -5545,6 +5608,11 @@ Routing inside the router context stays the agent's judgment. Deterministic
 routing (subscriptions, session tags) still goes first, so events for a
 subject with a subscribed session never reach the router at all.
 
+An event from a channel with [channel skills](#channel-skills) reaches the
+router with the names and descriptions of that channel's skills (only that
+channel's, only in that run), so it can route with them in mind; the session
+it hands the work to gets the skills themselves.
+
 #### Watched channels
 
 An employee can **watch** channels: it reads what people post there without
@@ -6769,10 +6837,11 @@ All of these update live over the WebSocket.
 #### Skills
 
 - **Skills** (`/skills`) starts with one line on what a skill is: reusable
-  know-how, company-wide or per project, that employees load when a task calls
-  for it. The list is grouped: company-wide first, then each project. Rows show
-  the name, what it helps with, when to use it, the employees that loaded it in
-  the last 30 days, "off" and "replaces company" marks, and the last update.
+  know-how, company-wide, per project or per channel, that employees load when
+  a task calls for it. The list is grouped: company-wide first, then each
+  project, then each channel (by `#name`). Rows show the name, what it helps
+  with, when to use it, the employees that loaded it in the last 30 days, "off",
+  "always" and "replaces company" marks, and the last update.
 - **A skill's page** shows its instructions rendered, edited with a live preview
   (every save is a version; **Versions** reads any version and restores its
   text as a new one), **Edit** (name, description, when to use it, where it
@@ -6781,7 +6850,9 @@ All of these update live over the WebSocket.
   Under "Where it applies" it names the skill's [folder](#skill-folders)
   ("Employees read it at `/skills/release-notes`"), while it is on.
 - **New skill** (members): name, what it helps with, when to use it, where it
-  applies (company or a project), and instructions from a template. **Import**
+  applies (company, a project, or a channel picked from the known ones by name,
+  or a Slack channel id typed in, with **Always apply in this channel**), and
+  instructions from a template. **Import**
   reads a pasted or uploaded `SKILL.md` into the same form. A name already used
   in that scope is refused with a message.
 - **Installed | Browse** tabs (`/skills?tab=browse`). Installed skills from a
@@ -6793,7 +6864,9 @@ All of these update live over the WebSocket.
   left out with why, the source link, ref and commit, where it is installed,
   and **Install** (admins: company or a project, optionally another name).
   **From a repository** (members) takes any `owner/repo[@ref][/path]` or
-  GitHub link and previews the skill (or lists the skills there). Admins also
+  GitHub link and previews the skill (or lists the skills there, with
+  **Install as a pack** for admins: where they apply, and for a channel the
+  skill to always apply there). Admins also
   get **Sources** (one per line, **Reset to default**) and a refresh button.
 - **An installed public skill's page** says it is external content and has a
   **Source** panel: the link, ref and commit, when it was installed and

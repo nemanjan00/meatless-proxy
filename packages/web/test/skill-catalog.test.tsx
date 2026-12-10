@@ -61,6 +61,33 @@ describe('Skills → Browse', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Look' }))
     expect(await screen.findByTestId('skill-preview')).toHaveTextContent('lunch-order')
   })
+
+  it('installs a folder of skills as a pack for one channel, with the skill to always apply there', async () => {
+    const user = userEvent.setup()
+    const data = renderAt('/skills?tab=browse')
+    await user.click(await screen.findByRole('button', { name: /From a repository/ }))
+    const dialog = await screen.findByTestId('skill-from-url')
+    await user.type(within(dialog).getByLabelText('Repository or folder'), 'anthropics/skills/skills')
+    await user.click(within(dialog).getByRole('button', { name: 'Look' }))
+    const pack = await within(dialog).findByTestId('install-pack')
+    await user.click(within(pack).getByRole('radio', { name: 'One channel' }))
+    const picker = await within(pack).findByLabelText('Channel')
+    await waitFor(() => expect(within(picker).getByRole('option', { name: '#product' })).toBeInTheDocument())
+    await user.selectOptions(picker, 'slack:C0TEST0003')
+    await user.selectOptions(within(pack).getByLabelText('Skill to always apply'), 'brand-voice')
+    await user.click(within(pack).getByTestId('install-pack-button'))
+    await waitFor(async () => {
+      const here = (await data.api.skills()).filter((i) => i.skill.data.scope.place === 'slack:C0TEST0003')
+      expect(here.map((i) => [i.skill.data.name, i.skill.data.apply ?? 'offered']).sort()).toEqual([
+        ['brand-voice', 'always'],
+        ['incident-review', 'offered'],
+        ['product-intake', 'always'],
+        ['release-notes', 'offered'],
+        ['spreadsheet-cleanup', 'offered'],
+      ])
+      expect(here.filter((i) => i.skill.data.pack).every((i) => i.channel?.name === 'product')).toBe(true)
+    })
+  })
 })
 
 describe('an installed public skill', () => {

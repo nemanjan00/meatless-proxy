@@ -68,6 +68,8 @@ export {
 export { ROUTER_MARK, routerAwareScript } from './testing/router-aware.ts'
 export { DIRECT_NOTE, directNetworkName, networkFor, PROXY_NOTE, type NetworkDecision } from './network.ts'
 export * from './procedure-context.ts'
+export * from './channel-skills.ts'
+export { assignedProjectsOf } from './kit.ts'
 export {
   askText,
   currentProjects,

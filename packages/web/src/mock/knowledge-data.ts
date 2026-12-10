@@ -29,6 +29,13 @@ export interface KnowledgeMockState {
 
 const STATE = new WeakMap<MockDb, KnowledgeMockState>()
 
+/** The Slack channels the mock knows, by id (the server learns them from events), for channel skills. */
+export const MOCK_SLACK_CHANNELS: Record<string, string> = {
+  C0TEST0002: 'billing',
+  C0TEST0003: 'product',
+  C0TEST0004: 'support',
+}
+
 /** The knowledge state of a mock db (seeded by `seedKnowledge`). */
 export function knowledgeState(db: MockDb): KnowledgeMockState {
   let s = STATE.get(db)
@@ -251,9 +258,12 @@ export function seedKnowledge(db: MockDb, at: (minutesAgo: number) => string) {
     refunds: mockId('skl', 5),
     platformRelease: mockId('skl', 6),
     access: mockId('skl', 7),
+    productIntake: mockId('skl', 8),
+    billingTriage: mockId('skl', 9),
   }
   const company = { type: 'company' as const }
   const project = (projectId: string) => ({ type: 'project' as const, projectId })
+  const channel = (place: string) => ({ type: 'channel' as const, place })
   put<SkillRecordData>('skill', SKL.triage, [
     {
       data: {
@@ -371,6 +381,33 @@ export function seedKnowledge(db: MockDb, at: (minutesAgo: number) => string) {
       by: CON.bob,
     },
   ])
+  // Channel skills: one applied always in #product, and one replacing the company triage skill in #billing.
+  put<SkillRecordData>('skill', SKL.productIntake, [
+    {
+      data: {
+        name: 'product-intake',
+        description: 'How product requests in #product are taken: restate, size, and file them.',
+        whenToUse: 'Any request in #product.',
+        scope: channel('slack:C0TEST0003'),
+        apply: 'always',
+        body: '## How to do it\n\n1. Restate the request in one line and ask who it is for.\n2. Size it: small, medium or large.\n3. File it on the product board and link it in the thread.\n',
+      },
+      ago: 3 * DAY,
+      by: CON.chen,
+    },
+  ])
+  put<SkillRecordData>('skill', SKL.billingTriage, [
+    {
+      data: {
+        name: 'triage-customer-bug',
+        description: 'Billing bugs: find the invoice first, then reproduce.',
+        scope: channel('slack:C0TEST0002'),
+        body: '## How to do it\n\n1. Find the invoice and the charge.\n2. Reproduce with the same plan.\n3. Tag the payments owner in the thread.\n',
+      },
+      ago: 4 * DAY,
+      by: CON.ana,
+    },
+  ])
   const use = (
     target: 'memory' | 'skill',
     id: string,
@@ -386,6 +423,7 @@ export function seedKnowledge(db: MockDb, at: (minutesAgo: number) => string) {
   use('skill', SKL.incident, EMP.infra, 5 * DAY, 4, SES.inc42)
   use('skill', SKL.refunds, EMP.billing, 50, 5, SES.pay123)
   use('skill', SKL.migration, EMP.billing, 9 * DAY, 1, SES.pay131)
+  use('skill', SKL.productIntake, EMP.support, 5 * 60, 4, SES.sup88)
 
   // ── Memories ──
   map('memory').clear()

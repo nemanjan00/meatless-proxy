@@ -102,5 +102,5 @@ export function safeDocPath(path: string | undefined, title: string, id: string)
 }
 
 /** The key the skills service gives a skill: its scope and lowercased name. */
-export const skillKey = (d: { name: string; scope: { type: string; projectId?: string } }) =>
-  `${d.scope.type === 'company' ? 'company' : d.scope.projectId}:${d.name.trim().toLowerCase()}`
+export const skillKey = (d: { name: string; scope: { type: string; projectId?: string; place?: string } }) =>
+  `${d.scope.type === 'company' ? 'company' : d.scope.type === 'channel' ? `channel:${d.scope.place}` : d.scope.projectId}:${d.name.trim().toLowerCase()}`

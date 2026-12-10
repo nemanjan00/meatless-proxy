@@ -1278,6 +1278,17 @@ The employee git stores get `LOCAL_REPOS_DIR` too, so checkouts and pushes reach
 event, unless the history already ends with the same list. The system prompt has no projects, so the cached prefix
 never changes when someone assigns one. A failure only logs a warning.
 
+## Channel skills in every run
+
+`src/session-channel-skills.ts` handles the router's `runInput` hook (docs/spec.md "Channel skills"): in a router
+context, the names and descriptions of the skills of the event's channel (`routerChannelSkillsEntry`, only that channel's);
+in any other session, the event's channel is noted in the session's meta (`rememberPlaces`) and `channelSkillsEntry` adds
+the channel skills of every place the session works in (the always-applied ones with their instructions), unless its last
+such entry says the same. `src/knowledge/skill-channels.ts` names places (`skillPlaceNamer`: a harness channel's name, or
+Slack's) and lists the known ones for `GET /api/skill-channels` (harness channels, Slack and Telegram channels in recent
+events, watched Slack channels, places skills have). Scopes from requests are checked by `parseSkillScope`
+(`src/knowledge/skills.ts`), for skills, installs and `skill.install` proposals. A failure only logs a warning.
+
 ## Chat attachments and vision
 
 `src/attachments.ts` and `src/http/chat-attachments.ts`:

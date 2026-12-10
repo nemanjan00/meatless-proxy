@@ -482,3 +482,86 @@ describe('duplicates and limits', () => {
     expect(planSkillTree([], [])).toEqual({ files: new Map(), folders: new Map(), packs: new Map() })
   })
 })
+
+describe('channel skills in the tree', () => {
+  const place = 'slack:C0TEST0001'
+
+  it('puts channel skills under channels/<integration>/<channel id>, and reserves channels', async () => {
+    await skills.create({ name: 'channels', description: 'd', body: 'b' })
+    const k = await skills.create({ name: 'Lunch orders', description: 'd', body: 'b', scope: { type: 'channel', place } })
+    await skills.create({
+      name: 'Lunch orders',
+      description: 'd',
+      body: 'b',
+      scope: { type: 'channel', place: 'chat:chn_test1' },
+    })
+    await skills.create({
+      name: 'Lunch orders',
+      description: 'd',
+      body: 'b',
+      scope: { type: 'channel', place: 'telegram:-1001234567890' },
+    })
+    await tree.reconcile()
+    expect(mem.paths()).toEqual([
+      '/channels-2/SKILL.md',
+      '/channels/chat/chn_test1/lunch-orders/SKILL.md',
+      '/channels/slack/C0TEST0001/lunch-orders/SKILL.md',
+      '/channels/telegram/-1001234567890/lunch-orders/SKILL.md',
+    ])
+    expect(await tree.folderOf(k.id)).toBe('/skills/channels/slack/C0TEST0001/lunch-orders')
+  })
+
+  it('installs a pack for one channel with an entry skill applied always; its links resolve there', async () => {
+    const first = await svc.install({
+      repo: 'example-org/toolkit',
+      path: '',
+      pack: true,
+      scope: { type: 'channel', place },
+      alwaysApply: 'eval-writer',
+    })
+    expect(first.data.scope).toEqual({ type: 'channel', place })
+    const all = await skills.list({ scope: { type: 'channel', place } })
+    expect(all.map((k) => [k.data.name, k.data.apply ?? 'offered']).sort()).toEqual([
+      ['brand-check', 'offered'],
+      ['eval-writer', 'always'],
+    ])
+    const [pack] = await skills.listPacks()
+    expect(pack!.data.scope).toEqual({ type: 'channel', place })
+    await tree.reconcile()
+    const ew = all.find((k) => k.data.name === 'eval-writer')!
+    const folder = (await tree.folderOf(ew.id))!
+    expect(folder).toBe('/skills/channels/slack/C0TEST0001/toolkit/skills/eval-writer')
+    const target = posix.join(folder, '../../templates/ai/eval-spec.md').replace(/^\/skills/, '')
+    expect(mem.text(target)).toBe('# Eval spec\n')
+    // The same pack in another channel is another install; in the same channel its names are taken.
+    await expect(
+      svc.install({ repo: 'example-org/toolkit', path: '', pack: true, scope: { type: 'channel', place } }),
+    ).rejects.toThrow(ConflictError)
+    await svc.install({
+      repo: 'example-org/toolkit',
+      path: '',
+      pack: true,
+      scope: { type: 'channel', place: 'slack:C0TEST0002' },
+    })
+    expect(await skills.listPacks()).toHaveLength(2)
+    // An update keeps the entry skill's apply.
+    gh.set('example-org/toolkit', { ...PACK, 'README.md': '# Toolkit v2' })
+    clock.advance(3600_001)
+    await svc.update(ew.id)
+    expect((await skills.get(ew.id))!.data.apply).toBe('always')
+  })
+
+  it('refuses an entry skill the pack lacks, or one outside a channel, installing nothing', async () => {
+    await expect(
+      svc.install({ repo: 'example-org/toolkit', path: '', pack: true, scope: { type: 'channel', place }, alwaysApply: 'nope' }),
+    ).rejects.toThrow(/no skill nope/)
+    await expect(svc.install({ repo: 'example-org/toolkit', path: '', pack: true, alwaysApply: 'eval-writer' })).rejects.toThrow(
+      /only a channel skill/,
+    )
+    await expect(
+      svc.install({ repo: 'example-org/toolkit', path: '', pack: true, scope: { type: 'channel', place: 'slack:bad id' } }),
+    ).rejects.toThrow(/scope.place/)
+    expect(await skills.list()).toEqual([])
+    expect(await skills.listPacks()).toEqual([])
+  })
+})

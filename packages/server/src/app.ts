@@ -69,6 +69,7 @@ import { registerThreadContext } from './thread-context.ts'
 import { backfillPrivateWork, upgradeEmployees, watchEmployeePrompts } from './upgrade.ts'
 import { registerSessionProjects } from './session-projects.ts'
 import { registerSessionRequester } from './session-requester.ts'
+import { registerSessionChannelSkills } from './session-channel-skills.ts'
 import { createSetup, type Setup, setupRoutes } from './setup/index.ts'
 import { ensureSshKey } from './ssh.ts'
 import { buildServices, type AppOverrides, type Services } from './services.ts'
@@ -142,6 +143,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   registerThreadContext(services)
   registerSessionProjects(services)
   registerSessionRequester(services)
+  registerSessionChannelSkills(services)
   registerKnowledgeUse(services)
   // Pasted keys never come back in a tool result (src/captured-secrets.ts).
   registerCapturedSecretMasking(services)

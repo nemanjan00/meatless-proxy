@@ -154,3 +154,90 @@ describe('skills', () => {
     expect((await skills.create({ name: 'T', ...base, tags: ['x'] } as any)).data.tags).toEqual(['x'])
   })
 })
+
+describe('channel skills', () => {
+  const slack = 'slack:C0TEST0001'
+  const other = 'slack:C0TEST0002'
+
+  it('validates the place: slack, telegram or harness chat, in their formats', async () => {
+    for (const place of [slack, 'telegram:-1001234567890', 'chat:chn_test1'])
+      expect((await skills.create({ name: `ok-${place}`, ...base, scope: { type: 'channel', place } })).data.scope).toEqual({
+        type: 'channel',
+        place,
+      })
+    for (const place of [undefined, '', 'C0TEST0001', 'slack:', 'slack:c0lower', 'telegram:abc', 'discord:123', 'chat:a/b'])
+      await expect(skills.create({ name: 'bad', ...base, scope: { type: 'channel', place } as any })).rejects.toThrow(
+        ValidationError,
+      )
+    await expect(
+      skills.create({ name: 'bad', ...base, scope: { type: 'channel', place: slack, projectId: p1 } }),
+    ).rejects.toThrow(/projectId/)
+    await expect(skills.create({ name: 'bad', ...base, scope: { type: 'company', place: slack } as any })).rejects.toThrow(
+      /place/,
+    )
+  })
+
+  it('applies always only in a channel, and moving one out of the channel drops it', async () => {
+    await expect(skills.create({ name: 'x', ...base, apply: 'always' })).rejects.toThrow(/only a channel skill/)
+    await expect(skills.create({ name: 'x', ...base, apply: 'sometimes' as any })).rejects.toThrow(ValidationError)
+    const k = await skills.create({ name: 'x', ...base, scope: { type: 'channel', place: slack }, apply: 'always' })
+    expect(k.data.apply).toBe('always')
+    const moved = await skills.update(k.id, { scope: { type: 'company' } })
+    expect(moved.data.scope).toEqual({ type: 'company' })
+    expect(moved.data.apply).toBeUndefined()
+    await expect(skills.update(k.id, { apply: 'always' })).rejects.toThrow(/only a channel skill/)
+  })
+
+  it('keeps names unique per channel, and lists one channel', async () => {
+    await skills.create({ name: 'Triage', ...base, scope: { type: 'channel', place: slack } })
+    await expect(skills.create({ name: 'triage', ...base, scope: { type: 'channel', place: slack } })).rejects.toThrow(
+      ConflictError,
+    )
+    await skills.create({ name: 'Triage', ...base, scope: { type: 'channel', place: other } })
+    await skills.create({ name: 'Triage', ...base })
+    expect((await skills.list({ scope: { type: 'channel', place: slack } })).map((k) => k.data.scope.place)).toEqual([slack])
+    expect(await skills.list({ scope: { type: 'channel' } })).toHaveLength(2)
+  })
+
+  it('offers a channel skill only where the session works, over project and company skills of the same name', async () => {
+    const company = await skills.create({ name: 'triage', description: 'company', body: 'c' })
+    const project = await skills.create({
+      name: 'triage',
+      description: 'project',
+      body: 'p',
+      scope: { type: 'project', projectId: p1 },
+    })
+    const channel = await skills.create({
+      name: 'Triage',
+      description: 'channel',
+      body: 'ch',
+      scope: { type: 'channel', place: slack },
+      apply: 'always',
+    })
+    await skills.create({ name: 'standup', ...base, scope: { type: 'channel', place: other } })
+
+    // Not in the channel: never seen.
+    expect((await skills.available({ projectIds: [p1] })).map((s) => s.description)).toEqual(['project'])
+    expect((await skills.available({ places: [other] })).map((s) => s.name)).toEqual(['standup', 'triage'])
+    await expect(skills.load(channel.id, { projectIds: [p1] })).rejects.toThrow(NotFoundError)
+
+    // In the channel (with the project too): the channel's wins and says what it replaced.
+    const here = await skills.available({ projectIds: [p1], places: [slack] })
+    expect(here).toEqual([
+      expect.objectContaining({
+        id: channel.id,
+        apply: 'always',
+        overrides: project.id,
+        scope: { type: 'channel', place: slack },
+      }),
+    ])
+    expect((await skills.available({ places: [slack] }))[0]).toMatchObject({ id: channel.id, overrides: company.id })
+    expect((await skills.load('triage', { projectIds: [p1], places: [slack] })).body).toBe('ch')
+    // Between places, the first listed wins.
+    await skills.create({ name: 'triage', description: 'other', body: 'o', scope: { type: 'channel', place: other } })
+    expect((await skills.load('triage', { places: [other, slack] })).body).toBe('o')
+    // Switched off: it doesn't override.
+    await skills.update(channel.id, { enabled: false })
+    expect((await skills.load('triage', { projectIds: [p1], places: [slack] })).body).toBe('p')
+  })
+})

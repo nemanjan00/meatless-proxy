@@ -103,6 +103,11 @@ export interface StdlibDeps {
    * ever inside an environment. skills.load says which. Default: off.
    */
   skillScripts?: () => Promise<boolean>
+  /**
+   * A conversation place's name without `#` (`slack:C0TEST0001` → `product`), for channel skills' "for #channel"
+   * marks. Optional: harness channels are named from chat, others show their place.
+   */
+  placeName?: (place: string) => Promise<string | undefined>
   files: FilesService
   checklists: Checklists
   usage: UsageService

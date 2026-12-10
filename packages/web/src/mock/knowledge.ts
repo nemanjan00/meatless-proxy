@@ -19,12 +19,14 @@ import {
   type ProcedureRecordData,
   type ProjectData,
   type SessionData,
+  type SkillChannel,
   type SkillDetail,
   type SkillListItem,
   type SkillRecordData,
+  parseSkillPlace,
 } from '@mp/api'
 import { type MockDb, mockId } from './data.ts'
-import { knowledgeState } from './knowledge-data.ts'
+import { MOCK_SLACK_CHANNELS, knowledgeState } from './knowledge-data.ts'
 import { createMockSkillSourcesApi, mockUpstream } from './skill-sources.ts'
 
 /** What the knowledge mock borrows from the mock API. */
@@ -181,6 +183,21 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
   }
 
   // ── Skills ──
+  /** The channels a channel skill can be for: harness channels, and the Slack channels the mock knows. */
+  const skillChannels = (): SkillChannel[] => [
+    ...all<{ name: string; dm?: boolean; archived?: boolean }>('channel')
+      .filter((c) => !c.data.dm && !c.data.archived)
+      .map((c) => ({ place: `chat:${c.id}`, integration: 'chat' as const, channel: c.id, name: c.data.name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    ...Object.entries(MOCK_SLACK_CHANNELS)
+      .map(([id, name]) => ({ place: `slack:${id}`, integration: 'slack' as const, channel: id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  ]
+  const channelOf = (place: string | undefined): SkillChannel | null => {
+    const p = parseSkillPlace(place)
+    if (!p || !place) return null
+    return skillChannels().find((c) => c.place === place) ?? { place, integration: p.integration, channel: p.channel }
+  }
   const skillItem = (k: ApiRecord<SkillRecordData>): SkillListItem => {
     const since = new Date(db.now() - SKILL_RECENT_MS).toISOString()
     const byEmployee = new Map<string, SkillListItem['usedBy'][number]>()
@@ -195,21 +212,25 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
       })
     }
     const pid = k.data.scope.type === 'project' ? k.data.scope.projectId : undefined
+    const channel = k.data.scope.type === 'channel' ? channelOf(k.data.scope.place) : null
     const company =
-      pid && all<SkillRecordData>('skill').find((o) => o.data.scope.type === 'company' && norm(o.data.name) === norm(k.data.name))
+      (pid || channel) &&
+      all<SkillRecordData>('skill').find((o) => o.data.scope.type === 'company' && norm(o.data.name) === norm(k.data.name))
     const last = (db.revisions.get(k.id) ?? []).at(-1)
     return {
       skill: k,
       project: pid ? { id: pid, name: get<ProjectData>('project', pid)?.data.name ?? pid } : null,
+      channel,
       overrides: company ? { id: company.id, name: company.data.name } : null,
       usedBy: [...byEmployee.values()].sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1)),
       updatedBy: last ? { type: last.actor.type, id: last.actor.id, name: actorName(last.actor) } : null,
       upstream: mockUpstream(k),
-      // As the server's skill tree names folders (a slug of the name; project skills under projects/<id>).
+      // As the server's skill tree names folders (a slug of the name; project skills under projects/<id>, channel skills
+      // under channels/<integration>/<channel id>).
       path:
         k.data.enabled === false
           ? null
-          : `/skills/${pid ? `projects/${pid}/` : ''}${
+          : `/skills/${pid ? `projects/${pid}/` : channel ? `channels/${channel.integration}/${channel.channel}/` : ''}${
               k.data.name
                 .toLowerCase()
                 .replace(/[^a-z0-9._-]+/g, '-')
@@ -242,7 +263,8 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
         o.id !== self &&
         norm(o.data.name) === norm(name) &&
         o.data.scope.type === scope.type &&
-        (o.data.scope.projectId ?? '') === (scope.projectId ?? ''),
+        (o.data.scope.projectId ?? '') === (scope.projectId ?? '') &&
+        (o.data.scope.place ?? '') === (scope.place ?? ''),
     )
 
   // ── People ──
@@ -388,7 +410,7 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
     }
   }
   const requests = new Map<string, string>()
-  const skillSources = createMockSkillSourcesApi({ db, delay, get, all, write, access, skillDetail, nameTaken })
+  const skillSources = createMockSkillSourcesApi({ db, delay, get, all, write, access, skillDetail, nameTaken, channelOf })
 
   return {
     // ── Public skill sources (./skill-sources.ts) ──
@@ -519,13 +541,19 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
     },
 
     // ── Skills ──
+    skillChannels: () => delay(skillChannels()),
     skills: (q = {}) => {
       const words = (q.text ?? '').toLowerCase().split(/\s+/).filter(Boolean)
       const items = all<SkillRecordData>('skill')
         .filter((k) => q.disabled !== false || k.data.enabled !== false)
         .filter((k) => words.every((w) => `${k.data.name} ${k.data.description} ${k.data.body}`.toLowerCase().includes(w)))
         .map(skillItem)
-      const group = (i: SkillListItem) => (i.project ? `1${i.project.name.toLowerCase()}` : '0')
+      const group = (i: SkillListItem) =>
+        i.project
+          ? `1${i.project.name.toLowerCase()}`
+          : i.channel
+            ? `2${(i.channel.name ?? `~${i.channel.place}`).toLowerCase()}`
+            : '0'
       items.sort((a, b) => group(a).localeCompare(group(b)) || a.skill.data.name.localeCompare(b.skill.data.name))
       return delay(items)
     },
@@ -536,6 +564,10 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
     createSkill: (body) => {
       if (access() === 'viewer') return fail(403, 'denied', 'members only')
       const scope = body.scope ?? { type: 'company' as const }
+      if (scope.type === 'channel' && !parseSkillPlace(scope.place))
+        return fail(400, 'bad_request', 'a channel scope is { type: channel, place }')
+      if (body.apply === 'always' && scope.type !== 'channel')
+        return fail(400, 'bad_request', 'only a channel skill can apply always')
       if (nameTaken(body.name, scope))
         return fail(409, 'conflict', `There is already a skill called ${body.name} here. Pick another name, or edit that one.`)
       const id = mockId('skl', 100 + map('skill').size)
@@ -549,6 +581,10 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
         return fail(409, 'conflict', 'Someone else changed this skill meanwhile: copy your text, reload and try again.')
       const { version: _v, ...patch } = body
       const next = { ...k.data, ...patch } as SkillRecordData
+      // Out of a channel, `apply` means nothing: dropped, as the server does.
+      if (next.scope.type !== 'channel') delete next.apply
+      if (patch.apply === 'always' && next.scope.type !== 'channel')
+        return fail(400, 'bad_request', 'only a channel skill can apply always')
       if (nameTaken(next.name, next.scope, id))
         return fail(409, 'conflict', `There is already a skill called ${next.name} here. Pick another name, or edit that one.`)
       return delay(skillDetail(write<SkillRecordData>('skill', id, next)))

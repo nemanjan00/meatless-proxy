@@ -7,7 +7,7 @@ import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import { actorOf } from '../http/views.ts'
 import type { Services } from '../services.ts'
 import { SettingNames } from '../settings.ts'
-import { SkillViews, upstreamView } from './skills.ts'
+import { SkillViews, parseSkillScope, upstreamView } from './skills.ts'
 
 /**
  * Public skill sources (docs/spec.md "Public skill sources", `@mp/api` knowledge.ts): the catalog of
@@ -31,11 +31,13 @@ async function installsOf(s: Services, v: SkillViews): Promise<Map<string, Api.C
     const st = await s.skillSources.status(k, { cachedOnly: true })
     const pid = k.data.scope.type === 'project' ? k.data.scope.projectId : undefined
     const project = pid ? (v.names.ref('project', pid) ?? { id: pid, name: pid }) : null
+    const channel = k.data.scope.type === 'channel' ? v.channel(k.data.scope.place) : null
     const list = out.get(key(src.repo, src.path)) ?? []
     list.push({
       skillId: k.id,
       name: k.data.name,
       project: project ? { id: project.id, name: project.name } : null,
+      ...(channel ? { channel } : {}),
       updateAvailable: st?.updateAvailable ?? false,
     })
     out.set(key(src.repo, src.path), list)
@@ -140,17 +142,16 @@ export function skillSourceRoutes(s: Services): Hono {
   })
 
   app.post('/api/skill-catalog/install', async (c) => {
-    const body = await jsonBody<{ ref?: unknown; scope?: unknown; name?: unknown; pack?: unknown }>(c)
+    const body = await jsonBody<{ ref?: unknown; scope?: unknown; name?: unknown; pack?: unknown; alwaysApply?: unknown }>(c)
     if (body.pack !== undefined && typeof body.pack !== 'boolean') throw new BadRequestError('pack must be true or false')
     const r = sourceRef(body.ref)
-    let scope: SkillScope = { type: 'company' }
-    const raw = body.scope as { type?: unknown; projectId?: unknown } | undefined
-    if (raw?.type === 'project') {
-      if (typeof raw.projectId !== 'string' || !raw.projectId) throw new BadRequestError('a project scope needs projectId')
-      await s.directory.projects.require(raw.projectId)
-      scope = { type: 'project', projectId: raw.projectId }
-    } else if (raw !== undefined && raw !== null && raw.type !== 'company')
-      throw new BadRequestError('scope is { type: company } or { type: project, projectId }')
+    const scope: SkillScope = (await parseSkillScope(s, body.scope)) ?? { type: 'company' }
+    const always = body.alwaysApply
+    if (always !== undefined && always !== null && typeof always !== 'boolean' && typeof always !== 'string')
+      throw new BadRequestError('alwaysApply is true, or for a pack the name of one of its skills')
+    if ((always === true || (typeof always === 'string' && always.trim())) && scope.type !== 'channel')
+      throw new BadRequestError('only a channel skill can apply always')
+    const alwaysApply = typeof always === 'string' ? always.trim() || undefined : always === true ? true : undefined
     if (body.name !== undefined && typeof body.name !== 'string') throw new BadRequestError('name must be a string')
     const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : undefined
     try {
@@ -162,6 +163,7 @@ export function skillSourceRoutes(s: Services): Hono {
           scope,
           ...(name ? { name } : {}),
           ...(body.pack === true ? { pack: true } : {}),
+          ...(alwaysApply !== undefined ? { alwaysApply } : {}),
         },
         { actor: actor(c) },
       )

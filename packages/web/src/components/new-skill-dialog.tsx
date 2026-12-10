@@ -1,4 +1,12 @@
-import { type ProjectData, SKILL_TEMPLATE, type SkillScope, parseSkillMarkdown } from '@mp/api'
+import {
+  type ProjectData,
+  SKILL_TEMPLATE,
+  type SkillApply,
+  type SkillChannel,
+  type SkillScope,
+  parseSkillMarkdown,
+  parseSkillPlace,
+} from '@mp/api'
 import { FileUp } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -9,11 +17,94 @@ import { StepsEditor } from '@/components/steps-editor.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
 import { Input } from '@/components/ui/input.tsx'
+import { Switch } from '@/components/ui/switch.tsx'
 import { Textarea } from '@/components/ui/textarea.tsx'
 import { useApi, useLoad } from '@/lib/api.tsx'
 
-/** The scope picker: every employee's work, or one project's. */
-export function ScopePicker({ value, onChange, id }: { value: SkillScope; onChange(next: SkillScope): void; id?: string }) {
+/** How a channel shows: `#name` when known, else its id, with where it is (unless harness chat). */
+export function channelLabel(c: Pick<SkillChannel, 'name' | 'channel' | 'integration'> | null | undefined): string {
+  if (!c) return 'a channel'
+  const where = c.integration === 'chat' ? '' : ` (${c.integration === 'slack' ? 'Slack' : 'Telegram'})`
+  return `${c.name ? `#${c.name}` : c.channel}${where}`
+}
+
+const INTEGRATION_LABEL: Record<SkillChannel['integration'], string> = {
+  chat: 'Harness chat',
+  slack: 'Slack',
+  telegram: 'Telegram',
+}
+
+/** A channel from the known ones (harness channels, Slack and Telegram channels seen), or a Slack channel id typed in. */
+function ChannelChooser({ value, onChange, id }: { value?: string; onChange(place: string): void; id?: string }) {
+  const channels = useLoad((a) => a.skillChannels(), [])
+  const list = channels.data ?? []
+  const [typing, setTyping] = useState(false)
+  const known = !value || list.some((c) => c.place === value)
+  const typed = typing || (!!channels.data && !known)
+  const groups = (['chat', 'slack', 'telegram'] as const)
+    .map((integration) => ({ integration, rows: list.filter((c) => c.integration === integration) }))
+    .filter((g) => g.rows.length)
+  return (
+    <div className="flex flex-col gap-1.5">
+      {typed ? (
+        <div className="flex items-center gap-2">
+          <Input
+            id={id}
+            aria-label="Slack channel id"
+            value={value?.startsWith('slack:') ? value.slice('slack:'.length) : ''}
+            onChange={(e) => onChange(`slack:${e.target.value.trim().toUpperCase()}`)}
+            placeholder="C0123ABCD"
+            className="h-8 w-48 font-mono text-micro"
+          />
+          <Button type="button" size="sm" variant="ghost" onClick={() => setTyping(false)}>
+            Pick from the list
+          </Button>
+        </div>
+      ) : (
+        <select
+          id={id}
+          aria-label="Channel"
+          value={value ?? ''}
+          onChange={(e) => (e.target.value === '__type' ? setTyping(true) : onChange(e.target.value))}
+          className={selectClass}
+        >
+          {!value && <option value="">{channels.data ? 'Pick a channel' : 'Loading channels…'}</option>}
+          {groups.map((g) => (
+            <optgroup key={g.integration} label={INTEGRATION_LABEL[g.integration]}>
+              {g.rows.map((c) => (
+                <option key={c.place} value={c.place}>
+                  {c.name ? `#${c.name}` : c.channel}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+          <option value="__type">Another Slack channel, by id…</option>
+        </select>
+      )}
+      {typed && value && !parseSkillPlace(value) && (
+        <p className="text-micro text-fg-quaternary">A Slack channel id is capital letters and digits, like C0123ABCD.</p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The scope picker: every employee's work, one project's, or one channel's. For a channel, given `onApplyChange`, the
+ * "Always apply in this channel" switch.
+ */
+export function ScopePicker({
+  value,
+  onChange,
+  id,
+  apply,
+  onApplyChange,
+}: {
+  value: SkillScope
+  onChange(next: SkillScope): void
+  id?: string
+  apply?: SkillApply
+  onApplyChange?(next: SkillApply): void
+}) {
   const projects = useLoad((a) => a.listRecords<ProjectData>('project', { orderBy: 'name', dir: 'asc', limit: 200 }), [])
   const list = projects.data?.items ?? []
   return (
@@ -25,7 +116,9 @@ export function ScopePicker({ value, onChange, id }: { value: SkillScope; onChan
           onChange(
             type === 'company'
               ? { type }
-              : { type, ...(value.projectId || list[0] ? { projectId: value.projectId ?? list[0]!.id } : {}) },
+              : type === 'channel'
+                ? { type, ...(value.place ? { place: value.place } : {}) }
+                : { type, ...(value.projectId || list[0] ? { projectId: value.projectId ?? list[0]!.id } : {}) },
           )
         }
         options={[
@@ -34,6 +127,11 @@ export function ScopePicker({ value, onChange, id }: { value: SkillScope; onChan
             value: 'project',
             label: 'One project',
             hint: 'Offered only in work on that project. A project skill with the same name as a company one replaces it there.',
+          },
+          {
+            value: 'channel',
+            label: 'One channel',
+            hint: 'Offered only in work in that channel. It replaces a project or company skill with the same name there.',
           },
         ]}
       />
@@ -53,8 +151,33 @@ export function ScopePicker({ value, onChange, id }: { value: SkillScope; onChan
           ))}
         </select>
       )}
+      {value.type === 'channel' && (
+        <ChannelChooser value={value.place} onChange={(place) => onChange({ type: 'channel', place })} id={id} />
+      )}
+      {value.type === 'channel' && onApplyChange && (
+        <div className="flex items-start gap-2 text-mini text-fg-secondary">
+          <Switch
+            id={`${id ?? 'scope'}-always`}
+            checked={apply === 'always'}
+            onCheckedChange={(on) => onApplyChange(on ? 'always' : 'offered')}
+          />
+          <label htmlFor={`${id ?? 'scope'}-always`} className="flex flex-col gap-0.5">
+            Always apply in this channel
+            <span className="text-micro text-fg-quaternary">
+              Its instructions are given to every run working there, instead of waiting to be loaded.
+            </span>
+          </label>
+        </div>
+      )}
     </div>
   )
+}
+
+/** What the form checks before saving a scope: a picked project, or a valid channel. Null when it's fine. */
+export function scopeProblem(scope: SkillScope): string | null {
+  if (scope.type === 'project' && !scope.projectId) return 'Pick the project.'
+  if (scope.type === 'channel' && !parseSkillPlace(scope.place)) return 'Pick the channel (or type a Slack channel id).'
+  return null
 }
 
 /**
@@ -72,7 +195,7 @@ export function NewSkillDialog({
   onOpenChange(o: boolean): void
   /** Start with the SKILL.md box. */
   importing?: boolean
-  initial?: { name: string; description: string; whenToUse?: string; body: string; scope?: SkillScope }
+  initial?: { name: string; description: string; whenToUse?: string; body: string; scope?: SkillScope; apply?: SkillApply }
 }) {
   const api = useApi()
   const navigate = useNavigate()
@@ -81,6 +204,7 @@ export function NewSkillDialog({
   const [description, setDescription] = useState('')
   const [whenToUse, setWhenToUse] = useState('')
   const [scope, setScope] = useState<SkillScope>({ type: 'company' })
+  const [apply, setApply] = useState<SkillApply>('offered')
   const [body, setBody] = useState(SKILL_TEMPLATE)
   const [paste, setPaste] = useState('')
   const [showImport, setShowImport] = useState(importing)
@@ -96,6 +220,7 @@ export function NewSkillDialog({
     setDescription(initial?.description ?? '')
     setWhenToUse(initial?.whenToUse ?? '')
     setScope(initial?.scope ?? { type: 'company' })
+    setApply(initial?.apply ?? 'offered')
     setBody(initial?.body ?? SKILL_TEMPLATE)
     setPaste('')
     setShowImport(importing)
@@ -119,7 +244,8 @@ export function NewSkillDialog({
     if (busy) return
     if (!name.trim()) return setError({ field: 'name', message: 'Give it a short name, e.g. cut-release.' })
     if (!description.trim()) return setError({ field: 'description', message: 'Say in one line what it helps with.' })
-    if (scope.type === 'project' && !scope.projectId) return setError({ field: 'scope', message: 'Pick the project.' })
+    const problem = scopeProblem(scope)
+    if (problem) return setError({ field: 'scope', message: problem })
     setBusy(true)
     setError(null)
     try {
@@ -129,6 +255,7 @@ export function NewSkillDialog({
         ...(whenToUse.trim() ? { whenToUse: whenToUse.trim() } : {}),
         body,
         scope,
+        ...(scope.type === 'channel' && apply === 'always' ? { apply } : {}),
       })
       toast(`${k.skill.data.name} is ready`, { description: 'Employees see it in their skill list from their next step.' })
       onOpenChange(false)
@@ -223,7 +350,7 @@ export function NewSkillDialog({
               />
             </Field>
             <Field label="Where it applies" error={error?.field === 'scope' ? error.message : null}>
-              <ScopePicker value={scope} onChange={setScope} id="ns-project" />
+              <ScopePicker value={scope} onChange={setScope} id="ns-project" apply={apply} onApplyChange={setApply} />
             </Field>
             <Field id="ns-body" label="Instructions" hint="Markdown; start from the template">
               <StepsEditor

@@ -1,4 +1,5 @@
 import type { EmployeeSummary, Json } from './resources.ts'
+import type { SkillChannel } from './knowledge.ts'
 
 // ─── Proposals: changes an employee drafted, for an admin to approve ───────
 //
@@ -141,6 +142,10 @@ export interface SkillInstallProposal {
   description: string
   /** Where it would apply: company-wide, or a project. */
   project: { id: string; name: string } | null
+  /** Or a channel: only in work in that channel. */
+  channel?: SkillChannel | null
+  /** For a channel: the skill applied always there (`true` for a single skill, a skill's name in a pack). */
+  alwaysApply?: boolean | string
   /** Why the employee suggests it. */
   reason?: string
   /** Once approved: the installed skill. */

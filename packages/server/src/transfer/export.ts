@@ -97,9 +97,11 @@ export async function exportTree(s: TransferServices): Promise<Tree> {
   const skillScope = (sk: StoredRecord<SkillData>) =>
     sk.data.scope.type === 'company'
       ? 'company'
-      : projectIds.has(sk.data.scope.projectId ?? '')
-        ? projectSlugs.get(sk.data.scope.projectId!)!
-        : `project-${sk.data.scope.projectId}`
+      : sk.data.scope.type === 'channel'
+        ? `channel-${(sk.data.scope.place ?? '').replace(/[^A-Za-z0-9_-]+/g, '-')}`
+        : projectIds.has(sk.data.scope.projectId ?? '')
+          ? projectSlugs.get(sk.data.scope.projectId!)!
+          : `project-${sk.data.scope.projectId}`
   const scopes = new Map<string, StoredRecord<SkillData>[]>()
   for (const sk of skills) scopes.set(skillScope(sk), [...(scopes.get(skillScope(sk)) ?? []), sk])
   for (const [scope, list] of scopes) {

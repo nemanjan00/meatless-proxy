@@ -145,7 +145,13 @@ describe('skills page', () => {
       /load the full instructions when a task calls for them/,
     )
     const groups = await screen.findAllByTestId('skill-group')
-    expect(groups.map((g) => g.querySelector('h2')?.textContent)).toEqual(['Company-wide5', 'Infra Platform1', 'Payments API2'])
+    expect(groups.map((g) => g.querySelector('h2')?.textContent)).toEqual([
+      'Company-wide5',
+      'Infra Platform1',
+      'Payments API2',
+      '#billing (Slack)1',
+      '#product (Slack)1',
+    ])
     const triage = await rowWith('skill-row', 'triage-customer-bug')
     expect(within(triage).getAllByText(/A support ticket or chat message/).length).toBeGreaterThan(0)
     expect(within(triage).getAllByTestId('skill-used-by').length).toBeGreaterThan(0)
@@ -175,6 +181,66 @@ describe('skills page', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Create skill' }))
     expect(await screen.findByTestId('skill-instructions')).toBeInTheDocument()
     expect(await screen.findByText(/^Project skill of /)).toBeInTheDocument()
+  })
+
+  it('shows channel skills under their channel, by name, with the always mark', async () => {
+    renderAt('/skills')
+    const intake = await rowWith('skill-row', 'product-intake')
+    expect(within(intake).getByText('always')).toBeInTheDocument()
+    const billing = await rowWith('skill-row', 'Billing bugs: find the invoice first, then reproduce.')
+    expect(within(billing).getByText('replaces company')).toBeInTheDocument()
+    expect(within(billing).queryByText('always')).toBeNull()
+  })
+
+  it("shows a channel skill's channel and that it applies always, and where employees read it", async () => {
+    renderAt(`/skills/${mockId('skl', 8)}`)
+    expect(await screen.findByText('Channel skill of #product (Slack), applied always')).toBeInTheDocument()
+    const where = await screen.findByTestId('skill-channel')
+    expect(where).toHaveTextContent('#product (Slack)')
+    expect(where).toHaveTextContent(/Applied always/)
+    expect(await screen.findByTestId('skill-folder')).toHaveTextContent('/skills/channels/slack/C0TEST0003/product-intake')
+  })
+
+  it('creates a channel skill, picked from the known channels, applied always', async () => {
+    const user = userEvent.setup()
+    const data = renderAt('/skills')
+    await screen.findAllByTestId('skill-row')
+    await user.click(screen.getAllByRole('button', { name: 'New skill' })[0]!)
+    const dialog = await screen.findByTestId('new-skill-dialog')
+    await user.type(within(dialog).getByLabelText('Name'), 'support-intake')
+    await user.type(within(dialog).getByLabelText(/What it helps with/), 'How support requests are taken.')
+    await user.click(within(dialog).getByRole('radio', { name: 'One channel' }))
+    // Not saved without a channel.
+    await user.click(within(dialog).getByRole('button', { name: 'Create skill' }))
+    expect(await within(dialog).findByText(/Pick the channel/)).toBeInTheDocument()
+    const picker = await within(dialog).findByLabelText('Channel')
+    await waitFor(() => expect(within(picker).getByRole('option', { name: '#support' })).toBeInTheDocument())
+    await user.selectOptions(picker, 'slack:C0TEST0004')
+    await user.click(within(dialog).getByRole('switch'))
+    await user.click(within(dialog).getByRole('button', { name: 'Create skill' }))
+    expect(await screen.findByText('Channel skill of #support (Slack), applied always')).toBeInTheDocument()
+    const made = (await data.api.skills()).find((i) => i.skill.data.name === 'support-intake')!
+    expect(made.skill.data).toMatchObject({ scope: { type: 'channel', place: 'slack:C0TEST0004' }, apply: 'always' })
+  })
+
+  it('takes a Slack channel id typed in when the channel is not in the list', async () => {
+    const user = userEvent.setup()
+    const data = renderAt('/skills')
+    await screen.findAllByTestId('skill-row')
+    await user.click(screen.getAllByRole('button', { name: 'New skill' })[0]!)
+    const dialog = await screen.findByTestId('new-skill-dialog')
+    await user.type(within(dialog).getByLabelText('Name'), 'standup')
+    await user.type(within(dialog).getByLabelText(/What it helps with/), 'Run the standup.')
+    await user.click(within(dialog).getByRole('radio', { name: 'One channel' }))
+    const picker = await within(dialog).findByLabelText('Channel')
+    await waitFor(() => expect(within(picker).getByRole('option', { name: '#support' })).toBeInTheDocument())
+    await user.selectOptions(picker, '__type')
+    await user.type(within(dialog).getByLabelText('Slack channel id'), 'c0test0009')
+    await user.click(within(dialog).getByRole('button', { name: 'Create skill' }))
+    expect(await screen.findByText(/^Channel skill of C0TEST0009/)).toBeInTheDocument()
+    const made = (await data.api.skills()).find((i) => i.skill.data.name === 'standup')!
+    expect(made.skill.data.scope).toEqual({ type: 'channel', place: 'slack:C0TEST0009' })
+    expect(made.skill.data.apply).toBeUndefined()
   })
 
   it('imports a pasted SKILL.md into the form', async () => {

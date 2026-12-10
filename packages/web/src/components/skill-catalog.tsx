@@ -3,6 +3,7 @@ import {
   type CatalogItem,
   type SkillChange,
   type SkillDetail,
+  type SkillApply,
   type SkillPreview,
   type SkillScope,
   type SkillUpdateView,
@@ -15,7 +16,7 @@ import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { Field, SidePanel, Tag, errorText } from '@/components/knowledge-ui.tsx'
 import { Markdown } from '@/components/markdown.tsx'
 import { Page } from '@/components/page.tsx'
-import { ScopePicker } from '@/components/new-skill-dialog.tsx'
+import { ScopePicker, channelLabel, scopeProblem } from '@/components/new-skill-dialog.tsx'
 import { selectClass } from '@/components/start-form.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Checkbox } from '@/components/ui/checkbox.tsx'
@@ -120,17 +121,24 @@ export function SkillPreviewDialog({
   const { can } = useAuth()
   const pre = useLoad((a) => (refId && can('member') ? a.previewCatalogSkill(refId) : Promise.resolve(null)), [refId])
   const [scope, setScope] = useState<SkillScope>({ type: 'company' })
+  const [apply, setApply] = useState<SkillApply>('offered')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const p: SkillPreview | null | undefined = pre.data
   const install = async () => {
     if (!p || busy) return
-    if (scope.type === 'project' && !scope.projectId) return setError('Pick the project.')
+    const problem = scopeProblem(scope)
+    if (problem) return setError(problem)
     setBusy(true)
     setError(null)
     try {
-      const d = await api.installCatalogSkill({ ref: p.id, scope, ...(name.trim() ? { name: name.trim() } : {}) })
+      const d = await api.installCatalogSkill({
+        ref: p.id,
+        scope,
+        ...(name.trim() ? { name: name.trim() } : {}),
+        ...(scope.type === 'channel' && apply === 'always' ? { alwaysApply: true } : {}),
+      })
       toast(`Installed ${d.skill.data.name}`, { description: 'Employees see it from their next run.' })
       onOpenChange(false)
       navigate(`/skills/${d.skill.id}`)
@@ -148,6 +156,7 @@ export function SkillPreviewDialog({
           setError(null)
           setName('')
           setScope({ type: 'company' })
+          setApply('offered')
         }
         onOpenChange(o)
       }}
@@ -216,7 +225,7 @@ export function SkillPreviewDialog({
                   <span className="font-medium text-fg-tertiary">Installed here</span>
                   {p.installed.map((i) => (
                     <Link key={i.skillId} to={`/skills/${i.skillId}`} className="text-fg-secondary hover:text-foreground">
-                      {i.name} · {i.project?.name ?? 'company-wide'}
+                      {i.name} · {i.project?.name ?? (i.channel ? channelLabel(i.channel) : 'company-wide')}
                       {i.updateAvailable ? ' · update available' : ''}
                     </Link>
                   ))}
@@ -231,7 +240,7 @@ export function SkillPreviewDialog({
             <div className="flex flex-col gap-3 border-t pt-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Where it applies">
-                  <ScopePicker value={scope} onChange={setScope} id="install-project" />
+                  <ScopePicker value={scope} onChange={setScope} id="install-project" apply={apply} onApplyChange={setApply} />
                 </Field>
                 <Field id="install-name" label="Name" hint="Optional: another name, when this one is taken here">
                   <Input id="install-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={p.name} />
@@ -269,10 +278,38 @@ function FromUrlDialog({
   onPick(id: string): void
 }) {
   const api = useApi()
+  const navigate = useNavigate()
   const [ref, setRef] = useState('')
   const [found, setFound] = useState<CatalogItem[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // A folder of several skills installs whole, as a pack: where it applies, and in a channel its entry skill.
+  const [packScope, setPackScope] = useState<SkillScope>({ type: 'company' })
+  const [entry, setEntry] = useState('')
+  const installPack = async () => {
+    if (busy) return
+    const problem = scopeProblem(packScope)
+    if (problem) return setError(problem)
+    setBusy(true)
+    setError(null)
+    try {
+      const d = await api.installCatalogSkill({
+        ref: ref.trim(),
+        pack: true,
+        scope: packScope,
+        ...(packScope.type === 'channel' && entry ? { alwaysApply: entry } : {}),
+      })
+      toast(`Installed the pack (${pluralize(found?.length ?? 0, 'skill')})`, {
+        description: 'Employees see its skills from their next run.',
+      })
+      onOpenChange(false)
+      navigate(`/skills/${d.skill.id}`)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   const look = async () => {
     if (!ref.trim() || busy) return
     setBusy(true)
@@ -298,6 +335,8 @@ function FromUrlDialog({
           setRef('')
           setFound(null)
           setError(null)
+          setPackScope({ type: 'company' })
+          setEntry('')
         }
         onOpenChange(o)
       }}
@@ -353,6 +392,41 @@ function FromUrlDialog({
               </button>
             ))}
           </div>
+        )}
+        {found && found.length > 1 && (
+          <Can need="admin">
+            <div className="flex flex-col gap-3 border-t pt-3" data-testid="install-pack">
+              <p className="text-mini text-fg-secondary">
+                Or install all {found.length} as a pack, with the folders they share, so links between them keep working.
+              </p>
+              <Field label="Where they apply">
+                <ScopePicker value={packScope} onChange={setPackScope} id="pack-scope" />
+              </Field>
+              {packScope.type === 'channel' && (
+                <Field id="pack-entry" label="Always apply in this channel" hint="Optional: the skill work there starts with">
+                  <select
+                    id="pack-entry"
+                    aria-label="Skill to always apply"
+                    value={entry}
+                    onChange={(e) => setEntry(e.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="">None: all are offered</option>
+                    {found.map((k) => (
+                      <option key={k.id} value={k.name}>
+                        {k.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              <DialogFooter>
+                <Button size="sm" onClick={installPack} disabled={busy} data-testid="install-pack-button">
+                  {busy ? 'Installing…' : 'Install as a pack'}
+                </Button>
+              </DialogFooter>
+            </div>
+          </Can>
         )}
       </DialogContent>
     </Dialog>

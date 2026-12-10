@@ -100,6 +100,8 @@ export interface StackOptions {
   skillTree?: boolean
   /** The `skills.run_scripts` flag, as skills.load reads it. Default: not wired (off). */
   skillScripts?: boolean
+  /** Names of conversation places (`slack:<channel id>`), for channel skills. Default: none. */
+  placeName?: StdlibDeps['placeName']
 }
 
 /** Where a session's checkout is on disk (git.checkout no longer says: it isn't a path for the model). */
@@ -269,6 +271,7 @@ export async function stack(opts: StackOptions = {}) {
     skills,
     ...(skillTree ? { skillTree } : {}),
     ...(opts.skillScripts !== undefined ? { skillScripts: async () => opts.skillScripts === true } : {}),
+    ...(opts.placeName ? { placeName: opts.placeName } : {}),
     files,
     checklists,
     usage,

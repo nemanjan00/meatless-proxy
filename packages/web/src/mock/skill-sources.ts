@@ -7,6 +7,7 @@ import {
   type KnowledgeApi,
   type ProjectData,
   type SkillChange,
+  type SkillChannel,
   type SkillDetail,
   type SkillRecordData,
   type SkillSourceInfo,
@@ -138,6 +139,8 @@ export interface MockSkillSourcesHelpers {
   access(): Access
   skillDetail(k: ApiRecord<SkillRecordData>): SkillDetail
   nameTaken(name: string, scope: SkillRecordData['scope']): boolean
+  /** A channel skill's place, with its name when known. */
+  channelOf(place: string | undefined): SkillChannel | null
 }
 
 type Methods = Pick<
@@ -184,10 +187,12 @@ export function createMockSkillSourcesApi(h: MockSkillSourcesHelpers): Methods {
       .filter((s) => s.data.source?.repo === c.repo && s.data.source.path === c.path)
       .map((s) => {
         const pid = s.data.scope.projectId
+        const channel = s.data.scope.type === 'channel' ? h.channelOf(s.data.scope.place) : null
         return {
           skillId: s.id,
           name: s.data.name,
           project: pid ? { id: pid, name: get<ProjectData>('project', pid)?.data.name ?? pid } : null,
+          ...(channel ? { channel } : {}),
           updateAvailable: mockUpstream(s)?.updateAvailable ?? false,
         }
       }),
@@ -272,6 +277,48 @@ export function createMockSkillSourcesApi(h: MockSkillSourcesHelpers): Methods {
     },
     installCatalogSkill: (body) => {
       if (!admin()) return fail(403, 'denied', 'admins only')
+      const scope0 = body.scope ?? { type: 'company' as const }
+      const always = body.alwaysApply
+      if ((always === true || (typeof always === 'string' && always)) && scope0.type !== 'channel')
+        return fail(400, 'bad_request', 'only a channel skill can apply always')
+      if (body.pack) {
+        // Every skill under the folder, each a skill of one pack (the mock keeps no pack files).
+        const r = parse(body.ref)
+        const list = r ? (SOURCES[r.repo] ?? []).filter((k) => !r.path || k.path.startsWith(`${r.path}/`)) : []
+        if (!r || list.length === 0) return fail(404, 'not_found', `no skill under ${body.ref}`)
+        if (typeof always === 'string' && !list.some((k) => k.name === always))
+          return fail(400, 'bad_request', `the pack has no skill ${always}`)
+        const clash = list.filter((k) => h.nameTaken(k.name, scope0)).map((k) => k.name)
+        if (clash.length) return fail(409, 'conflict', `skills named ${clash.join(', ')} already exist in this scope`)
+        const packId = mockId('skp', 900 + all('skill').length)
+        const made = list.map((k, i) => {
+          const data = {
+            description: k.description,
+            ...(k.whenToUse ? { whenToUse: k.whenToUse } : {}),
+            body: k.body,
+            files: k.files,
+          }
+          return write<SkillRecordData>('skill', mockId('skl', 950 + all('skill').length + i), {
+            name: k.name,
+            ...data,
+            scope: scope0,
+            ...(always === k.name ? { apply: 'always' as const } : {}),
+            pack: { id: packId, dir: r.path ? k.path.slice(r.path.length + 1) : k.path },
+            source: {
+              repo: r.repo,
+              path: k.path,
+              ref: 'main',
+              commitSha: COMMIT,
+              treeSha: k.treeSha,
+              url: url(r.repo, k.path),
+              installedAt: iso(),
+              contentHash: hash(data),
+              packPath: r.path,
+            },
+          })
+        })
+        return delay(h.skillDetail(made[0]!))
+      }
       const r = parse(body.ref)
       const k = r && find(r.repo, r.path)
       if (!r || !k) return fail(404, 'not_found', `a SKILL.md in ${body.ref} not found`)
@@ -289,6 +336,7 @@ export function createMockSkillSourcesApi(h: MockSkillSourcesHelpers): Methods {
         name,
         ...data,
         scope,
+        ...(scope.type === 'channel' && always === true ? { apply: 'always' as const } : {}),
         source: {
           repo: r.repo,
           path: k.path,

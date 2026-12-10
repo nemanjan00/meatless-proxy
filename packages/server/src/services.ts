@@ -85,6 +85,7 @@ import { limitDefaults, PricingStore, runLimitsFor } from './limits.ts'
 import { loadStdlib, type StdlibModule } from './stdlib.ts'
 import { employeeGit, type EmployeeGit } from './git-store.ts'
 import { createIntegrations, type Integrations, type IntegrationsOptions } from './integrations/index.ts'
+import { skillPlaceNamer } from './knowledge/skill-channels.ts'
 import {
   createSlackSurfaces,
   defineSlackWelcomeKind,
@@ -1121,6 +1122,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       skillTree,
       // Settings → Features "Run skill scripts" (off by default): what skills.load says about a skill's scripts.
       skillScripts: () => features.enabled('skills.run_scripts'),
+      // "for #channel" on channel skills: a harness channel's name, or Slack's (src/knowledge/skill-channels.ts).
+      placeName: (place: string) => skillPlaceNamer(services)(place),
       files,
       checklists,
       usage,

@@ -1,7 +1,7 @@
 # @mp/skills
 
-Company-level and project-level skills (`skill`, `skl_`): packaged playbooks the model sees by name and description and
-loads on demand.
+Company-level, project-level and channel skills (`skill`, `skl_`): packaged playbooks the model sees by name and description
+and loads on demand.
 
 ## API
 
@@ -11,11 +11,17 @@ loads on demand.
 - Fields: `name`, `description`, `whenToUse?` (shown with the description), `body`, `scope`, `files?`, `enabled?`: `false`
   switches a skill off, so `available` and `load` leave it out (and a switched-off project skill no longer overrides the
   company one); `list` still returns it.
-- `available({ projectIds })`: company skills plus those projects' skills, one per name. A project skill overrides a company
-  skill with the same name (`overrides` names the company skill); between projects, the first listed wins. Returns
-  `{ id, name, description, whenToUse?, version, scope, overrides? }`.
-- `load(nameOrId, { projectIds })`: `{ skill, body, version, files }` resolved the same way, `NotFoundError` if not available.
-  Record `version` with the session.
+- Scopes: `{ type: 'company' }`, `{ type: 'project', projectId }`, or `{ type: 'channel', place }` with `place`
+  `slack:<channel id>`, `telegram:<chat id>` or `chat:<harness channel id>` (`parseSkillPlace`, from `@mp/api`, checks it;
+  `checkSkillScope` checks a whole scope). A channel skill may have `apply: 'always'` (its instructions given to every run
+  working in the channel, see `@mp/stdlib` channel-skills.ts); only a channel skill may, and moving one out of its channel
+  drops it. `list({ scope: { type: 'channel', place } })` lists one channel's.
+- `available({ projectIds, places })`: company skills plus those projects' and places' skills, one per name. A channel skill
+  overrides a project or company skill with the same name, a project skill a company one (`overrides` names what it
+  replaced); between projects (or places), the first listed wins. Returns
+  `{ id, name, description, whenToUse?, version, scope, apply?, overrides?, external? }`.
+- `load(nameOrId, { projectIds, places })`: `{ skill, body, version, files }` resolved the same way, `NotFoundError` if not
+  available. Record `version` with the session.
 
 - A skill installed from a public source carries `source` (`SkillSource`: repo, path, ref, commitSha, treeSha, url,
   installedAt, contentHash, skillMdBlob, and `packPath` for a skill of a pack); `available` marks it `external` and `load`
@@ -29,8 +35,9 @@ loads on demand.
 
 `createSkillTree({ skills, storage, blobs, owner?, dir?, logger? })` (docs/spec.md "Skill folders") materializes every
 enabled skill as a folder: `/<name>/` for company skills, `/<pack>/…` for packs (the repository structure, one SKILL.md per
-skill), `/projects/<projectId>/<name>/` for project skills, under the storage owner `SKILLS_TREE_OWNER` (`skills`); employees
-see it at `SKILLS_TREE_DIR` (`/skills`). `planSkillTree(skills, packs)` is the pure layout (slugs per scope, `projects`
+skill), `/projects/<projectId>/<name>/` for project skills, `/channels/<integration>/<channel id>/<name>/` for channel skills
+and packs (`skillScopeDir`), under the storage owner `SKILLS_TREE_OWNER` (`skills`); employees see it at `SKILLS_TREE_DIR`
+(`/skills`). `planSkillTree(skills, packs)` is the pure layout (slugs per scope, `projects` and `channels`
 reserved, unsafe paths dropped, `EXTERNAL.md` for installed content, the installed SKILL.md while unedited).
 
 - `reconcile()`: writes what differs, deletes what no record wants; one run at a time, a call during a run gets one more run
