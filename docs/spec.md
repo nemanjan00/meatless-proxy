@@ -534,7 +534,9 @@ Everyone using the web UI, the API or the MCP server is signed in as a
   in through an identity provider (OIDC) is optional and configured with
   `OIDC_*` variables. It signs in only people who already have a contact with
   that verified email (nobody is created), and `OIDC_HOSTED_DOMAIN` limits it to
-  one Google Workspace domain: the signed `hd` claim must match.
+  Google Workspace domains (one, or several separated by commas): the signed
+  `hd` claim must match one. With several, Google's account chooser is asked
+  for any Workspace account (`hd=*`), and the claim decides.
 - **Sign in with Slack.** Most people only use Slack, so the sign-in page can
   offer "Sign in with Slack" (Slack's OpenID Connect, `SLACK_SIGNIN_*`
   variables, see [setup](setup.md#sign-in-with-slack)). The signed id_token must
@@ -645,7 +647,7 @@ the hosted domain) or with Slack, and become **guests**.
 - **Who.** A person whose access is `none` (as everyone the Slack integration
   [found](#identity-from-integrations) starts) who signs in with the identity
   provider or with Slack. With a hosted domain set (`OIDC_HOSTED_DOMAIN`), an
-  account from it that the directory doesn't know yet is added as a person
+  account from it (or from any of them) that the directory doesn't know yet is added as a person
   with access `none` at its first sign-in: the provider vouches that it's
   someone in the company. Without a hosted domain nobody is created. Guest
   isn't stored on the contact: it's what `none` means for these sign-ins.

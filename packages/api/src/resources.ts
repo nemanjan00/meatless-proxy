@@ -889,8 +889,10 @@ export interface DeploymentNetwork {
 export interface AuthConfig {
   /** Sign-in with the identity provider is configured (`/auth/oidc/start`). */
   oidc: boolean
-  /** Only accounts of this Google Workspace domain may sign in with it. */
+  /** Only accounts of a Google Workspace domain may sign in with it: the first one (see hostedDomains). */
   hostedDomain?: string
+  /** All the Workspace domains whose accounts may sign in with it. */
+  hostedDomains?: string[]
   /** "Sign in with Slack" is set up (`/auth/slack/start`). */
   slack?: boolean
 }

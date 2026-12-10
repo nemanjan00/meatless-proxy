@@ -131,7 +131,7 @@ message ([spec](docs/spec.md#first-run-checklist)).
 - **Google sign-in.** Set `PUBLIC_URL` and the four `OIDC_*` variables
   (issuer `https://accounts.google.com`, redirect
   `<PUBLIC_URL>/auth/oidc/callback`); `OIDC_HOSTED_DOMAIN` limits sign-in to
-  your Workspace domain. Only known people get in
+  your Workspace domains (comma-separated). Only known people get in
   ([server README](packages/server/README.md#sign-in-and-access)).
   **Sign in with Slack** works too ([setup](docs/setup.md#sign-in-with-slack)).
 - **Previews, artifacts and apps** on their own domains, behind a reverse

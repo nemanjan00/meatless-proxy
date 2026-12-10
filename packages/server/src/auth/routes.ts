@@ -3,6 +3,7 @@ import { DeniedError, LimitError, errorMessage } from '@mp/core'
 import { Hono, type Context } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
 import type { Services } from '../services.ts'
+import { hostedDomains } from '../config.ts'
 import { createMcpToken } from '../tokens.ts'
 import { BadRequestError, jsonBody } from '../http/util.ts'
 import { getApiToken, listApiTokens, revokeApiToken } from './api-tokens.ts'
@@ -83,7 +84,7 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
             clientId: cfg.OIDC_CLIENT_ID,
             clientSecret: cfg.OIDC_CLIENT_SECRET,
             redirectUrl: cfg.OIDC_REDIRECT_URL,
-            ...(cfg.OIDC_HOSTED_DOMAIN ? { hostedDomain: cfg.OIDC_HOSTED_DOMAIN } : {}),
+            ...(cfg.OIDC_HOSTED_DOMAIN ? { hostedDomains: hostedDomains(cfg.OIDC_HOSTED_DOMAIN) } : {}),
           },
           { ...(opts.fetch ? { fetch: opts.fetch } : {}), now },
         )
@@ -142,7 +143,9 @@ export function authRoutes(s: Services, opts: AuthRoutesOptions): Hono {
   app.get('/api/auth/config', (c) =>
     c.json({
       oidc: !!oidc,
-      ...(oidc?.settings.hostedDomain ? { hostedDomain: oidc.settings.hostedDomain } : {}),
+      ...(oidc?.settings.hostedDomains?.length
+        ? { hostedDomain: oidc.settings.hostedDomains[0]!, hostedDomains: oidc.settings.hostedDomains }
+        : {}),
       ...(slack ? { slack: true } : {}),
     } satisfies Api.AuthConfig),
   )

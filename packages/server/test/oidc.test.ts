@@ -270,6 +270,7 @@ describe('OIDC sign-in limited to a hosted domain', () => {
     expect((await d.req('GET', '/api/auth/config', undefined, { authorization: '' })).body).toEqual({
       oidc: true,
       hostedDomain: 'example.com',
+      hostedDomains: ['example.com'],
     })
   })
 
@@ -310,6 +311,37 @@ describe('OIDC sign-in limited to a hosted domain', () => {
     expect(r.headers.get('location')).toBe('/auth/oidc/start?next=%2Fa%2Fart_x')
     const login = await d.a.app.request('/auth/signin?next=%2F&provider=login')
     expect(login.headers.get('location')).toBe('/login?next=%2F')
+  })
+
+  it('takes several domains: any of them signs in, Google is asked for any Workspace account, and the rest are refused', async () => {
+    const multi = await testApp({
+      workers: false,
+      env: {
+        OIDC_ISSUER: idp.issuer,
+        OIDC_CLIENT_ID: 'mp-test',
+        OIDC_CLIENT_SECRET: 'sk-test-secret',
+        OIDC_REDIRECT_URL: 'http://mp.local/auth/oidc/callback',
+        OIDC_HOSTED_DOMAIN: 'example.com, Example.org',
+      },
+    })
+    try {
+      idp.next = { alg: 'RS256', email: 'dee@example.org', hd: 'example.org' }
+      const { authorize, callback, cookies } = await flow('/', multi)
+      expect(authorize.searchParams.get('hd')).toBe('*')
+      expect(callback.headers.get('location')).toBe('/')
+      expect(cookies.mp_session).toMatch(/^mps_/)
+      expect((await multi.req('GET', '/api/auth/config', undefined, { authorization: '' })).body).toEqual({
+        oidc: true,
+        hostedDomain: 'example.com',
+        hostedDomains: ['example.com', 'example.org'],
+      })
+      for (const hd of [undefined, 'example.net', 'sub.example.org']) {
+        idp.next = { alg: 'RS256', email: 'dee@example.org', ...(hd ? { hd } : {}) }
+        expect((await flow('/', multi)).callback.headers.get('location'), hd).toBe('/login?error=oidc_domain')
+      }
+    } finally {
+      await multi.close()
+    }
   })
 
   it('refuses a missing hd (a personal account), another domain and a look-alike subdomain, whatever the email says', async () => {

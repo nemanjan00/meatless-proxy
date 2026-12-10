@@ -585,13 +585,18 @@ export const configSchema = z.object({
   OIDC_CLIENT_ID: optStr,
   OIDC_CLIENT_SECRET: optStr,
   OIDC_REDIRECT_URL: url(['http:', 'https:']),
-  /** Optional, with the four above: only accounts of this Google Workspace domain (the id_token's `hd`) sign in. */
+  /**
+   * Optional, with the four above: only accounts of these Google Workspace domains (the id_token's `hd`) sign in.
+   * One domain or several, comma-separated (a company with more than one Workspace domain).
+   */
   OIDC_HOSTED_DOMAIN: optStr
     .refine(
-      (v) => v === undefined || /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(v),
-      'must be a bare domain, e.g. example.com (no scheme, @ or path)',
+      (v) =>
+        v === undefined ||
+        v.split(',').every((d) => /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(d.trim())),
+      'must be a bare domain, e.g. example.com, or several separated by commas (no scheme, @ or path)',
     )
-    .transform((v) => v?.toLowerCase()),
+    .transform((v) => (v === undefined ? v : [...new Set(hostedDomains(v))].join(','))),
   /**
    * Optional "Sign in with Slack" (OpenID Connect): a Slack app's client id and secret, and the workspace's team id
    * (`T…`, or `E…` for an Enterprise Grid org). All three, or none; needs PUBLIC_URL (the redirect URL is
@@ -873,7 +878,11 @@ export function describeConfig(c: Config): Record<string, unknown> {
         }
       : false,
     oidc: c.OIDC_ISSUER
-      ? { issuer: c.OIDC_ISSUER, clientId: c.OIDC_CLIENT_ID, hostedDomain: c.OIDC_HOSTED_DOMAIN ?? null }
+      ? {
+          issuer: c.OIDC_ISSUER,
+          clientId: c.OIDC_CLIENT_ID,
+          hostedDomain: c.OIDC_HOSTED_DOMAIN ? hostedDomains(c.OIDC_HOSTED_DOMAIN).join(', ') : null,
+        }
       : 'off',
     slackSignIn: c.SLACK_SIGNIN_CLIENT_ID ? { clientId: c.SLACK_SIGNIN_CLIENT_ID, teamId: c.SLACK_SIGNIN_TEAM_ID } : 'off',
     metricsToken: c.METRICS_TOKEN ? 'set' : 'unset',
@@ -916,4 +925,12 @@ export function loadDotEnv(path = '.env', env: Record<string, string | undefined
 /** Whether model requests carry prompt cache breakpoints (MODEL_CACHE_MARKERS; `auto`: for Claude models). */
 export function cacheMarkersOn(c: Pick<Config, 'MODEL_CACHE_MARKERS' | 'MODEL'>): boolean {
   return c.MODEL_CACHE_MARKERS === 'auto' ? /claude/i.test(c.MODEL ?? '') : c.MODEL_CACHE_MARKERS === 'on'
+}
+
+/** The domains of `OIDC_HOSTED_DOMAIN` (comma-separated), trimmed and in lower case. */
+export function hostedDomains(v: string | undefined): string[] {
+  return (v ?? '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean)
 }

@@ -21,11 +21,16 @@ export const LOGIN_ERRORS: Record<string, string> = {
   no_access: "You can't sign in here. Ask an admin to give you access.",
 }
 
+/** "a.com", "a.com or b.com", "a.com, b.com or c.com". */
+function orList(xs: string[]): string {
+  return xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}` : (xs[0] ?? '')
+}
+
 /** The message for `/login?error=`: some need the login config (e.g. the required domain). */
 export function loginError(error: string, config?: AuthConfig): string {
   if (error === 'oidc_domain')
     return config?.hostedDomain
-      ? `This account is not from ${config.hostedDomain}. Sign in with your work account.`
+      ? `This account is not from ${orList(config.hostedDomains?.length ? config.hostedDomains : [config.hostedDomain])}. Sign in with your work account.`
       : "This account is not from your organization's domain. Sign in with your work account."
   return LOGIN_ERRORS[error] ?? 'Signing in did not work. Try again.'
 }

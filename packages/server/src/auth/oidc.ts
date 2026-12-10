@@ -15,10 +15,11 @@ export interface OidcSettings {
   /** Our callback, e.g. `https://mp.example.com/auth/oidc/callback`. Must be registered with the provider. */
   redirectUrl: string
   /**
-   * Only accounts of this Google Workspace domain may sign in: the id_token's `hd` claim must equal it
-   * (case-insensitive). It is also sent as the `hd` hint, which only filters Google's account chooser.
+   * Only accounts of these Google Workspace domains may sign in: the id_token's `hd` claim must equal one
+   * (case-insensitive). It is also sent as the `hd` hint, which only filters Google's account chooser: the domain
+   * when there is one, `*` (any Workspace account) when there are several.
    */
-  hostedDomain?: string
+  hostedDomains?: string[]
   /** Extra parameters for the authorization URL, e.g. Slack's `team` (a hint: `finish()` callers check the claims). */
   authParams?: Record<string, string>
 }
@@ -130,7 +131,9 @@ export class OidcClient {
       code_challenge: b64url(createHash('sha256').update(pending.verifier).digest()),
       code_challenge_method: 'S256',
       // A hint only (anyone can remove it from the URL): finish() checks the signed `hd` claim.
-      ...(this.settings.hostedDomain ? { hd: this.settings.hostedDomain } : {}),
+      ...(this.settings.hostedDomains?.length
+        ? { hd: this.settings.hostedDomains.length === 1 ? this.settings.hostedDomains[0]! : '*' }
+        : {}),
       ...this.settings.authParams,
     }
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
@@ -174,11 +177,11 @@ export class OidcClient {
     const tokens = (await res.json().catch(() => ({}))) as { id_token?: string; access_token?: string; error?: string }
     if (!res.ok || !tokens.id_token) throw new OidcError(`token exchange failed: ${tokens.error ?? res.status}`)
     const claims = await this.verifyIdToken(tokens.id_token, pending.nonce)
-    const want = this.settings.hostedDomain
-    if (want) {
+    const want = this.settings.hostedDomains
+    if (want?.length) {
       // The signed claim only: an email address can be on a domain without the account being in its Workspace.
       const hd = typeof claims.hd === 'string' ? claims.hd : undefined
-      if (hd?.toLowerCase() !== want.toLowerCase()) throw new OidcDomainError(hd)
+      if (!hd || !want.some((d) => d.toLowerCase() === hd.toLowerCase())) throw new OidcDomainError(hd)
     }
     let email = typeof claims.email === 'string' ? claims.email : undefined
     let verified = claims.email_verified

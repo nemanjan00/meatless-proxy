@@ -127,6 +127,11 @@ describe('config', () => {
     expect(hosted.OIDC_HOSTED_DOMAIN).toBe('example.com')
     expect(describeConfig(hosted).oidc).toMatchObject({ hostedDomain: 'example.com' })
     expect(loadConfig(oidc).OIDC_HOSTED_DOMAIN).toBeUndefined()
+    // Several, comma-separated: trimmed, in lower case, without repeats.
+    const several = loadConfig({ ...oidc, OIDC_HOSTED_DOMAIN: 'example.com, Example.org,example.com' })
+    expect(several.OIDC_HOSTED_DOMAIN).toBe('example.com,example.org')
+    expect(describeConfig(several).oidc).toMatchObject({ hostedDomain: 'example.com, example.org' })
+    expect(() => loadConfig({ ...oidc, OIDC_HOSTED_DOMAIN: 'example.com,https://x.example' })).toThrow(/must be a bare domain/)
     for (const bad of ['ana@example.com', 'https://example.com', 'example.com/x', 'example', '.example.com'])
       expect(() => loadConfig({ ...oidc, OIDC_HOSTED_DOMAIN: bad }), bad).toThrow(/OIDC_HOSTED_DOMAIN: must be a bare domain/)
     expect(() => loadConfig({ OIDC_HOSTED_DOMAIN: 'example.com' })).toThrow(/OIDC_HOSTED_DOMAIN: needs OIDC_ISSUER/)
