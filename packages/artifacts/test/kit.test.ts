@@ -264,6 +264,17 @@ describe('kit.js sheet helpers', () => {
     expect(pick('doc')).toBe('kit')
   })
 
+  it('draws a sheet with the kit’s grid on a touch-first screen (Univer’s canvas takes the finger: nothing scrolled)', () => {
+    const { pick, skipped } = kit._adapters
+    expect(skipped('sheet', true)).toEqual(['univer'])
+    expect(pick('sheet', skipped('sheet', true))).toBe('kit')
+    expect(skipped('sheet', false)).toEqual([])
+    expect(pick('sheet', skipped('sheet', false))).toBe('univer')
+    // Only sheets: tables (AG Grid) and slides (reveal.js) scroll and swipe on a phone.
+    expect(skipped('table', true)).toEqual([])
+    expect(skipped('slides', true)).toEqual([])
+  })
+
   it('falls back when an adapter throws or rejects, and says which one drew the page', async () => {
     const tried: string[] = []
     const r = await kit._adapters.run('sheet', {

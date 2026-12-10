@@ -764,6 +764,14 @@
     xlsx: ['sheetjs', 'kit'],
     whiteboard: ['tldraw'],
   }
+  /**
+   * Adapters a touch-first screen skips. Univer draws the sheet on a canvas that takes every touch: on a phone neither
+   * the sheet nor the page around it scrolled. The kit's grid is HTML and scrolls like the rest of the page.
+   */
+  const TOUCH_SKIPS = { sheet: ['univer'] }
+  const touchFirst = () => !!root.matchMedia?.('(pointer: coarse)')?.matches && !root.matchMedia?.('(any-pointer: fine)')?.matches
+  /** The adapters this screen skips for a kind of page (`touch` defaults to whether it is touch-first). */
+  const skippedHere = (kind, touch = touchFirst()) => (touch ? TOUCH_SKIPS[kind] || [] : [])
   /** The adapter to use for a kind of page: the first not known to have failed (`failed`), or null when none is left. */
   const pickAdapter = (kind, failed = []) => (ADAPTERS[kind] || ['kit']).find((a) => !failed.includes(a)) ?? null
   /**
@@ -815,7 +823,7 @@
     base: KIT_BASE,
     format: { number: formatNumber },
     _sheet: sheetApi,
-    _adapters: { ADAPTERS, pick: pickAdapter, run: runAdapters },
+    _adapters: { ADAPTERS, pick: pickAdapter, run: runAdapters, skipped: skippedHere },
   }
   root.kit = kit
   if (!doc) return
@@ -2506,10 +2514,14 @@
         else if (host)
           // Univer draws on a canvas in the frames after it mounts.
           track(
-            runAdapters('sheet', {
-              univer: () => bootUniverSheet(data, host),
-              kit: () => bootSheet(data, host),
-            }).then(() => frames(400)),
+            runAdapters(
+              'sheet',
+              {
+                univer: () => bootUniverSheet(data, host),
+                kit: () => bootSheet(data, host),
+              },
+              skippedHere('sheet'),
+            ).then(() => frames(400)),
           )
       } else if (type === 'slides' && data)
         track(
