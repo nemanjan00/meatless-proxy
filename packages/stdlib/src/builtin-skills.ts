@@ -176,16 +176,20 @@ request, next to a sentence on what to look at.
    sha256sum --check gh-projections-linux-amd64.sha256 && install -m 755 gh-projections-linux-amd64 /tmp/projections
    \`\`\`
    (arm64 machines: gh-projections-linux-arm64). Install it outside the repository and never commit it.
-3. Pictures need a headless browser. If \`--png\` says there is none, install Chromium in the environment (e.g.
-   \`npx -y playwright install --with-deps chromium\`), or restart it with an image that has one.
+3. Pictures need a headless browser. If \`--png\` says there is none, install Chromium (Debian/Ubuntu:
+   \`apt-get install -y chromium\`; elsewhere \`npx -y playwright install --with-deps chromium\`) and point to it:
+   \`export PROJECTIONS_BROWSER=$(command -v chromium)\`. Running as root, Chrome refuses its sandbox: the
+   environment is the isolation, so \`export PROJECTIONS_BROWSER_NO_SANDBOX=1\` (safe here because only built-in
+   renderers run: see --trust below).
 
 ## Pick what to show
 
 - \`projections list\` shows the projections the repository defines. None? \`projections explore --list\` proposes
   built-in ones that fit (dependencies per language, TypeScript public API, database schema, CI pipelines, …). Use
   them as they are; don't adopt or commit definitions to the repository unless someone asked for that.
-- \`projections compare origin/<base>...HEAD --all --json\` (three dots: from the merge base, like the merge request)
-  says which projections your change moved. Show the one to three that changed and matter; skip noise (a lockfile's
+- \`projections compare origin/<base>...HEAD --all | head -60\` (three dots: from the merge base, like the merge
+  request) says which projections your change moved ("No changes." or "N changes in K steps"). Not --json: it
+  prints both whole extractions. Show the one to three that changed and matter; skip noise (a lockfile's
   version bumps).
 - Never pass --trust: it runs code from the repository (custom extractors). Built-in projections need no trust. If
   the useful projection needs it, say so on the merge request instead of running it.

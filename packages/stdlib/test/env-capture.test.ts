@@ -119,6 +119,8 @@ describe('the "Showing a structural change" skill', () => {
       expect(body).toMatch(must)
     // Repository code never runs: no --trust, and nothing is committed to the repository.
     expect(body).toMatch(/Never pass --trust/)
+    // What a test run needed: a browser path, and no sandbox as root inside the environment.
+    expect(body).toMatch(/PROJECTIONS_BROWSER_NO_SANDBOX=1/)
     expect(body).toMatch(/never commit it/)
     expect(STRUCTURE_CHANGE_SKILL.whenToUse).toMatch(/schema/)
     // Code spans render as code: the template keeps its backticks.
