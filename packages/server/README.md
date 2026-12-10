@@ -94,7 +94,7 @@ first by a small built-in loader; variables already set win.
 | `TRUST_PROXY_HEADER` | `x-forwarded-for` | `x-real-ip`: take the client's address from the trusted proxy's `X-Real-IP` |
 | `ADMIN_EMAIL` | none | Email of the admin contact the first start creates (or the existing contact made admin) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URL` | none | Optional sign-in with an identity provider: all four or none. The redirect URL is `<PUBLIC_URL>/auth/oidc/callback` |
-| `OIDC_HOSTED_DOMAIN` | none | With the four above: only accounts of this Google Workspace domain sign in (a bare domain, e.g. `example.com`) |
+| `OIDC_HOSTED_DOMAIN` | none | With the four above: only accounts of these Google Workspace domains sign in (a bare domain, e.g. `example.com`, or several separated by commas) |
 | `SLACK_SIGNIN_CLIENT_ID`, `SLACK_SIGNIN_CLIENT_SECRET`, `SLACK_SIGNIN_TEAM_ID` | none | Optional "Sign in with Slack": a Slack app's client id and secret and the workspace's team id (`T…`), all three or none; needs `PUBLIC_URL` (the redirect URL is `<PUBLIC_URL>/auth/slack/callback`). See [docs/setup.md](../../docs/setup.md#sign-in-with-slack) |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | generated | The Web Push key pair (base64url), both or neither. Without them the first start generates a pair and keeps it in the secret store, scoped to the tool `vegan.push`. See [docs/setup.md](../../docs/setup.md#installing-the-app-and-push-notifications) |
 | `VAPID_SUBJECT` | `mailto:<ADMIN_EMAIL>` | Who push services contact about our pushes: `mailto:` or `https:` |
