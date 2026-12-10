@@ -441,6 +441,7 @@ export class EnvironmentViews {
         ...(owner ? { owner: { id: owner.id, name: owner.data.name } } : {}),
       })
     }
+    if (meta.skills) out.push({ target: '/skills', kind: 'skills', source: "the company's skills", mode: 'ro', persists: true })
     if (checkouts.length)
       out.push({
         target: '.git of each repository',

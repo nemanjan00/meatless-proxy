@@ -508,6 +508,8 @@ export interface SkillInstallPayload extends Record<string, unknown> {
   description: string
   /** Why the employee suggests it. */
   reason?: string
+  /** Install the folder as a pack: every skill under it, with the folders they share. */
+  pack?: boolean
 }
 
 /** Checks a `skill.install` payload, as proposed or as an admin edited it. */
@@ -538,5 +540,6 @@ export function parseSkillInstall(raw: unknown): SkillInstallPayload {
     name,
     description,
     ...(reason ? { reason } : {}),
+    ...(r.pack === true ? { pack: true } : {}),
   }
 }

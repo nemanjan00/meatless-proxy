@@ -132,11 +132,16 @@ export function skillSourceRoutes(s: Services): Hono {
     const f = await s.skillSources.fetch({ repo: r.repo, ...(r.ref ? { ref: r.ref } : {}), path: r.path ?? '' })
     const installs = await installsOf(s, await SkillViews.load(s))
     const { content, body, ...meta } = f
-    return c.json({ ...item(meta, installs), body, content } satisfies Api.SkillPreview)
+    return c.json({
+      ...item(meta, installs),
+      body,
+      content: content.map((x) => ({ path: x.path, content: x.content ?? '' })),
+    } satisfies Api.SkillPreview)
   })
 
   app.post('/api/skill-catalog/install', async (c) => {
-    const body = await jsonBody<{ ref?: unknown; scope?: unknown; name?: unknown }>(c)
+    const body = await jsonBody<{ ref?: unknown; scope?: unknown; name?: unknown; pack?: unknown }>(c)
+    if (body.pack !== undefined && typeof body.pack !== 'boolean') throw new BadRequestError('pack must be true or false')
     const r = sourceRef(body.ref)
     let scope: SkillScope = { type: 'company' }
     const raw = body.scope as { type?: unknown; projectId?: unknown } | undefined
@@ -150,7 +155,14 @@ export function skillSourceRoutes(s: Services): Hono {
     const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : undefined
     try {
       const k = await s.skillSources.install(
-        { repo: r.repo, ...(r.ref ? { ref: r.ref } : {}), path: r.path ?? '', scope, ...(name ? { name } : {}) },
+        {
+          repo: r.repo,
+          ...(r.ref ? { ref: r.ref } : {}),
+          path: r.path ?? '',
+          scope,
+          ...(name ? { name } : {}),
+          ...(body.pack === true ? { pack: true } : {}),
+        },
         { actor: actor(c) },
       )
       return c.json(await detail(k), 201)

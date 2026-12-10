@@ -16,7 +16,7 @@ import type { MemoryService } from '@mp/memory'
 import type { Docs, Records } from '@mp/records'
 import type { Sandbox } from '@mp/sandbox'
 import type { Sessions } from '@mp/sessions'
-import type { SkillSources, SkillsService } from '@mp/skills'
+import type { SkillSources, SkillTree, SkillsService } from '@mp/skills'
 import type { Actor } from '@mp/store'
 import type { UsageService } from '@mp/usage'
 
@@ -93,6 +93,16 @@ export interface StdlibDeps {
   skills: SkillsService
   /** Public skill sources: searching them, and proposing an install (absent: those tools say it isn't set up). */
   skillSources?: SkillSources
+  /**
+   * The skill tree (`/skills`): skills.load names a skill's folder and lists its files. Optional: without it
+   * skills.load returns only the instructions and file names.
+   */
+  skillTree?: SkillTree
+  /**
+   * Whether employees may run scripts that skills ship (the `skills.run_scripts` feature flag, default off): only
+   * ever inside an environment. skills.load says which. Default: off.
+   */
+  skillScripts?: () => Promise<boolean>
   files: FilesService
   checklists: Checklists
   usage: UsageService

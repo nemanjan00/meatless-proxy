@@ -814,6 +814,16 @@ run, with the employees).
 under `/tmp` are deleted with their grants and `file.changed` deletes are published. The queue runs one
 repetition at a time across instances; an overlapping sweep is still safe (see `@mp/files`).
 
+## The skill tree
+
+Every enabled skill is a read-only folder under `/skills` (docs/spec.md "Skill folders"). `services.ts` makes the files
+service with `skillsOwner: SKILLS_OWNER` (the tree at `<FILES_DIR>/skills`, read-only for employees), the skill blob store
+(`storageSkillBlobs`, `<FILES_DIR>/skills-blobs`) that installs write to, and `skillTree` (`createSkillTree`), which watches
+the bus and re-syncs on every change to a skill or pack. `src/skill-tree.ts` runs at start and as a repeatable job (queue
+`skill-tree`, job id `skill-tree-reconcile`, every 30 minutes): `reconcileSkillTree` moves employees' own `/skills`
+directories to `/my-skills`, then rebuilds the tree from the records. The stdlib gets `skillTree` (skills.load's folder and
+files) and `skillScripts` (the `skills.run_scripts` flag, off by default: `FEATURES_DEFAULT_OFF` in `src/features.ts`).
+
 ## Schedules
 
 `src/scheduler.ts` runs a repeatable job (queue `schedules`, job id

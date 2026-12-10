@@ -25,7 +25,15 @@ import { createApps, type Apps } from '@mp/apps'
 import { createArtifacts, type Artifacts } from '@mp/artifacts'
 import { createEnvCapturer, createThumbnails, type EnvCapturer, type Screenshotter, type Thumbnails } from '@mp/screenshots'
 import { artifactOriginLinks } from './artifacts/serve.ts'
-import { createFiles, directoryStorage, migrateFileRecords, type FileStorage, type FilesService } from '@mp/files'
+import {
+  SKILLS_DIR,
+  SKILLS_OWNER,
+  createFiles,
+  directoryStorage,
+  migrateFileRecords,
+  type FileStorage,
+  type FilesService,
+} from '@mp/files'
 import type { GitCache, LocalRepos } from '@mp/git'
 import { gitCliLocalRepos } from '@mp/git-cli'
 import { isManagedHub, type McpHub } from '@mp/mcp'
@@ -45,12 +53,16 @@ import { directNetworkName, networkFor, type ProcedureContexts, type ScheduleSer
 import { createSessions, type Session, type Sessions } from '@mp/sessions'
 import type * as Api from '@mp/api'
 import {
+  SKILL_BLOBS_OWNER,
   type SkillSourceFetcher,
   type SkillSources,
+  type SkillTree,
   type SkillsService,
   createSkillSources,
+  createSkillTree,
   createSkills,
   githubFetcher,
+  storageSkillBlobs,
 } from '@mp/skills'
 import { type Actor, memoryStore, type Store } from '@mp/store'
 import { postgresStore, runMigrations } from '@mp/store-postgres'
@@ -210,6 +222,8 @@ export interface Services {
   skills: SkillsService
   /** Public skill sources: the catalog, installing and updating (docs/spec.md "Public skill sources"). */
   skillSources: SkillSources
+  /** Every enabled skill as a read-only folder under /skills, synced from the records (src/skill-tree.ts). */
+  skillTree: SkillTree
   files: FilesService
   /** Ingesting enqueues the event for routing. */
   events: Events
@@ -417,7 +431,21 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     clock,
     tmpTtlMs: config.FILES_TMP_TTL_DAYS * 86_400_000,
     logger: logger.child({ component: 'files' }),
+    // The skill tree, read-only at /skills for every employee.
+    skillsOwner: SKILLS_OWNER,
   })
+  // Installed skill files, content-addressed on the files volume (never mounted), and the tree made from the records.
+  const skillBlobs = storageSkillBlobs(fileStorage, SKILL_BLOBS_OWNER)
+  const skillTree = createSkillTree({
+    skills,
+    storage: fileStorage,
+    blobs: skillBlobs,
+    owner: SKILLS_OWNER,
+    dir: SKILLS_DIR,
+    logger: logger.child({ component: 'skill-tree' }),
+  })
+  // Every change to a skill or pack re-syncs it; the reconcile job (src/skill-tree.ts) catches up the rest.
+  skillTree.watch(bus)
   await migrateFileRecords({ records: store.records, storage: fileStorage, logger: logger.child({ component: 'files' }) })
   // Work from direct messages is private: marked when it happens (src/private-work.ts).
   const privacy = { records, logger: logger.child({ component: 'privacy' }) }
@@ -633,6 +661,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
         }),
       sources: async () => (await settings.get<string[]>(SettingNames.skillSources)) ?? config.SKILL_SOURCES,
       clock,
+      blobs: skillBlobs,
       logger: logger.child({ component: 'skill-sources' }),
     }),
   )
@@ -1024,6 +1053,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     memory,
     skills,
     skillSources,
+    skillTree,
     files,
     events,
     rawEvents,
@@ -1088,6 +1118,9 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       memory,
       skills,
       skillSources,
+      skillTree,
+      // Settings → Features "Run skill scripts" (off by default): what skills.load says about a skill's scripts.
+      skillScripts: () => features.enabled('skills.run_scripts'),
       files,
       checklists,
       usage,

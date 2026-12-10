@@ -7,14 +7,14 @@ import { createDirectory } from '@mp/directory'
 import { createEvents } from '@mp/events'
 import { createApps } from '@mp/apps'
 import { createArtifacts } from '@mp/artifacts'
-import { createFiles } from '@mp/files'
+import { SKILLS_DIR, SKILLS_OWNER, createFiles } from '@mp/files'
 import { fakeGitCache } from '@mp/git'
 import { createMemory } from '@mp/memory'
 import type { ModelClient } from '@mp/model'
 import { createDocs, createRecords } from '@mp/records'
 import { createSandbox, fakeSandboxRuntime } from '@mp/sandbox'
 import { createSessions } from '@mp/sessions'
-import { createSkills } from '@mp/skills'
+import { createSkillTree, createSkills, memorySkillBlobs } from '@mp/skills'
 import { memoryStore } from '@mp/store'
 import { createToolRegistry, type ToolContext } from '@mp/tools'
 import { createUsage, type LimitDefaults } from '@mp/usage'
@@ -96,6 +96,10 @@ export interface StackOptions {
   codeMaxToolCalls?: number
   /** env.capture (a capturer on the fake runtime: play it with `playEnvCaptures`). Default on. */
   envCapture?: boolean
+  /** The skill tree at /skills (files read-only there, skills.load with folders). Default off. */
+  skillTree?: boolean
+  /** The `skills.run_scripts` flag, as skills.load reads it. Default: not wired (off). */
+  skillScripts?: boolean
 }
 
 /** Where a session's checkout is on disk (git.checkout no longer says: it isn't a path for the model). */
@@ -117,7 +121,7 @@ export async function stack(opts: StackOptions = {}) {
   const directory = createDirectory({ records, clock })
   const sessions = createSessions({ records, clock, bus })
   const events = createEvents({ records, clock, bus })
-  const files = createFiles({ records })
+  const files = createFiles({ records, ...(opts.skillTree ? { skillsOwner: SKILLS_OWNER } : {}) })
   const attachments = createChatAttachments({ records, storage: files.storage, clock })
   const artifacts = createArtifacts({ records, storage: files.storage, files, clock, bus })
   const chat = createChat({
@@ -136,6 +140,10 @@ export async function stack(opts: StackOptions = {}) {
   })
   const memory = createMemory({ records, clock })
   const skills = createSkills({ records })
+  const skillBlobs = memorySkillBlobs()
+  const skillTree = opts.skillTree
+    ? createSkillTree({ skills, storage: files.storage, blobs: skillBlobs, owner: SKILLS_OWNER, dir: SKILLS_DIR })
+    : undefined
   const checklists = createChecklists({ records, sessions, clock, bus })
   const usage = createUsage({ records, clock, bus, ...(opts.usageDefaults ? { defaults: opts.usageDefaults } : {}) })
   const git = fakeGitCache({ now: () => clock.now() })
@@ -259,6 +267,8 @@ export async function stack(opts: StackOptions = {}) {
     directory,
     memory,
     skills,
+    ...(skillTree ? { skillTree } : {}),
+    ...(opts.skillScripts !== undefined ? { skillScripts: async () => opts.skillScripts === true } : {}),
     files,
     checklists,
     usage,
@@ -392,6 +402,8 @@ export async function stack(opts: StackOptions = {}) {
     chat,
     memory,
     skills,
+    skillTree,
+    skillBlobs,
     files,
     attachments,
     artifacts,

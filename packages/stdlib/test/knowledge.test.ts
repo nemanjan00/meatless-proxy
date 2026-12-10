@@ -267,7 +267,98 @@ describe('skills', () => {
   })
 })
 
+describe('skill folders', () => {
+  const setup = async (scripts?: boolean) => {
+    const t = await stack({ skillTree: true, ...(scripts !== undefined ? { skillScripts: scripts } : {}) })
+    const k = await t.skills.create({
+      name: 'Release notes',
+      description: 'Write release notes',
+      body: 'Use <skill-base-dir>/templates/notes.md.',
+      files: [{ path: 'templates/notes.md', content: '## Highlights\n' }],
+    })
+    const logo = await t.skillBlobs.put(new Uint8Array([137, 80, 78, 71, 0, 1]))
+    await t.skills.update(k.id, {
+      files: [...k.data.files!, { path: 'logo.png', blob: logo.sha, size: logo.size }],
+    })
+    await t.skillTree!.reconcile()
+    return t
+  }
+
+  it('skills.load names the folder, lists its files and says how to read them', async () => {
+    const t = await setup()
+    const l = await t.out('skills.load', { name: 'Release notes' })
+    expect(l).toMatchObject({
+      name: 'Release notes',
+      path: '/skills/release-notes',
+      body: 'Use <skill-base-dir>/templates/notes.md.',
+      files: [
+        { path: 'logo.png', size: 6 },
+        { path: 'SKILL.md', size: expect.any(Number) },
+        { path: 'templates/notes.md', size: 14 },
+      ],
+    })
+    expect(l.note).toContain('<skill-base-dir>')
+    expect(l.note).toContain('/skills/release-notes')
+    expect(l.note).toMatch(/must not be run/)
+    const f = await t.out('skills.load', { name: 'Release notes', file: 'templates/notes.md' })
+    expect(f.file).toEqual({ path: '/skills/release-notes/templates/notes.md', size: 14, content: '## Highlights\n' })
+    // Binary files are never put in context.
+    const bin = await t.out('skills.load', { name: 'Release notes', file: 'logo.png' })
+    expect(bin.file.content).toMatch(/binary: not shown/)
+    expect((await t.call('skills.load', { name: 'Release notes', file: 'nope.md' })).isError).toBe(true)
+  })
+
+  it('says scripts may run only in an environment when skills.run_scripts is on', async () => {
+    const on = await (await setup(true)).out('skills.load', { name: 'Release notes' })
+    expect(on.note).toMatch(/may be run only inside an environment \(env\.exec/)
+    expect(on.note).not.toMatch(/must not be run/)
+    const off = await (await setup(false)).out('skills.load', { name: 'Release notes' })
+    expect(off.note).toMatch(/must not be run/)
+  })
+
+  it('fs.list and fs.read see /skills; binary files there are never inlined; writes are refused', async () => {
+    const t = await setup()
+    expect((await t.out('fs.list', {})).entries.map((e: any) => e.path)).toContain('/skills')
+    expect((await t.out('fs.list', { path: '/skills' })).entries.map((e: any) => e.path)).toEqual(['/skills/release-notes'])
+    expect((await t.out('fs.read', { path: '/skills/release-notes/templates/notes.md' })).content).toBe('## Highlights\n')
+    const bin = await t.out('fs.read', { path: '/skills/release-notes/logo.png' })
+    expect(bin.content).toMatch(/binary: not shown/)
+    // A refusal (DeniedError): the runner shows the model its message.
+    for (const [tool, args] of [
+      ['fs.write', { path: '/skills/release-notes/SKILL.md', content: 'hacked' }],
+      ['fs.delete', { path: '/skills/release-notes', recursive: true }],
+      ['fs.move', { from: '/skills/release-notes/SKILL.md', to: '/mine.md' }],
+    ] as const)
+      await expect(t.call(tool, args)).rejects.toThrow(/\/skills is read-only: .*Skills page/)
+    expect((await t.files.storage.read('skills', '/release-notes/templates/notes.md')).length).toBe(14)
+  })
+
+  it('a skill changed a moment ago is read after a sync', async () => {
+    const t = await setup()
+    const k = (await t.skills.list())[0]!
+    await t.skills.update(k.id, { files: [...k.data.files!, { path: 'new.md', content: 'fresh' }] })
+    const f = await t.out('skills.load', { name: 'Release notes', file: 'new.md' })
+    expect(f.file.content).toBe('fresh')
+  })
+})
+
 describe('fs', () => {
+  it('pages through a long text file with offset and limit', async () => {
+    const t = await stack()
+    const text = 'x'.repeat(25_000) + 'END'
+    await t.out('fs.write', { path: '/big.txt', content: text })
+    const first = await t.out('fs.read', { path: '/big.txt' })
+    expect(first.content).toHaveLength(20_000)
+    expect(first).toMatchObject({ offset: 0, nextOffset: 20_000, totalChars: 25_003 })
+    const rest = await t.out('fs.read', { path: '/big.txt', offset: first.nextOffset })
+    expect(rest.content).toBe(`${'x'.repeat(5000)}END`)
+    expect(rest.nextOffset).toBeUndefined()
+    expect((await t.out('fs.read', { path: '/big.txt', offset: 10, limit: 5 })).content).toBe('xxxxx')
+    // A short file comes whole, as before.
+    await t.out('fs.write', { path: '/small.txt', content: 'hi' })
+    expect(await t.out('fs.read', { path: '/small.txt' })).not.toHaveProperty('nextOffset')
+  })
+
   it('write, read, list, move, delete', async () => {
     const t = await stack()
     await t.out('fs.write', { path: '/notes/a.md', content: '# A' })

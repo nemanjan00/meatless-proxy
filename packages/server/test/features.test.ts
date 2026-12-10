@@ -27,7 +27,7 @@ const off = async (t: TestApp, name: string) => {
 }
 
 describe('feature flags', () => {
-  it('lists every flag on by default, and FEATURES_OFF changes the default', async () => {
+  it('lists every flag on by default (but skills.run_scripts), and FEATURES_OFF changes the default', async () => {
     const t = await make({ env: { FEATURES_OFF: 'assistant, integrations.telegram' } })
     const r = await t.req<Api.FeatureView[]>('GET', '/api/features')
     expect(r.status).toBe(200)
@@ -42,10 +42,13 @@ describe('feature flags', () => {
         'schedules.modelNames',
         'secrets.capture',
         'skills.publicSources',
+        'skills.run_scripts',
         'thumbnails',
       ].sort(),
     )
     expect(byName.dreaming).toMatchObject({ enabled: true, default: true, override: null })
+    // Running skill scripts is off until an admin turns it on.
+    expect(byName['skills.run_scripts']).toMatchObject({ enabled: false, default: false, override: null })
     expect(byName.assistant).toMatchObject({ enabled: false, default: false, override: null })
     expect(byName['integrations.telegram']!.enabled).toBe(false)
   })

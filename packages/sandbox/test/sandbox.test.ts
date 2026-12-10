@@ -1,5 +1,5 @@
 import { ManualClock, ValidationError, createEventBus, memoryLogger } from '@mp/core'
-import { FILE_CHANGED, createFiles, memoryStorage, type FileChanged, type FileStorage } from '@mp/files'
+import { FILE_CHANGED, SKILLS_OWNER, createFiles, memoryStorage, type FileChanged, type FileStorage } from '@mp/files'
 import { createRecords } from '@mp/records'
 import { memoryStore } from '@mp/store'
 import { describe, expect, it } from 'vitest'
@@ -8,7 +8,7 @@ import { DEFAULT_IDLE_MS, createSandbox, fakeSandboxRuntime, sandboxName, trunca
 const text = (s: string) => new TextEncoder().encode(s)
 const str = (b: Uint8Array) => new TextDecoder().decode(b)
 
-async function setup(o: { mount?: boolean; subpaths?: boolean; sandbox?: Partial<SandboxOptions> } = {}) {
+async function setup(o: { mount?: boolean; subpaths?: boolean; skills?: boolean; sandbox?: Partial<SandboxOptions> } = {}) {
   const clock = new ManualClock(Date.UTC(2026, 8, 29, 9))
   const bus = createEventBus()
   const records = createRecords({ store: memoryStore({ bus }) })
@@ -21,7 +21,7 @@ async function setup(o: { mount?: boolean; subpaths?: boolean; sandbox?: Partial
   const base = memoryStorage()
   // Memory storage standing in for a directory on the files volume.
   const storage: FileStorage = o.mount ? { ...base, localPath: async (e) => `/volume/${e}` } : base
-  const files = createFiles({ records, storage, bus })
+  const files = createFiles({ records, storage, bus, ...(o.skills ? { skillsOwner: SKILLS_OWNER } : {}) })
   const changes: FileChanged[] = []
   bus.subscribe(FILE_CHANGED, (m) => void changes.push(m.payload as FileChanged))
   const rt = fakeSandboxRuntime({ clock, storage, features: { volumeSubpath: o.subpaths ?? true } })
@@ -457,6 +457,48 @@ describe('files, copied in and out', () => {
     expect(str(await t.storage.read(t.me, '/keep.txt'))).toBe('v2')
     // And it's back in the sandbox for the next cell.
     expect((await t.run('read("keep.txt")')).result).toBe('"v2"')
+  })
+})
+
+describe('the skill tree at /skills', () => {
+  it('is copied in read-only in copy mode, and again only when it changed', async () => {
+    const t = await setup({ skills: true })
+    await t.storage.write(SKILLS_OWNER, '/release-notes/SKILL.md', text('# Release notes'))
+    const r = await t.run('read("/skills/release-notes/SKILL.md")')
+    expect(r.result).toBe('"# Release notes"')
+    const env = t.rt.envs()[0]!
+    expect(env.files.get('/skills/release-notes/SKILL.md')).toMatchObject({ uid: 0, mode: 0o444 })
+    const w = await t.run('write("/skills/release-notes/SKILL.md", "hacked")')
+    expect(w.error).toMatch(/EACCES/)
+    expect(w.files_changed).toEqual([])
+    expect(str(await t.storage.read(SKILLS_OWNER, '/release-notes/SKILL.md'))).toBe('# Release notes')
+    const copied: string[] = []
+    const copyIn = t.rt.copyIn.bind(t.rt)
+    t.rt.copyIn = async (id, dir, entries) => {
+      copied.push(...entries.filter((e) => e.type === 'file').map((e) => `${dir}/${e.path}`))
+      return copyIn(id, dir, entries)
+    }
+    await t.run('1')
+    expect(copied).toEqual([])
+    await t.storage.delete(SKILLS_OWNER, '/release-notes/SKILL.md')
+    await t.storage.write(SKILLS_OWNER, '/changelog/SKILL.md', text('# Changelog'))
+    expect((await t.run('read("/skills/changelog/SKILL.md")')).result).toBe('"# Changelog"')
+    expect(t.rt.readFile(env.info.id, '/skills/release-notes/SKILL.md')).toBeNull()
+  })
+
+  it('is mounted read-only from the volume in mount mode', async () => {
+    const t = await setup({ mount: true, skills: true })
+    await t.storage.write(SKILLS_OWNER, '/release-notes/SKILL.md', text('# Release notes'))
+    expect((await t.run('read("/skills/release-notes/SKILL.md")')).result).toBe('"# Release notes"')
+    expect(t.rt.envs()[0]!.spec.volumeMounts).toContainEqual({
+      volume: 'mp-files',
+      subpath: SKILLS_OWNER,
+      containerPath: '/skills',
+      readOnly: true,
+    })
+    const w = await t.run('write("/skills/release-notes/SKILL.md", "hacked")')
+    expect(w.error).toMatch(/EROFS/)
+    expect(str(await t.storage.read(SKILLS_OWNER, '/release-notes/SKILL.md'))).toBe('# Release notes')
   })
 })
 

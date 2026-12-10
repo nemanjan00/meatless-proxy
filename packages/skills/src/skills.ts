@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { ConflictError, NotFoundError, ValidationError, type KindSchema } from '@mp/core'
 import type { Records } from '@mp/records'
 import type { Actor, StoredRecord } from '@mp/store'
@@ -27,14 +28,26 @@ export const skillSchema: KindSchema = {
     {
       name: 'files',
       type: 'list',
-      description: 'Attached files (scripts, templates).',
+      description:
+        'Attached files (scripts, templates, data), at paths relative to its folder: text inline (content), or any file by its blob (sha-256 in the skill blob store).',
       of: {
         type: 'object',
         fields: [
           { name: 'path', type: 'string', required: true },
-          { name: 'content', type: 'string', required: true },
+          { name: 'content', type: 'string' },
+          { name: 'blob', type: 'string' },
+          { name: 'size', type: 'number' },
         ],
       },
+    },
+    {
+      name: 'pack',
+      type: 'object',
+      description: 'A skill of a pack: the pack, and its folder inside the pack (relative links in it resolve there).',
+      fields: [
+        { name: 'id', type: 'ref', ref: 'skill_pack', required: true },
+        { name: 'dir', type: 'string', required: true },
+      ],
     },
     { name: 'enabled', type: 'boolean', description: 'False switches it off: no session sees or loads it. Default true.' },
     {
@@ -46,15 +59,98 @@ export const skillSchema: KindSchema = {
   ],
 }
 
+/**
+ * A pack: a repository folder holding several skills (folders with a `SKILL.md`) and the folders they share
+ * (templates, frameworks…), installed together and stored once, with the repository's structure, so links
+ * like `../../templates/x.md` resolve. Each of its skills is a `skill` record with `pack: { id, dir }`.
+ */
+export const skillPackSchema: KindSchema = {
+  kind: 'skill_pack',
+  prefix: 'skp',
+  description: 'A pack of skills installed together from a public repository, with the folders they share.',
+  titleField: 'name',
+  core: [
+    { name: 'name', type: 'string', required: true, description: 'Its folder name under /skills.' },
+    {
+      name: 'scope',
+      type: 'object',
+      required: true,
+      fields: [
+        { name: 'type', type: 'enum', values: ['company', 'project'], required: true },
+        { name: 'projectId', type: 'ref', ref: 'project' },
+      ],
+    },
+    {
+      name: 'files',
+      type: 'list',
+      description: "Every file of the pack, at its path in the pack's folder, by blob.",
+      of: {
+        type: 'object',
+        fields: [
+          { name: 'path', type: 'string', required: true },
+          { name: 'blob', type: 'string', required: true },
+          { name: 'size', type: 'number', required: true },
+        ],
+      },
+    },
+    { name: 'source', type: 'json', description: 'Where it was installed from (repo, path, ref, commitSha, treeSha, url).' },
+  ],
+}
+
 export interface SkillScope {
   type: 'company' | 'project'
   projectId?: string
 }
 
+/**
+ * A file of a skill, at a path relative to its folder: text kept inline (`content`, what people write on the
+ * Skills page), or any file (text or binary) kept in the skill blob store by its sha-256 (`blob`, what installs
+ * store). Binary files are never shown to the model; they are on disk in the skill's folder.
+ */
 export interface SkillFile {
   path: string
-  content: string
+  content?: string
+  /** The sha-256 (hex) of its bytes in the blob store. */
+  blob?: string
+  /** Bytes, for a blob. */
+  size?: number
 }
+
+/** Where a skill of a pack is: the pack, and its folder in it (`''` for the pack's root). */
+export interface SkillPackRef {
+  id: string
+  dir: string
+}
+
+/** A file of a pack, by blob. */
+export interface SkillPackFile {
+  path: string
+  blob: string
+  size: number
+}
+
+/** Where a pack came from: a folder of a public repository. */
+export interface SkillPackSource extends Record<string, unknown> {
+  repo: string
+  /** The pack's folder in the repository ('' for the root). */
+  path: string
+  ref: string
+  commitSha: string
+  /** The folder's tree sha: a different one upstream means an update for every skill of the pack. */
+  treeSha: string
+  url: string
+  installedAt: string
+  updatedAt?: string
+}
+
+export interface SkillPackData extends Record<string, unknown> {
+  name: string
+  scope: SkillScope
+  files: SkillPackFile[]
+  source?: SkillPackSource
+}
+
+export type SkillPack = StoredRecord<SkillPackData>
 
 /**
  * Where an installed skill came from (a public GitHub repository), recorded at install and on each
@@ -78,6 +174,10 @@ export interface SkillSource extends Record<string, unknown> {
   contentHash: string
   /** An upstream tree sha an admin chose not to update to. */
   ignoredTreeSha?: string
+  /** The blob of the `SKILL.md` as installed: written as it was while the skill isn't edited here. */
+  skillMdBlob?: string
+  /** For a skill of a pack: the pack's folder in the repository (whose tree sha `treeSha` is). */
+  packPath?: string
 }
 
 export interface SkillData extends Record<string, unknown> {
@@ -91,6 +191,8 @@ export interface SkillData extends Record<string, unknown> {
   enabled?: boolean
   /** Installed from a public source (see `SkillSources`). */
   source?: SkillSource
+  /** A skill of a pack: its folder is inside the pack's. */
+  pack?: SkillPackRef
 }
 
 export type Skill = StoredRecord<SkillData>
@@ -139,7 +241,15 @@ export interface SkillsService {
   available(ctx?: SkillContext): Promise<SkillSummary[]>
   /** Loads the skill with this name (or id) as `available` resolves it. `NotFoundError` if there's none. */
   load(nameOrId: string, ctx?: SkillContext): Promise<LoadedSkill>
+  /** Deletes a skill. The last skill of a pack takes the pack with it. */
   remove(id: string, opts?: { actor?: Actor }): Promise<void>
+  /** Packs (`skill_pack`), made by `SkillSources`. `ConflictError` for a pack name taken in the scope. */
+  createPack(data: SkillPackData, opts?: { actor?: Actor }): Promise<SkillPack>
+  updatePack(id: string, patch: Partial<SkillPackData>, opts?: { actor?: Actor; expectedVersion?: number }): Promise<SkillPack>
+  getPack(id: string): Promise<SkillPack | null>
+  listPacks(): Promise<SkillPack[]>
+  /** Deletes a pack and every skill of it. */
+  removePack(id: string, opts?: { actor?: Actor }): Promise<void>
 }
 
 export interface SkillsDeps {
@@ -148,16 +258,36 @@ export interface SkillsDeps {
 
 const normName = (n: string) => n.trim().toLowerCase()
 
+/** A stable hash of what a skill says, to tell local edits from what was installed. */
+export function skillContentHash(d: Pick<SkillData, 'description' | 'whenToUse' | 'body' | 'files'>): string {
+  const files = [...(d.files ?? [])]
+    .sort((a, b) => a.path.localeCompare(b.path))
+    .map((f) => [f.path, typeof f.content === 'string' ? f.content : `blob:${f.blob}`])
+  return createHash('sha256')
+    .update(JSON.stringify([d.description ?? '', d.whenToUse ?? '', d.body ?? '', files]))
+    .digest('hex')
+}
+
 function skillKey(d: Pick<SkillData, 'name' | 'scope'>): string {
   return `${d.scope.type === 'company' ? 'company' : d.scope.projectId}:${normName(d.name)}`
 }
 
+const packKey = (d: Pick<SkillPackData, 'name' | 'scope'>) =>
+  `${d.scope.type === 'company' ? 'company' : d.scope.projectId}:${normName(d.name)}`
+
+function checkScope(scope: SkillScope | undefined, what: string) {
+  if (scope?.type === 'project' && !scope.projectId) throw new ValidationError(`a project ${what} needs scope.projectId`)
+  if (scope?.type === 'company' && scope.projectId) throw new ValidationError(`a company ${what} has no scope.projectId`)
+}
+
 function checkData(d: SkillData) {
   if (!d.name?.trim()) throw new ValidationError('skill name is required')
-  if (d.scope?.type === 'project' && !d.scope.projectId) throw new ValidationError('a project skill needs scope.projectId')
-  if (d.scope?.type === 'company' && d.scope.projectId) throw new ValidationError('a company skill has no scope.projectId')
+  checkScope(d.scope, 'skill')
   const paths = (d.files ?? []).map((f) => f.path)
   if (new Set(paths).size !== paths.length) throw new ValidationError('skill file paths must be unique')
+  for (const f of d.files ?? [])
+    if (typeof f.content !== 'string' && typeof f.blob !== 'string')
+      throw new ValidationError(`skill file ${f.path} needs content or a blob`)
 }
 
 const summary = (s: Skill, overrides?: string): SkillSummary => ({
@@ -174,6 +304,7 @@ const summary = (s: Skill, overrides?: string): SkillSummary => ({
 /** Registers the `skill` kind and returns the skills service. */
 export function createSkills({ records }: SkillsDeps): SkillsService {
   records.kinds.define(skillSchema)
+  if (!records.kinds.has('skill_pack')) records.kinds.define(skillPackSchema)
 
   /** Name -> the winning skill, plus the company skill it replaced. */
   const resolve = async (ctx: SkillContext = {}) => {
@@ -259,7 +390,48 @@ export function createSkills({ records }: SkillsDeps): SkillsService {
       }
     },
 
-    remove: (id, opts = {}) => records.delete('skill', id, { cascade: true, ...opts }),
+    async remove(id, opts = {}) {
+      const k = await records.get<SkillData>('skill', id)
+      await records.delete('skill', id, { cascade: true, ...opts })
+      const packId = k?.data.pack?.id
+      if (!packId) return
+      const rest = (await records.query<SkillData>('skill', { where: { 'pack.id': packId } })).items
+      if (rest.length) return
+      try {
+        await records.delete('skill_pack', packId, { cascade: true, ...opts })
+      } catch (e) {
+        if (!(e instanceof NotFoundError)) throw e
+      }
+    },
+
+    async createPack(data, opts = {}) {
+      if (!data.name?.trim()) throw new ValidationError('pack name is required')
+      checkScope(data.scope, 'pack')
+      try {
+        return await records.create<SkillPackData>('skill_pack', data, { ...opts, key: packKey(data) })
+      } catch (e) {
+        if (e instanceof ConflictError) throw new ConflictError(`a pack named ${data.name} already exists in this scope`)
+        throw e
+      }
+    },
+
+    updatePack: (id, patch, opts = {}) =>
+      records.update<SkillPackData>('skill_pack', id, patch, {
+        ...(opts.actor ? { actor: opts.actor } : {}),
+        ...(opts.expectedVersion !== undefined ? { expectedVersion: opts.expectedVersion } : {}),
+      }),
+
+    getPack: (id) => records.get<SkillPackData>('skill_pack', id),
+
+    async listPacks() {
+      return (await records.query<SkillPackData>('skill_pack', { orderBy: { field: 'createdAt' } })).items
+    },
+
+    async removePack(id, opts = {}) {
+      for (const k of (await records.query<SkillData>('skill', { where: { 'pack.id': id } })).items)
+        await records.delete('skill', k.id, { cascade: true, ...opts })
+      await records.delete('skill_pack', id, { cascade: true, ...opts })
+    },
   }
   return service
 }

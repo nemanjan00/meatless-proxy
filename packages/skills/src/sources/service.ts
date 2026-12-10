@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { parseSkillMarkdown } from '@mp/api'
 import {
   type Clock,
@@ -12,7 +11,18 @@ import {
   silentLogger,
 } from '@mp/core'
 import type { Actor } from '@mp/store'
-import type { Skill, SkillData, SkillFile, SkillScope, SkillSource, SkillsService } from '../skills.ts'
+import { type SkillBlobStore, memorySkillBlobs, sha256Hex } from '../blobs.ts'
+import {
+  type Skill,
+  type SkillFile,
+  type SkillPack,
+  type SkillPackFile,
+  type SkillPackSource,
+  type SkillScope,
+  type SkillSource,
+  type SkillsService,
+  skillContentHash,
+} from '../skills.ts'
 import { type DiffLine, compactDiff, diffLines } from './diff.ts'
 import type { SkillSourceFetcher, SourceTree, SourceTreeEntry } from './fetcher.ts'
 import { type SkillSourceRef, formatSourceRef, githubUrl, parseSourceRef, safeRepoPath } from './ref.ts'
@@ -21,36 +31,67 @@ import { type SkillSourceRef, formatSourceRef, githubUrl, parseSourceRef, safeRe
 export interface SkillSourceLimits {
   /** The most a `SKILL.md` may be. */
   skillMdBytes: number
-  /** The most one attached file may be. */
+  /** The most one file may be. */
   fileBytes: number
-  /** The most a skill (its `SKILL.md` and files) may be in all. */
+  /** The most a skill or a pack (every file, `SKILL.md`s included) may be in all. */
   skillBytes: number
-  /** The most files a skill keeps besides its `SKILL.md`. */
+  /** The most files a skill or a pack keeps. */
   files: number
   /** The most skills one source lists. */
   skillsPerSource: number
 }
 
+/** About 5 MB per file: data files, fonts and images real skills ship. */
+export const SKILL_FILE_MAX_BYTES = 5 * 1024 * 1024
+/** About 20 MB per skill or pack. */
+export const SKILL_MAX_BYTES = 20 * 1024 * 1024
+/** Files per skill or pack. */
+export const SKILL_MAX_FILES = 2000
+
 export const DEFAULT_SKILL_SOURCE_LIMITS: SkillSourceLimits = {
-  skillMdBytes: 128 * 1024,
-  fileBytes: 256 * 1024,
-  skillBytes: 1024 * 1024,
-  files: 50,
+  skillMdBytes: 512 * 1024,
+  fileBytes: SKILL_FILE_MAX_BYTES,
+  skillBytes: SKILL_MAX_BYTES,
+  files: SKILL_MAX_FILES,
   skillsPerSource: 200,
 }
 
 /** How long a source's index and a ref's commit are reused before they are read again. */
 export const SKILL_INDEX_TTL_MS = 3600_000
 
-/** Files never installed: they are not text. */
-const BINARY_EXT = new Set(
-  'png jpg jpeg gif webp ico bmp tif tiff pdf zip gz tgz bz2 xz tar 7z rar jar war class so dylib dll exe bin o a woff woff2 ttf otf eot mp3 mp4 m4a mov avi wav ogg flac webm psd ai sketch fig xlsx docx pptx xls doc ppt odt ods odp sqlite db pyc wasm'.split(
-    ' ',
-  ),
-)
+/**
+ * Folders of coding agents a repository may ship the same skill in (`.claude/skills/x`, `.cursor/skills/x`…).
+ * Any folder starting with a dot counts too; these are the ones known.
+ */
+export const AGENT_DIRS = [
+  '.claude',
+  '.agents',
+  '.agent',
+  '.cursor',
+  '.gemini',
+  '.github',
+  '.codex',
+  '.windsurf',
+  '.opencode',
+  '.kiro',
+  '.roo',
+  '.cline',
+  '.continue',
+  '.augment',
+  '.qwen',
+  '.factory',
+  '.goose',
+  '.trae',
+  '.junie',
+  '.amazonq',
+  '.kilocode',
+]
+
 const MAX_NAME = 80
 const MAX_LINE = 400
 const CONCURRENCY = 4
+/** Text files up to this size get a line diff; larger ones and binaries only say they changed. */
+const DIFF_MAX_BYTES = 256 * 1024
 
 /** A file of a skill that isn't installed, and why. */
 export interface SkippedFile {
@@ -77,11 +118,13 @@ export interface CatalogSkill {
   whenToUse?: string
   /** The files it would install besides `SKILL.md` (paths relative to its folder). */
   files: { path: string; size: number }[]
-  /** Files left out: symlinks, submodules, binaries, too large, over the count. */
+  /** Files left out: symlinks, submodules, too large, over the count. */
   skipped: SkippedFile[]
   url: string
   /** Its `SKILL.md` couldn't be read. */
   error?: string
+  /** The same skill is also in these folders (other agents' copies), listed once here. */
+  duplicates?: string[]
 }
 
 /** A configured source and what it offers. */
@@ -102,6 +145,7 @@ export interface CatalogSource {
 /** A skill with its content, as installing it would store it. */
 export interface FetchedSkill extends CatalogSkill {
   body: string
+  /** Its text files with their content (binary files are in `files` only: they are stored, never shown). */
   content: SkillFile[]
 }
 
@@ -126,7 +170,7 @@ export interface SkillChange {
   /** `description`, `whenToUse`, `body`, or `file:<path>`. */
   field: string
   kind: 'changed' | 'added' | 'removed'
-  /** Changed lines with a little context. */
+  /** Changed lines with a little context (none for binary or large files). */
   lines: DiffLine[]
 }
 
@@ -144,8 +188,30 @@ export interface InstallSkillInput {
   path: string
   /** Default: company. */
   scope?: SkillScope
-  /** Another name than the source's, e.g. when that one is taken here. */
+  /** Another name than the source's (for a pack: the pack's folder name), e.g. when that one is taken here. */
   name?: string
+  /**
+   * Install the folder as a pack: every skill under it, with the folders they share, stored once with the
+   * repository's structure. Without it, a folder that isn't itself a skill is refused.
+   */
+  pack?: boolean
+}
+
+/** What installing a folder as a pack would install. */
+export interface PackPlan {
+  repo: string
+  ref: string
+  commitSha: string
+  path: string
+  treeSha: string
+  url: string
+  /** The pack's folder name here (default: the folder's, or the repository's). */
+  name: string
+  /** Its skills (duplicates in other agents' folders listed once), paths relative to the repository. */
+  skills: CatalogSkill[]
+  files: { path: string; size: number }[]
+  bytes: number
+  skipped: SkippedFile[]
 }
 
 /** Public skill sources: the catalog, installing, and keeping installed skills up to date. */
@@ -162,7 +228,12 @@ export interface SkillSources {
   inspect(input: string): Promise<CatalogSource>
   /** A skill's content at the ref's current commit, within the limits. `NotFoundError` when there's no `SKILL.md` there. */
   fetch(input: { repo: string; ref?: string; path: string }, opts?: { fresh?: boolean }): Promise<FetchedSkill>
-  /** Fetches and stores the skill with its files and where it came from. Nothing in it runs. */
+  /** What installing a folder as a pack would install. `NotFoundError` when there's no skill under it. */
+  planPack(input: { repo: string; ref?: string; path: string; name?: string }): Promise<PackPlan>
+  /**
+   * Fetches and stores the skill with its files and where it came from; with `pack`, every skill under the folder
+   * (returning the first). Nothing in it runs.
+   */
   install(input: InstallSkillInput, opts?: { actor?: Actor }): Promise<Skill>
   /** How an installed skill compares with its source; null for a skill not installed from one. `cachedOnly` reads nothing. */
   status(skill: Skill, opts?: { cachedOnly?: boolean }): Promise<SkillUpstreamStatus | null>
@@ -170,7 +241,8 @@ export interface SkillSources {
   diff(skillId: string): Promise<SkillUpdateDiff>
   /**
    * Replaces the skill's description, instructions and files with the source's, as a new version (its name, scope
-   * and switch stay). `ConflictError` when it was modified here and `confirm` isn't set.
+   * and switch stay); for a skill of a pack, the whole pack and every skill of it. `ConflictError` when it (or, for a
+   * pack, any of its skills) was modified here and `confirm` isn't set.
    */
   update(skillId: string, opts?: { confirm?: boolean; actor?: Actor }): Promise<Skill>
   /** Stops offering the source's current change as an update (a later change is offered again). */
@@ -183,20 +255,13 @@ export interface SkillSourcesDeps {
   /** The configured sources (`owner/repo[@ref][/path]`), read on every index. */
   sources: () => Promise<string[]>
   clock: Clock
+  /** Where installed files are kept. Default: in memory (tests). */
+  blobs?: SkillBlobStore
   logger?: Logger
   ttlMs?: number
   limits?: Partial<SkillSourceLimits>
 }
 
-/** A stable hash of what a skill says, to tell local edits from what was installed. */
-export function skillContentHash(d: Pick<SkillData, 'description' | 'whenToUse' | 'body' | 'files'>): string {
-  const files = [...(d.files ?? [])].sort((a, b) => a.path.localeCompare(b.path)).map((f) => [f.path, f.content])
-  return createHash('sha256')
-    .update(JSON.stringify([d.description ?? '', d.whenToUse ?? '', d.body ?? '', files]))
-    .digest('hex')
-}
-
-const extOf = (p: string) => /\.([A-Za-z0-9]+)$/.exec(p)?.[1]?.toLowerCase() ?? ''
 const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
 const under = (path: string, dir: string) => dir === '' || path.startsWith(`${dir}/`)
 const rel = (path: string, dir: string) => (dir === '' ? path : path.slice(dir.length + 1))
@@ -238,6 +303,8 @@ interface Found {
   dir: string
   skillMd: SourceTreeEntry
   treeSha: string
+  /** Other folders with the same skill (other agents' copies). */
+  duplicates?: string[]
 }
 
 /** The folders under `base` that hold a `SKILL.md` (not a symlink). */
@@ -258,25 +325,61 @@ export function discoverSkills(tree: SourceTree, base = ''): Found[] {
     .sort((a, b) => a.dir.localeCompare(b.dir))
 }
 
-/** Which files of a skill folder would be installed, from the tree alone, and which are left out and why. */
-export function planFiles(
-  tree: SourceTree,
-  found: Found,
-  all: Found[],
+const isAgentDir = (seg: string) => AGENT_DIRS.includes(seg) || (seg.startsWith('.') && seg.length > 1)
+
+/** A skill folder without its agent folder: `.claude/skills/x` and `.cursor/skills/x` are both `skills/x`. */
+export function skillKey(dir: string): string {
+  const segs = dir.split('/')
+  const i = segs.findIndex(isAgentDir)
+  return i < 0 ? dir : [...segs.slice(0, i), ...segs.slice(i + 1)].join('/')
+}
+
+const preference = (dir: string): [number, number, string] => {
+  const segs = dir.split('/')
+  return [segs.includes('.claude') ? 0 : segs.includes('.agents') ? 1 : 2, dir.length, dir]
+}
+
+/**
+ * One entry per skill when a repository ships it in several agents' folders (`.claude/skills/x`, `.cursor/skills/x`,
+ * `.agents/skills/x`…): `.claude/` wins, then `.agents/`, then the shortest path. The others are its `duplicates`.
+ */
+export function collapseDuplicates<T extends { dir: string }>(found: T[]): (T & { duplicates?: string[] })[] {
+  const groups = new Map<string, T[]>()
+  for (const f of found) groups.set(skillKey(f.dir), [...(groups.get(skillKey(f.dir)) ?? []), f])
+  const out: (T & { duplicates?: string[] })[] = []
+  for (const g of groups.values()) {
+    const sorted = [...g].sort((a, b) => {
+      const x = preference(a.dir)
+      const y = preference(b.dir)
+      return x[0] - y[0] || x[1] - y[1] || x[2].localeCompare(y[2])
+    })
+    const [keep, ...rest] = sorted
+    out.push(rest.length ? { ...keep!, duplicates: rest.map((r) => r.dir) } : keep!)
+  }
+  return out.sort((a, b) => a.dir.localeCompare(b.dir))
+}
+
+/** The tree sha of a folder ('' is the root), or undefined when the folder isn't there. */
+function dirSha(tree: SourceTree, dir: string): string | undefined {
+  if (dir === '') return tree.sha
+  return tree.entries.find((e) => e.type === 'tree' && e.path === dir)?.sha
+}
+
+/** Picks files of a tree within the limits; what is left out says why. Symlinks and submodules never go in. */
+function pickFiles(
+  entries: SourceTreeEntry[],
+  relTo: string,
   limits: SkillSourceLimits,
-): { files: SourceTreeEntry[]; skipped: SkippedFile[] } {
-  const nested = all.filter((f) => f.dir !== found.dir && under(f.dir, found.dir) && f.dir !== '').map((f) => f.dir)
+  start = 0,
+): { files: SourceTreeEntry[]; skipped: SkippedFile[]; total: number } {
   const files: SourceTreeEntry[] = []
   const skipped: SkippedFile[] = []
-  let total = found.skillMd.size ?? 0
-  for (const e of tree.entries) {
-    if (e.type === 'tree' || e.path === found.skillMd.path || !under(e.path, found.dir)) continue
-    if (nested.some((d) => e.path === d || e.path.startsWith(`${d}/`))) continue
-    const path = rel(e.path, found.dir)
+  let total = start
+  for (const e of entries) {
+    const path = rel(e.path, relTo)
     const skip = (reason: string) => skipped.push({ path, reason })
     if (e.type === 'commit') skip('a submodule')
     else if (e.mode === '120000') skip('a symlink')
-    else if (BINARY_EXT.has(extOf(e.path))) skip('not a text file')
     else if ((e.size ?? 0) > limits.fileBytes) skip(`larger than ${kb(limits.fileBytes)}`)
     else if (files.length >= limits.files) skip(`over the ${limits.files}-file limit`)
     else if (total + (e.size ?? 0) > limits.skillBytes) skip(`over the ${kb(limits.skillBytes)} limit per skill`)
@@ -285,6 +388,25 @@ export function planFiles(
       total += e.size ?? 0
     }
   }
+  return { files, skipped, total }
+}
+
+/** Which files of a skill folder would be installed, from the tree alone, and which are left out and why. */
+export function planFiles(
+  tree: SourceTree,
+  found: Found,
+  all: Found[],
+  limits: SkillSourceLimits,
+): { files: SourceTreeEntry[]; skipped: SkippedFile[] } {
+  const nested = all.filter((f) => f.dir !== found.dir && under(f.dir, found.dir) && f.dir !== '').map((f) => f.dir)
+  const entries = tree.entries.filter(
+    (e) =>
+      e.type !== 'tree' &&
+      e.path !== found.skillMd.path &&
+      under(e.path, found.dir) &&
+      !nested.some((d) => e.path === d || e.path.startsWith(`${d}/`)),
+  )
+  const { files, skipped } = pickFiles(entries, found.dir, limits, found.skillMd.size ?? 0)
   return { files, skipped }
 }
 
@@ -293,6 +415,7 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
   const limits: SkillSourceLimits = { ...DEFAULT_SKILL_SOURCE_LIMITS, ...d.limits }
   const ttl = d.ttlMs ?? SKILL_INDEX_TTL_MS
   const logger = d.logger ?? silentLogger
+  const blobs = d.blobs ?? memorySkillBlobs()
   const snapshots = new Map<string, { at: number; value: Promise<Snapshot> }>()
   const indexes = new Map<string, { at: number; value: CatalogSource }>()
   /** Parsed `SKILL.md`s by blob sha: a refresh only reads the changed ones. */
@@ -327,18 +450,24 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
     return hit.value.catch(() => null)
   }
 
+  const parseMd = (bytes: Uint8Array) => {
+    const text = textOf(bytes)
+    if (text === null) throw new ValidationError('SKILL.md is not text')
+    const p = parseSkillMarkdown(text)
+    return { name: p.name, description: p.description, whenToUse: p.whenToUse, body: p.body }
+  }
+
   const readMeta = async (repo: string, commitSha: string, e: SourceTreeEntry) => {
     const hit = metas.get(`${repo}:${e.sha}`)
     if (hit) return hit
     if ((e.size ?? 0) > limits.skillMdBytes) throw new LimitError(`SKILL.md is larger than ${kb(limits.skillMdBytes)}`)
-    const text = textOf(await d.fetcher.file(repo, commitSha, e.path, limits.skillMdBytes))
-    if (text === null) throw new ValidationError('SKILL.md is not text')
-    const p = parseSkillMarkdown(text)
-    const meta = { name: p.name, description: p.description, whenToUse: p.whenToUse, body: p.body }
+    const meta = parseMd(await d.fetcher.file(repo, commitSha, e.path, limits.skillMdBytes))
     if (metas.size > 2000) metas.delete(metas.keys().next().value!)
     metas.set(`${repo}:${e.sha}`, meta)
     return meta
   }
+
+  const fallbackName = (repo: string, dir: string) => (dir ? dir.slice(dir.lastIndexOf('/') + 1) : repo.split('/')[1]!)
 
   const entryOf = async (source: string, repo: string, snap: Snapshot, f: Found, all: Found[]): Promise<CatalogSkill> => {
     const plan = planFiles(snap.tree, f, all, limits)
@@ -353,8 +482,9 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
       files: plan.files.map((e) => ({ path: rel(e.path, f.dir), size: e.size ?? 0 })),
       skipped: plan.skipped,
       url: githubUrl(repo, snap.ref, f.dir),
+      ...(f.duplicates?.length ? { duplicates: f.duplicates } : {}),
     }
-    const fallback = f.dir ? f.dir.slice(f.dir.lastIndexOf('/') + 1) : repo.split('/')[1]!
+    const fallback = fallbackName(repo, f.dir)
     try {
       const m = await readMeta(repo, snap.commitSha, f.skillMd)
       return {
@@ -372,9 +502,11 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
     const head = { source, repo: r.repo, ...(r.ref ? { ref: r.ref } : {}), ...(r.path ? { path: r.path } : {}) }
     try {
       const snap = await snapshot(r.repo, r.ref, fresh)
-      const found = discoverSkills(snap.tree, r.path ?? '')
+      const all = discoverSkills(snap.tree, r.path ?? '')
+      // The same skill in several agents' folders is listed once.
+      const found = collapseDuplicates(all)
       const listed = found.slice(0, limits.skillsPerSource)
-      const skills = await pool(listed, CONCURRENCY, (f) => entryOf(source, r.repo, snap, f, found))
+      const skills = await pool(listed, CONCURRENCY, (f) => entryOf(source, r.repo, snap, f, all))
       return {
         ...head,
         ref: snap.ref,
@@ -419,40 +551,57 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
     return out
   }
 
-  const fetchSkill: SkillSources['fetch'] = async (input, opts = {}) => {
-    const path = safeRepoPath(input.path)
-    const snap = await snapshot(input.repo, input.ref, opts.fresh === true)
-    const all = discoverSkills(snap.tree, '')
-    const f = all.find((x) => x.dir === path)
-    if (!f) throw new NotFoundError(`a SKILL.md in ${formatSourceRef({ repo: input.repo, ...(path ? { path } : {}) })}`)
-    const entry = await entryOf(input.repo, input.repo, snap, f, all)
-    if (entry.error) throw new ValidationError(`${entry.id}: ${entry.error}`)
-    const meta = await readMeta(input.repo, snap.commitSha, f.skillMd)
-    const plan = planFiles(snap.tree, f, all, limits)
-    const skipped = [...plan.skipped]
-    const read = await pool(plan.files, CONCURRENCY, async (e) => {
-      const p = rel(e.path, f.dir)
+  /** Reads files' bytes; one over the limit after all (the tree said less) is left out with why. */
+  const readFiles = async (
+    repo: string,
+    commitSha: string,
+    entries: SourceTreeEntry[],
+    relTo: string,
+    skipped: SkippedFile[],
+  ) => {
+    const read = await pool(entries, CONCURRENCY, async (e) => {
       try {
-        const text = textOf(await d.fetcher.file(input.repo, snap.commitSha, e.path, limits.fileBytes))
-        if (text === null) {
-          skipped.push({ path: p, reason: 'not a text file' })
-          return null
-        }
-        return { path: p, content: text }
+        return { path: rel(e.path, relTo), bytes: await d.fetcher.file(repo, commitSha, e.path, limits.fileBytes) }
       } catch (err) {
         if (isMpError(err, 'limit')) {
-          skipped.push({ path: p, reason: `larger than ${kb(limits.fileBytes)}` })
+          skipped.push({ path: rel(e.path, relTo), reason: `larger than ${kb(limits.fileBytes)}` })
           return null
         }
         throw err
       }
     })
-    const content = read.filter((x): x is SkillFile => x !== null)
+    return read.filter((x): x is { path: string; bytes: Uint8Array } => x !== null)
+  }
+
+  /** A skill folder's content: SKILL.md (bytes and parsed) and every file's bytes. */
+  const readSkill = async (input: { repo: string; ref?: string; path: string }, fresh: boolean) => {
+    const path = safeRepoPath(input.path)
+    const snap = await snapshot(input.repo, input.ref, fresh)
+    const all = discoverSkills(snap.tree, '')
+    const f = all.find((x) => x.dir === path)
+    if (!f) throw new NotFoundError(`a SKILL.md in ${formatSourceRef({ repo: input.repo, ...(path ? { path } : {}) })}`)
+    const entry = await entryOf(input.repo, input.repo, snap, f, all)
+    if (entry.error) throw new ValidationError(`${entry.id}: ${entry.error}`)
+    const skillMd = await d.fetcher.file(input.repo, snap.commitSha, f.skillMd.path, limits.skillMdBytes)
+    const meta = parseMd(skillMd)
+    const plan = planFiles(snap.tree, f, all, limits)
+    const skipped = [...plan.skipped]
+    const files = await readFiles(input.repo, snap.commitSha, plan.files, f.dir, skipped)
+    return { snap, entry, meta, skillMd, files, skipped: skipped.sort((a, b) => a.path.localeCompare(b.path)) }
+  }
+
+  const fetchSkill: SkillSources['fetch'] = async (input, opts = {}) => {
+    const r = await readSkill(input, opts.fresh === true)
+    const content: SkillFile[] = []
+    for (const f of r.files) {
+      const text = textOf(f.bytes)
+      if (text !== null) content.push({ path: f.path, content: text })
+    }
     return {
-      ...entry,
-      files: content.map((c) => ({ path: c.path, size: new TextEncoder().encode(c.content).byteLength })),
-      skipped: skipped.sort((a, b) => a.path.localeCompare(b.path)),
-      body: meta.body,
+      ...r.entry,
+      files: r.files.map((f) => ({ path: f.path, size: f.bytes.byteLength })),
+      skipped: r.skipped,
+      body: r.meta.body,
       content,
     }
   }
@@ -474,14 +623,20 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
       return { ...base, error: errorMessage(e) }
     }
     if (!snap) return base
-    const found = discoverSkills(snap.tree, '').find((f) => f.dir === src.path)
+    // A skill of a pack follows its pack's folder: anything changing in the pack is an update.
+    const sha =
+      typeof src.packPath === 'string'
+        ? snap.tree.entries.some((e) => e.path === (src.path ? `${src.path}/SKILL.md` : 'SKILL.md'))
+          ? dirSha(snap.tree, src.packPath)
+          : undefined
+        : discoverSkills(snap.tree, '').find((f) => f.dir === src.path)?.treeSha
     const checkedAt = new Date(snapshots.get(`${src.repo}@${src.ref}`)?.at ?? d.clock.now()).toISOString()
-    if (!found) return { ...base, missing: true, latest: { commitSha: snap.commitSha, treeSha: '', checkedAt } }
-    const changed = found.treeSha !== src.treeSha
-    const ignored = changed && src.ignoredTreeSha === found.treeSha
+    if (!sha) return { ...base, missing: true, latest: { commitSha: snap.commitSha, treeSha: '', checkedAt } }
+    const changed = sha !== src.treeSha
+    const ignored = changed && src.ignoredTreeSha === sha
     return {
       ...base,
-      latest: { commitSha: snap.commitSha, treeSha: found.treeSha, checkedAt },
+      latest: { commitSha: snap.commitSha, treeSha: sha, checkedAt },
       updateAvailable: changed && !ignored,
       ignored,
     }
@@ -493,6 +648,186 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
     const src = sourceOf(skill)
     if (!src) throw new ValidationError(`${skill.data.name} wasn't installed from a public source`)
     return { skill, src }
+  }
+
+  const putFiles = (files: { path: string; bytes: Uint8Array }[]) =>
+    pool(files, CONCURRENCY, async (f) => {
+      const b = await blobs.put(f.bytes)
+      return { path: f.path, blob: b.sha, size: b.size }
+    })
+
+  // ─── packs ───
+
+  const readPack = async (input: { repo: string; ref?: string; path: string; name?: string }, fresh: boolean) => {
+    const path = safeRepoPath(input.path)
+    const snap = await snapshot(input.repo, input.ref, fresh)
+    const treeSha = dirSha(snap.tree, path)
+    const all = discoverSkills(snap.tree, path)
+    if (treeSha === undefined || !all.length)
+      throw new NotFoundError(`a skill under ${formatSourceRef({ repo: input.repo, ...(path ? { path } : {}) })}`)
+    const found = collapseDuplicates(all)
+    const entries = snap.tree.entries.filter((e) => e.type !== 'tree' && under(e.path, path))
+    // The skills' own SKILL.md files first, so limits never drop one.
+    const mds = new Set(all.map((f) => f.skillMd.path))
+    const ordered = [...entries.filter((e) => mds.has(e.path)), ...entries.filter((e) => !mds.has(e.path))]
+    const picked = pickFiles(ordered, path, limits)
+    const name = oneLine(input.name ?? fallbackName(input.repo, path), MAX_NAME)
+    if (!name) throw new ValidationError('the pack needs a name')
+    return { snap, path, treeSha, all, found, picked, name }
+  }
+
+  const planPack: SkillSources['planPack'] = async (input) => {
+    const p = await readPack(input, false)
+    const skills = await pool(p.found, CONCURRENCY, (f) => entryOf(input.repo, input.repo, p.snap, f, p.all))
+    return {
+      repo: input.repo,
+      ref: p.snap.ref,
+      commitSha: p.snap.commitSha,
+      path: p.path,
+      treeSha: p.treeSha,
+      url: githubUrl(input.repo, p.snap.ref, p.path),
+      name: p.name,
+      skills,
+      files: p.picked.files.map((e) => ({ path: rel(e.path, p.path), size: e.size ?? 0 })),
+      bytes: p.picked.total,
+      skipped: p.picked.skipped,
+    }
+  }
+
+  /** A pack's content: its files stored as blobs, and each of its skills parsed. */
+  const fetchPack = async (input: { repo: string; ref?: string; path: string; name?: string }) => {
+    const p = await readPack(input, true)
+    const skipped = [...p.picked.skipped]
+    const read = await readFiles(input.repo, p.snap.commitSha, p.picked.files, p.path, skipped)
+    const bytesOf = new Map(read.map((f) => [f.path, f.bytes]))
+    const files: SkillPackFile[] = await putFiles(read)
+    const skills: { dir: string; repoDir: string; meta: ReturnType<typeof parseMd>; skillMdBlob: string; name: string }[] = []
+    for (const f of p.found) {
+      const dir = rel(f.dir, p.path)
+      const md = bytesOf.get(dir ? `${dir}/SKILL.md` : 'SKILL.md')
+      if (!md) {
+        logger.warn('pack skill left out: its SKILL.md was not read', { repo: input.repo, dir: f.dir })
+        continue
+      }
+      let meta: ReturnType<typeof parseMd>
+      try {
+        meta = parseMd(md)
+      } catch (e) {
+        logger.warn('pack skill left out', { repo: input.repo, dir: f.dir, err: errorMessage(e) })
+        continue
+      }
+      if (!meta.body.trim()) continue
+      const name = oneLine(meta.name || fallbackName(input.repo, f.dir), MAX_NAME)
+      skills.push({ dir, repoDir: f.dir, meta, skillMdBlob: sha256Hex(md), name })
+    }
+    if (!skills.length) throw new ValidationError(`no skill with instructions under ${input.repo}/${p.path}`)
+    const source: SkillPackSource = {
+      repo: input.repo,
+      path: p.path,
+      ref: p.snap.ref,
+      commitSha: p.snap.commitSha,
+      treeSha: p.treeSha,
+      url: githubUrl(input.repo, p.snap.ref, p.path),
+      installedAt: d.clock.iso(),
+    }
+    return { name: p.name, files, skills, source, skipped }
+  }
+
+  const packSkillData = (
+    s: { dir: string; repoDir: string; meta: ReturnType<typeof parseMd>; skillMdBlob: string; name: string },
+    src: SkillPackSource,
+  ) => {
+    const description = oneLine(s.meta.description, MAX_LINE) || `${s.name}, from ${src.repo}`
+    const whenToUse = s.meta.whenToUse ? oneLine(s.meta.whenToUse, MAX_LINE) : undefined
+    const data = { description, ...(whenToUse ? { whenToUse } : {}), body: s.meta.body }
+    const source: SkillSource = {
+      repo: src.repo,
+      path: s.repoDir,
+      ref: src.ref,
+      commitSha: src.commitSha,
+      treeSha: src.treeSha,
+      url: githubUrl(src.repo, src.ref, s.repoDir),
+      installedAt: src.installedAt,
+      contentHash: skillContentHash(data),
+      skillMdBlob: s.skillMdBlob,
+      packPath: src.path,
+    }
+    return { data, source }
+  }
+
+  const installPack = async (input: InstallSkillInput, actor?: Actor): Promise<Skill> => {
+    const scope = input.scope ?? { type: 'company' as const }
+    const fetched = await fetchPack(input)
+    // Every name must be free before anything is stored.
+    const taken = new Set(
+      (await d.skills.list({ scope }))
+        .filter((k) => k.data.scope.type === scope.type)
+        .map((k) => k.data.name.trim().toLowerCase()),
+    )
+    const clash = fetched.skills.filter((s) => taken.has(s.name.toLowerCase())).map((s) => s.name)
+    if (clash.length)
+      throw new ConflictError(`skills named ${clash.join(', ')} already exist in this scope: remove or rename them first`)
+    const dup = fetched.skills.map((s) => s.name.toLowerCase()).filter((n, i, all) => all.indexOf(n) !== i)
+    if (dup.length) throw new ConflictError(`the pack has several skills named ${[...new Set(dup)].join(', ')}`)
+    const o = actor ? { actor } : {}
+    const pack = await d.skills.createPack({ name: fetched.name, scope, files: fetched.files, source: fetched.source }, o)
+    const created: Skill[] = []
+    try {
+      for (const s of fetched.skills) {
+        const { data, source } = packSkillData(s, fetched.source)
+        created.push(await d.skills.create({ name: s.name, ...data, scope, pack: { id: pack.id, dir: s.dir }, source }, o))
+      }
+    } catch (e) {
+      // All or nothing: a pack half installed would show some skills and miss others.
+      await d.skills.removePack(pack.id, o).catch(() => undefined)
+      throw e
+    }
+    logger.info('public skill pack installed', {
+      packId: pack.id,
+      source: formatSourceRef({ repo: input.repo, ...(input.ref ? { ref: input.ref } : {}), path: fetched.source.path }),
+      skills: created.length,
+      files: fetched.files.length,
+    })
+    return created[0]!
+  }
+
+  const updatePack = async (pack: SkillPack, opts: { confirm?: boolean; actor?: Actor }): Promise<SkillPack> => {
+    const src = pack.data.source
+    if (!src) throw new ValidationError(`the pack ${pack.data.name} wasn't installed from a public source`)
+    const members = (await d.skills.list()).filter((k) => k.data.pack?.id === pack.id)
+    const modified = members.filter((k) => k.data.source && skillContentHash(k.data) !== k.data.source.contentHash)
+    if (modified.length && !opts.confirm)
+      throw new ConflictError(
+        `${modified.map((k) => k.data.name).join(', ')} ${modified.length === 1 ? 'was' : 'were'} changed here since installed: updating the pack replaces those changes. Confirm to update anyway.`,
+        { modifiedLocally: true },
+      )
+    const up = await fetchPack({ repo: src.repo, ref: src.ref, path: src.path, name: pack.data.name })
+    const o = opts.actor ? { actor: opts.actor } : {}
+    const next: SkillPackSource = { ...up.source, installedAt: src.installedAt, updatedAt: d.clock.iso() }
+    const updated = await d.skills.updatePack(pack.id, { files: up.files, source: next }, { ...o, expectedVersion: pack.version })
+    const scope = pack.data.scope
+    for (const s of up.skills) {
+      const { data, source } = packSkillData(s, next)
+      const have = members.find((k) => k.data.pack?.dir === s.dir)
+      if (have) {
+        await d.skills.update(have.id, { ...data, whenToUse: data.whenToUse, source }, o)
+        continue
+      }
+      try {
+        await d.skills.create({ name: s.name, ...data, scope, pack: { id: pack.id, dir: s.dir }, source }, o)
+      } catch (e) {
+        if (!(e instanceof ConflictError)) throw e
+        logger.warn('new pack skill not added: its name is taken', { packId: pack.id, name: s.name })
+      }
+    }
+    // Skills gone upstream go here too (the pack keeps at least one: upstream has one).
+    for (const k of members) if (!up.skills.some((s) => s.dir === k.data.pack?.dir)) await d.skills.remove(k.id, o)
+    logger.info('public skill pack updated', {
+      packId: pack.id,
+      commitSha: next.commitSha,
+      replacedLocalChanges: modified.length,
+    })
+    return updated
   }
 
   const service: SkillSources = {
@@ -535,34 +870,53 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
     },
 
     fetch: fetchSkill,
+    planPack,
 
     async install(input, opts = {}) {
-      const fetched = await fetchSkill(input, { fresh: true })
-      if (!fetched.body.trim()) throw new ValidationError(`${fetched.id}: its SKILL.md has no instructions`)
-      const name = oneLine(input.name ?? fetched.name, MAX_NAME)
+      const path = safeRepoPath(input.path)
+      if (input.pack) return installPack({ ...input, path }, opts.actor)
+      let r: Awaited<ReturnType<typeof readSkill>>
+      try {
+        r = await readSkill(input, true)
+      } catch (e) {
+        if (!(e instanceof NotFoundError)) throw e
+        // A folder of skills: say how to install them.
+        const snap = await snapshot(input.repo, input.ref)
+        const below = collapseDuplicates(discoverSkills(snap.tree, path)).length
+        if (below)
+          throw new NotFoundError(
+            `a SKILL.md in ${formatSourceRef({ repo: input.repo, ...(path ? { path } : {}) })}: it holds ${below} skill${below === 1 ? '' : 's'} in folders below; install it as a pack to install them together`,
+          )
+        throw e
+      }
+      if (!r.meta.body.trim()) throw new ValidationError(`${r.entry.id}: its SKILL.md has no instructions`)
+      const name = oneLine(input.name ?? r.entry.name, MAX_NAME)
       if (!name) throw new ValidationError('the skill needs a name')
-      const description = fetched.description || `${name}, from ${fetched.repo}`
+      const description = r.entry.description || `${name}, from ${r.entry.repo}`
+      const files = await putFiles(r.files)
       const data = {
         description,
-        ...(fetched.whenToUse ? { whenToUse: fetched.whenToUse } : {}),
-        body: fetched.body,
-        ...(fetched.content.length ? { files: fetched.content } : {}),
+        ...(r.entry.whenToUse ? { whenToUse: r.entry.whenToUse } : {}),
+        body: r.meta.body,
+        ...(files.length ? { files } : {}),
       }
+      const md = await blobs.put(r.skillMd)
       const source: SkillSource = {
-        repo: fetched.repo,
-        path: fetched.path,
-        ref: fetched.ref,
-        commitSha: fetched.commitSha,
-        treeSha: fetched.treeSha,
-        url: fetched.url,
+        repo: r.entry.repo,
+        path: r.entry.path,
+        ref: r.entry.ref,
+        commitSha: r.entry.commitSha,
+        treeSha: r.entry.treeSha,
+        url: r.entry.url,
         installedAt: d.clock.iso(),
         contentHash: skillContentHash(data),
+        skillMdBlob: md.sha,
       }
       const skill = await d.skills.create(
         { name, ...data, ...(input.scope ? { scope: input.scope } : {}), source },
         opts.actor ? { actor: opts.actor } : {},
       )
-      logger.info('public skill installed', { skillId: skill.id, source: fetched.id, commitSha: fetched.commitSha })
+      logger.info('public skill installed', { skillId: skill.id, source: r.entry.id, commitSha: r.entry.commitSha })
       return skill
     },
 
@@ -573,26 +927,64 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
       const st = (await status(skill, false))!
       if (st.error) throw new ValidationError(`couldn't read ${src.repo}: ${st.error}`)
       if (st.missing) throw new NotFoundError(`${src.path || src.repo} in ${src.repo}@${src.ref}`)
-      const up = await fetchSkill({ repo: src.repo, ref: src.ref, path: src.path })
       const changes: SkillChange[] = []
       const field = (name: string, a: string, b: string) => {
         if (a === b) return
-        changes.push({
-          field: name,
-          kind: !a ? 'added' : !b ? 'removed' : 'changed',
-          lines: compactDiff(diffLines(a, b)),
-        })
+        changes.push({ field: name, kind: !a ? 'added' : !b ? 'removed' : 'changed', lines: compactDiff(diffLines(a, b)) })
       }
-      field('description', skill.data.description, up.description)
-      field('whenToUse', skill.data.whenToUse ?? '', up.whenToUse ?? '')
-      field('body', skill.data.body, up.body)
-      const local = new Map((skill.data.files ?? []).map((f) => [f.path, f.content]))
-      const remote = new Map(up.content.map((f) => [f.path, f.content]))
+      const fileChange = (name: string, a: Uint8Array | null, b: Uint8Array | null) => {
+        if (a && b && sha256Hex(a) === sha256Hex(b)) return
+        const ta = a && a.byteLength <= DIFF_MAX_BYTES ? textOf(a) : null
+        const tb = b && b.byteLength <= DIFF_MAX_BYTES ? textOf(b) : null
+        const textual = (a === null || ta !== null) && (b === null || tb !== null)
+        if (textual) return field(`file:${name}`, ta ?? '', tb ?? '')
+        changes.push({ field: `file:${name}`, kind: !a ? 'added' : !b ? 'removed' : 'changed', lines: [] })
+      }
+      if (typeof src.packPath === 'string') {
+        // A skill of a pack: its text, and what changes in the pack's files.
+        const snap = await snapshot(src.repo, src.ref)
+        const mdPath = src.path ? `${src.path}/SKILL.md` : 'SKILL.md'
+        const up = parseMd(await d.fetcher.file(src.repo, snap.commitSha, mdPath, limits.skillMdBytes))
+        field('description', skill.data.description, oneLine(up.description, MAX_LINE))
+        field('whenToUse', skill.data.whenToUse ?? '', oneLine(up.whenToUse, MAX_LINE))
+        field('body', skill.data.body, up.body)
+        const pack = skill.data.pack ? await d.skills.getPack(skill.data.pack.id) : null
+        const plan = await planPack({ repo: src.repo, ref: src.ref, path: src.packPath })
+        const local = new Map((pack?.data.files ?? []).map((f) => [f.path, f.size]))
+        const remote = new Map(plan.files.map((f) => [f.path, f.size]))
+        // Without reading every file: added, removed, and a different size.
+        for (const p of [...new Set([...local.keys(), ...remote.keys()])].sort()) {
+          if (p === mdPath.slice(src.packPath ? src.packPath.length + 1 : 0)) continue
+          const a = local.get(p)
+          const b = remote.get(p)
+          if (a === b) continue
+          changes.push({
+            field: `file:${p}`,
+            kind: a === undefined ? 'added' : b === undefined ? 'removed' : 'changed',
+            lines: [],
+          })
+        }
+        return {
+          status: st,
+          upstream: { commitSha: plan.commitSha, treeSha: plan.treeSha, url: plan.url },
+          changes,
+          skipped: plan.skipped,
+        }
+      }
+      const up = await readSkill({ repo: src.repo, ref: src.ref, path: src.path }, false)
+      field('description', skill.data.description, up.entry.description)
+      field('whenToUse', skill.data.whenToUse ?? '', up.entry.whenToUse ?? '')
+      field('body', skill.data.body, up.meta.body)
+      const enc = new TextEncoder()
+      const local = new Map<string, Uint8Array | null>()
+      for (const f of skill.data.files ?? [])
+        local.set(f.path, typeof f.content === 'string' ? enc.encode(f.content) : await blobs.get(f.blob!).catch(() => null))
+      const remote = new Map(up.files.map((f) => [f.path, f.bytes]))
       for (const p of [...new Set([...local.keys(), ...remote.keys()])].sort())
-        field(`file:${p}`, local.get(p) ?? '', remote.get(p) ?? '')
+        fileChange(p, local.get(p) ?? null, remote.get(p) ?? null)
       return {
         status: st,
-        upstream: { commitSha: up.commitSha, treeSha: up.treeSha, url: up.url },
+        upstream: { commitSha: up.entry.commitSha, treeSha: up.entry.treeSha, url: up.entry.url },
         changes,
         skipped: up.skipped,
       }
@@ -600,35 +992,48 @@ export function createSkillSources(d: SkillSourcesDeps): SkillSources {
 
     async update(skillId, opts = {}) {
       const { skill, src } = await requireInstalled(skillId)
+      if (skill.data.pack?.id) {
+        const pack = await d.skills.getPack(skill.data.pack.id)
+        if (!pack) throw new NotFoundError('skill pack', skill.data.pack.id)
+        await updatePack(pack, opts)
+        const after = await d.skills.get(skillId)
+        if (after) return after
+        // Gone upstream: the pack's first skill stands for it.
+        const first = (await d.skills.list()).find((k) => k.data.pack?.id === pack.id)
+        if (!first) throw new NotFoundError('skill', skillId)
+        return first
+      }
       const modified = skillContentHash(skill.data) !== src.contentHash
       if (modified && !opts.confirm)
         throw new ConflictError(
           `${skill.data.name} was changed here since it was installed: updating replaces those changes. Confirm to update anyway.`,
           { modifiedLocally: true },
         )
-      const up = await fetchSkill({ repo: src.repo, ref: src.ref, path: src.path }, { fresh: true })
-      if (!up.body.trim()) throw new ValidationError(`${up.id}: its SKILL.md has no instructions`)
+      const up = await readSkill({ repo: src.repo, ref: src.ref, path: src.path }, true)
+      if (!up.meta.body.trim()) throw new ValidationError(`${up.entry.id}: its SKILL.md has no instructions`)
       const data = {
-        description: up.description || skill.data.description,
-        whenToUse: up.whenToUse || undefined,
-        body: up.body,
-        files: up.content,
+        description: up.entry.description || skill.data.description,
+        whenToUse: up.entry.whenToUse || undefined,
+        body: up.meta.body,
+        files: await putFiles(up.files),
       }
+      const md = await blobs.put(up.skillMd)
       const { ignoredTreeSha: _i, ...keep } = src
       const next: SkillSource = {
         ...keep,
-        commitSha: up.commitSha,
-        treeSha: up.treeSha,
-        url: up.url,
+        commitSha: up.entry.commitSha,
+        treeSha: up.entry.treeSha,
+        url: up.entry.url,
         updatedAt: d.clock.iso(),
         contentHash: skillContentHash(data),
+        skillMdBlob: md.sha,
       }
       const updated = await d.skills.update(
         skill.id,
         { ...data, source: next },
         { expectedVersion: skill.version, ...(opts.actor ? { actor: opts.actor } : {}) },
       )
-      logger.info('public skill updated', { skillId, commitSha: up.commitSha, replacedLocalChanges: modified })
+      logger.info('public skill updated', { skillId, commitSha: up.entry.commitSha, replacedLocalChanges: modified })
       return updated
     },
 

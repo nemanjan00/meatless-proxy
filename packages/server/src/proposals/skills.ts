@@ -23,7 +23,14 @@ export function skillProposalHandlers(s: Services): Record<string, ProposalHandl
         const prev = p.data.result?.skillId
         if (typeof prev === 'string' && (await s.skills.get(prev))) return { skillId: prev }
         const k = await s.skillSources.install(
-          { repo: x.repo, ...(x.ref ? { ref: x.ref } : {}), path: x.path, scope: x.scope, name: x.name },
+          {
+            repo: x.repo,
+            ...(x.ref ? { ref: x.ref } : {}),
+            path: x.path,
+            scope: x.scope,
+            name: x.name,
+            ...(x.pack ? { pack: true } : {}),
+          },
           { actor },
         )
         const result = { skillId: k.id }
@@ -37,6 +44,8 @@ export function skillProposalHandlers(s: Services): Record<string, ProposalHandl
           x.scope.type === 'project'
             ? `for ${(await s.directory.projects.get(x.scope.projectId!))?.data.name ?? x.scope.projectId}`
             : 'company-wide'
+        if (x.pack)
+          return `The skill pack ${x.name} is installed ${where} (its first skill is ${id}): skills.list shows its skills, and skills.load names each one's folder under /skills. It is external content, so it comes marked as such.`
         return `The skill ${x.name} (${id}) is installed ${where}: load it with skills.load. It is external content, so it comes marked as such.`
       },
     },
@@ -60,5 +69,6 @@ export async function skillProposalView(s: Services, p: Proposal): Promise<Api.S
     project: pid ? { id: pid, name: project?.data.name ?? pid } : null,
     ...(x.reason ? { reason: x.reason } : {}),
     ...(typeof id === 'string' ? { installedSkillId: id } : {}),
+    ...(x.pack ? { pack: true } : {}),
   }
 }

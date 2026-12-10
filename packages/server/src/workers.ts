@@ -12,6 +12,7 @@ import { startScheduler } from './scheduler.ts'
 import { startHousekeeping } from './housekeeping/index.ts'
 import { startAttachmentCleanup } from './attachments.ts'
 import { startTmpSweeper } from './files-tmp.ts'
+import { startSkillTreeKeeper } from './skill-tree.ts'
 import { startDescribeWorker } from './image-descriptions.ts'
 import { QUEUES, activeJobs, enqueueEvent } from './queues.ts'
 import type { Services } from './services.ts'
@@ -130,6 +131,8 @@ export function startWorkers(s: Services): Workers {
   handles.push(startScheduler(s), ...(alerts ? [alerts] : []))
   handles.push(startAttachmentCleanup(s.attachments, log))
   handles.push(startTmpSweeper(s))
+  // The skill tree under /skills, rebuilt from the records (src/skill-tree.ts).
+  handles.push(startSkillTreeKeeper(s))
   // Dreaming and the review (src/housekeeping): the tick runs even when both are off, for runs started by hand.
   handles.push(startHousekeeping(s))
   handles.push(startDescribeWorker(s.queue, s.attachments, s.describer, log))

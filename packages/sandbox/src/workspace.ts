@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { UnavailableError, errorMessage, type Logger } from '@mp/core'
 import type { ContainerRuntime, EnvSpec, FileEntry, VolumeMount } from '@mp/containers'
-import { type FilesService, type Share, type StoredStat, sandboxPath } from '@mp/files'
+import { type FilesService, SKILLS_DIR, type Share, type StoredStat, sandboxPath } from '@mp/files'
 import type { Actor } from '@mp/store'
 import { MANIFEST_SCRIPT } from './drivers.ts'
 
@@ -9,6 +9,8 @@ import { MANIFEST_SCRIPT } from './drivers.ts'
 export const FILES_DIR = '/work/files'
 /** Where files shared with the employee appear: `/work/shared/<owner>/<path>`. */
 export const SHARED_DIR = '/work/shared'
+/** Where the skill tree is, read-only: the same path as in the fs tools and environments. */
+export const SKILLS_MOUNT = SKILLS_DIR
 
 /**
  * A file a cell created, changed or deleted. `path` is how the fs.* tools and chat attachments name it
@@ -148,6 +150,11 @@ export function mountWorkspace(opts: WorkspaceOptions & { volume: string }): Wor
       const grants = await liveGrants(files, employeeId, contactId)
       grantsOf.set(employeeId, grants)
       const mounts: VolumeMount[] = [{ volume, subpath: employeeId, containerPath: FILES_DIR }]
+      // The skill tree, read-only for everyone.
+      if (files.skillsOwner) {
+        await files.storage.localPath!(files.skillsOwner)
+        mounts.push({ volume, subpath: files.skillsOwner, containerPath: SKILLS_MOUNT, readOnly: true })
+      }
       for (const g of grants) {
         const rel = g.data.path.replace(/^\/+/, '')
         mounts.push({
@@ -196,6 +203,8 @@ interface CopyState {
   down: Map<string, number>
   /** Signature of what /work/shared holds. */
   shared: string
+  /** Signature of what /skills holds. */
+  skills: string
 }
 
 /**
@@ -212,7 +221,7 @@ export function copyWorkspace(opts: WorkspaceOptions): Workspace {
   const stateOf = (employeeId: string) => {
     let s = states.get(employeeId)
     if (!s) {
-      s = { down: new Map(), shared: '' }
+      s = { down: new Map(), shared: '', skills: '' }
       states.set(employeeId, s)
     }
     return s
@@ -286,6 +295,43 @@ export function copyWorkspace(opts: WorkspaceOptions): Workspace {
     st.shared = signature
   }
 
+  /** The skill tree, copied to /skills root-owned and read-only; copied again only when it changed. */
+  const syncSkills = async (box: Box, notes: string[]) => {
+    const owner = files.skillsOwner
+    if (!owner) return
+    const st = stateOf(box.employeeId)
+    const tree = await files.storage.walk(owner)
+    const signature = hash(tree.map((f) => [f.path, f.size, f.mtimeMs]))
+    if (signature === st.skills) return
+    await runtime.exec(box.envId, ['sh', '-c', `rm -rf ${SKILLS_MOUNT}/* ${SKILLS_MOUNT}/.[!.]* 2>/dev/null; true`], {
+      user: '0:0',
+      timeoutMs: 60_000,
+    })
+    const ro = { uid: 0, gid: 0, mode: 0o555 }
+    const entries: FileEntry[] = []
+    let skipped = 0
+    for (const f of tree) {
+      if (f.size > opts.maxFileBytes) {
+        skipped++
+        continue
+      }
+      const rel = f.path.slice(1)
+      entries.push(...parents(rel, ro), {
+        path: rel,
+        type: 'file',
+        content: await files.storage.read(owner, f.path),
+        mode: 0o444,
+        uid: 0,
+        gid: 0,
+        mtimeMs: f.mtimeMs,
+      })
+    }
+    if (skipped) notes.push(`${skipped} file(s) under ${SKILLS_MOUNT} are too large to copy into the sandbox; fs.read reads them`)
+    const unique = uniqueByPath(entries)
+    if (unique.length) await need(runtime.copyIn, 'copy files')(box.envId, SKILLS_MOUNT, unique)
+    st.skills = signature
+  }
+
   const syncDown = async (box: Box, notes: string[]) => {
     const st = stateOf(box.employeeId)
     const own = await files.storage.walk(box.employeeId)
@@ -332,6 +378,10 @@ export function copyWorkspace(opts: WorkspaceOptions): Workspace {
         { path: 'files', type: 'dir', mode: 0o755, ...owner },
         { path: 'shared', type: 'dir', mode: 0o555, uid: 0, gid: 0 },
       ])
+      if (files.skillsOwner)
+        await need(runtime.copyIn, 'copy files')(box.envId, '/', [
+          { path: SKILLS_MOUNT.slice(1), type: 'dir', mode: 0o555, uid: 0, gid: 0 },
+        ])
     },
 
     async before(box) {
@@ -340,6 +390,10 @@ export function copyWorkspace(opts: WorkspaceOptions): Workspace {
       await syncShared(box, notes).catch((e) => {
         logger.warn('sandbox: could not copy shared files', { employeeId: box.employeeId, err: errorMessage(e) })
         notes.push('files shared with you could not be copied into the sandbox this time')
+      })
+      await syncSkills(box, notes).catch((e) => {
+        logger.warn('sandbox: could not copy the skill tree', { employeeId: box.employeeId, err: errorMessage(e) })
+        notes.push(`${SKILLS_MOUNT} could not be copied into the sandbox this time: read skill files with fs.read`)
       })
       return { stamps: await manifest(box.envId), notes }
     },

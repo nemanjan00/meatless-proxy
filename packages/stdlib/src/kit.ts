@@ -95,6 +95,8 @@ export interface EnvMeta {
   desktop?: boolean
   /** Whether the employee's files are mounted at /files (environments started before that aren't). */
   files?: boolean
+  /** Whether the skill tree is mounted at /skills, read-only (environments started before that aren't). */
+  skills?: boolean
   /**
    * Its checkouts: `/workspace` and `/repos/<name>`. `ref` and `writable: false` for a read-only worktree
    * of a ref (env.up `repos: [{ project, ref }]`).

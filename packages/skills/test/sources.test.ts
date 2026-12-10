@@ -4,6 +4,7 @@ import { memoryStore } from '@mp/store'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   type FakeSkillSource,
+  type SkillBlobStore,
   type SkillSources,
   type SkillsService,
   compactDiff,
@@ -13,6 +14,7 @@ import {
   fakeSkillSource,
   formatSourceRef,
   githubFetcher,
+  memorySkillBlobs,
   parseSourceRef,
   readBounded,
   skillContentHash,
@@ -42,6 +44,7 @@ let gh: FakeSkillSource
 let sources: string[]
 let svc: SkillSources
 let projectId: string
+let blobs: SkillBlobStore
 
 beforeEach(async () => {
   clock = new ManualClock()
@@ -51,7 +54,8 @@ beforeEach(async () => {
   projectId = (await records.create('project', { name: 'Checkout' })).id
   gh = fakeSkillSource({ 'example-org/skills': REPO })
   sources = ['example-org/skills']
-  svc = createSkillSources({ skills, fetcher: gh, sources: async () => sources, clock })
+  blobs = memorySkillBlobs()
+  svc = createSkillSources({ skills, fetcher: gh, sources: async () => sources, clock, blobs })
 })
 
 describe('source refs', () => {
@@ -93,10 +97,10 @@ describe('discovery and limits', () => {
     expect(rn.description).toBe('Write release notes from merged changes')
     expect(rn.whenToUse).toBe('when asked about release-notes')
     expect(rn.id).toBe('example-org/skills@main/skills/release-notes')
-    expect(rn.files.map((f) => f.path)).toEqual(['scripts/collect.sh', 'template.md'])
+    // Binary files are kept (as files, never shown to the model); symlinks and submodules never.
+    expect(rn.files.map((f) => f.path)).toEqual(['logo.png', 'scripts/collect.sh', 'template.md'])
     expect(Object.fromEntries(rn.skipped.map((s) => [s.path, s.reason]))).toEqual({
       'link.md': 'a symlink',
-      'logo.png': 'not a text file',
       vendor: 'a submodule',
     })
     // A nested skill's files belong to it, not to its parent.
@@ -135,12 +139,18 @@ describe('discovery and limits', () => {
     expect(c.skipped).toEqual([{ path: 'two.txt', reason: 'over the 400 bytes limit per skill' }])
   })
 
-  it('leaves out files that turn out not to be text', async () => {
+  it('keeps files that turn out not to be text as files, without showing their content', async () => {
     gh.set('example-org/bin', { 'SKILL.md': md('root-skill', 'At the root'), 'data.txt': new Uint8Array([104, 0, 105]) })
     const f = await svc.fetch({ repo: 'example-org/bin', path: '' })
     expect(f.name).toBe('root-skill')
     expect(f.content).toEqual([])
-    expect(f.skipped).toEqual([{ path: 'data.txt', reason: 'not a text file' }])
+    expect(f.files).toEqual([{ path: 'data.txt', size: 3 }])
+    expect(f.skipped).toEqual([])
+    const k = await svc.install({ repo: 'example-org/bin', path: '' })
+    const file = k.data.files![0]!
+    expect(file).toMatchObject({ path: 'data.txt', size: 3 })
+    expect(file.content).toBeUndefined()
+    expect([...(await blobs.get(file.blob!))]).toEqual([104, 0, 105])
   })
 
   it('caches the index for the TTL, rereads after it, and reads only changed SKILL.md files', async () => {
@@ -185,8 +195,11 @@ describe('install and provenance', () => {
     expect(k.data.name).toBe('release-notes')
     expect(k.data.body).toBe('# release-notes\n\nDo the thing.')
     expect(k.data.scope).toEqual({ type: 'project', projectId })
-    expect(k.data.files?.map((f) => f.path)).toEqual(['scripts/collect.sh', 'template.md'])
-    expect(k.data.files?.find((f) => f.path === 'scripts/collect.sh')?.content).toContain('echo collect')
+    expect(k.data.files?.map((f) => f.path)).toEqual(['logo.png', 'scripts/collect.sh', 'template.md'])
+    // Installed files are blobs, stored once by their sha-256; the SKILL.md as installed too.
+    const script = k.data.files!.find((f) => f.path === 'scripts/collect.sh')!
+    expect(new TextDecoder().decode(await blobs.get(script.blob!))).toContain('echo collect')
+    expect(new TextDecoder().decode(await blobs.get(k.data.source!.skillMdBlob!))).toContain('license: test')
     const [src] = await svc.index()
     const entry = src!.skills.find((s) => s.name === 'release-notes')!
     expect(k.data.source).toMatchObject({

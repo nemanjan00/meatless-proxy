@@ -7,6 +7,7 @@ import { memoryStore } from '@mp/store'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   FILE_CHANGED,
+  SKILLS_OWNER,
   createFiles,
   directoryStorage,
   memoryStorage,
@@ -356,6 +357,63 @@ describe.each(storages)('files service on %s storage', (_name, makeStorage) => {
       await custom.share(a, '/notes', person)
       expect((await custom.read(b, `/shared/${a}/notes/a.md`)).content).toBe('A notes')
       expect((await custom.forEmployee(b).list('/shared')).map((e) => e.name)).toEqual([a])
+    })
+  })
+
+  describe('the skill tree at /skills', () => {
+    const enc = (t: string) => new TextEncoder().encode(t)
+    let withSkills: FilesService
+
+    beforeEach(async () => {
+      withSkills = createFiles({ records, storage, bus, skillsOwner: SKILLS_OWNER })
+      await storage.write(SKILLS_OWNER, '/release-notes/SKILL.md', enc('# Release notes'))
+      await storage.write(SKILLS_OWNER, '/release-notes/logo.png', new Uint8Array([137, 80, 0, 1]))
+      await storage.write(SKILLS_OWNER, '/tmp/SKILL.md', enc('a skill called tmp does not expire'))
+    })
+
+    it('is listed and read by every employee, in every spelling of the path', async () => {
+      const root = await withSkills.list(a, '/')
+      expect(root.find((e) => e.name === 'skills')).toEqual({ name: 'skills', path: '/skills', type: 'dir' })
+      expect((await withSkills.list(a, '/skills')).map((e) => e.path)).toEqual(['/skills/release-notes', '/skills/tmp'])
+      expect((await withSkills.list(b, '/skills/release-notes')).map((e) => e.name)).toEqual(['logo.png', 'SKILL.md'])
+      const f = await withSkills.read(b, '/skills/release-notes/SKILL.md')
+      expect(f).toMatchObject({ path: '/skills/release-notes/SKILL.md', content: '# Release notes', encoding: 'utf8' })
+      expect((await withSkills.read(a, '/work/files/skills/release-notes/SKILL.md')).content).toBe('# Release notes')
+      expect((await withSkills.read(a, '/skills/release-notes/logo.png')).encoding).toBe('base64')
+      expect((await withSkills.read(a, '/skills/tmp/SKILL.md')).expiresAt).toBeUndefined()
+    })
+
+    it('refuses writes, moves, deletes and shares there, saying where skills change', async () => {
+      await withSkills.write(a, '/notes.md', 'mine')
+      const refused = [
+        withSkills.write(a, '/skills/release-notes/SKILL.md', 'hacked'),
+        withSkills.write(a, '/skills/new.md', 'x'),
+        withSkills.write(a, '/skills', 'x'),
+        withSkills.delete(a, '/skills/release-notes', { recursive: true }),
+        withSkills.move(a, '/skills/release-notes/SKILL.md', '/mine.md'),
+        withSkills.move(a, '/notes.md', '/skills/notes.md'),
+      ]
+      for (const p of refused) await expect(p).rejects.toThrow(DeniedError)
+      await expect(withSkills.write(a, '/skills/x.md', 'x')).rejects.toThrow(/Skills page/)
+      await expect(withSkills.share(a, '/skills/release-notes', bC)).rejects.toThrow(ValidationError)
+      expect((await storage.read(SKILLS_OWNER, '/release-notes/SKILL.md')).length).toBe(15)
+      // People reach only /shared.
+      await expect(withSkills.forContact(person).list('/skills')).rejects.toThrow(DeniedError)
+    })
+
+    it('hides an own skills directory, and moves it to /my-skills with its grants', async () => {
+      await fs.write(a, '/skills/mine.md', 'my notes')
+      await fs.write(a, '/my-skills/taken.md', 'already here')
+      await fs.share(a, '/skills/mine.md', bC)
+      expect((await withSkills.list(a, '/')).filter((e) => e.name === 'skills')).toHaveLength(1)
+      expect((await withSkills.list(a, '/skills')).map((e) => e.name)).toEqual(['release-notes', 'tmp'])
+      const r = await withSkills.moveOwnSkillsDirs({ owners: [a, b] })
+      expect(r.moved).toEqual([{ owner: a, to: '/my-skills-2' }])
+      expect((await withSkills.read(a, '/my-skills-2/mine.md')).content).toBe('my notes')
+      expect((await withSkills.read(b, `/shared/${a}/my-skills-2/mine.md`)).content).toBe('my notes')
+      expect((await withSkills.moveOwnSkillsDirs({ owners: [a] })).moved).toEqual([])
+      // Without the tree, /skills is an ordinary path.
+      expect((await fs.moveOwnSkillsDirs({ owners: [a] })).moved).toEqual([])
     })
   })
 })

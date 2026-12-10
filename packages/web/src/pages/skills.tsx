@@ -686,6 +686,14 @@ export function SkillPage() {
               ) : (
                 <p className="text-mini text-fg-secondary">Every employee's work</p>
               )}
+              {detail.path && (
+                <p className="mt-2 text-micro text-fg-tertiary" data-testid="skill-folder">
+                  Employees read it at{' '}
+                  <span className="font-mono text-fg-secondary break-all" title="Read-only, for files, code and environments">
+                    {detail.path}
+                  </span>
+                </p>
+              )}
               {detail.overrides && (
                 <p className="mt-1 text-micro text-fg-tertiary">
                   Replaces the company skill{' '}

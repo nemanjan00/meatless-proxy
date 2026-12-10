@@ -48,8 +48,8 @@ export function registerSkillSourceTools(kit: Kit): void {
     for (const k of await skills.list()) {
       const src = k.data.source
       if (!src) continue
-      const key = `${src.repo}:${src.path}`
-      out.set(key, [...(out.get(key) ?? []), { name: k.data.name, scope: k.data.scope }])
+      const keys = [`${src.repo}:${src.path}`, ...(typeof src.packPath === 'string' ? [`${src.repo}:pack:${src.packPath}`] : [])]
+      for (const key of keys) out.set(key, [...(out.get(key) ?? []), { name: k.data.name, scope: k.data.scope }])
     }
     return out
   }
@@ -97,11 +97,12 @@ export function registerSkillSourceTools(kit: Kit): void {
     {
       name: 'skills.propose_install',
       description:
-        'Propose installing a public skill (an id from skills.search_public, owner/repo/path or a GitHub folder URL) for an admin to approve, for the person who asked. Company-wide by default, or for one project. Say why. Its decision comes back to this session.',
+        'Propose installing a public skill (an id from skills.search_public, owner/repo/path or a GitHub folder URL) for an admin to approve, for the person who asked. Company-wide by default, or for one project. Say why. Its decision comes back to this session. With pack: true, a folder holding several skills and the folders they share (templates…) is proposed as one pack, so links between them keep working.',
       effect: 'idempotent',
       params: {
         properties: {
           skill: { type: 'string', description: 'The skill: an id from skills.search_public, owner/repo/path, or a GitHub URL.' },
+          pack: { type: 'boolean', description: 'Install the whole folder as a pack (every skill under it).' },
           project: { type: 'string', description: 'A project id, to install it for that project only.' },
           reason: { type: 'string', description: 'Why it helps, in plain words, for the admin.' },
         },
@@ -114,15 +115,25 @@ export function registerSkillSourceTools(kit: Kit): void {
       const ref = parseSourceRef(str(a.skill) ?? '')
       const project = str(a.project)?.trim()
       if (project && !(await directory.projects.get(project))) throw new ValidationError(`project ${project} not found`)
-      const fetched = await deps.skillSources.fetch({
-        repo: ref.repo,
-        ...(ref.ref ? { ref: ref.ref } : {}),
-        path: ref.path ?? '',
-      })
+      const pack = a.pack === true
+      const where = { repo: ref.repo, ...(ref.ref ? { ref: ref.ref } : {}), path: ref.path ?? '' }
+      const fetched = pack
+        ? await deps.skillSources.planPack(where).then((p) => ({
+            repo: p.repo,
+            ref: p.ref,
+            path: p.path,
+            name: p.name,
+            description: line(`A pack of ${p.skills.length} skills: ${p.skills.map((k) => k.name).join(', ')}`, 400),
+            url: p.url,
+            files: p.files,
+          }))
+        : await deps.skillSources.fetch(where)
       const scope = project ? { type: 'project' as const, projectId: project } : { type: 'company' as const }
       const same = (s: { type: string; projectId?: string }) =>
         s.type === scope.type && s.projectId === (scope as { projectId?: string }).projectId
-      const already = (await installed()).get(`${fetched.repo}:${fetched.path}`)?.find((i) => same(i.scope))
+      const already = (await installed())
+        .get(pack ? `${fetched.repo}:pack:${fetched.path}` : `${fetched.repo}:${fetched.path}`)
+        ?.find((i) => same(i.scope))
       if (already) return fail(`it is installed here already, as the skill ${already.name}: load it with skills.load`)
       const payload: SkillInstallPayload = parseSkillInstall({
         repo: fetched.repo,
@@ -132,6 +143,7 @@ export function registerSkillSourceTools(kit: Kit): void {
         name: fetched.name,
         description: fetched.description,
         reason: str(a.reason),
+        ...(pack ? { pack: true } : {}),
       })
       // One pending proposal per skill and scope: asking again returns it.
       const pending = (
@@ -142,7 +154,13 @@ export function registerSkillSourceTools(kit: Kit): void {
         })
       ).items.find((p) => {
         const x = p.data.payload as SkillInstallPayload
-        return p.data.type === SKILL_INSTALL && x.repo === payload.repo && x.path === payload.path && same(x.scope)
+        return (
+          p.data.type === SKILL_INSTALL &&
+          x.repo === payload.repo &&
+          x.path === payload.path &&
+          (x.pack === true) === (payload.pack === true) &&
+          same(x.scope)
+        )
       })
       if (pending)
         return ok({
@@ -158,7 +176,7 @@ export function registerSkillSourceTools(kit: Kit): void {
           {
             type: SKILL_INSTALL,
             state: 'pending',
-            title: `Install skill: ${payload.name}`,
+            title: `Install ${payload.pack ? 'skill pack' : 'skill'}: ${payload.name}`,
             summary:
               `${payload.reason ?? ''}\n\nSource: ${formatSourceRef({ repo: payload.repo, ...(payload.ref ? { ref: payload.ref } : {}), ...(payload.path ? { path: payload.path } : {}) })}`.trim(),
             payload: payload as Record<string, Json>,

@@ -52,6 +52,12 @@ add it later.
   `unshare`), so every tool built on it takes all spellings; escapes are refused as by `normalizePath`. `sandboxPath(p)`
   is the other way (`/a.txt` → `/work/files/a.txt`).
 - `encodeContent(bytes)` / `decodeContent(content, encoding)`.
+- **The skill tree at `/skills`** (`skillsOwner` in the deps, the server passes `SKILLS_OWNER`): every employee lists and
+  reads the storage owner `skills` at `SKILLS_DIR` (`/skills`), read-only: writes, moves, deletes (`DeniedError` with
+  `SKILLS_READ_ONLY`) and shares (`ValidationError`) there are refused, people can't reach it, nothing there expires, and an
+  own top-level `skills` directory is hidden like `shared`. `moveOwnSkillsDirs({ owners })` moves such directories (written
+  before the tree) to `OWN_SKILLS_MOVED_TO` (`/my-skills`, or `-2`…) with their grants, once. `skillsOwner` says whether the
+  tree is on (the sandbox and env.up mount it from there).
 
 Access under `/shared` is checked against the reader's contact (`contactOf(employeeId)`, defaulting to the `employee`
 record's `contactId`): reading needs a covering share, writing, moving and deleting need a `write` share, otherwise
@@ -106,7 +112,8 @@ deletes, grants, a write racing the sweep, concurrent sweeps, links out of `/tmp
 `test/storage.test.ts` (the contract against both storages; links out of the root, an owner directory that is a link,
 temporary files, cleanup), `test/files.test.ts` (the service on both storages: own files, base64, compare-and-swap,
 files written by code, change events, moves, deletes, sharing and permissions, grants following moves and deletes,
-dangling grants, people, `/work/files` and `/work/shared` paths), `test/migrate.test.ts` (the migration, interrupted
+dangling grants, people, `/work/files` and `/work/shared` paths, the read-only `/skills` tree and moving own `skills`
+directories), `test/migrate.test.ts` (the migration, interrupted
 runs, newer files, broken records), `test/paths.test.ts` (including `employeePath` and its escapes) and
 `test/sniff.test.ts`.
 

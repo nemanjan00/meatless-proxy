@@ -64,6 +64,13 @@ export function fakeSandboxRuntime(opts: FakeSandboxRuntimeOptions = {}): FakeSa
       return {}
     },
   )
+  rt.on(
+    (cmd) => cmd[0] === 'sh' && /^rm -rf \/skills\/\*/.test(cmd[2] ?? ''),
+    (call, env) => {
+      for (const p of [...env.files.keys()]) if (p.startsWith('/skills/')) rt.removeFile(call.envId, p)
+      return {}
+    },
+  )
 
   rt.onSpawn(
     (cmd) => cmd.includes(PYTHON_DRIVER) || cmd.includes(NODE_DRIVER),

@@ -87,7 +87,7 @@ export interface EnvironmentLimits {
 export interface EnvironmentMount {
   /** Where it is inside the environment. */
   target: string
-  kind: 'checkout' | 'ref' | 'files' | 'shared' | 'git'
+  kind: 'checkout' | 'ref' | 'files' | 'shared' | 'skills' | 'git'
   /** What is mounted, for people: a repository key and branch or ref, "Ana's files", "git history". */
   source: string
   mode: 'rw' | 'ro'

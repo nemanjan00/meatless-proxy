@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { errorMessage, type Json } from '@mp/core'
+import { SKILLS_DIR } from '@mp/files'
 import { type CaptureStep, invalidAppPath, parseCaptureSteps, parseFps, parseViewport } from '@mp/screenshots'
 import { createRedactor } from '@mp/secrets'
 import {
@@ -137,6 +138,9 @@ export const PERSIST_NOTE_NO_FILES =
 
 /** Where files shared with the employee are in an environment: `/shared/<owner>/<path>`. */
 export const SHARED_MOUNT = '/shared'
+/** Where the skill tree is in an environment, read-only: the same path as for the fs tools and code.run. */
+export const SKILLS_MOUNT = SKILLS_DIR
+const SKILLS_NOTE = `${SKILLS_DIR} holds the company's skills, read-only (skills.load names a skill's folder).`
 
 /** Added to env.up's note when the environment has no network. */
 const NO_NETWORK_NOTE = 'It has no network: nothing can be installed, so pick an image that already has the tools you need.'
@@ -836,6 +840,10 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
       if (ownFiles) await mkdir(ownFiles, { recursive: true })
       // Files shared with the employee, at /shared/<owner><path>: read-only, or read-write for a write grant.
       const shared = ownFiles && filesRoot ? await sharedMounts(kit, filesRoot, ctx.employeeId, emp.data.contactId) : []
+      // The skill tree, read-only, at the same path as everywhere else.
+      const skillsOwner = kit.deps.files.skillsOwner
+      const skillsHost = filesRoot && skillsOwner ? resolve(filesRoot, skillsOwner) : null
+      if (skillsHost) await mkdir(skillsHost, { recursive: true })
       const mounts = [
         ...(workspace
           ? [
@@ -854,6 +862,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           containerPath: m.containerPath,
           ...(m.writable ? {} : { readOnly: true }),
         })),
+        ...(skillsHost ? [{ hostPath: skillsHost, containerPath: SKILLS_MOUNT, readOnly: true }] : []),
       ]
       const envVars = {
         // An app's code finds its state where it will in production (an app's /data), but here /data is the environment's
@@ -929,6 +938,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           ...(profile ? { profile } : {}),
           ...(desktop ? { desktop: true } : {}),
           ...(ownFiles ? { files: true } : {}),
+          ...(skillsHost ? { skills: true } : {}),
           ...(workspace
             ? { checkouts: [checkoutOf(workspace, '/workspace'), ...repoMounts.map((r) => checkoutOf(r, r.containerPath))] }
             : {}),
@@ -956,6 +966,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
         ...(desktop ? { desktop: desktopOf(session.id, publicUrl) } : {}),
         ...(ownFiles ? { files: FILES_MOUNT } : {}),
         ...(shared.length ? { shared: shared.map((x) => ({ path: x.containerPath, writable: x.writable })) } : {}),
+        ...(skillsHost ? { skills: SKILLS_MOUNT } : {}),
         ...(secretNames.length ? { secrets: secretNames } : {}),
         ...(startCmds.length ? { start: startView(startCmds, startError) } : {}),
         ...(keepAlive ? { keepAlive: true } : {}),
@@ -965,6 +976,7 @@ export function registerEnvTools(kit: Kit, runtime: ContainerRuntime): void {
           ...(workspace ? [ENV_NOTE] : [NO_REPOS_NOTE]),
           net.direct || net.allow.length ? NETWORK_NOTE : NO_NETWORK_NOTE,
           ...(ownFiles ? [FILES_NOTE] : []),
+          ...(skillsHost ? [SKILLS_NOTE] : []),
           ...(secretNames.length ? [secretsNote(secretNames)] : []),
           ownFiles ? PERSIST_NOTE : PERSIST_NOTE_NO_FILES,
         ].join(' '),
