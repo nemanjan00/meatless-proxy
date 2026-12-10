@@ -1,5 +1,5 @@
 import type * as Api from '@mp/api'
-import { ConflictError, NotFoundError, isMpError } from '@mp/core'
+import { ConflictError, DeniedError, NotFoundError, isMpError } from '@mp/core'
 import type { ProcedureData } from '@mp/directory'
 import { parseSkillPlace } from '@mp/api'
 import { type Skill, type SkillData, type SkillScope, type SkillUpstreamStatus, planSkillTree } from '@mp/skills'
@@ -181,6 +181,14 @@ export async function parseSkillScope(s: Services, raw: unknown): Promise<SkillS
 export function skillRoutes(s: Services): Hono {
   const app = new Hono()
   const actor = (c: Context) => actorOf(principalOf(c).contactId)
+  /**
+   * An always-applied channel skill is instructions for every piece of work in that channel, for everyone there: admins
+   * set those up (creating one, switching one to always, or changing one). Members write offered skills.
+   */
+  const alwaysNeedsAdmin = (c: Context) => {
+    if (principalOf(c).access !== 'admin')
+      throw new DeniedError('only an admin sets up or changes a skill that always applies in a channel')
+  }
   const requireSkill = async (id: string) => {
     const k = await s.skills.get(id)
     if (!k) throw new NotFoundError('skill', id)
@@ -253,6 +261,7 @@ export function skillRoutes(s: Services): Hono {
     const scope = (await parseScope(body.scope)) ?? { type: 'company' as const }
     const apply = parseApply(body.apply)
     if (apply === 'always' && scope.type !== 'channel') throw new BadRequestError('only a channel skill can apply always')
+    if (apply === 'always') alwaysNeedsAdmin(c)
     const files = parseFiles(body.files)
     const k = await named(name, () =>
       s.skills.create(
@@ -293,6 +302,7 @@ export function skillRoutes(s: Services): Hono {
     }
     if (typeof body.enabled === 'boolean') patch.enabled = body.enabled
     if (!Object.keys(patch).length) throw new BadRequestError('nothing to change')
+    if ((patch.apply ?? k.data.apply) === 'always' && (patch.scope ?? k.data.scope).type === 'channel') alwaysNeedsAdmin(c)
     const next = await named(patch.name ?? k.data.name, async () => {
       try {
         return await s.skills.update(k.id, patch, {
@@ -323,12 +333,14 @@ export function skillRoutes(s: Services): Hono {
       body: old.body,
       files: old.files,
     }
+    if (k.data.apply === 'always' && k.data.scope.type === 'channel') alwaysNeedsAdmin(c)
     const next = await named(old.name, () => s.skills.update(k.id, patch, { actor: actor(c) }))
     return c.json(await (await SkillViews.load(s)).detail(next))
   })
 
   app.delete('/api/skills/:id', async (c) => {
     const k = await requireSkill(c.req.param('id'))
+    if (k.data.apply === 'always' && k.data.scope.type === 'channel') alwaysNeedsAdmin(c)
     await s.skills.remove(k.id, { actor: actor(c) })
     return c.body(null, 204)
   })

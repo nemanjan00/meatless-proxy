@@ -3688,7 +3688,10 @@ in #product runs, how support requests in a Telegram group are taken.
   the channel's entry point: its instructions (clipped like `skills.load`'s,
   marked external for an installed one, with its folder) are given to every
   run working in the channel. Only a channel skill applies always; moving one
-  out of its channel drops it.
+  out of its channel drops it. Always-applied skills are instructions for
+  everyone's work in that channel, so only admins create one, switch one to
+  always, or change, restore or delete one; members write offered skills
+  (the API answers 403 otherwise).
 - **The channel skills entry.** When the router starts a run for a delivery,
   and when a tool starts a session's run (a router handing a thread over), a
   system entry after the session's history lists the channel skills of every

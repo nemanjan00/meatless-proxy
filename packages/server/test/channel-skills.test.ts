@@ -106,30 +106,25 @@ describe('channel skills: the API', () => {
       400,
     )
 
-    const created = await t.req<Api.SkillDetail>(
-      'POST',
-      '/api/skills',
-      {
-        name: 'triage',
-        description: 'Triage',
-        body: 'Steps.',
-        scope: { type: 'channel', place: `chat:${support.id}` },
-        apply: 'always',
-      },
-      member,
-    )
+    const always = {
+      name: 'triage',
+      description: 'Triage',
+      body: 'Steps.',
+      scope: { type: 'channel', place: `chat:${support.id}` },
+      apply: 'always',
+    }
+    // Instructions for every piece of work in a channel: admins set those up, members write offered skills.
+    expect((await t.req('POST', '/api/skills', always, member)).status).toBe(403)
+    const created = await t.req<Api.SkillDetail>('POST', '/api/skills', always)
     expect(created.status).toBe(201)
+    expect((await t.req('PATCH', `/api/skills/${created.body.skill.id}`, { body: 'Other steps.' }, member)).status).toBe(403)
+    expect((await t.req('DELETE', `/api/skills/${created.body.skill.id}`, undefined, member)).status).toBe(403)
     expect(created.body.skill.data).toMatchObject({ scope: { type: 'channel', place: `chat:${support.id}` }, apply: 'always' })
     expect(created.body.channel).toMatchObject({ integration: 'chat', channel: support.id, name: 'support' })
     expect(created.body.path).toBe(`/skills/channels/chat/${support.id}/triage`)
 
     // Moved to the company: no longer applied always.
-    const moved = await t.req<Api.SkillDetail>(
-      'PATCH',
-      `/api/skills/${created.body.skill.id}`,
-      { scope: { type: 'company' } },
-      member,
-    )
+    const moved = await t.req<Api.SkillDetail>('PATCH', `/api/skills/${created.body.skill.id}`, { scope: { type: 'company' } })
     expect(moved.body.skill.data.apply).toBeUndefined()
     expect(moved.body.channel).toBeNull()
     expect((await t.req('PATCH', `/api/skills/${created.body.skill.id}`, { apply: 'always' }, member)).status).toBe(400)
