@@ -91,6 +91,12 @@ export interface RunRequest {
    * network, no secrets in the sandbox). The capability lasts as long as the cell.
    */
   tools?: CellTools
+  /**
+   * Whether the session ran cells in this language before (its history knows). Asked only when a new kernel starts
+   * that this process has no record of: after a restart of the harness, the next cell then says why earlier
+   * variables are gone instead of failing with a bare NameError.
+   */
+  hadCells?: () => Promise<boolean>
 }
 
 export interface RunResult {
@@ -203,6 +209,8 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
   const kernels = new Map<string, KernelState>()
   /** Kernels the harness stopped (idle, or their session ended), by key: the session's next cell says its variables are gone. */
   const reaped = new Map<string, { at: number; why: 'idle' | 'ended' }>()
+  /** Kernels this process started, by key: one it never started may have run before a restart (RunRequest.hadCells). */
+  const started = new Set<string>()
   const bySession = lockMap()
   const byEmployee = lockMap()
   const syncLock = lockMap()
@@ -343,8 +351,15 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
         `this session's ${req.language} kernel ${why}, so this cell ran in a new one: variables, imports and functions from earlier cells are gone (files in /work/files are kept)`,
       )
       lost = true
+    } else if (!started.has(key) && (await req.hadCells?.().catch(() => false))) {
+      // Live, a deploy restarted the harness between two cells of a session: its kernel went with the old process.
+      notes.push(
+        `this session's ${req.language} kernel is not the one earlier cells ran in (the harness restarted since), so this cell ran in a new one: variables, imports and functions from earlier cells are gone (files in /work/files are kept)`,
+      )
+      lost = true
     }
     reaped.delete(key)
+    started.add(key)
     const kernel = await Kernel.start(runtime, box.envId, req.language, { workdir: FILES_DIR, maxChars: maxOutput })
     kernels.set(key, { kernel, employeeId: box.employeeId, sessionId: req.sessionId, lastUsed: clock.now() })
     return { kernel, lost }

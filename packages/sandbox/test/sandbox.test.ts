@@ -251,6 +251,20 @@ describe('kernels', () => {
     expect(await t.sandbox.reset('ses_1')).toEqual([])
   })
 
+  it('say so when the harness restarted between two cells (the history knows), but not after code.reset', async () => {
+    const t = await setup()
+    // A new process: no kernel and no record of one, while the session's history has earlier cells.
+    const after = await t.run('typeof x', { hadCells: async () => true })
+    expect(after.state_lost).toBe(true)
+    expect(JSON.stringify(after)).toContain('the harness restarted since')
+    expect((await t.run('1', { hadCells: async () => true })).state_lost).toBeUndefined()
+    // This process started it: a reset asked for gets no note, whatever the history says.
+    await t.sandbox.reset('ses_1')
+    expect((await t.run('1', { hadCells: async () => true })).state_lost).toBeUndefined()
+    // A first cell ever gets none either.
+    expect((await t.run('1', { sessionId: 'ses_2', hadCells: async () => false })).state_lost).toBeUndefined()
+  })
+
   it('say so when a session marked done comes back and its kernel is gone', async () => {
     const t = await setup()
     await t.run('var x = 1')

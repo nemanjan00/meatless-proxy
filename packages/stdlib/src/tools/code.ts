@@ -1,6 +1,7 @@
 import { errorMessage } from '@mp/core'
 import { LANGUAGES, type Language, type Sandbox } from '@mp/sandbox'
 import type { SessionData } from '@mp/sessions'
+import type { ToolContext } from '@mp/tools'
 import { DEFAULT_CODE_MAX_TOOL_CALLS, cellTools } from '../code-mode.ts'
 import { fail, ok, TOOL_TIMEOUT_GRACE_MS, type Kit } from '../kit.ts'
 
@@ -57,6 +58,7 @@ export function registerCodeTools(kit: Kit, sandbox: Sandbox, o: CodeToolOptions
         signal: ctx.signal,
         actor: kit.actor(ctx),
         ...(code ? { tools: code.tools } : {}),
+        hadCells: () => ranCodeBefore(kit, ctx, a.language as Language),
       })
       const calls = code?.count.calls ?? 0
       const output = {
@@ -93,5 +95,23 @@ export function registerCodeTools(kit: Kit, sandbox: Sandbox, o: CodeToolOptions
       await sandbox
         .endSession(m.payload.id)
         .catch((e) => kit.deps.logger.warn('could not stop kernels', { err: errorMessage(e) }))
+  })
+}
+
+/** Whether the session's history has an earlier code.run call in `language` (not this one, not a fresh one). */
+async function ranCodeBefore(kit: Kit, ctx: ToolContext, language: Language): Promise<boolean> {
+  const history = await kit.deps.sessions.runHistory(ctx.runId)
+  return history.some((e) => {
+    if (e.kind !== 'assistant') return false
+    const calls = (e.content as { toolCalls?: { id?: string; name?: string; arguments?: unknown }[] } | null)?.toolCalls ?? []
+    return calls.some((c) => {
+      if (c.id === ctx.callId || (c.name !== 'code.run' && c.name !== 'code__run')) return false
+      try {
+        const args = (typeof c.arguments === 'string' ? JSON.parse(c.arguments) : c.arguments) as Record<string, unknown>
+        return args?.language === language && args?.fresh !== true
+      } catch {
+        return false
+      }
+    })
   })
 }

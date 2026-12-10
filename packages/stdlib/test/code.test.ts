@@ -72,6 +72,29 @@ describe('code.reset and session ends', () => {
     expect(await t.out('code.reset', {})).toEqual({ reset: [], note: 'there was no running kernel' })
   })
 
+  it('says earlier variables are gone when the harness restarted since the session’s last cell (its history has one)', async () => {
+    const t = await stack()
+    // A cell an earlier process ran: this sandbox has no kernel and no record of one.
+    await t.sessions.append(t.run.id, {
+      kind: 'assistant',
+      content: {
+        text: null,
+        toolCalls: [{ id: 'call_old', name: 'code__run', arguments: '{"language":"python","code":"var x = 1"}' }],
+      },
+    })
+    const r = await t.out('code.run', { language: 'python', code: 'typeof x' })
+    expect(r.state_lost).toBe(true)
+    expect(r.notes.join(' ')).toMatch(/harness restarted since/)
+    // Only in that language, and only once.
+    expect((await t.out('code.run', { language: 'node', code: '1' })).state_lost).toBeUndefined()
+    expect((await t.out('code.run', { language: 'python', code: '1' })).state_lost).toBeUndefined()
+  })
+
+  it('gives a session’s first cell no note', async () => {
+    const t = await stack()
+    expect((await t.out('code.run', { language: 'python', code: '1' })).state_lost).toBeUndefined()
+  })
+
   it("stops a session's kernels when the session is done", async () => {
     const t = await stack()
     await t.out('code.run', { language: 'python', code: 'var x = 1' })
