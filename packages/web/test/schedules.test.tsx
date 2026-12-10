@@ -306,6 +306,20 @@ describe('calendar helpers', () => {
     )
     expect(edge.get('2026-12-09')!.every((e) => e.type === 'next')).toBe(true)
   })
+
+  it('keeps a dense task one row on a day it runs only a few more times (late today, the edge of the range)', () => {
+    const task = (id: string, description: string) =>
+      ({ id, name: id, description, timezone: 'UTC', enabled: true, employee: { id: 'emp', name: 'Ana' } }) as never
+    const at = (h: number, d: number) => new Date(2026, 11, d, h).toISOString()
+    // Evening: 3 hours left today, then a whole day tomorrow.
+    const occurrences = [21, 22, 23].map((h) => at(h, 9)).concat(Array.from({ length: 24 }, (_, h) => at(h, 10)))
+    const byDay = entriesByDay({ from: '', to: '', items: [{ taskId: 'hourly', occurrences, truncated: false, runs: [] }] }, [
+      task('hourly', 'every hour UTC'),
+    ])
+    expect(byDay.get('2026-12-09')!.map((e) => e.type)).toEqual(['dense'])
+    expect(byDay.get('2026-12-09')![0]).toMatchObject({ next: 3 })
+    expect(byDay.get('2026-12-10')!.map((e) => e.type)).toEqual(['dense'])
+  })
 })
 
 describe('Schedules calendar', () => {

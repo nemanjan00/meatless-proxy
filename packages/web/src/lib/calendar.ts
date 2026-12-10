@@ -96,7 +96,8 @@ export type CalendarEntry =
 
 /**
  * The entries of each day (by `dayKey`), in time order, for the tasks shown (`tasks`: already filtered).
- * A task with more than `DENSE_PER_DAY` items on a day is one `dense` row there, at its first time.
+ * A task with more than `DENSE_PER_DAY` items on some day is one `dense` row on every day it has items, at its first
+ * time there: a day it runs fewer times (the rest of today, the edge of the range) is still one row, not a row per hour.
  */
 export function entriesByDay(data: ScheduleOccurrences | undefined, tasks: ScheduledTask[]): Map<string, CalendarEntry[]> {
   const byId = new Map(tasks.map((t) => [t.id, t]))
@@ -115,12 +116,14 @@ export function entriesByDay(data: ScheduleOccurrences | undefined, tasks: Sched
     for (const run of x.runs) put({ type: 'run', task, at: run.at, run })
     for (const at of x.occurrences) put({ type: 'next', task, at })
   }
+  const dense = new Set<string>()
+  for (const perTask of days.values()) for (const [taskId, items] of perTask) if (items.length > DENSE_PER_DAY) dense.add(taskId)
   const out = new Map<string, CalendarEntry[]>()
   for (const [key, perTask] of days) {
     const entries: CalendarEntry[] = []
     for (const [taskId, items] of perTask) {
       items.sort((a, b) => a.at.localeCompare(b.at))
-      if (items.length > DENSE_PER_DAY) {
+      if (dense.has(taskId)) {
         const task = items[0]!.task
         entries.push({
           type: 'dense',

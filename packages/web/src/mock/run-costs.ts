@@ -57,7 +57,9 @@ const TASKS: MockCostTask[] = [
     model: null,
     everyHours: 1,
     ageHours: 3 * 24,
-    tokens: 1_800_000,
+    // Clearly costly: its employee's average (with that employee's other runs) stays over three times the usual
+    // run whatever the hour, so the demo and its test always show the marks.
+    tokens: 2_600_000,
     steps: 7,
     context: 170_000,
     offloaded: 0.3,
