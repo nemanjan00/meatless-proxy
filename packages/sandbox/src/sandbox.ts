@@ -197,6 +197,16 @@ function lockMap() {
  * secrets), one long-lived kernel per session and language inside it. The employee's files are at
  * /work/files and shares under /work/shared.
  */
+/**
+ * After a lost kernel: live, a long session set up the same helpers again after each 15-minute idle stop (six times in
+ * a day). Setup kept in a file comes back in one line.
+ */
+const KEEP_SETUP: Record<Language, string> = {
+  python:
+    "Setup you use again (imports, aliases like A = tools.x, helper functions): keep it in a file, e.g. /work/files/setup.py, and run exec(open('/work/files/setup.py').read()) at the top of a cell.",
+  node: 'Setup you use again (requires, helpers): keep it in a file, e.g. /work/files/setup.js, and load it at the top of a cell.',
+}
+
 export function createSandbox(opts: SandboxOptions): Sandbox {
   const { runtime, files } = opts
   const clock = opts.clock ?? systemClock
@@ -348,13 +358,13 @@ export function createSandbox(opts: SandboxOptions): Sandbox {
           ? `stopped after ${Math.round(idleMs / 60_000)} minutes without use`
           : 'stopped when the session was marked done'
       notes.push(
-        `this session's ${req.language} kernel ${why}, so this cell ran in a new one: variables, imports and functions from earlier cells are gone (files in /work/files are kept)`,
+        `this session's ${req.language} kernel ${why}, so this cell ran in a new one: variables, imports and functions from earlier cells are gone (files in /work/files are kept). ${KEEP_SETUP[req.language]}`,
       )
       lost = true
     } else if (!started.has(key) && (await req.hadCells?.().catch(() => false))) {
       // Live, a deploy restarted the harness between two cells of a session: its kernel went with the old process.
       notes.push(
-        `this session's ${req.language} kernel is not the one earlier cells ran in (the harness restarted since), so this cell ran in a new one: variables, imports and functions from earlier cells are gone (files in /work/files are kept)`,
+        `this session's ${req.language} kernel is not the one earlier cells ran in (the harness restarted since), so this cell ran in a new one: variables, imports and functions from earlier cells are gone (files in /work/files are kept). ${KEEP_SETUP[req.language]}`,
       )
       lost = true
     }

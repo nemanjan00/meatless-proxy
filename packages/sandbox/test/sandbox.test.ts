@@ -230,6 +230,8 @@ describe('kernels', () => {
     // The cell says why: the kernel stopped for being idle, and earlier variables are gone.
     expect(after.state_lost).toBe(true)
     expect(JSON.stringify(after)).toContain('stopped after 15 minutes without use')
+    // And how to make the next one cheap: setup kept in a file.
+    expect(JSON.stringify(after)).toContain('/work/files/setup.py')
     expect(t.rt.envs()).toHaveLength(1)
     // Only once: the next cell runs in the same kernel, with no note.
     const next = await t.run('1')
