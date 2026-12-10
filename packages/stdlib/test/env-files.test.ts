@@ -28,6 +28,20 @@ describe('the employee’s files in its environments', () => {
     expect(up.note).toMatch(/\/files in an environment is your filesystem root \(\/files\/a\.zip is \/a\.zip for fs\.\*/)
   })
 
+  it('mounts the skill tree read-only at /skills, with the tree on', async () => {
+    const root = await filesDir()
+    const t = await stack({ filesDir: root, skillTree: true })
+    const up = await t.out('env.up', { image: 'node:22' })
+    expect(t.containers.created[0]!.mounts).toEqual([
+      { hostPath: join(root, t.employee.id), containerPath: FILES_MOUNT },
+      { hostPath: join(root, 'skills'), containerPath: '/skills', readOnly: true },
+    ])
+    expect((await stat(join(root, 'skills'))).isDirectory()).toBe(true)
+    expect(up.skills).toBe('/skills')
+    expect(up.note).toMatch(/\/skills holds the company's skills, read-only/)
+    expect(((await t.sessions.require(t.session.id)).data.meta!.env as Record<string, Json>).skills).toBe(true)
+  })
+
   it('env.exec says when its environment predates the /files mount', async () => {
     const root = await filesDir()
     const t = await stack({ filesDir: root })

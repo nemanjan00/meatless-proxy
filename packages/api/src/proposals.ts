@@ -145,6 +145,8 @@ export interface SkillInstallProposal {
   reason?: string
   /** Once approved: the installed skill. */
   installedSkillId?: string
+  /** A pack: every skill under the folder, installed together with the folders they share. */
+  pack?: boolean
 }
 
 /** `POST /api/proposals/:id/approve` body: the payload as the admin edited it (default: as proposed). */

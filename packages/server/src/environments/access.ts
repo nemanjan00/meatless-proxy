@@ -15,6 +15,8 @@ export interface SessionEnvMeta {
   services?: string[]
   /** Whether the employee's files are mounted at /files. */
   files?: boolean
+  /** Whether the skill tree is mounted at /skills (read-only). */
+  skills?: boolean
   /** The secrets set as its environment variables, by name. */
   secrets?: string[]
   /** Files shared with the employee, at `/shared/<owner><path>`. */

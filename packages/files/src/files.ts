@@ -12,7 +12,16 @@ import {
 } from '@mp/core'
 import type { Records } from '@mp/records'
 import type { Actor, StoredRecord } from '@mp/store'
-import { SHARED_DIR, basename, employeePath, guessMime, isWithin } from './paths.ts'
+import {
+  OWN_SKILLS_MOVED_TO,
+  SHARED_DIR,
+  SKILLS_DIR,
+  SKILLS_READ_ONLY,
+  basename,
+  employeePath,
+  guessMime,
+  isWithin,
+} from './paths.ts'
 import { memoryStorage, type FileStorage, type StoredStat } from './storage.ts'
 import { DEFAULT_TMP_TTL_MS, TMP_DIR, checkTtl, expiryKey, expirySchema, isTmpPath, type Expiry, type ExpiryData } from './tmp.ts'
 
@@ -149,6 +158,13 @@ export interface FilesService {
    * changed since it was looked at is kept, and what another sweep deleted first is skipped.
    */
   sweepTmp(opts: { owners: string[]; now?: number; actor?: Actor }): Promise<{ deleted: number }>
+  /**
+   * With the skill tree on: moves each owner's own top-level `/skills` directory (written before `/skills` was the
+   * skill tree, which hides it) to `/my-skills` (or `/my-skills-2`…), with its grants. Idempotent.
+   */
+  moveOwnSkillsDirs(opts: { owners: string[]; actor?: Actor }): Promise<{ moved: { owner: string; to: string }[] }>
+  /** The storage owner of the read-only `/skills` tree, when it is on. */
+  readonly skillsOwner: string | null
   /** How long a file under `/tmp` lives after its last modification by default. */
   readonly tmpTtlMs: number
   /** The same operations for an employee, bound to it. */
@@ -174,6 +190,12 @@ export interface FilesDeps {
   tmpTtlMs?: number
   /** Reports what a sweep couldn't delete. */
   logger?: Logger
+  /**
+   * The storage owner of the skill tree (`SKILLS_OWNER`): employees then read it at `/skills`, read-only (writes,
+   * moves, deletes and shares there are refused with `SKILLS_READ_ONLY`), and an own top-level `skills` directory
+   * is hidden like `shared`. Without it `/skills` is an ordinary path.
+   */
+  skillsOwner?: string
 }
 
 interface Reader {
@@ -191,6 +213,8 @@ type Target =
       /** What to put in front of owner paths to get the reader's path. */
       prefix: string
       shared: boolean
+      /** The skill tree: read-only for everyone. */
+      readOnly?: boolean
     }
 
 const shareKey = (owner: string, path: string, contact: string) => `${owner}:${path}:${contact}`
@@ -230,6 +254,7 @@ export function createFiles({
   clock = systemClock,
   tmpTtlMs = DEFAULT_TMP_TTL_MS,
   logger,
+  skillsOwner,
 }: FilesDeps): FilesService {
   if (!records.kinds.has('fs_share')) records.kinds.define(shareSchema)
   if (!records.kinds.has('fs_expiry')) records.kinds.define(expirySchema)
@@ -251,6 +276,17 @@ export function createFiles({
   const resolve = (reader: Reader, raw: string): Target => {
     const path = employeePath(raw)
     if (path === SHARED_DIR) return { virtual: true }
+    if (skillsOwner && isWithin(SKILLS_DIR, path)) {
+      if (!reader.employeeId) throw new DeniedError('only paths under /shared are available')
+      return {
+        virtual: false,
+        owner: skillsOwner,
+        path: path.slice(SKILLS_DIR.length) || '/',
+        prefix: SKILLS_DIR,
+        shared: false,
+        readOnly: true,
+      }
+    }
     if (isWithin(SHARED_DIR, path)) {
       const [, , owner, ...rest] = path.split('/')
       const ownPath = `/${rest.join('/')}`
@@ -274,6 +310,7 @@ export function createFiles({
 
   /** Throws `DeniedError` unless the reader may access the target as asked. Returns the shares that apply. */
   const authorize = async (reader: Reader, t: Extract<Target, { virtual: false }>, need: SharePermission): Promise<Share[]> => {
+    if (t.readOnly && need === 'write') throw new DeniedError(SKILLS_READ_ONLY, { path: `${t.prefix}${t.path}` })
     if (!t.shared) return []
     const shares = await sharesFor(t.owner, reader.contactId)
     const p = permission(shares, t.path)
@@ -377,7 +414,7 @@ export function createFiles({
     }
     const here = await storage.stat(t.owner, t.path)
     if (!here) return []
-    const recs = isWithin(TMP_DIR, t.path) ? await expiriesOf(t.owner) : null
+    const recs = !t.readOnly && isWithin(TMP_DIR, t.path) ? await expiriesOf(t.owner) : null
     if (here.type === 'file') {
       if (t.shared && !permission(shares, here.path)) throw new DeniedError(`no read access to ${t.prefix}${t.path}`)
       return [entryOf(here, t.prefix, recs)]
@@ -392,11 +429,12 @@ export function createFiles({
       }
       entries.push(entryOf(child, t.prefix, recs))
     }
-    if (!t.shared && t.path === '/') {
-      // An own directory can't be called `shared`: that name is where shares show up.
-      const i = entries.findIndex((e) => e.path === SHARED_DIR)
-      if (i >= 0) entries.splice(i, 1)
+    if (!t.shared && !t.readOnly && t.path === '/') {
+      // An own directory can't be called `shared`: that name is where shares show up. Nor `skills`, with the tree on.
+      const hidden = skillsOwner ? [SHARED_DIR, SKILLS_DIR] : [SHARED_DIR]
+      for (let i = entries.length - 1; i >= 0; i--) if (hidden.includes(entries[i]!.path)) entries.splice(i, 1)
       if ((await sharingOwners(reader)).length) entries.push({ name: 'shared', path: SHARED_DIR, type: 'dir' })
+      if (skillsOwner) entries.push({ name: 'skills', path: SKILLS_DIR, type: 'dir' })
     }
     return sortEntries(entries)
   }
@@ -413,6 +451,7 @@ export function createFiles({
     bytes: Uint8Array,
     encoding?: Encoding,
     expiry?: Expiry | null,
+    expires = true,
   ): FileView => {
     const c = encoding === 'utf8' ? { content: new TextDecoder().decode(bytes), encoding } : encodeContent(bytes)
     return {
@@ -426,7 +465,7 @@ export function createFiles({
       mime: guessMime(s.path, c.encoding),
       version: versionOf(s),
       updatedAt: new Date(s.mtimeMs).toISOString(),
-      ...(isTmpPath(s.path) ? { expiresAt: new Date(expiryOf(s, expiry)).toISOString() } : {}),
+      ...(expires && isTmpPath(s.path) ? { expiresAt: new Date(expiryOf(s, expiry)).toISOString() } : {}),
     }
   }
 
@@ -437,8 +476,10 @@ export function createFiles({
     if (!s) throw new NotFoundError('file', `${t.prefix}${t.path}`)
     if (s.type === 'dir') throw new ValidationError(`${t.prefix}${t.path} is a directory`)
     const bytes = await storage.read(t.owner, t.path)
-    const expiry = isTmpPath(t.path) ? await records.getByKey<ExpiryData>('fs_expiry', expiryKey(t.owner, t.path)) : null
-    return view(t.owner, { ...s, size: bytes.length }, t.prefix, bytes, undefined, expiry)
+    const expires = !t.readOnly
+    const expiry =
+      expires && isTmpPath(t.path) ? await records.getByKey<ExpiryData>('fs_expiry', expiryKey(t.owner, t.path)) : null
+    return view(t.owner, { ...s, size: bytes.length }, t.prefix, bytes, undefined, expiry, expires)
   }
 
   const write = async (reader: Reader, path: string, content: string, opts: WriteFileOptions = {}): Promise<FileView> => {
@@ -478,6 +519,7 @@ export function createFiles({
   const move = async (reader: Reader, from: string, to: string, opts: { overwrite?: boolean; actor?: Actor } = {}) => {
     const src = concrete(resolve(reader, from), 'move')
     const dst = concrete(resolve(reader, to), 'move to')
+    if (src.readOnly || dst.readOnly) throw new DeniedError(SKILLS_READ_ONLY)
     if (src.owner !== dst.owner) throw new ValidationError("files can't be moved between filesystems")
     await authorize(reader, src, 'write')
     await authorize(reader, dst, 'write')
@@ -617,6 +659,8 @@ export function createFiles({
     async share(owner, rawPath, withContactId, perm = 'read', opts = {}) {
       const path = employeePath(rawPath)
       if (isWithin(SHARED_DIR, path)) throw new ValidationError(`only your own files can be shared, not ${SHARED_DIR}`)
+      if (skillsOwner && isWithin(SKILLS_DIR, path))
+        throw new ValidationError(`${SKILLS_DIR} can't be shared: every employee reads it already`)
       if (!withContactId) throw new ValidationError('withContactId is required')
       if ((await resolveContact(owner)) === withContactId) throw new ValidationError("can't share with yourself")
       // A share of nothing would look like it worked and show the other side an empty folder.
@@ -667,6 +711,38 @@ export function createFiles({
         }
       }
       return { deleted }
+    },
+
+    skillsOwner: skillsOwner ?? null,
+
+    async moveOwnSkillsDirs({ owners, actor = { type: 'system', id: 'files.skills-tree' } }) {
+      const moved: { owner: string; to: string }[] = []
+      if (!skillsOwner) return { moved }
+      for (const owner of owners) {
+        if (owner === skillsOwner) continue
+        try {
+          const st = await storage.stat(owner, SKILLS_DIR)
+          if (!st) continue
+          let to = OWN_SKILLS_MOVED_TO
+          for (let i = 2; await storage.stat(owner, to); i++) to = `${OWN_SKILLS_MOVED_TO}-${i}`
+          await storage.move(owner, SKILLS_DIR, to)
+          for (const g of await grantsUnder(owner, SKILLS_DIR)) {
+            const path = `${to}${g.data.path.slice(SKILLS_DIR.length)}`
+            await records.update<ShareData>(
+              'fs_share',
+              g.id,
+              { path },
+              { actor, key: shareKey(owner, path, g.data.withContactId) },
+            )
+          }
+          changed({ ownerEmployeeId: owner, op: 'move', path: to, from: SKILLS_DIR, actor })
+          logger?.info('moved an own skills directory out of the way of the skill tree', { owner, to })
+          moved.push({ owner, to })
+        } catch (e) {
+          logger?.warn('could not move an own skills directory', { owner, err: errorMessage(e) })
+        }
+      }
+      return { moved }
     },
 
     contactOf: resolveContact,

@@ -203,11 +203,14 @@ export interface SkillRecordData extends Record<string, unknown> {
   whenToUse?: string
   body: string
   scope: SkillScope
-  files?: { path: string; content: string }[]
+  /** Text files inline (`content`), or files of any kind kept as blobs (installed ones). */
+  files?: { path: string; content?: string; blob?: string; size?: number }[]
   /** False: switched off, no employee sees it. Default true. */
   enabled?: boolean
   /** Installed from a public source: where from. Its content is external (marked so for employees). */
   source?: SkillSourceInfo
+  /** A skill of a pack: the pack, and its folder in it. */
+  pack?: { id: string; dir: string }
 }
 
 /** Where an installed skill came from (`@mp/skills` `SkillSource`). */
@@ -225,6 +228,9 @@ export interface SkillSourceInfo {
   updatedAt?: string
   contentHash: string
   ignoredTreeSha?: string
+  skillMdBlob?: string
+  /** A skill of a pack: the pack's folder in the repository. */
+  packPath?: string
 }
 
 /** How an installed skill compares with its source. */
@@ -263,6 +269,8 @@ export interface SkillListItem {
   updatedBy: { type: ApiActor['type']; id: string; name: string } | null
   /** For a skill installed from a public source: how it compares, as last read (null otherwise). */
   upstream: SkillUpstream | null
+  /** Its folder in the skill tree, as employees read it (e.g. `/skills/release-notes`); null while it is switched off. */
+  path?: string | null
 }
 
 /** One version of a skill, for its history. */
@@ -335,6 +343,8 @@ export interface CatalogSkill {
   url: string
   /** Its SKILL.md couldn't be read. */
   error?: string
+  /** The same skill in other agents' folders of the repository (`.cursor/skills/x`…), listed once. */
+  duplicates?: string[]
 }
 
 /** Where a catalog skill is installed here already. */
@@ -392,8 +402,10 @@ export interface InstallSkillBody {
   ref: string
   /** Default: company. */
   scope?: SkillScope
-  /** Another name, when the source's is taken here. */
+  /** Another name, when the source's is taken here (for a pack: its folder name). */
   name?: string
+  /** Install the folder as a pack: every skill under it, with the folders they share (templates…). */
+  pack?: boolean
 }
 
 /** One changed part of a skill: a field or a file. */

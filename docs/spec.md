@@ -2612,7 +2612,9 @@ person follows a project's contributing guide.
   read-write for a `write` grant; dangling grants and paths that would leave
   the owner's directory are skipped, and a grant inside a wider one that gives
   no more is reached through it. Grants made while the environment runs need
-  a restart.
+  a restart. The [skill tree](#skill-folders), `<FILES_DIR>/skills`, is
+  mounted read-only at `/skills` (the same path as for `fs.*` and `code.run`),
+  shown on the Environment page as a `skills` mount.
 - Resource limits (CPU, memory, time) apply per environment.
 - **Names and labels.** Every container, network and volume is named
   `mp-<employee>-<session>-…` and labelled with the employee and session, so
@@ -3568,7 +3570,9 @@ for it, so skills cost almost no context until they're used.
   docs, contacts and procedures), `scope` (company or a project id), `enabled`
   (false switches it off: no session lists or loads it, and a switched-off
   project skill doesn't override the company one), and optional attached files
-  (scripts, templates).
+  (scripts, templates, data, images: text written on the Skills page is kept
+  inline, installed files of any kind as content-addressed blobs), and for a
+  skill of a [pack](#skill-packs), `pack: { id, dir }`.
 - **`SKILL.md`.** A skill can be imported from, and downloaded as, a Claude
   skill file: YAML front matter with `name`, `description` and optionally
   `when_to_use`, then the instructions.
@@ -3581,9 +3585,107 @@ for it, so skills cost almost no context until they're used.
 | Tool         | What it does                                                  |
 |--------------|---------------------------------------------------------------|
 | list skills  | skills available here (company plus the session's projects), with descriptions |
-| load skill   | load a skill's full instructions and files into the session   |
+| load skill   | load a skill's instructions, with its folder under `/skills` and the files in it (`skills.load`) |
 | search public skills | search the public skill catalog (`skills.search_public`) |
-| propose a public skill | propose installing one, for an admin to approve (`skills.propose_install`) |
+| propose a public skill | propose installing one (or a pack, `pack: true`), for an admin to approve (`skills.propose_install`) |
+
+The Skills page and these tools are the **skill manager**: installing and
+updating from git, custom skills, versions, scope, the on/off switch and the
+external marking. Every change it makes shows up as a real folder employees
+read like files.
+
+#### Skill folders
+
+Every enabled skill is materialized as a **read-only folder**, so its
+templates, references, data files and scripts are files an employee reads,
+not text pasted into context:
+
+```
+/skills/<name>/                          a company skill
+/skills/<pack>/…                         a pack: the repository folder as it is
+/skills/projects/<project id>/<name>/    a project skill (and project packs)
+```
+
+- **What a folder holds:** `SKILL.md` (front matter `name`, `description`,
+  `when_to_use`, then the instructions, as the Skills page's download makes
+  it; an installed skill not edited here keeps the `SKILL.md` it was
+  installed with, front matter and all), every file of the skill at its
+  relative path, and, for a skill installed from a public source, a short
+  `EXTERNAL.md` at the folder's root saying where it came from and that it is
+  external content. Folder names are slugs of the names (`Release notes` is
+  `release-notes`), unique per scope in the order the skills were made (a
+  later clash gets `-2`); `projects` is kept for project skills. A file whose
+  path would leave the folder (`..`, absolute) is never written.
+- **Records are the source of truth.** Install, update, edit, enable,
+  disable, rename and delete each re-sync the tree (the tree watches every
+  change to a skill or pack record); a switched-off or deleted skill's folder
+  is removed. A sync writes only what differs and deletes what no record
+  wants, each file written aside and renamed into place, so a reader never
+  sees half a file. A sync that finds the records changed under it runs again,
+  and syncs asked for while one runs share one more run after it, so two quick
+  edits end with the latest on disk, also across instances. A reconcile job
+  (at start and every 30 minutes, one instance at a time) rebuilds the tree
+  from the records, recovering from a lost sync or hand edits on the volume.
+- **Where it is:** the tree is a directory on the files volume
+  (`<FILES_DIR>/skills`), and every employee sees it at the same path:
+  `/skills` for `fs.list` and `fs.read`, `/skills` in [code.run](#code-execution)
+  sandboxes (a read-only mount of the volume, or a read-only root-owned copy
+  refreshed when the tree changes), and `/skills` in
+  [environments](#docker-orchestration) (a read-only bind mount; environments started
+  before it get it at their next start). Installed files' bytes are kept once
+  each, by sha-256, under `<FILES_DIR>/skills-blobs`, never mounted.
+- **Read-only for employees.** `fs.write`, `fs.delete`, `fs.move` and
+  `fs.share` under `/skills` are refused with a message saying skills change
+  on the Skills page (or by proposing one); in sandboxes and environments the
+  mount is read-only. An employee's own top-level `skills` directory from
+  before is hidden by the tree (as `shared` is), so it is moved to
+  `/my-skills` (or `/my-skills-2`…) with its grants, once, by the reconcile.
+- **Project skills:** every project's folders are readable by every employee
+  (they are the company's instructions, not private data), but `skills.list`
+  and `skills.load` offer only the company's and those of the session's
+  projects, as before.
+- **`skills.load`** returns the instructions (clipped at 20,000 characters as
+  before), `path` (the folder, e.g. `/skills/release-notes`), its files with
+  sizes (at most 200 listed, `filesTotal` beyond), for a skill of a pack the
+  pack's folder and what is at its root, and a note: read files with
+  `fs.read` (`offset` and `limit` page through large ones), `<skill-base-dir>`
+  in the instructions means `path`, relative links resolve from there, and
+  binary files are on disk, not shown. `file` still returns one file (text
+  clipped; binary never inlined). An external skill keeps
+  `external: { from, note }`.
+- **Scripts** in a folder are readable everywhere. Whether an employee may
+  run them follows the `skills.run_scripts` [flag](#feature-flags), off by
+  default: off, the note says they must not be run; on, that they may be run
+  only inside an environment (`env.exec`), never anything else. Nothing runs
+  them automatically.
+
+#### Skill packs
+
+Some repositories are **packs**: a folder holding several skills (folders
+with a `SKILL.md`) plus folders they share (`templates/`, `frameworks/`,
+`os/`…) that the skills reference with relative links such as
+`../../templates/ai/eval-spec.md`. Installing a single skill out of a pack
+would break those links, so a pack installs whole:
+
+- `POST /api/skill-catalog/install` with `pack: true` (admins), or an
+  approved `skills.propose_install { pack: true }`, stores the pack's files
+  once at `/skills/<pack>/…` with the repository's structure (a
+  `skill_pack` record, `skp_`, with each file's blob, and its source), and
+  makes one skill record per `SKILL.md` in it, pointing at its folder in the
+  pack (`pack: { id, dir }`), so its relative links resolve on disk. The pack
+  is named after the folder (or the repository), or as given. Every skill name
+  must be free in the scope, or nothing is installed; a folder that isn't a
+  skill itself is refused without `pack: true`, saying how many skills it has.
+- A pack skill's `SKILL.md` in the tree is the pack's own until it is edited
+  here (then made from the record); switching one off or deleting it takes its
+  `SKILL.md` out of the tree, the shared folders stay while any skill of the
+  pack is on, and deleting the last skill deletes the pack.
+- **Updating a pack** (Update on any of its skills) reads the whole folder
+  again: the files are replaced, every skill's text is updated, skills new
+  upstream are added (a taken name is skipped and logged) and skills gone
+  upstream are removed. A skill edited here asks for confirmation first, as
+  for a single skill. Any change in the pack's folder is an update for each of
+  its skills.
 
 #### Public skill sources
 
@@ -3605,15 +3707,28 @@ harness browses such repositories and installs from them.
   `SKILL.md`'s front matter) is kept for an hour; a refresh (admins) reads it
   again, and a `SKILL.md` whose blob didn't change isn't read again. A source
   that can't be read is reported with the reason; the others still list.
-- **Bounded:** a `SKILL.md` is at most 128 KiB, a file 256 KiB, a skill
-  1 MiB and 50 files, a source 200 skills; reads stop at the limit.
-  Symlinks, submodules and binaries (by extension, or content that isn't
-  UTF-8 text) are left out, and the preview says which and why.
+- **Duplicates:** a repository that ships the same skill in several agents'
+  folders (`.claude/skills/x`, `.cursor/skills/x`, `.agents/skills/x`,
+  `.gemini/skills/x`, `.github/skills/x`…: the path without its agent folder
+  is the same) lists it once, preferring `.claude/`, then `.agents/`, then
+  the shortest path; the entry names the other copies (`duplicates`). A pack
+  makes skills of the preferred copies only.
+- **Bounded, to fit real packs:** a file is at most 5 MiB
+  (`SKILL_FILE_MAX_BYTES`), a skill or a pack 20 MiB (`SKILL_MAX_BYTES`) and
+  2,000 files (`SKILL_MAX_FILES`), a `SKILL.md` 512 KiB, a source 200
+  skills; reads stop at the limit, and a pack's `SKILL.md` files count first,
+  so a limit never drops a skill. Binary files (fonts, images, JSON data…)
+  are installed, as files in the skill's folder, and never put in the
+  model's context. Symlinks and submodules are left out, and the preview says
+  which and why.
 - **Install** (admins) makes a normal skill record, company-wide or for a
-  project, with its text files and its provenance: `source: { repo, path,
-  ref, commitSha, treeSha, url, installedAt, contentHash }`. Nothing in it
-  is run, at install or ever: it is text an employee reads. A name already
-  used in that scope is refused; it can be installed under another name.
+  project, with its files (stored once each by sha-256, in the skill blob
+  store) and its provenance: `source: { repo, path, ref, commitSha, treeSha,
+  url, installedAt, contentHash, skillMdBlob }`. Nothing in it is run, at
+  install or ever by the harness (see `skills.run_scripts` under
+  [skill folders](#skill-folders)). A name already used in that scope is
+  refused; it can be installed under another name. A folder of several
+  skills installs as a [pack](#skill-packs).
 - **Updates:** a skill's folder has a tree sha that changes when anything in
   it does. When the source's is different from the installed one, the skill
   shows **Update available**, with the diff of what updating changes in the
@@ -3640,7 +3755,7 @@ harness browses such repositories and installs from them.
 - `GET /api/skill-sources`, `PUT /api/skill-sources` (`{ sources }`),
   `GET /api/skill-catalog?text=&source=`, `POST /api/skill-catalog/refresh`,
   `GET /api/skill-catalog/inspect?ref=`, `GET /api/skill-catalog/preview?ref=`,
-  `POST /api/skill-catalog/install` (`{ ref, scope?, name? }`),
+  `POST /api/skill-catalog/install` (`{ ref, scope?, name?, pack? }`),
   `GET /api/skills/:id/upstream`, `POST /api/skills/:id/upstream/update`
   (`{ confirm? }`) and `…/upstream/ignore`.
 
@@ -3674,6 +3789,13 @@ repository.
 - **Sharing.** A file or a directory can be shared with another employee or a
   person, read-only or read-write. Shared files show up under
   `/shared/<owner>/…` for the recipient.
+- **Skills at `/skills`.** Every employee also sees the company's
+  [skill folders](#skill-folders) under `/skills`, read-only: listed and read
+  like its own files, refused for writes, moves, deletes and shares (skills
+  change on the Skills page). People don't see it through `/shared`.
+- **Reading large files.** `fs.read` returns text 20,000 characters at a
+  time; `offset` and `limit` (at most 100,000) read another part, and
+  `nextOffset` says where the next one starts.
 - **On a volume, not in the database.** Employee files live on a volume; only
   sharing grants are stored in Postgres ([database first](#database-first)).
   The files are a directory per employee, `<FILES_DIR>/<employee id>/<path>`,
@@ -3795,7 +3917,8 @@ equivalents) accepts `/work/files/<p>`, `/<p>` and `<p>` as the same file, and
 `@mp/files`) normalizes them, refusing `..` escapes, backslashes and control
 characters as before. Tool descriptions say it in one sentence. (An own
 directory literally named `/work` is therefore reached as `/work/…` only for
-paths outside `/work/files` and `/work/shared`.)
+paths outside `/work/files` and `/work/shared`.) `/skills/<p>` is the
+[skill tree](#skill-folders), the same path in `code.run` and environments.
 
 Open questions:
 
@@ -4630,7 +4753,9 @@ hand.
   the same ones as `fs.*`. A chart saved there (`plt.savefig('chart.png')`) is
   a real file the employee can share with `fs.share`. Files shared with the
   employee are under `/work/shared/<owner>/<path>`, read-only unless the grant
-  allows writing. After each cell, `files_changed` lists what the cell created,
+  allows writing. The [skill tree](#skill-folders) is at `/skills`, read-only
+  (mounted from the volume, or copied in root-owned and read-only, again only
+  when it changed); a cell never runs a skill's scripts. After each cell, `files_changed` lists what the cell created,
   changed or deleted (from a before-and-after scan of sizes and modification
   times), and `file.changed` is published for each. Each change is
   `{ path, sandboxPath, change, size?, note? }`: `path` in the fs-tools form
@@ -5132,7 +5257,8 @@ session later.
 Newer or riskier features sit behind flags an admin switches in
 **Settings → Features**, at runtime: no redeploy, and every instance sees a
 change within a few seconds. Each flag is on by default (the behaviour
-before flags existed); `FEATURES_OFF` starts some off; an admin's choice
+before flags existed), except `skills.run_scripts`, which only an admin
+turns on; `FEATURES_OFF` starts some off; an admin's choice
 wins over the default and can be reset to it. Members read the flags (the
 UI hides what is off); only admins change them.
 
@@ -5144,6 +5270,7 @@ UI hides what is off); only admins change them.
 | `housekeeping.review` | No review runs, scheduled or by hand. |
 | `integrations.telegram` | Telegram webhooks answer 404; employees don't see its tools, and a call is refused. |
 | `skills.publicSources` | The catalog, search, preview, installs and updates are refused; installed skills keep working, with their last known status. |
+| `skills.run_scripts` | **Off by default.** `skills.load` tells employees not to run the scripts in a skill's folder (read them for reference only). On, it says they may run them only inside an environment (`env.exec`), never with `code.run` or anywhere else. Nothing runs a skill's scripts by itself either way. |
 | `schedules.modelNames` | No naming call: a task made without a name takes the start of its instruction. |
 | `secrets.capture` | Messages aren't screened for pasted keys: they reach the employee, the history and the logs as written. Keys caught earlier stay saved, usable by name and masked. |
 | `thumbnails` | No pictures of artifacts' and apps' pages are taken; the galleries draw their placeholders and the pictures' addresses answer 404. Pictures taken before stay stored. |
@@ -6645,6 +6772,8 @@ All of these update live over the WebSocket.
   text as a new one), **Edit** (name, description, when to use it, where it
   applies), an on/off switch, who used it lately, the procedures that name it,
   **Download SKILL.md**, **Duplicate** and **Delete** (with a confirmation).
+  Under "Where it applies" it names the skill's [folder](#skill-folders)
+  ("Employees read it at `/skills/release-notes`"), while it is on.
 - **New skill** (members): name, what it helps with, when to use it, where it
   applies (company or a project), and instructions from a template. **Import**
   reads a pasted or uploaded `SKILL.md` into the same form. A name already used

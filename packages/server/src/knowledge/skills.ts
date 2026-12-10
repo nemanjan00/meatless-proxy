@@ -1,7 +1,7 @@
 import type * as Api from '@mp/api'
 import { ConflictError, NotFoundError, isMpError } from '@mp/core'
 import type { ProcedureData } from '@mp/directory'
-import type { Skill, SkillData, SkillScope, SkillUpstreamStatus } from '@mp/skills'
+import { type Skill, type SkillData, type SkillScope, type SkillUpstreamStatus, planSkillTree } from '@mp/skills'
 import { type Context, Hono } from 'hono'
 import { principalOf } from '../auth/guard.ts'
 import { BadRequestError, boolParam, jsonBody, requireString } from '../http/util.ts'
@@ -49,12 +49,20 @@ export class SkillViews {
     readonly names: DirectorySnapshot,
     private readonly all: Skill[],
     private readonly uses: Map<string, KnowledgeUse[]>,
+    /** Each enabled skill's folder in the skill tree, by id. */
+    private readonly folders: Map<string, string>,
   ) {}
 
   static async load(s: Services): Promise<SkillViews> {
     const since = new Date(s.clock.now() - SKILL_RECENT_MS).toISOString()
-    const [names, all, uses] = await Promise.all([DirectorySnapshot.load(s), s.skills.list(), usesOf(s, 'skill', since)])
-    return new SkillViews(s, names, all, byTarget(uses))
+    const [names, all, uses, packs] = await Promise.all([
+      DirectorySnapshot.load(s),
+      s.skills.list(),
+      usesOf(s, 'skill', since),
+      s.skills.listPacks(),
+    ])
+    const folders = planSkillTree(all, packs).folders
+    return new SkillViews(s, names, all, byTarget(uses), folders)
   }
 
   get skills(): Skill[] {
@@ -99,6 +107,7 @@ export class SkillViews {
       usedBy: this.usedBy(k.id),
       updatedBy: last ? { type: last.actor.type, id: last.actor.id, name: this.names.actorName(last.actor) } : null,
       upstream: st ? upstreamView(st) : null,
+      path: this.folders.has(k.id) ? `${this.s.skillTree.dir}${this.folders.get(k.id)}` : null,
     }
   }
 

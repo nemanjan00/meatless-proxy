@@ -198,6 +198,8 @@ describe('skills page', () => {
     const user = userEvent.setup()
     const data = renderAt(`/skills/${mockId('skl', 3)}`)
     const section = await screen.findByTestId('skill-instructions')
+    // Where employees read it, as a folder of the skill tree.
+    expect(await screen.findByTestId('skill-folder')).toHaveTextContent(/Employees read it at \/skills\/\S+/)
     await user.click(within(section).getByRole('button', { name: /Edit/ }))
     const box = within(section).getAllByLabelText('Instructions (markdown)')[0]!
     fireEvent.change(box, { target: { value: '## How to do it\n\n1. Just ship it.' } })

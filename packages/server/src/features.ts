@@ -7,7 +7,8 @@ import type { Settings } from './settings.ts'
 /**
  * Feature flags (docs/spec.md "Feature flags"): switches for the newer features, so an admin can turn
  * one off in Settings → Features without a redeploy. Each flag's default comes from the environment
- * (`FEATURES_OFF`, a comma-separated list of names; every flag is on otherwise); an admin's choice is
+ * (`FEATURES_OFF`, a comma-separated list of names; every flag is on otherwise, except `FEATURES_DEFAULT_OFF`, which
+ * only an admin turns on); an admin's choice is
  * kept in the `features` setting (`{ name: boolean }`) and wins over the default. A flag that is off
  * leaves its feature inert and the feature says so: its routes answer 403 with "turned off in Settings →
  * Features", its tools are hidden, its scheduled work skips.
@@ -56,6 +57,13 @@ export const FEATURE_LIST: readonly Api.FeatureInfo[] = [
     whenOff: 'The catalog, installs and updates are refused. Installed skills keep working.',
   },
   {
+    name: 'skills.run_scripts',
+    label: 'Run skill scripts',
+    description:
+      'Employees may run scripts that skills ship (in their folders under /skills), only inside an environment (env.exec). Off by default: installed skills are code written by others.',
+    whenOff: 'Skill folders stay readable everywhere, and skills.load tells employees not to run the scripts in them.',
+  },
+  {
     name: 'secrets.capture',
     label: 'Catch keys pasted in chat',
     description:
@@ -84,11 +92,15 @@ export type FeatureName =
   | 'housekeeping.review'
   | 'integrations.telegram'
   | 'skills.publicSources'
+  | 'skills.run_scripts'
   | 'schedules.modelNames'
   | 'secrets.capture'
   | 'thumbnails'
 
 export const FEATURE_NAMES = FEATURE_LIST.map((f) => f.name) as FeatureName[]
+
+/** Flags that are off unless an admin turns them on (Settings → Features); `FEATURES_OFF` doesn't matter for them. */
+export const FEATURES_DEFAULT_OFF: readonly FeatureName[] = ['skills.run_scripts']
 
 export const isFeatureName = (v: unknown): v is FeatureName => typeof v === 'string' && FEATURE_NAMES.includes(v as FeatureName)
 
@@ -115,7 +127,9 @@ export function createFeatures(d: {
   cacheMs?: number
 }): Features {
   const cacheMs = d.cacheMs ?? 5000
-  const defaults = Object.fromEntries(FEATURE_NAMES.map((n) => [n, !(d.off ?? []).includes(n)])) as Record<FeatureName, boolean>
+  const defaults = Object.fromEntries(
+    FEATURE_NAMES.map((n) => [n, !(d.off ?? []).includes(n) && !FEATURES_DEFAULT_OFF.includes(n)]),
+  ) as Record<FeatureName, boolean>
   let cached: { at: number; value: Partial<Record<FeatureName, boolean>> } | null = null
 
   const overrides = async (): Promise<Partial<Record<FeatureName, boolean>>> => {
@@ -181,6 +195,7 @@ export function gatedSkillSources(features: Pick<Features, 'require' | 'enabled'
     search: gate((q: string, opts?: { source?: string; limit?: number }) => inner.search(q, opts)),
     inspect: gate((input: string) => inner.inspect(input)),
     fetch: gate((input: Parameters<SkillSources['fetch']>[0], opts?: { fresh?: boolean }) => inner.fetch(input, opts)),
+    planPack: gate((input: Parameters<SkillSources['planPack']>[0]) => inner.planPack(input)),
     install: gate((input: Parameters<SkillSources['install']>[0], opts?: { actor?: Actor }) => inner.install(input, opts)),
     diff: gate((id: string) => inner.diff(id)),
     update: gate((id: string, opts?: { confirm?: boolean; actor?: Actor }) => inner.update(id, opts)),

@@ -4,6 +4,7 @@ import { type FakeSkillSource, fakeSkillSource } from '@mp/skills'
 import { PROPOSAL_KIND, type ProposalData } from '@mp/stdlib'
 import type { ToolContext } from '@mp/tools'
 import { afterEach, describe, expect, it } from 'vitest'
+import { reconcileSkillTree } from '../src/skill-tree.ts'
 import { testApp, until, type TestApp } from './helpers.ts'
 
 const md = (name: string, description: string, body = 'Do the thing.') =>
@@ -90,8 +91,10 @@ describe('public skill sources: browse, install, permissions', () => {
     )
     expect(pre.status).toBe(200)
     expect(pre.body.body).toContain('Do the thing.')
+    // Text files with their content; binary ones are installed too, as files, never shown.
     expect(pre.body.content).toEqual([{ path: 'template.md', content: '## Highlights\n' }])
-    expect(pre.body.skipped).toEqual([{ path: 'logo.png', reason: 'not a text file' }])
+    expect(pre.body.files.map((f) => f.path)).toEqual(['logo.png', 'template.md'])
+    expect(pre.body.skipped).toEqual([])
     expect(pre.body.commitSha).toMatch(/^[0-9a-f]{40}$/)
     const inspected = await t.req<Api.CatalogItem[]>(
       'GET',
@@ -107,7 +110,11 @@ describe('public skill sources: browse, install, permissions', () => {
     const inst = await t.req<Api.SkillDetail>('POST', '/api/skill-catalog/install', body)
     expect(inst.status).toBe(201)
     expect(inst.body.skill.data.scope).toEqual({ type: 'project', projectId: project.id })
-    expect(inst.body.skill.data.files).toEqual([{ path: 'template.md', content: '## Highlights\n' }])
+    expect(inst.body.skill.data.files).toEqual([
+      { path: 'logo.png', blob: expect.stringMatching(/^[0-9a-f]{64}$/), size: 5 },
+      { path: 'template.md', blob: expect.stringMatching(/^[0-9a-f]{64}$/), size: 14 },
+    ])
+    expect(inst.body.path).toBe(`/skills/projects/${project.id}/release-notes`)
     expect(inst.body.skill.data.source).toMatchObject({
       repo: 'example-org/skills',
       path: 'skills/release-notes',
@@ -195,6 +202,56 @@ describe('public skill sources: updates', () => {
     expect(ignored.body.upstream).toMatchObject({ updateAvailable: false, ignored: true })
     const own = await t.req<Api.SkillDetail>('POST', '/api/skills', { name: 'own', description: 'd', body: 'b' })
     expect((await t.req('GET', `/api/skills/${own.body.skill.id}/upstream`)).status).toBe(400)
+  })
+})
+
+describe('skill packs and the skill tree', () => {
+  it('an admin installs a folder as a pack; employees read its folders under /skills, read-only', async () => {
+    const { t, s, gh, member } = await setup()
+    gh.set('example-org/toolkit', {
+      'skills/eval-writer/SKILL.md': md('eval-writer', 'Write evals', 'Fill in ../../templates/eval-spec.md.'),
+      'templates/eval-spec.md': '# Eval spec\n',
+    })
+    expect((await t.req('POST', '/api/skill-catalog/install', { ref: 'example-org/toolkit' })).status).toBe(404)
+    expect((await t.req('POST', '/api/skill-catalog/install', { ref: 'example-org/toolkit', pack: true }, member)).status).toBe(
+      403,
+    )
+    const inst = await t.req<Api.SkillDetail>('POST', '/api/skill-catalog/install', { ref: 'example-org/toolkit', pack: true })
+    expect(inst.status).toBe(201)
+    expect(inst.body.skill.data.pack).toMatchObject({ dir: 'skills/eval-writer' })
+    expect(inst.body.path).toBe('/skills/toolkit/skills/eval-writer')
+    // The tree follows the records by itself (it watches them); the reconcile job only catches up.
+    await until(async () => (await s.files.storage.stat('skills', '/toolkit/templates/eval-spec.md')) !== null)
+    await reconcileSkillTree(s)
+    const employee = (await s.directory.employees.byHandle('meatless'))!
+    const fs = s.files.forEmployee(employee.id)
+    expect((await fs.read('/skills/toolkit/templates/eval-spec.md')).content).toBe('# Eval spec\n')
+    await expect(fs.write('/skills/toolkit/templates/eval-spec.md', 'x')).rejects.toThrow(/read-only/)
+    // Switching it off on the Skills page takes its SKILL.md out of the tree.
+    await t.req('PATCH', `/api/skills/${inst.body.skill.id}`, { enabled: false })
+    await reconcileSkillTree(s)
+    await expect(fs.read('/skills/toolkit/skills/eval-writer/SKILL.md')).rejects.toThrow()
+  })
+
+  it('an employee proposes a pack; approving installs every skill of it', async () => {
+    const { t, s, ana } = await setup()
+    const proposed = await tool(
+      s,
+      'skills.propose_install',
+      { skill: 'example-org/skills/skills', pack: true, reason: 'Both help.' },
+      ana.id,
+    )
+    expect(proposed.isError).toBeFalsy()
+    const pid = (proposed.output as { id: string; title: string }).id
+    expect((proposed.output as { title: string }).title).toBe('Install skill pack: skills')
+    const review = await t.req<Api.ProposalDetail>('GET', `/api/proposals/${pid}`)
+    expect(review.body.skill).toMatchObject({ pack: true, path: 'skills' })
+    expect(review.body.skill!.description).toMatch(/A pack of 2 skills/)
+    expect((await t.req<Api.ProposalDecision>('POST', `/api/proposals/${pid}/approve`, {})).status).toBe(200)
+    expect((await s.skills.list()).map((k) => k.data.name).sort()).toEqual(['lunch-order', 'release-notes'])
+    expect((await s.skills.listPacks()).map((p) => p.data.name)).toEqual(['skills'])
+    const again = await tool(s, 'skills.propose_install', { skill: 'example-org/skills/skills', pack: true, reason: 'x' }, ana.id)
+    expect(JSON.stringify(again.output)).toMatch(/installed here already/)
   })
 })
 

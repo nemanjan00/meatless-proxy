@@ -205,6 +205,16 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
       usedBy: [...byEmployee.values()].sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1)),
       updatedBy: last ? { type: last.actor.type, id: last.actor.id, name: actorName(last.actor) } : null,
       upstream: mockUpstream(k),
+      // As the server's skill tree names folders (a slug of the name; project skills under projects/<id>).
+      path:
+        k.data.enabled === false
+          ? null
+          : `/skills/${pid ? `projects/${pid}/` : ''}${
+              k.data.name
+                .toLowerCase()
+                .replace(/[^a-z0-9._-]+/g, '-')
+                .replace(/^[-.]+|[-.]+$/g, '') || 'skill'
+            }`,
     }
   }
   const skillDetail = (k: ApiRecord<SkillRecordData>): SkillDetail => {

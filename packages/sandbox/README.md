@@ -67,6 +67,9 @@ sandbox container per employee, with the employee's files at hand. Behind `code.
   (before and after) shows what the cell created, changed and deleted, which is written back to storage (deleting only
   what nobody changed meanwhile). Files over `maxFileBytes` (25 MB) are skipped with a note. Shares are root-owned,
   read-only copies under `/work/shared`, rebuilt when a grant or a shared file changes.
+- **The skill tree** (`files.skillsOwner` set, see `@mp/skills` "The skill tree"): at `/skills`, read-only. Mount mode adds
+  a read-only volume mount of `<volume>/skills`; copy mode copies the tree in root-owned and read-only (`0444`), again only
+  when its signature (paths, sizes, modification times) changed. A cell never runs a skill's scripts.
 - Every change is published through `files.notifyChanged` (`file.changed`), with the session as the actor.
 
 ## Tests
@@ -76,7 +79,7 @@ the pandas join also needs pandas): calls with signatures and docs, errors as `T
 earlier cell refused, forged tokens refused, kernels without tools unchanged. `test/sandbox.test.ts` with `fakeSandboxRuntime`: state across cells, the container spec, egress, node, timeouts, dead
 kernels, fresh kernels, concurrent cells of one session, isolation between sessions and employees, truncation, raw output,
 idle reaping, reset and session ends, dead and leftover containers, validation; copy mode (sync both ways, incremental
-copies, deletes on both sides, read-only shares, size limits, a file changed meanwhile) and mount mode (the mounts, direct
+copies, deletes on both sides, read-only shares, size limits, a file changed meanwhile, the skill tree copied read-only and refreshed) and mount mode (the skill tree's read-only mount, the mounts, direct
 writes, write and read-only shares, recreation when grants change, waiting for busy sessions). The real image is tested in
 `packages/server/test/sandbox-docker.test.ts` (`MP_DOCKER_TEST=1`), code mode included (a pandas join of a tool's rows
 into a file, and a Node cell).

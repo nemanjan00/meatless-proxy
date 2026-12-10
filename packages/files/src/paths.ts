@@ -3,6 +3,19 @@ import { ValidationError } from '@mp/core'
 /** Directory that lists what others shared with the reader. */
 export const SHARED_DIR = '/shared'
 
+/**
+ * Where employees read the skill tree (`@mp/skills` `SKILLS_TREE_DIR`): the same path in the fs tools, in code.run
+ * sandboxes and in environments. Read-only: skills change on the Skills page and through the skill manager.
+ */
+export const SKILLS_DIR = '/skills'
+/** The storage owner the skill tree is written under (`@mp/skills` `SKILLS_TREE_OWNER`). */
+export const SKILLS_OWNER = 'skills'
+/** Where an employee's own top-level `skills` directory (from before `/skills` was the skill tree) is moved to. */
+export const OWN_SKILLS_MOVED_TO = '/my-skills'
+/** Why `/skills` can't be written, for every tool that tries. */
+export const SKILLS_READ_ONLY =
+  "/skills is read-only: it holds the company's skills (skills.load names a skill's folder there). Skills change on the Skills page (or by proposing one with skills.propose_install), never with file tools; write your own files elsewhere."
+
 const MAX_PATH = 1024
 
 /**

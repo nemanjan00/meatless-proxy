@@ -85,7 +85,7 @@ access inside worktrees, default the local disk), `config.defaults.maxConcurrent
 | `chat.*` | post, reply, read, search, create_channel, add_member, remove_member, archive, invite |
 | `subscriptions.*` / `triggers.*` | subscribe, unsubscribe, list / list, create, update, disable |
 | `directory.*` / `procedures.run` | find_contact, get_contact (with `learned` and `pendingSuggestions`), update_contact (role, team, manager and bio notes an employee learned, with a source: fills empty fields, suggests changes to set ones, refuses every other field and AI contacts; idempotent; not in router contexts), find_project, get_project, projects_of (without `contactId`: which projects you work on), find_procedure, get_procedure / run |
-| `docs.*` / `memory.*` / `skills.*` / `fs.*` | list, read, search, write, write_chapter, backlinks / remember, recall, link, forget, verify / list, load / list, read, write (`expiresIn` under `/tmp`, which expires), move, delete, share |
+| `docs.*` / `memory.*` / `skills.*` / `fs.*` | list, read, search, write, write_chapter, backlinks / remember, recall, link, forget, verify / list, load (with `skillTree`: the skill's folder under `/skills`, its files, and a note on reading them and on scripts, per `skillScripts`) / list, read (`offset`/`limit` page text; binary files under `/skills` never inlined), write (`expiresIn` under `/tmp`, which expires), move, delete, share (all refused under the read-only `/skills`) |
 | `checklist.*` | show, add_item, check, request_review, record_review (reviewer sessions only) |
 | `git.*` | checkout (called again it never switches: a `ref` it can't apply gets a note pointing to `projects.read_file` and `env.up { repos }`), status (with a merge in progress and its conflicts, and a `behind` note when the base or the own remote branch moved: fetched at most every 5 minutes), diff, log, commit (`paths` for a partial commit; finishes a merge), push (refused during a merge; a rejected push points to `git.sync`), sync (fetch, merge the own remote branch then the base, never rebase; conflicts left in progress, `abort`), read_file, write_file, list_files |
 | `projects.*` | create_local: a project on a repository the harness hosts (docs/spec.md#local-projects), the employee a member (`deps.localProjects.create`, once per call). branches, read_file, list_files: a local repository at any ref without a checkout (`deps.localProjects.branches` / `readFile` / `tree`); on the default branch, an empty result names the branches waiting for review; git host projects point to `mcp.gitlab.*`. No tool merges |
@@ -277,7 +277,8 @@ Notes on behaviour:
   video and `steps.json` under `/captures/<date>-<name>/`, a failed step named
   with its screenshot. It is in `CODE_OWN_FILE_WRITES`. With `config.filesDir`
   (the server's `FILES_DIR`), every environment mounts the employee's own files
-  at `/files` (`FILES_MOUNT`). The session meta records what the Environments
+  at `/files` (`FILES_MOUNT`), and with the skill tree on (`files.skillsOwner`)
+  `<filesDir>/skills` read-only at `/skills` (`SKILLS_MOUNT`, meta `skills: true`). The session meta records what the Environments
   page shows (`image`, `profile`, `desktop`, `checkouts`, `services`), and the
   bus hears `env.changed` (up, down) and `env.exec.started` / `env.exec.finished`.
   Repositories: every one at `/repos/<name>` and one at `/workspace` (the
