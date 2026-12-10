@@ -1209,6 +1209,18 @@ button.kit-btn {
   max-height: calc(100vh - 190px);
   min-height: 240px;
 }
+/* A phone: no scroll box inside the page and no scrollbar. The sheet is as tall as its rows (the page scrolls) and
+   swipes sideways; touch screens draw it with this grid, not Univer (kit.js TOUCH_SKIPS). */
+@media (pointer: coarse) and (hover: none) {
+  .kit-sheet-wrap {
+    max-height: none;
+    min-height: 0;
+    scrollbar-width: none;
+  }
+  .kit-sheet-wrap::-webkit-scrollbar {
+    display: none;
+  }
+}
 .kit-sheet th,
 .kit-sheet td {
   border-right: 1px solid var(--border);
