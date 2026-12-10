@@ -93,7 +93,7 @@ import {
 import { appSecretResolver } from './apps/secrets.ts'
 import { appConfigSecrets, capturedForApp, isCapturedValue } from './apps/config.ts'
 import { gitAncestry, gitSourceReader } from './apps/source.ts'
-import { routerKeeps, routerToolset } from './provision.ts'
+import { routerAdds, routerToolset } from './provision.ts'
 import { ASSISTANT_EMPLOYEE_ID, ASSISTANT_ROLE, ASSISTANT_TOOL_PATTERN, ASSISTANT_TOOLSET } from './assistant/constants.ts'
 import { createWantsFallback } from './integrations/fallback.ts'
 import { Webhooks } from './webhooks/service.ts'
@@ -1323,7 +1323,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       configTools: () => services.mcpTools,
       reservedNames: () => Object.keys(services.integrations?.specs ?? {}),
       baseToolLists,
-      routerKeeps: (name) => routerKeeps(services.stdlib, name),
+      routerKeeps: (name) => routerAdds(services.stdlib, name),
       ...(config.PUBLIC_URL ? { publicUrl: config.PUBLIC_URL } : {}),
     })
     services.mcpServers = mcpServers

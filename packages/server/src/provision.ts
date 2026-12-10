@@ -80,6 +80,18 @@ export function routerKeeps(
   return stdlib.ROUTER_MCP_TOOLS.includes(name) || !stdlib.ROUTER_EXCLUDED_TOOLS.some((pattern) => globMatch(pattern, name))
 }
 
+/**
+ * Whether an MCP server connecting adds a tool to router contexts. Never in a process without the stdlib (the
+ * command-line jobs, `npm run apps:backup` among them): it can't tell what a router keeps. Live, the nightly backup
+ * wrote every tool of every server into the router, whose next run took them away again with a long note.
+ */
+export function routerAdds(
+  stdlib: Pick<StdlibModule, 'ROUTER_EXCLUDED_TOOLS' | 'ROUTER_MCP_TOOLS'> | null,
+  name: string,
+): boolean {
+  return !!stdlib && routerKeeps(stdlib, name)
+}
+
 /** Router contexts created before the router instructions existed get them as a committed system entry. */
 export async function ensureRouterInstructions(s: Services, routerSessionId: string, actor: Actor) {
   if (!s.stdlib) return

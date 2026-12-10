@@ -1242,7 +1242,9 @@ Names and scopes:
 - New tools reach sessions at their next run: the harness adds them to the
   router contexts and to the sessions that follow the employee's tools
   ([whitelist and blacklist](#whitelist-and-blacklist-per-employee)). The
-  employee's allow and deny lists still apply.
+  employee's allow and deny lists still apply. A router context gets only the
+  ones its routing toolset keeps, and none from a command-line job (an
+  `npm run` that loads no stdlib, such as the nightly apps backup).
 - Each server shows its **status**: `connected`, `connecting`, `needs_auth`
   (it needs a new sign-in, or its token was refused), `error` (with the
   message; it's tried again every minute) or `disabled`, with its tool count
