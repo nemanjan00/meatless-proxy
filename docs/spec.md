@@ -3707,12 +3707,18 @@ harness browses such repositories and installs from them.
   `SKILL.md`'s front matter) is kept for an hour; a refresh (admins) reads it
   again, and a `SKILL.md` whose blob didn't change isn't read again. A source
   that can't be read is reported with the reason; the others still list.
-- **Duplicates:** a repository that ships the same skill in several agents'
-  folders (`.claude/skills/x`, `.cursor/skills/x`, `.agents/skills/x`,
-  `.gemini/skills/x`, `.github/skills/x`…: the path without its agent folder
-  is the same) lists it once, preferring `.claude/`, then `.agents/`, then
+- **Duplicates:** a repository that ships the same skill in several places
+  lists it once: a folder directly under any skills directory is that skill
+  wherever the directory is (`.claude/skills/x`, `.cursor/skills/x`,
+  `plugin/skills/x`, `workspace/custom-skills/x`… are all `skills/x`; another
+  folder is its path without agent folders), as long as their `SKILL.md` files
+  are within a quarter of each other's size (a very different one under the
+  same name is another skill). It prefers `.claude/`, then `.agents/`, then
   the shortest path; the entry names the other copies (`duplicates`). A pack
   makes skills of the preferred copies only.
+- **Test fixtures** are not skills: a `SKILL.md` under a `test`, `tests`,
+  `__tests__`, `fixtures`, `__fixtures__`, `testdata`, `test-fixtures` or
+  `e2e` folder isn't listed, unless the source's path points inside one.
 - **Bounded, to fit real packs:** a file is at most 5 MiB
   (`SKILL_FILE_MAX_BYTES`), a skill or a pack 20 MiB (`SKILL_MAX_BYTES`) and
   2,000 files (`SKILL_MAX_FILES`), a `SKILL.md` 512 KiB, a source 200

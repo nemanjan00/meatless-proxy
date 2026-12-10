@@ -18,6 +18,7 @@ import {
   createSkillSources,
   createSkillTree,
   createSkills,
+  discoverSkills,
   fakeSkillSource,
   memorySkillBlobs,
   planSkillTree,
@@ -396,7 +397,11 @@ describe('duplicates and limits', () => {
 
   it('lists a skill shipped in several agents’ folders once: .claude, then .agents, then the shortest path', async () => {
     expect(skillKey('.claude/skills/review')).toBe('skills/review')
-    expect(skillKey('plugins/x/.cursor/skills/review')).toBe('plugins/x/skills/review')
+    expect(skillKey('plugins/x/.cursor/skills/review')).toBe('skills/review')
+    // Wherever a skills directory is: plugin and workspace copies are the same skill.
+    expect(skillKey('cursor-plugin/skills/review')).toBe('skills/review')
+    expect(skillKey('workspace/custom-skills/review')).toBe('skills/review')
+    expect(skillKey('modules/regulated')).toBe('modules/regulated')
     const out = collapseDuplicates([
       { dir: '.cursor/skills/review' },
       { dir: '.claude/skills/review' },
@@ -419,6 +424,23 @@ describe('duplicates and limits', () => {
       '/agents/.claude/skills/review/SKILL.md',
       '/agents/skills/plan/SKILL.md',
     ])
+  })
+
+  it('lists one skill shipped in many places once (live: 27 copies), leaves out test fixtures, keeps a different skill of the same name', () => {
+    const md = (path: string, size: number) => ({ type: 'blob', mode: '100644', path, sha: path, size }) as never
+    const places = ['.claude', '.cursor', '.gemini', '.pi', '.vibe', 'plugin', 'cursor-plugin', 'workspace/custom']
+    const entries = [
+      ...places.map((p, i) => md(`${p}${p.startsWith('workspace') ? '-skills' : '/skills'}/polish/SKILL.md`, 12_600 + i * 60)),
+      md('tests/oracle/ws/.claude/skills/audit/SKILL.md', 900),
+      md('tests/oracle/ws/.claude/skills/polish/SKILL.md', 12_700),
+      // Another skill under the same folder name, a very different SKILL.md: not a copy.
+      md('team/skills/polish/SKILL.md', 2_000),
+    ]
+    const found = collapseDuplicates(discoverSkills({ sha: 'root', entries, truncated: false } as never))
+    expect(found.map((f) => f.dir)).toEqual(['.claude/skills/polish', 'team/skills/polish'])
+    expect(found[0]!.duplicates).toHaveLength(places.length - 1)
+    // A source that points inside a tests folder still lists its skills.
+    expect(discoverSkills({ sha: 'root', entries, truncated: false } as never, 'tests/oracle').length).toBe(2)
   })
 
   it('fits real packs: about 5 MB per file, 20 MB and 2,000 files per skill or pack', async () => {

@@ -307,7 +307,14 @@ interface Found {
   duplicates?: string[]
 }
 
-/** The folders under `base` that hold a `SKILL.md` (not a symlink). */
+/** Folders whose skills are a repository's test fixtures, not skills to install (unless the source points inside one). */
+const TEST_DIRS = ['test', 'tests', '__tests__', 'fixtures', '__fixtures__', 'testdata', 'test-fixtures', 'e2e']
+const inTests = (dir: string, base: string) => {
+  const rest = base && (dir === base || dir.startsWith(`${base}/`)) ? dir.slice(base.length) : dir
+  return rest.split('/').some((seg) => TEST_DIRS.includes(seg.toLowerCase()))
+}
+
+/** The folders under `base` that hold a `SKILL.md` (not a symlink), test fixtures left out. */
 export function discoverSkills(tree: SourceTree, base = ''): Found[] {
   const dirs = new Map(tree.entries.filter((e) => e.type === 'tree').map((e) => [e.path, e.sha]))
   return tree.entries
@@ -322,17 +329,29 @@ export function discoverSkills(tree: SourceTree, base = ''): Found[] {
       const dir = dirOf(e.path)
       return { dir, skillMd: e, treeSha: dir === '' ? tree.sha : (dirs.get(dir) ?? e.sha) }
     })
+    .filter((f) => !inTests(f.dir, base))
     .sort((a, b) => a.dir.localeCompare(b.dir))
 }
 
 const isAgentDir = (seg: string) => AGENT_DIRS.includes(seg) || (seg.startsWith('.') && seg.length > 1)
 
-/** A skill folder without its agent folder: `.claude/skills/x` and `.cursor/skills/x` are both `skills/x`. */
+/**
+ * What makes two folders the same skill: a folder under a skills directory is that skill wherever the directory is
+ * (`.claude/skills/x`, `.cursor/skills/x`, `plugin/skills/x`, `workspace/custom-skills/x` are all `skills/x`: live, a
+ * repository shipped one skill in 27 such places); any other folder, its path without agent folders.
+ */
 export function skillKey(dir: string): string {
   const segs = dir.split('/')
+  const parent = segs.at(-2)?.toLowerCase()
+  if (segs.length >= 2 && parent && (parent === 'skills' || parent.endsWith('-skills') || parent.endsWith('_skills')))
+    return `skills/${segs.at(-1)}`
   const i = segs.findIndex(isAgentDir)
   return i < 0 ? dir : [...segs.slice(0, i), ...segs.slice(i + 1)].join('/')
 }
+
+/** Copies differ a little per agent; a SKILL.md of very different size under the same name is another skill. */
+const SAME_SIZE = 0.25
+const similar = (a?: number, b?: number) => a === undefined || b === undefined || Math.abs(a - b) <= SAME_SIZE * Math.max(a, b)
 
 const preference = (dir: string): [number, number, string] => {
   const segs = dir.split('/')
@@ -343,18 +362,24 @@ const preference = (dir: string): [number, number, string] => {
  * One entry per skill when a repository ships it in several agents' folders (`.claude/skills/x`, `.cursor/skills/x`,
  * `.agents/skills/x`…): `.claude/` wins, then `.agents/`, then the shortest path. The others are its `duplicates`.
  */
-export function collapseDuplicates<T extends { dir: string }>(found: T[]): (T & { duplicates?: string[] })[] {
+export function collapseDuplicates<T extends { dir: string; skillMd?: { size?: number } }>(
+  found: T[],
+): (T & { duplicates?: string[] })[] {
   const groups = new Map<string, T[]>()
   for (const f of found) groups.set(skillKey(f.dir), [...(groups.get(skillKey(f.dir)) ?? []), f])
   const out: (T & { duplicates?: string[] })[] = []
   for (const g of groups.values()) {
-    const sorted = [...g].sort((a, b) => {
+    let left = [...g].sort((a, b) => {
       const x = preference(a.dir)
       const y = preference(b.dir)
       return x[0] - y[0] || x[1] - y[1] || x[2].localeCompare(y[2])
     })
-    const [keep, ...rest] = sorted
-    out.push(rest.length ? { ...keep!, duplicates: rest.map((r) => r.dir) } : keep!)
+    while (left.length) {
+      const [keep, ...rest] = left
+      const same = rest.filter((r) => similar(keep!.skillMd?.size, r.skillMd?.size))
+      left = rest.filter((r) => !same.includes(r))
+      out.push(same.length ? { ...keep!, duplicates: same.map((r) => r.dir) } : keep!)
+    }
   }
   return out.sort((a, b) => a.dir.localeCompare(b.dir))
 }
