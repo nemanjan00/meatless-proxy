@@ -92,9 +92,11 @@ const LAUNCH = `d=$1; first=$2; max=$3; reset=$4; maxlog=$5; shift 5
 mkdir -p "$d" || exit 1
 ${COMMON}
 if [ -f "$d/pids" ]; then
+  # The group as "-<pgid>" with no "--" before it: dash's kill takes no "--", so the group kill failed there and only
+  # the supervisor stopped, leaving its command running (images whose sh is dash: Debian, Ubuntu).
   while read -r p; do
     [ -n "$p" ] || continue
-    kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null
+    kill -TERM "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null
   done < "$d/pids"
 fi
 : > "$d/pids"
@@ -129,7 +131,7 @@ for c in "$@"; do
     echo "$p" >> "$d/pids.next"
     echo "alive $i"
   else
-    if [ -n "$p" ]; then kill -TERM -- "-$p" 2>/dev/null; fi
+    if [ -n "$p" ]; then kill -TERM "-$p" 2>/dev/null; fi
     echo "[mp-start] $(date -u +%Y-%m-%dT%H:%M:%SZ) its supervisor was not running: starting it again" >> "$d/$i.log"
     spawn "$i"
     echo $! >> "$d/pids.next"

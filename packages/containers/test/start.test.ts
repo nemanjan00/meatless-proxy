@@ -80,6 +80,15 @@ describe('start commands', () => {
     expect(logs.stdout).toContain("run's output")
   }, 15_000)
 
+  it('stops process groups the way every sh can: dash’s kill takes no "--"', () => {
+    // Live in CI (Ubuntu, sh is dash): "kill -TERM -- -<pgid>" failed, and a stopped command kept running.
+    for (const argv of [startArgv(['true']), reviveArgv(['true'])]) {
+      const script = argv.join(' ')
+      expect(script).toMatch(/kill -TERM "-\$p"/)
+      expect(script).not.toMatch(/kill -[A-Z]+ -- /)
+    }
+  })
+
   it('a new launch stops the commands an earlier one started; an empty one stops them all', async () => {
     const d = tmp()
     const marks = join(d, 'ticks')

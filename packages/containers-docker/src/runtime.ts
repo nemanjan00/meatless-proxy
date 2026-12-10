@@ -1082,7 +1082,7 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
           const p = await Promise.race([pid, new Promise<null>((r) => setTimeout(() => r(null), KILL_WAIT_MS))])
           if (p)
             await runtime
-              .exec(envId, ['sh', '-c', 'kill -KILL -- "-$1" 2>/dev/null; kill -KILL "$1" 2>/dev/null; true', 'sh', String(p)], {
+              .exec(envId, ['sh', '-c', 'kill -KILL "-$1" 2>/dev/null; kill -KILL "$1" 2>/dev/null; true', 'sh', String(p)], {
                 timeoutMs: KILL_WAIT_MS,
               })
               .catch((e) => log.warn('could not kill a process', { env: envId, err: errorMessage(e) }))
@@ -1190,7 +1190,7 @@ export function dockerRuntime(opts: DockerRuntimeOptions = {}): ContainerRuntime
           const p = await Promise.race([pid, new Promise<null>((r) => setTimeout(() => r(null), KILL_WAIT_MS))])
           if (p)
             await runtime
-              .exec(envId, ['sh', '-c', 'kill -HUP -- "-$1" 2>/dev/null; kill -KILL "$1" 2>/dev/null; true', 'sh', String(p)], {
+              .exec(envId, ['sh', '-c', 'kill -HUP "-$1" 2>/dev/null; kill -KILL "$1" 2>/dev/null; true', 'sh', String(p)], {
                 timeoutMs: KILL_WAIT_MS,
               })
               .catch((e) => log.warn('could not kill a terminal', { env: envId, err: errorMessage(e) }))
