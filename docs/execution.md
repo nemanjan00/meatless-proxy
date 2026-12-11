@@ -162,7 +162,9 @@ and tags combine as described below:
    pushes, pipelines and jobs never (the session that pushed follows its
    branch and merge request by subscription), merge requests and issues only
    when assigned to it or asking its review, comments only when they mention
-   its GitLab username or GitHub login, and never its own actions. Live, nearly every
+   its GitLab username or GitHub login or are on a merge request, pull request or issue it
+   commented on (a person's follow-up needn't tag it again, also after the merge,
+   when its subscriptions are gone), and never its own actions. Live, nearly every
    unclaimed GitLab event ended in "nothing to route", each a full router
    call. Nor for Linear events that aren't about it: only an issue assigned
    to it, a new comment that mentions it, or a new comment on an issue

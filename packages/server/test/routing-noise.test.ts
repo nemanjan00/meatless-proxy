@@ -118,6 +118,15 @@ describe('GitLab events nobody claimed', () => {
     ])
     // Its own actions don't come back to it.
     expect(await plan(gitlab('comment.created', { actor: 'billing-bot', body: '@billing-bot note to self' }))).toEqual([])
+    // A person's untagged follow-up on a merge request it commented on (even after the merge, when the
+    // subscriptions are gone) reaches it; one on another merge request doesn't.
+    const on = (mr: string, actor: string, body: string) => ({
+      ...gitlab('comment.created', { actor, body }),
+      subject: { system: 'gitlab', id: mr },
+    })
+    await s.events.ingest(on('acme/web!77', 'billing-bot', 'Fixed in the last commit.'))
+    expect(await plan(on('acme/web!77', 'ana', 'and the structural diff?'))).toEqual([[router, 'fallback', true]])
+    expect(await plan(on('acme/web!78', 'ana', 'and the structural diff?'))).toEqual([])
     // A trigger still takes any of them (triggers run before the fallback).
     await s.events.triggers.create({
       name: 'failed pipelines',
@@ -135,6 +144,8 @@ describe('GitLab events nobody claimed', () => {
     expect(gitlabWantsRouter({ type: 'merge_request.updated', payload: {} }, undefined)).toBe(true)
     expect(gitlabWantsRouter({ type: 'issue.opened', payload: { assignees: ['bot'] } }, 'bot')).toBe(true)
     expect(gitlabWantsRouter({ type: 'comment.created', payload: { body: '@bot hi', system: true } }, 'bot')).toBe(false)
+    expect(gitlabWantsRouter({ type: 'comment.created', payload: { body: 'thanks', actor: 'ana' } }, 'bot', true)).toBe(true)
+    expect(gitlabWantsRouter({ type: 'comment.created', payload: { body: 'note', actor: 'bot' } }, 'bot', true)).toBe(false)
     expect(mentionsUser('ping @bot.', 'bot')).toBe(true)
     expect(mentionsUser('ping @bot-two', 'bot')).toBe(false)
     expect(mentionsUser('mail me at x@bot.example', 'bot')).toBe(false)

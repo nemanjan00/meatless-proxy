@@ -20,17 +20,22 @@ export function mentionsUser(text: unknown, name: string): boolean {
  * Whether a GitLab event nobody claimed (no subscription, trigger or tag took it) is worth a router run
  * of the employee with GitLab username `username`. Live, nearly every unclaimed push, pipeline, job and
  * merge request update ended in "nothing to route", each a full model call. Worth it: a merge request
- * or issue assigned to it or asking its review, a comment that mentions it. Never its own actions, nor
+ * or issue assigned to it or asking its review, a comment that mentions it, or a new comment on one it commented
+ * on (`iCommented`: a person's follow-up there needn't tag it again). Never its own actions, nor
  * builds and pushes. Without a username (GitLab not set up for it) only builds and pushes are dropped.
  * A trigger still gets any of them to a session: triggers run before the fallback.
  */
-export function gitlabWantsRouter(event: Pick<MpEvent['data'], 'type' | 'payload'>, username: string | undefined): boolean {
+export function gitlabWantsRouter(
+  event: Pick<MpEvent['data'], 'type' | 'payload'>,
+  username: string | undefined,
+  iCommented = false,
+): boolean {
   if (GITLAB_BUILD_NOISE.test(event.type)) return false
   const name = lower(username)
   if (!name) return true
   const p = (event.payload ?? {}) as Record<string, unknown>
   if (lower(p.actor) === name) return false
-  if (event.type === 'comment.created') return p.system !== true && mentionsUser(p.body, name)
+  if (event.type === 'comment.created') return p.system !== true && (mentionsUser(p.body, name) || iCommented)
   if (/^(merge_request|pull_request|issue)\./.test(event.type))
     return (
       listed(p.assignees, name) ||
@@ -99,14 +104,33 @@ export interface FallbackContext {
  * without a rule always is. A new integration with noisy events adds its rule here.
  */
 export const FALLBACK_RULES: Record<string, (event: MpEvent, ctx: FallbackContext) => Promise<boolean> | boolean> = {
-  'integration:gitlab': (event, ctx) => gitlabWantsRouter(event.data, ctx.handle('gitlab')),
-  'integration:github': (event, ctx) => githubWantsRouter(event.data, ctx.handle('github')),
+  'integration:gitlab': async (event, ctx) =>
+    gitlabWantsRouter(event.data, ctx.handle('gitlab'), await commentedOn(ctx.records, event, ctx.handle('gitlab'))),
+  'integration:github': async (event, ctx) =>
+    githubWantsRouter(event.data, ctx.handle('github'), await commentedOn(ctx.records, event, ctx.handle('github'))),
   // Deploy on push (src/apps/autodeploy.ts): a failure reaches the maintainer it runs as; a success only sessions that follow the app.
   apps: (event) => event.data.type === 'app.deploy_failed',
   'integration:linear': async (event, ctx) => {
     const me = { id: ctx.handle('linear'), names: ctx.names }
     return linearWantsRouter(event.data, me, await linearIssueSeen(ctx.records, event, me.id), !!ctx.handle('slack'))
   },
+}
+
+/**
+ * Whether the employee (`username` on the code host) commented on the merge request, pull request or issue a
+ * new comment is on, from the stored events. Live, a person's untagged follow-up on a merged merge request (its
+ * subscriptions end at the merge) reached nobody, though the employee had commented there four times.
+ */
+async function commentedOn(records: Records, event: MpEvent, username: string | undefined): Promise<boolean> {
+  const name = lower(username)
+  const subject = event.data.subject?.id
+  if (!name || !subject || event.data.type !== 'comment.created') return false
+  const past = await records.query<MpEvent['data']>('event', {
+    where: { source: event.data.source, type: 'comment.created', 'subject.id': subject },
+    orderBy: { field: 'receivedAt', dir: 'desc' },
+    limit: 200,
+  })
+  return past.items.some((e) => e.id !== event.id && lower((e.data.payload as { actor?: unknown } | undefined)?.actor) === name)
 }
 
 /** What the stored Linear events of the issue say: its latest assignee, whether the employee commented on it. */
