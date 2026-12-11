@@ -3,8 +3,10 @@ import { isValidBranchName } from './types.ts'
 /**
  * Branch names per project (docs/spec.md#branches): a pattern with the placeholders `{employee}` (the employee's key)
  * and `{slug}` (the session's slug). Ownership has to stay provable from the name alone, so a pattern must name the
- * employee, before the slug, followed by a character an employee key never has (`/`, `_` or `.`): employee keys are
- * slugs (`[a-z0-9-]`), so the employee in a branch name is never ambiguous, whatever else the pattern says.
+ * employee, before the slug, followed by `/`, `_` or `.` (a character an employee key never has: keys are slugs,
+ * `[a-z0-9-]`) or by `-`. After `-` the name alone can't tell `ana-bo-fix` of `ana` from `bo-fix` of `ana-bo`, so
+ * ownership then goes to the longest employee key that matches (`branchOwnedBy` with the other keys): some CI
+ * builds hostnames from branch names, where `/`, `_` and `.` all break.
  */
 
 /** The default: `mp/<employee>/<slug>`. */
@@ -45,8 +47,8 @@ export function invalidBranchPattern(pattern: unknown): string | null {
   const ei = ps.indexOf('{employee}')
   if (ei > ps.indexOf('{slug}')) return 'branchPattern must have {employee} before {slug}'
   const next = ps[ei + 1]!.charAt(0)
-  if (!next || KEY_CHARS.test(next))
-    return 'branchPattern must follow {employee} with /, _ or . (a character no employee name has), so whose a branch is stays clear'
+  if (!next || (next !== '-' && KEY_CHARS.test(next)))
+    return 'branchPattern must follow {employee} with /, _, . or -, so whose a branch is stays clear'
   for (const [e, s] of SAMPLES) {
     const name = fill(pattern, e, s)
     if (!isValidBranchName(name)) return `branchPattern doesn't make a valid git branch name (e.g. ${JSON.stringify(name)})`
@@ -70,18 +72,32 @@ export function branchFromPattern(pattern: string, employee: string, slug: strin
 
 const escapeRe = (s: string) => s.replace(/[.+?^${}()|[\]\\/-]/g, '\\$&')
 
-/**
- * Whether a branch is one of the employee's own under a pattern: the pattern's text, the employee's key exactly,
- * and any slug. Never true for an invalid pattern.
- */
-export function branchOwnedBy(pattern: string, employee: string, branch: string): boolean {
-  if (invalidBranchPattern(pattern) || !employee || !/^[a-z0-9-]+$/.test(employee)) return false
-  const name = branch.replace(/^refs\/heads\//, '')
-  if (!isValidBranchName(name)) return false
+/** Whether a pattern follows `{employee}` with `-`, so a longer employee key can match the same branch. */
+export function branchPatternNeedsKeys(pattern: string): boolean {
+  const ps = parts(pattern)
+  return ps[ps.indexOf('{employee}') + 1]?.charAt(0) === '-'
+}
+
+const matches = (pattern: string, employee: string, name: string) => {
   const re = parts(pattern)
     .map((p) => (p === '{employee}' ? escapeRe(employee) : p === '{slug}' ? SLUG_RE : escapeRe(p)))
     .join('')
   return new RegExp(`^${re}$`).test(name)
+}
+
+/**
+ * Whether a branch is one of the employee's own under a pattern: the pattern's text, the employee's key exactly,
+ * and any slug. Never true for an invalid pattern. A pattern with `-` after `{employee}` needs `otherKeys` (every
+ * other employee's key): the branch is the employee's only when no longer key that starts with its own matches it
+ * too, and without them it is no one's.
+ */
+export function branchOwnedBy(pattern: string, employee: string, branch: string, otherKeys?: readonly string[]): boolean {
+  if (invalidBranchPattern(pattern) || !employee || !/^[a-z0-9-]+$/.test(employee)) return false
+  const name = branch.replace(/^refs\/heads\//, '')
+  if (!isValidBranchName(name) || !matches(pattern, employee, name)) return false
+  if (!branchPatternNeedsKeys(pattern)) return true
+  if (!otherKeys) return false
+  return !otherKeys.some((k) => k !== employee && k.startsWith(`${employee}-`) && matches(pattern, k, name))
 }
 
 /** The push-policy glob for an employee's own branches under a pattern (`mp/ana/**`), for the git layer's own check. */

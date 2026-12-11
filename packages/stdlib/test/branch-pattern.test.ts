@@ -12,7 +12,8 @@ describe('branch names per project', () => {
     expect(branchFor(prefixed, 'x')).toBe('bots/ana/x')
     expect(branchFor(prefixed, 'x', { data: { branchPattern: 'ai_{employee}_{slug}' } })).toBe('ai_ana_x')
     // An invalid stored pattern is never used: the default keeps ownership provable.
-    expect(branchFor(ana, 'x', { data: { branchPattern: 'mp-{employee}-{slug}' } })).toBe('mp/ana/x')
+    expect(branchFor(ana, 'x', { data: { branchPattern: 'mp/{slug}' } })).toBe('mp/ana/x')
+    expect(branchFor(ana, 'eng-1-fix', { data: { branchPattern: 'feature/{employee}-{slug}' } })).toBe('feature/ana-eng-1-fix')
   })
 
   it('ownsBranch: own checkouts, then the pattern, never another employee', () => {
@@ -48,6 +49,20 @@ describe('branch names per project', () => {
       await expect(t.call('git.push', { branch: b }), b).rejects.toThrow(/not allowed/)
     await expect(t.call('git.push', { branch: 'mp-billing-bot_x:main' })).rejects.toThrow(/not a valid branch/)
     expect(t.git.pushes).toEqual([])
+  })
+
+  it("with a dash after the employee, pushes its own branches and never a longer-named employee's", async () => {
+    const t = await stack()
+    await t.directory.projects.update(t.project.id, { branchPattern: 'feature/{employee}-{slug}' })
+    await t.directory.employees.create({ name: 'Billing Bot 2' })
+    const w = await t.out('git.checkout', { projectId: t.project.id })
+    expect(w.branch).toBe(`feature/billing-bot-${t.session.data.slug}`)
+    await t.out('git.write_file', { path: 'a.txt', content: 'a' })
+    await t.out('git.commit', { message: 'Add a' })
+    expect(await t.out('git.push', {})).toMatchObject({ pushed: w.branch })
+    // billing-bot-2's branch matches billing-bot's pattern too, but is the longer key's.
+    await expect(t.call('git.push', { branch: 'feature/billing-bot-2-fix' })).rejects.toThrow(/not allowed/)
+    await expect(t.call('git.push', { branch: 'feature/eng-12-fix' })).rejects.toThrow(/not allowed/)
   })
 
   it('a pattern that names a protected branch still never pushes it', async () => {

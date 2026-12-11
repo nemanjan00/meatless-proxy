@@ -34,9 +34,8 @@ describe('branch patterns', () => {
       ['mp/{employee}', /\{slug\} exactly once/],
       ['{employee}/{employee}/{slug}', /exactly once/],
       ['{slug}/{employee}/x', /before \{slug\}/],
-      // A dash after the employee: `mp-ana-b-x` could be ana's or ana-b's.
-      ['mp-{employee}-{slug}', /follow \{employee\}/],
       ['mp/{employee}{slug}', /follow \{employee\}/],
+      ['mp/{employee}x{slug}', /follow \{employee\}/],
       ['mp/{user}/{employee}/{slug}', /only the placeholders/],
       ['mp {employee}/{slug}', /only letters/],
       ['mp:{employee}/{slug}', /only letters/],
@@ -52,7 +51,7 @@ describe('branch patterns', () => {
 
   it('falls back to the default for a missing or invalid pattern', () => {
     expect(effectiveBranchPattern(undefined)).toBe(DEFAULT_BRANCH_PATTERN)
-    expect(effectiveBranchPattern('mp-{employee}-{slug}')).toBe(DEFAULT_BRANCH_PATTERN)
+    expect(effectiveBranchPattern('mp/{slug}')).toBe(DEFAULT_BRANCH_PATTERN)
     expect(effectiveBranchPattern(DOCKER_SAFE_BRANCH_PATTERN)).toBe(DOCKER_SAFE_BRANCH_PATTERN)
   })
 
@@ -71,9 +70,26 @@ describe('branch patterns', () => {
     expect(branchOwnedBy(DEFAULT_BRANCH_PATTERN, 'ana', 'mp/ana/fix-login')).toBe(true)
     expect(branchOwnedBy(DEFAULT_BRANCH_PATTERN, 'ana', 'mp/bo/fix-login')).toBe(false)
     // Never for an invalid pattern or a key that isn't a slug.
-    expect(branchOwnedBy('mp-{employee}-{slug}', 'ana', 'mp-ana-x')).toBe(false)
+    expect(branchOwnedBy('mp/{slug}', 'ana', 'mp/x')).toBe(false)
     expect(branchOwnedBy(DEFAULT_BRANCH_PATTERN, 'a.*', 'mp/a.*/x')).toBe(false)
     expect(branchOwnedBy(DEFAULT_BRANCH_PATTERN, '', 'mp//x')).toBe(false)
+  })
+
+  it('takes a dash after the employee, and gives such a branch to the longest key that matches', () => {
+    // Some CI makes a hostname from the branch: feature/ana-fix-login becomes ana-fix-login.example.dev.
+    const p = 'feature/{employee}-{slug}'
+    expect(invalidBranchPattern(p)).toBeNull()
+    expect(branchFromPattern(p, 'ana', 'eng-12-fix-login')).toBe('feature/ana-eng-12-fix-login')
+    const keys = ['ana', 'ana-b', 'bo']
+    expect(branchOwnedBy(p, 'ana', 'feature/ana-eng-12-fix', keys)).toBe(true)
+    // ana-b's branch is never ana's, though ana's key matches it too.
+    expect(branchOwnedBy(p, 'ana', 'feature/ana-b-fix', keys)).toBe(false)
+    expect(branchOwnedBy(p, 'ana-b', 'feature/ana-b-fix', keys)).toBe(true)
+    expect(branchOwnedBy(p, 'bo', 'feature/ana-fix', keys)).toBe(false)
+    // Without the other keys, whose it is can't be proven: no one's.
+    expect(branchOwnedBy(p, 'ana', 'feature/ana-eng-12-fix')).toBe(false)
+    // Patterns without a dash don't need them.
+    expect(branchOwnedBy(DEFAULT_BRANCH_PATTERN, 'ana', 'mp/ana/x')).toBe(true)
   })
 
   it('the glob for the git layer still refuses protected branches and others', () => {

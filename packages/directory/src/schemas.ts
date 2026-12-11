@@ -337,7 +337,7 @@ export const projectSchema: KindSchema = {
       name: 'branchPattern',
       type: 'string',
       description:
-        "How employees name their branches in its repositories: {employee} and {slug} (the session's), e.g. mp-{employee}_{slug} for CI that tags docker images with the branch. {employee} comes first, followed by /, _ or .; unset: mp/{employee}/{slug}.",
+        "How employees name their branches in its repositories: {employee} and {slug} (the session's), e.g. mp-{employee}_{slug} for CI that tags docker images with the branch. {employee} comes first, followed by /, _, . or - (feature/{employee}-{slug} for CI that makes hostnames from branches); unset: mp/{employee}/{slug}.",
     },
     {
       name: 'envProfile',

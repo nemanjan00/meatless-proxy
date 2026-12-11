@@ -24,7 +24,7 @@ export const branchExample = (pattern: string) =>
 
 /**
  * How employees name their branches in a project's repositories (docs/spec.md#branches). The server checks the
- * pattern: it must name the employee before the slug, followed by /, _ or ., so whose a branch is stays provable.
+ * pattern: it must name the employee before the slug, followed by /, _, . or -, so whose a branch is stays provable.
  */
 export function BranchPatternSection({
   project,

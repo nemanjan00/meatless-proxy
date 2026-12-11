@@ -17,7 +17,7 @@ describe("a project's branch pattern over the API", () => {
     const p = created.body as { id: string }
     expect((await t.a.services.directory.projects.require(p.id)).data.branchPattern).toBe('mp-{employee}_{slug}')
 
-    for (const bad of ['mp-{employee}-{slug}', 'mp/{slug}', 'mp/{employee}', 'main', 'mp/{employee}/{slug}.lock', 42]) {
+    for (const bad of ['mp/{employee}{slug}', 'mp/{slug}', 'mp/{employee}', 'main', 'mp/{employee}/{slug}.lock', 42]) {
       const r = await t.req('PATCH', `/api/records/project/${p.id}`, { data: { branchPattern: bad } })
       expect(r.status, String(bad)).toBe(422)
     }

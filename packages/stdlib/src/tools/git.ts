@@ -77,13 +77,23 @@ export function branchFor(employee: BranchEmployee, slug: string, project?: Bran
 export function ownsBranch(
   employee: BranchEmployee,
   branch: string,
-  o: { project?: BranchProject; checkouts?: string[] } = {},
+  o: { project?: BranchProject; checkouts?: string[]; employees?: BranchEmployee[] } = {},
 ): boolean {
   const name = branch.replace(/^refs\/heads\//, '')
   if (o.checkouts?.includes(name)) return true
   const prefix = prefixOf(employee)
   if (!o.project?.data.branchPattern && prefix) return name.startsWith(`${prefix}/`) && name.length > prefix.length + 1
-  return branchOwnedBy(effectiveBranchPattern(o.project?.data.branchPattern), branchKey(employee), name)
+  // A pattern with `-` after the employee (feature/{employee}-{slug}) needs the other employees' keys: a branch of
+  // ana-bo's is never ana's.
+  const others = o.employees?.map(branchKey)
+  return branchOwnedBy(effectiveBranchPattern(o.project?.data.branchPattern), branchKey(employee), name, others)
+}
+
+/** Every employee, for `ownsBranch` under a pattern that needs the other keys. */
+export async function branchEmployees(directory: {
+  employees: { list(q?: { limit?: number }): Promise<{ items: BranchEmployee[] }> }
+}): Promise<BranchEmployee[]> {
+  return (await directory.employees.list({ limit: 1000 })).items
 }
 
 /**
@@ -721,7 +731,7 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
       const emp = await kit.employee(ctx.employeeId)
       const project = await deps.directory.projects.get(w.projectId)
       const checkouts = worktreesOf(await deps.sessions.require(ctx.sessionId)).map((x) => x.branch)
-      if (!ownsBranch(emp, branch, { project, checkouts }))
+      if (!ownsBranch(emp, branch, { project, checkouts, employees: await branchEmployees(deps.directory) }))
         throw new DeniedError(
           `pushing to ${branch} is not allowed: it isn't one of your branches. You push only your own (${w.branch}, or another name the project's branch pattern gives you), never someone else's.`,
         )

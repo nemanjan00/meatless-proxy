@@ -14,6 +14,7 @@ import {
   branchFor,
   gitAuthFor,
   ownPushPolicy,
+  branchEmployees,
   ownsBranch,
   trailersFor,
 } from './git.ts'
@@ -235,7 +236,7 @@ export function registerImportFiles(kit: Kit, git: GitCache, wfs: WorktreeFs): v
     const branch = (empty ? undefined : asked) ?? branchFor(emp, `import-${folder}-${randomBytes(2).toString('hex')}`, project)
     // The hard limit first, whoever's the branch looks like; then only the employee's own branches.
     assertPushAllowed(branch, { protected: deps.config.pushPolicy.protected, allow: ['**'] })
-    if (!ownsBranch(emp, branch, { project }))
+    if (!ownsBranch(emp, branch, { project, employees: await branchEmployees(deps.directory) }))
       throw new DeniedError(
         `importing onto ${branch} is not allowed: it isn't one of your branches. Leave branch out for a new one of your own.`,
       )

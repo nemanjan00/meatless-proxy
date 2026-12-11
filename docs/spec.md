@@ -2293,10 +2293,14 @@ and can run it.
   both presets and an example; the records API refuses a pattern that:
   - doesn't have `{employee}` and `{slug}` exactly once each, `{employee}`
     first;
-  - doesn't follow `{employee}` with `/`, `_` or `.`. Employee keys are slugs
-    (`[a-z0-9-]`), so the employee in a branch name is never ambiguous: with
-    `mp-{employee}-{slug}`, `mp-ana-b-fix` could be Ana's or Ana B's, and the
-    push policy couldn't tell whose it is;
+  - doesn't follow `{employee}` with `/`, `_`, `.` or `-`. Employee keys are
+    slugs (`[a-z0-9-]`), so after `/`, `_` or `.` the employee in a branch name
+    is never ambiguous. After `-` it can be: with `feature/{employee}-{slug}`,
+    `feature/ana-b-fix` could be Ana's or Ana B's, so such a branch belongs to
+    the longest employee key that matches it (Ana B's), and `git.push` checks
+    it against every employee's key. Some CI makes a hostname from the branch
+    (`feature/ana-fix` becomes `ana-fix-app.example.dev`), where `/`, `_` and
+    `.` all break: that's what `-` is for;
   - has anything but letters, digits, `.`, `_`, `/` and `-`, or makes an
     invalid git ref.
   The pattern wins over an employee's own `git.branchPrefix`. A stored pattern
