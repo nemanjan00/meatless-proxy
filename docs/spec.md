@@ -5925,7 +5925,11 @@ How:
   same). A run that stops at its cap says so, and the next run starts with what
   it didn't reach (the batches waiting longest first; a batch cut by the cap
   takes the memories due first), so every memory is reviewed within a few
-  nights. A batch whose model call failed stays due. Each run's stats show the
+  nights. A batch whose model call failed stays due. A batch whose content the
+  model rejects (a 400, such as a safety refusal) is reviewed again in halves,
+  down to one memory; a memory rejected on its own gets only the checks that
+  need no model and counts as reviewed until it changes, so one flagged memory
+  doesn't keep its batch from review every night. Each run's stats show the
   coverage: memories reviewed since they last changed, of all current ones.
 - **Undo:** the run lists what it did on its own; **Undo** on the Housekeeping
   section restores an archived memory or puts back what a rewrite replaced

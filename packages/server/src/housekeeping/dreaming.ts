@@ -445,6 +445,65 @@ async function reviewBatch(s: Services, o: DreamingOptions, owner: DreamOwner, m
   return { findings: parseFindings(res.message.content ?? '', new Set(memories.map((m) => m.id))), tokens }
 }
 
+/** A model's rejection of a request's content (a 400 such as a safety refusal): sending it again gets the same answer. */
+function rejectsContent(err: unknown): boolean {
+  return isMpError(err, 'model_request') && err.details?.status === 400
+}
+
+/**
+ * Reviews a batch with the model. A batch whose content the model rejects is reviewed again in halves, down to
+ * one memory: one flagged memory would otherwise keep its whole batch from review every night. A memory rejected
+ * on its own counts as reviewed (until it changes), with its deterministic findings only. Any other failure loses
+ * the batch's model findings, not the run, and the batch stays due for the next run.
+ */
+async function reviewSplitting(
+  s: Services,
+  o: DreamingOptions,
+  owner: DreamOwner,
+  memories: Memory[],
+  stats: { modelCalls: number; tokens: number },
+): Promise<{ findings: DreamFinding[]; reviewed: boolean }> {
+  try {
+    const r = await reviewBatch(s, o, owner, memories)
+    stats.modelCalls++
+    stats.tokens += r.tokens
+    return { findings: r.findings, reviewed: true }
+  } catch (err) {
+    if (!rejectsContent(err)) {
+      s.logger.warn('dreaming: a review call failed', { owner: owner.id, err: errorMessage(err) })
+      return { findings: [], reviewed: false }
+    }
+    stats.modelCalls++
+    if (memories.length === 1) {
+      s.logger.warn('dreaming: the model would not review a memory', {
+        owner: owner.id,
+        memoryId: memories[0]!.id,
+        err: errorMessage(err),
+      })
+      return { findings: [], reviewed: true }
+    }
+    s.logger.info('dreaming: the model would not review a batch, reviewing it in halves', {
+      owner: owner.id,
+      size: memories.length,
+    })
+    const half = Math.ceil(memories.length / 2)
+    const parts = await Promise.all([memories.slice(0, half), memories.slice(half)].map((p) => reviewPart(s, o, owner, p, stats)))
+    return { findings: parts.flatMap((p) => p.findings), reviewed: parts.every((p) => p.reviewed) }
+  }
+}
+
+/** A half of a rejected batch: a single memory that needs no model (not a rule or preference) has nothing to compare. */
+function reviewPart(
+  s: Services,
+  o: DreamingOptions,
+  owner: DreamOwner,
+  memories: Memory[],
+  stats: { modelCalls: number; tokens: number },
+) {
+  const wantsModel = memories.length >= 2 || memories.some((m) => m.data.kind === 'feedback' || m.data.kind === 'preference')
+  return wantsModel ? reviewSplitting(s, o, owner, memories, stats) : Promise.resolve({ findings: [], reviewed: true })
+}
+
 /** Memory ids in an owner's pending cleanup proposals: left alone until an admin decides. */
 async function pendingCleanupIds(s: Services, ownerId: string): Promise<Set<string>> {
   const ids = new Set<string>()
@@ -738,17 +797,9 @@ export async function dream(
         await save({ cursor: { ...cursor, done: i }, stats, applied, edits: edits as unknown as Json })
         break
       }
-      try {
-        const r = await reviewBatch(s, o, owner, memories)
-        stats.modelCalls++
-        stats.tokens += r.tokens
-        findings.push(...r.findings)
-      } catch (err) {
-        // A failed call loses this batch's model findings, not the run: the deterministic ones still count, and
-        // the batch stays due for the next run.
-        reviewed = false
-        s.logger.warn('dreaming: a review call failed', { owner: owner.id, err: errorMessage(err) })
-      }
+      const r = await reviewSplitting(s, o, owner, memories, stats)
+      findings.push(...r.findings)
+      reviewed = r.reviewed
     }
     const origin = await originsOf(s, memories, origins)
     const people = new Map<string, boolean>()

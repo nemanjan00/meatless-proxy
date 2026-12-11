@@ -1,5 +1,6 @@
 import type * as Api from '@mp/api'
 import { SHARED_MEMORIES } from '@mp/api'
+import { MpError } from '@mp/core'
 import type { ModelRequest } from '@mp/model'
 import type { MemoryData } from '@mp/memory'
 import { EMPLOYEE_CHANGE, MEMORY_CLEANUP, PROPOSAL_KIND, type ProposalData } from '@mp/stdlib'
@@ -468,6 +469,28 @@ describe('dreaming: coverage across capped runs', () => {
     await tick()
     const second = (await hk.execute((await hk.runNow(bo.id, 'dreaming', admin.id)).run.id))!
     expect(second.data.stats.coverage).toEqual({ reviewed: 2, total: 2 })
+  })
+  it('reviews a batch the model rejects in halves, and sets aside one memory it rejects on its own', async () => {
+    const { t, hk, s, bo, remember, answer } = await setup()
+    const ids: string[] = []
+    for (const x of ['alpha', 'bravo', 'charlie', 'delta']) ids.push((await remember(`The ${x} report is due`)).id)
+    const flagged = ids[2]!
+    answer((seen) => {
+      if (seen.includes(flagged)) throw new MpError('model_request', 'model request failed: HTTP 400: refusal', { status: 400 })
+      return { findings: [] }
+    })
+    const admin = await s.directory.contacts.create({ name: 'Cy', kind: 'person', access: 'admin' })
+    const first = (await hk.execute((await hk.runNow(bo.id, 'dreaming', admin.id)).run.id))!
+    expect(first.data.state).toBe('done')
+    expect(first.data.stats.coverage).toEqual({ reviewed: 4, total: 4 })
+    // The others were reviewed together, the flagged one is not sent again.
+    const reviewed = t.model.calls.filter((c) => isDream(c as never)).map((c) => idsIn(c as never))
+    expect(reviewed.some((b) => b.length === 2 && !b.includes(flagged))).toBe(true)
+    await tick()
+    const before = t.model.calls.length
+    const second = (await hk.execute((await hk.runNow(bo.id, 'dreaming', admin.id)).run.id))!
+    expect(second.data.note).toMatch(/nothing to review/i)
+    expect(t.model.calls.length).toBe(before)
   })
 })
 
