@@ -71,6 +71,43 @@ export function checkArgs(schema: Record<string, unknown>, args: unknown): strin
   return issues
 }
 
+/**
+ * Arguments with obvious slips fixed: a top-level string where the schema wants no string, but a number
+ * (`"120"`), a boolean (`"true"`) or JSON (`"[1, 2]"`) of a type it wants. Live, a model sent
+ * `timeoutSeconds: "120"` and the call was refused. Anything else is left for `checkArgs` to report.
+ */
+export function coerceArgs(schema: Record<string, unknown>, args: unknown): unknown {
+  if (!TYPE_CHECKS.object!(args)) return args
+  const props = (schema.properties ?? {}) as Record<string, { type?: unknown }>
+  let out: Record<string, unknown> | undefined
+  for (const [k, v] of Object.entries(args as Record<string, unknown>)) {
+    const t = props[k]?.type
+    if (typeof v !== 'string' || t === undefined) continue
+    const types = (Array.isArray(t) ? t : [t]).filter((x): x is string => typeof x === 'string' && x in TYPE_CHECKS)
+    if (!types.length || types.includes('string')) continue
+    const fixed = coerced(v.trim(), types)
+    if (fixed === undefined) continue
+    out ??= { ...(args as Record<string, unknown>) }
+    out[k] = fixed
+  }
+  return out ?? args
+}
+
+const coerced = (v: string, types: string[]): unknown => {
+  if ((types.includes('number') || types.includes('integer')) && /^-?\d+(\.\d+)?$/.test(v)) {
+    const n = Number(v)
+    if (types.some((x) => TYPE_CHECKS[x]!(n))) return n
+  }
+  if (types.includes('boolean') && (v === 'true' || v === 'false')) return v === 'true'
+  if ((types.includes('array') || types.includes('object')) && /^[[{]/.test(v)) {
+    try {
+      const parsed = JSON.parse(v) as unknown
+      if (types.some((x) => TYPE_CHECKS[x]!(parsed))) return parsed
+    } catch {}
+  }
+  return undefined
+}
+
 /** Placeholder values of an example call: what a model that sent the wrong arguments should send. */
 const EXAMPLE_VALUES: Record<string, Json> = { string: '…', number: 0, integer: 0, boolean: true, array: [], object: {} }
 
@@ -154,6 +191,7 @@ export function createToolRegistry(): ToolRegistry {
     async execute(name, args, ctx): Promise<ToolResult> {
       const t = tools.get(name)
       if (!t) throw new NotFoundError('tool', name)
+      args = coerceArgs(t.def.parameters, args) as typeof args
       const issues = checkArgs(t.def.parameters, args)
       if (issues.length)
         return {

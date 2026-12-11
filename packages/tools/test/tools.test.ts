@@ -234,6 +234,36 @@ describe('execute', () => {
     expect(called).toBe(false)
   })
 
+  it('fixes a number, boolean or JSON sent as a string, and leaves string fields and the rest alone', async () => {
+    const seen: unknown[] = []
+    reg.register(
+      def('a.fix', {
+        parameters: {
+          type: 'object',
+          properties: {
+            n: { type: 'number' },
+            i: { type: 'integer' },
+            b: { type: 'boolean' },
+            l: { type: 'array' },
+            s: { type: 'string' },
+            ns: { type: ['number', 'string'] },
+          },
+        },
+      }),
+      async (args) => {
+        seen.push(args)
+        return { output: null }
+      },
+    )
+    const ok = await reg.execute('a.fix', { n: '120', i: ' 3 ', b: 'false', l: '["a", "b"]', s: '42', ns: '7' }, ctx())
+    expect(ok.isError).toBeUndefined()
+    expect(seen).toEqual([{ n: 120, i: 3, b: false, l: ['a', 'b'], s: '42', ns: '7' }])
+    for (const bad of [{ n: 'soon' }, { i: '2.5' }, { b: 'yes' }, { l: '{"a": 1}' }]) {
+      const res = await reg.execute('a.fix', bad, ctx())
+      expect(res.isError).toBe(true)
+    }
+  })
+
   it('turns handler errors into tool errors', async () => {
     reg.register(def('a.fail'), async () => {
       throw new Error('boom')
