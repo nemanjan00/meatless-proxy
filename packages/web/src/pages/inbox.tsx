@@ -24,6 +24,7 @@ import { timeAgo } from '@/lib/format.ts'
 import { useNotifications } from '@/lib/notifications.tsx'
 import { inboxHref } from '@/lib/notify.ts'
 import { cn } from '@/lib/utils.ts'
+import { NotifyOfferCard } from '@/components/notify-offer.tsx'
 
 const TYPE: Record<InboxItem['type'], { icon: typeof Inbox; label: string; color: string }> = {
   approval: { icon: Stamp, label: 'Approval', color: 'var(--blue)' },
@@ -75,6 +76,7 @@ export function InboxPage() {
         ) : null
       }
     >
+      <NotifyOfferCard />
       {list.error && !list.data ? (
         <ErrorState error={list.error} retry={list.reload} />
       ) : !list.data ? (

@@ -18,6 +18,7 @@ import { useEmployees } from '@/lib/employees.tsx'
 import { duration, formatCost, formatTokens, timeAgo } from '@/lib/format.ts'
 import { STATUS } from '@/lib/status.ts'
 import { cn } from '@/lib/utils.ts'
+import { NotifyOfferCard } from '@/components/notify-offer.tsx'
 
 const GROUPS: { state: RunState; title: string }[] = [
   { state: 'running', title: 'Running' },
@@ -322,6 +323,7 @@ export function NowPage() {
         </>
       }
     >
+      <NotifyOfferCard />
       {paused && (
         <div className="border-b bg-[var(--orange)]/10 px-6 py-2 text-[var(--orange)]">
           Kill switch on: every employee is paused. Runs stop at their next step boundary.

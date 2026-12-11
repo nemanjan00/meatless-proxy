@@ -6542,6 +6542,12 @@ items with every tab closed:
 The harness is a web of sessions, runs, events and links. The UI has to make
 it easy to see what is happening, and why:
 
+- **Offered where people land.** The Now and Inbox pages show a small card
+  that offers notifications on this device: **Turn on** where push works and
+  is off, and on iPhone and iPad in Safari (which pushes only to an app on the
+  Home Screen) **Add to Home Screen** with the three steps (Share, Add to Home
+  Screen, open it from there). Nothing once push is on, where the browser
+  blocks or can't push, or for two weeks after **Not now** (per device).
 - **Session trees.** Forks and loops drawn as an actual tree graph: each node
   is a session with its status, slug, employee and token use. You can zoom,
   collapse subtrees, and click through to any session.
