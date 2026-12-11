@@ -670,22 +670,39 @@ export function ChatPage() {
     [directory.data, me.data],
   )
 
-  const messages = useLoad((a) => (currentId ? a.channelMessages(currentId) : Promise.resolve([])), [currentId])
+  // Each channel's messages as last seen: switching back to a channel shows them at once while they refresh, instead
+  // of loading rows (or, for a moment, the previous channel's messages).
+  const seen = useRef(new Map<string, Message[]>())
+  const loaded = useLoad(
+    async (a) => ({ channelId: currentId, items: currentId ? await a.channelMessages(currentId) : [] }),
+    [currentId],
+  )
+  const fresh = loaded.data?.channelId === currentId ? loaded.data?.items : undefined
+  const shown = fresh ?? (currentId ? seen.current.get(currentId) : undefined)
+  useEffect(() => {
+    if (currentId && fresh) seen.current.set(currentId, fresh)
+  }, [currentId, fresh])
+  const { setData: setLoaded, reload: reloadMessages } = loaded
+  const setMessages = useCallback(
+    (f: (prev: Message[]) => Message[]) =>
+      setLoaded((prev) => (prev && prev.channelId === currentId ? { ...prev, items: f(prev.items) } : prev)),
+    [setLoaded, currentId],
+  )
   const end = useRef<HTMLDivElement>(null)
   useLive(currentId ? [`chat:${currentId}`] : [], (e) => {
     if (e.topic !== 'chat.message') return
     const m = e.payload.message
-    if (m.data.threadId === null) messages.setData((prev) => (prev ? upsertMessage(prev, m) : prev))
-    else messages.reload()
+    if (m.data.threadId === null) setMessages((prev) => upsertMessage(prev, m))
+    else reloadMessages()
   })
-  const onChange = useCallback((m: Message) => messages.setData((prev) => (prev ? upsertMessage(prev, m) : prev)), [messages])
+  const onChange = useCallback((m: Message) => setMessages((prev) => upsertMessage(prev, m)), [setMessages])
   const actions = useMessageActions(onChange)
   const activity = useChatActivity(currentId)
-  useMarkRead(currentId, messages.data?.length ?? 0, unread.reload)
+  useMarkRead(currentId, fresh?.length ?? 0, unread.reload)
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll on new messages, not to a highlighted one
   useEffect(() => {
     if (!highlight) end.current?.scrollIntoView?.({ block: 'end' })
-  }, [messages.data?.length])
+  }, [currentId, shown?.length])
 
   // `/` focuses search, like Slack and Linear.
   useEffect(() => {
@@ -872,12 +889,12 @@ export function ChatPage() {
                   </div>
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto py-3">
-                  {!messages.data ? (
+                  {!shown ? (
                     <LoadingRows />
-                  ) : messages.data.length === 0 ? (
+                  ) : shown.length === 0 ? (
                     <EmptyState text="No messages yet." />
                   ) : (
-                    messages.data.map((m) => (
+                    shown.map((m) => (
                       <MessageItem
                         key={m.id}
                         m={m}

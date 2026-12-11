@@ -392,12 +392,22 @@ export function AppSidebar({ onSearch }: { onSearch: () => void }) {
  * The page, and the assistant's sidebar on its right (docs/spec.md#the-dashboard-assistant): a resizable
  * panel on wide screens, a sheet on phones. The page stays mounted when the assistant opens or closes.
  */
+/**
+ * Sections whose page stays mounted while you move inside them: switching a chat channel or thread keeps the
+ * channel list, unread counts and directory instead of loading the whole page again (it flickered, empty badges
+ * and all). Elsewhere a new path is a fresh page.
+ */
+const STAYS_MOUNTED = ['/chat']
+
+/** The error boundary's key: a new one (a fresh page) for a new path, except inside a section that stays mounted. */
+export const pageKey = (pathname: string) => STAYS_MOUNTED.find((p) => pathname === p || pathname.startsWith(`${p}/`)) ?? pathname
+
 function ShellBody() {
   const { pathname } = useLocation()
   const mobile = useIsMobile()
   const assistant = useAssistant()!
   const page = (
-    <PageErrorBoundary key={pathname}>
+    <PageErrorBoundary key={pageKey(pathname)}>
       <Suspense fallback={<div className="h-11 border-b" aria-busy="true" />}>
         <Outlet />
       </Suspense>
