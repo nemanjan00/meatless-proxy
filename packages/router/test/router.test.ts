@@ -178,6 +178,14 @@ describe('router', () => {
     expect(await t.router.plan(other)).toEqual([])
     const reaction = await t.ingest({ source: 'integration:slack', type: 'reaction.added', employeeId: 'emp_b', text: ':eyes:' })
     expect(await t.router.plan(reaction)).toEqual([])
+    // A deleted message, even in a DM, asks nothing.
+    const deleted = await t.ingest({
+      source: 'integration:slack',
+      type: 'message.deleted',
+      employeeId: 'emp_b',
+      text: 'Slack DM: a message by U0TEST0001 was deleted',
+    })
+    expect(await t.router.plan(deleted)).toEqual([])
     // Channel chatter that mentions nobody ("lunch anyone?") is conversation, like plain chat.
     const chatter = await t.ingest({
       source: 'integration:slack',

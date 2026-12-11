@@ -54,7 +54,10 @@ Known differences from the in-memory store:
   (a subset, in any order), not exact array equality.
 - `text` search runs on Postgres' jsonb text form (`{"a": 1}`, with spaces), so
   a search that spans JSON punctuation can differ. Entry search with `allWords` is one `ilike` per word;
-  `excludeMeta` is the negation of the `meta` filter.
+  `excludeMeta` is the negation of the `meta` filter. A trigram index
+  (`pg_trgm`, created in `public` by `0002_entry_search_index.sql` when the
+  database user may) serves those `ilike`s; without the extension entry search
+  still works, scanning every blob.
 - Postgres can't store `\u0000` in jsonb. Such writes fail with `ValidationError`.
 - Object key order in `data` isn't kept (jsonb normalises it).
 

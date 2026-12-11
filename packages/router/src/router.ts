@@ -389,8 +389,12 @@ export function createRouter(opts: RouterOptions): Router {
     const payload = event.data.payload as { addressedToOthers?: unknown; plainConversation?: unknown } | undefined
     // A channel message that doesn't mention the employee (payload.plainConversation, e.g. Slack) is conversation
     // too, like plain chat: live, both employees' routers ran on a remark meant for nobody.
+    // Nor a deleted message: it asks nothing (live, a person deleting a DM cost a router call that found nothing in it).
     const notForFallback =
-      payload?.addressedToOthers === true || payload?.plainConversation === true || event.data.type.startsWith('reaction.')
+      payload?.addressedToOthers === true ||
+      payload?.plainConversation === true ||
+      event.data.type.startsWith('reaction.') ||
+      event.data.type === 'message.deleted'
     if (!claimed() && !followed() && !tags.authorSessionId && !plainChat && !notForFallback) {
       const fallback = await opts.routerSessionFor(event.data.employeeId)
       if (fallback && (!opts.wantsFallback || (await opts.wantsFallback(event, fallback))))
