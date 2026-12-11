@@ -587,10 +587,10 @@ export function createFiles({
     return out
   }
 
-  const sweepOwner = async (owner: string, now: number, actor: Actor): Promise<number> => {
+  /** Counts each delete in `tally` as it happens, so a sweep that fails later still reports what it deleted. */
+  const sweepOwner = async (owner: string, now: number, actor: Actor, tally: { deleted: number }): Promise<void> => {
     const top = await storage.stat(owner, TMP_DIR)
     const recs = await expiriesOf(owner)
-    let deleted = 0
     if (top?.type === 'dir') {
       for (const f of await storage.walk(owner, TMP_DIR)) {
         if (!isTmpPath(f.path) || now < expiryOf(f, recs.get(f.path))) continue
@@ -608,7 +608,7 @@ export function createFiles({
         }
         // Deleted, so it counts, whatever its bookkeeping below meets: another sweep tidying the same grants or
         // lifetime at once must not end this sweep (it did, in CI, losing the count of the files it had deleted).
-        deleted++
+        tally.deleted++
         recs.delete(f.path)
         changed({ ownerEmployeeId: owner, op: 'delete', path: f.path, actor })
         try {
@@ -635,9 +635,12 @@ export function createFiles({
     // Lifetimes of files that are gone (deleted by code, or /tmp replaced by something else).
     for (const r of recs.values()) {
       const s = await storage.stat(owner, r.data.path).catch(() => null)
-      if (s?.type !== 'file') await dropRecord('fs_expiry', r.id, actor)
+      if (s?.type !== 'file')
+        await dropRecord('fs_expiry', r.id, actor).catch((e) =>
+          // Another sweep dropping it at once (a conflict on Postgres): it's gone either way.
+          logger?.warn('could not drop a lifetime', { owner, path: r.data.path, err: errorMessage(e) }),
+        )
     }
-    return deleted
   }
 
   const bind = (getReader: () => Promise<Reader>): FsView => ({
@@ -701,16 +704,17 @@ export function createFiles({
     tmpTtlMs,
 
     async sweepTmp({ owners, now = clock.now(), actor = { type: 'system', id: 'files.tmp-sweep' } }) {
-      let deleted = 0
+      const tally = { deleted: 0 }
       for (const owner of owners) {
         try {
-          deleted += await sweepOwner(owner, now, actor)
+          await sweepOwner(owner, now, actor, tally)
         } catch (e) {
-          // One owner's trouble (a link where /tmp should be, a bad id) doesn't stop the others.
+          // One owner's trouble (a link where /tmp should be, a bad id) doesn't stop the others, and what was
+          // deleted before it still counts (a sweep racing others lost its count in CI).
           logger?.warn('could not sweep expired files', { owner, err: errorMessage(e) })
         }
       }
-      return { deleted }
+      return { deleted: tally.deleted }
     },
 
     skillsOwner: skillsOwner ?? null,
