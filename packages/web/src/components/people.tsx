@@ -5,7 +5,7 @@ import { useAvatarUrl } from '@/lib/avatars.ts'
 import { initials } from '@/lib/format.ts'
 import { cn } from '@/lib/utils.ts'
 
-const HUES = ['#5e6ad2', '#4ea7fc', '#27a644', '#f0bf00', '#fc7840', '#00b8cc', '#eb5757']
+const HUES = ['#5b57ee', '#4ea7fc', '#27a644', '#f0bf00', '#fc7840', '#00b8cc', '#eb5757']
 
 /** A stable colour per name. `Meatless`, `@meatless` and `@meatless#router` share one, so an employee and its sessions match. */
 export function hueFor(name: string) {

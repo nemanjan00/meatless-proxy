@@ -1,13 +1,15 @@
 # Web UI stylebook
 
 The [web UI](spec.md#web-ui) copies **Linear's styling**: dark by default, calm,
-dense, keyboard-first, a single indigo accent on near-black greys, and Inter. It
+dense, keyboard-first, and Inter, with the navy palette of the product video
+(a single indigo-violet accent on blue-tinted greys, see [colour](#colour)). It
 is built with **[shadcn/ui](https://ui.shadcn.com)**. The tokens below are
 defined as shadcn's CSS variables, so every shadcn component picks up the look
 without changes.
 
-**Sources.** Colour, type, radius, shadow and motion values were taken from
-the CSS served by linear.app on 2026-09-29. linear.app is Linear's marketing
+**Sources.** Type, radius, shadow and motion values were taken from the CSS
+served by linear.app on 2026-09-29; the colours were retinted on 2026-12-11 to
+the product video's navy palette, which people found better than the greys. linear.app is Linear's marketing
 site. The app itself needs a login and wasn't inspected, so the
 [density](#density-and-layout) values are an adaptation of those tokens for an
 app screen.
@@ -41,30 +43,40 @@ commercial fonts (see [type](#type)).
 
 ## Colour
 
-### Linear's palette
+### Navy palette
+
+The palette of the product video: a navy base with a blue-violet tint in every
+grey, an indigo-violet brand and mint for success. Dark is navy; light is a
+near-white with the same cool tint, so both read as one product. It started
+as Linear's palette and keeps its roles and contrast steps.
 
 | Role              | Dark      | Light     | Used for                                  |
 |-------------------|-----------|-----------|-------------------------------------------|
-| bg level 0        | `#08090a` | `#ffffff` | app background                            |
-| bg level 1        | `#0f1011` | `#f8f8f8` | sidebar, panels, cards                    |
-| bg level 2        | `#141516` | `#f4f4f4` | popovers, muted areas                     |
-| bg level 3        | `#191a1b` | `#f0f0f0` | raised elements on panels                 |
-| bg secondary      | `#1c1c1f` | `#f9f8f9` | secondary buttons, selected rows          |
-| bg tertiary       | `#232326` | `#f4f2f4` | hover                                     |
-| border primary    | `#23252a` | `#e9e8ea` | default borders, dividers                 |
-| border secondary  | `#34343a` | `#e4e2e4` | inputs                                    |
-| border tertiary   | `#3e3e44` | `#dcdbdd` | strong borders, focused inputs            |
-| text primary      | `#f7f8f8` | `#282a30` | main text                                 |
-| text secondary    | `#d0d6e0` | `#3c4149` | secondary text, row titles in lists       |
-| text tertiary     | `#8a8f98` | `#6f6e77` | metadata, labels, placeholders            |
-| text quaternary   | `#62666d` | `#86848d` | disabled, timestamps, faint hints         |
-| brand             | `#5e6ad2` | `#7070ff` | primary buttons, selection                |
-| accent            | `#7170ff` | `#7170ff` | focus ring, active states                 |
+| bg level 0        | `#0b0c20` | `#fcfcff` | app background                            |
+| bg level 1        | `#11132e` | `#f8f8fe` | sidebar, panels, cards                    |
+| bg level 2        | `#161838` | `#f3f3fc` | popovers, muted areas                     |
+| bg level 3        | `#1b1d44` | `#eeeefa` | raised elements on panels                 |
+| bg secondary      | `#191b40` | `#f5f5fd` | secondary buttons, selected rows          |
+| bg tertiary       | `#1f2250` | `#ebebf8` | hover                                     |
+| border primary    | `#23264f` | `#e5e5f3` | default borders, dividers                 |
+| border secondary  | `#2f3266` | `#d6d7ec` | inputs                                    |
+| text primary      | `#f4f4ff` | `#23253a` | main text                                 |
+| text secondary    | `#cfd1f0` | `#363958` | secondary text, row titles in lists       |
+| text tertiary     | `#9b9ecb` | `#6b6d94` | metadata, labels, placeholders            |
+| text quaternary   | `#6f72a8` | `#8a8cb0` | disabled, timestamps, faint hints         |
+| brand             | `#5b57ee` | `#5b57ee` | primary buttons, selection                |
+| accent            | `#7c78ff` | `#6e6af2` | focus ring, active states                 |
 | accent hover      | `#828fff` | `#8989f0` | links, hovered accent                     |
-| accent tint       | `#18182f` | `#f1f1ff` | accent backgrounds (selected nav item)    |
+| accent tint       | `#1d1b4d` | `#efeeff` | accent backgrounds (selected nav item)    |
 
-Named colours (same in both themes): red `#eb5757`, orange `#fc7840`, yellow
-`#f0bf00`, green `#27a644`, teal `#00b8cc`, blue `#4ea7fc`, indigo `#5e6ad2`.
+Named colours: red `#eb5757`, orange `#fc7840`, yellow `#f0bf00`, teal
+`#00b8cc`, blue `#4ea7fc`; green is mint `#3ddc97` in dark and `#1fae6e` in
+light (for contrast on white); indigo is `#7c78ff` in dark and `#5b57ee` in
+light.
+
+In dark, the content area has a faint indigo glow at its top left and a violet
+one at its bottom right (`[data-slot="sidebar-inset"]` in `globals.css`), as
+in the video. Keep them faint: they give depth, never a coloured page.
 
 ### Status colours
 
@@ -77,7 +89,7 @@ small coloured icon in front of the title, never a coloured row.
 | running    | yellow `#f0bf00` (dark); `#a87f00` in light mode, for 3:1 on white | `circle-dot` (animated) |
 | suspended / waiting | blue `#4ea7fc` | `circle-pause`     |
 | paused     | orange `#fc7840`       | `circle-alert`     |
-| completed  | indigo `#5e6ad2`       | `circle-check`     |
+| completed  | indigo `#5b57ee`       | `circle-check`     |
 | failed     | red `#eb5757`          | `circle-x`         |
 | cancelled  | text tertiary          | `circle-slash`     |
 
@@ -350,7 +362,7 @@ says "vegan", never "the harness".
 
 The theme as shadcn CSS variables (Tailwind v4 `globals.css`). The `@theme
 inline` block that maps these to Tailwind utilities stays as shadcn generates
-it. The last group holds extra tokens for the parts of Linear's palette that
+it. The last group holds extra tokens for the parts of the palette that
 shadcn has no slot for.
 
 ```css
@@ -359,89 +371,113 @@ shadcn has no slot for.
   --font-sans: "Inter Variable", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
-  --background: #ffffff;
-  --foreground: #282a30;
+  --background: #fcfcff;
+  --foreground: #23253a;
   --card: #ffffff;
-  --card-foreground: #282a30;
+  --card-foreground: #23253a;
   --popover: #ffffff;
-  --popover-foreground: #282a30;
-  --primary: #7070ff;
+  --popover-foreground: #23253a;
+  --primary: #5b57ee;
   --primary-foreground: #ffffff;
-  --secondary: #f9f8f9;
-  --secondary-foreground: #282a30;
-  --muted: #f4f2f4;
-  --muted-foreground: #6f6e77;
-  --accent: #eeedef;
-  --accent-foreground: #282a30;
+  --secondary: #f5f5fd;
+  --secondary-foreground: #23253a;
+  --muted: #f1f1fb;
+  --muted-foreground: #6b6d94;
+  --accent: #ebebf8;
+  --accent-foreground: #23253a;
   --destructive: #eb5757;
-  --border: #e9e8ea;
-  --input: #dcdbdd;
-  --ring: #7170ff;
-  --chart-1: #7170ff;
+  --border: #e5e5f3;
+  --input: #d6d7ec;
+  --ring: #6e6af2;
+  --chart-1: #5b57ee;
   --chart-2: #4ea7fc;
-  --chart-3: #27a644;
+  --chart-3: #1fae6e;
   --chart-4: #f0bf00;
   --chart-5: #fc7840;
-  --sidebar: #f9f8f9;
-  --sidebar-foreground: #3c4149;
-  --sidebar-primary: #7070ff;
+  --sidebar: #f5f5fd;
+  --sidebar-foreground: #363958;
+  --sidebar-primary: #5b57ee;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #eeedef;
-  --sidebar-accent-foreground: #282a30;
-  --sidebar-border: #e9e8ea;
-  --sidebar-ring: #7170ff;
+  --sidebar-accent: #ebebf8;
+  --sidebar-accent-foreground: #23253a;
+  --sidebar-border: #e5e5f3;
+  --sidebar-ring: #6e6af2;
 
   /* Linear palette beyond shadcn's slots */
-  --fg-secondary: #3c4149;
-  --fg-tertiary: #6f6e77;
-  --fg-quaternary: #86848d;
-  --bg-level-1: #f8f8f8;
-  --bg-level-2: #f4f4f4;
-  --bg-level-3: #f0f0f0;
-  --accent-tint: #f1f1ff;
+  --fg-secondary: #363958;
+  --fg-tertiary: #6b6d94;
+  --fg-quaternary: #8a8cb0;
+  --bg-level-1: #f8f8fe;
+  --bg-level-2: #f3f3fc;
+  --bg-level-3: #eeeefa;
+  --accent-tint: #efeeff;
+  /* Linear's yellow is 1.7:1 on white: light mode darkens it to 3.5:1 (WCAG's 3:1 for icons). */
   --status-running: #a87f00;
   --status-waiting: #4ea7fc;
   --status-paused: #fc7840;
-  --status-completed: #5e6ad2;
+  --status-completed: #5b57ee;
   --status-failed: #eb5757;
+
+  /* Stylebook: shadows, motion, named colours (same in both themes) */
+  --shadow-low: 0 1px 4px -1px #00000017;
+  --shadow-medium: 0 3px 12px #00000017;
+  --shadow-high: 0 7px 24px #0000000f;
+  --ease-out-quad: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --red: #eb5757;
+  --orange: #fc7840;
+  --yellow: #f0bf00;
+  --green: #1fae6e;
+  --teal: #00b8cc;
+  --blue: #4ea7fc;
+  --indigo: #5b57ee;
+  --brand: #5b57ee;
 }
 
 .dark {
   --status-running: #f0bf00;
-  --background: #08090a;
-  --foreground: #f7f8f8;
-  --card: #0f1011;
-  --card-foreground: #f7f8f8;
-  --popover: #141516;
-  --popover-foreground: #f7f8f8;
-  --primary: #5e6ad2;
+  --background: #0b0c20;
+  --foreground: #f4f4ff;
+  --card: #11132e;
+  --card-foreground: #f4f4ff;
+  --popover: #161838;
+  --popover-foreground: #f4f4ff;
+  --primary: #5b57ee;
   --primary-foreground: #ffffff;
-  --secondary: #1c1c1f;
-  --secondary-foreground: #f7f8f8;
-  --muted: #141516;
-  --muted-foreground: #8a8f98;
-  --accent: #232326;
-  --accent-foreground: #f7f8f8;
+  --secondary: #191b40;
+  --secondary-foreground: #f4f4ff;
+  --muted: #141634;
+  --muted-foreground: #9b9ecb;
+  --accent: #1f2250;
+  --accent-foreground: #f4f4ff;
   --destructive: #eb5757;
-  --border: #23252a;
-  --input: #34343a;
-  --ring: #7170ff;
-  --sidebar: #0f1011;
-  --sidebar-foreground: #d0d6e0;
-  --sidebar-primary: #5e6ad2;
+  --border: #23264f;
+  --input: #2f3266;
+  --ring: #7c78ff;
+  --sidebar: #0e1027;
+  --sidebar-foreground: #cfd1f0;
+  --sidebar-primary: #5b57ee;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1c1c1f;
-  --sidebar-accent-foreground: #f7f8f8;
-  --sidebar-border: #23252a;
-  --sidebar-ring: #7170ff;
+  --sidebar-accent: #1a1c44;
+  --sidebar-accent-foreground: #f4f4ff;
+  --sidebar-border: #1f2248;
+  --sidebar-ring: #7c78ff;
 
-  --fg-secondary: #d0d6e0;
-  --fg-tertiary: #8a8f98;
-  --fg-quaternary: #62666d;
-  --bg-level-1: #0f1011;
-  --bg-level-2: #141516;
-  --bg-level-3: #191a1b;
-  --accent-tint: #18182f;
+  --fg-secondary: #cfd1f0;
+  --fg-tertiary: #9b9ecb;
+  --fg-quaternary: #6f72a8;
+  --bg-level-1: #11132e;
+  --bg-level-2: #161838;
+  --bg-level-3: #1b1d44;
+  --accent-tint: #1d1b4d;
+
+  --shadow-low: 0 2px 4px #0306181f;
+  --shadow-medium: 0 4px 24px #03061840;
+  --shadow-high: 0 7px 32px #03061866;
+  --brand: #5b57ee;
+  --green: #3ddc97;
+  --indigo: #7c78ff;
+  --chart-1: #7c78ff;
+  --chart-3: #3ddc97;
 }
 
 body {

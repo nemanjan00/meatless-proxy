@@ -12,10 +12,10 @@ type Status = { state: 'connecting' } | { state: 'connected' } | { state: 'close
 
 /** Linear's dark greys and named colours (docs/stylebook.md), as the terminal's palette. */
 const THEME = {
-  background: '#0f1011',
+  background: '#0b0c20',
   foreground: '#d0d6e0',
   cursor: '#7170ff',
-  cursorAccent: '#0f1011',
+  cursorAccent: '#0b0c20',
   selectionBackground: '#34343a',
   black: '#191a1b',
   red: '#eb5757',
@@ -141,7 +141,7 @@ export default function EnvTerminal({ envId }: { envId: string }) {
           </Button>
         )}
       </div>
-      <div ref={box} className="h-[50vh] min-h-64 overflow-hidden rounded-md border bg-[#0f1011] p-2" />
+      <div ref={box} className="h-[50vh] min-h-64 overflow-hidden rounded-md border bg-[#0b0c20] p-2" />
     </div>
   )
 }

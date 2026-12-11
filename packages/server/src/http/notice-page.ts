@@ -55,8 +55,8 @@ export function safeHref(href: string): string | null {
 }
 
 /** The stylebook's tokens (docs/stylebook.md), light first, dark from the system setting. */
-export const NOTICE_STYLE = `:root{color-scheme:light dark;--bg:#f8f8f8;--card:#fff;--fg:#282a30;--fg2:#3c4149;--fg3:#6f6e77;--fg4:#86848d;--border:#e9e8ea;--border2:#e4e2e4;--btn:#f9f8f9;--btn-h:#f4f2f4;--brand:#5e6ad2;--brand-h:#6c78e0;--ring:#7170ff;--shadow:0 3px 12px #00000017;--info:#5e6ad2;--warning:#c35a00;--error:#d23b3b;--success:#1f8a3a;--progress:#a87f00}
-@media (prefers-color-scheme:dark){:root{--bg:#08090a;--card:#0f1011;--fg:#f7f8f8;--fg2:#d0d6e0;--fg3:#8a8f98;--fg4:#62666d;--border:#23252a;--border2:#34343a;--btn:#1c1c1f;--btn-h:#232326;--shadow:0 4px 24px #00000033;--info:#828fff;--warning:#fc7840;--error:#eb5757;--success:#27a644;--progress:#f0bf00}}
+export const NOTICE_STYLE = `:root{color-scheme:light dark;--bg:#f8f8fe;--card:#fff;--fg:#23253a;--fg2:#363958;--fg3:#6b6d94;--fg4:#8a8cb0;--border:#e5e5f3;--border2:#d6d7ec;--btn:#f5f5fd;--btn-h:#ebebf8;--brand:#5b57ee;--brand-h:#6e6af2;--ring:#6e6af2;--shadow:0 3px 12px #00000017;--info:#5b57ee;--warning:#c35a00;--error:#d23b3b;--success:#1f8a3a;--progress:#a87f00}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0c20;--card:#11132e;--fg:#f4f4ff;--fg2:#cfd1f0;--fg3:#9b9ecb;--fg4:#6f72a8;--border:#23264f;--border2:#2f3266;--btn:#191b40;--btn-h:#1f2250;--shadow:0 4px 24px #03061840;--info:#8c88ff;--warning:#fc7840;--error:#eb5757;--success:#3ddc97;--progress:#f0bf00}}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
 body{min-height:100vh;min-height:100svh;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Inter Variable",Inter,"Helvetica Neue",Arial,sans-serif;letter-spacing:-.013em;-webkit-font-smoothing:antialiased}
@@ -98,7 +98,7 @@ export function noticeCsp(opts: { scriptNonce?: string; frameAncestors?: string 
 }
 
 /** The leaf: the product's mark (packages/web/public/favicon.svg). */
-const LEAF = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#5e6ad2"/><path d="M9 23C9 14 15 8.5 24 8.5C24 17.5 18.5 23 9 23Z" fill="#fff"/><path d="M9 23L18 14" fill="none" stroke="#5e6ad2" stroke-width="1.8" stroke-linecap="round"/></svg>`
+const LEAF = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#5b57ee"/><path d="M9 23C9 14 15 8.5 24 8.5C24 17.5 18.5 23 9 23Z" fill="#fff"/><path d="M9 23L18 14" fill="none" stroke="#5e6ad2" stroke-width="1.8" stroke-linecap="round"/></svg>`
 
 /** Lucide's icons (ISC), one per tone, 1.5 px strokes like the UI's. */
 const ICON_PATHS: Record<NoticeTone, string> = {
