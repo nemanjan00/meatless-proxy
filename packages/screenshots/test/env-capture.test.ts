@@ -192,7 +192,9 @@ describe('env captures', () => {
   it('fails on an error, a silent exit or a timeout, and removes the container every time', async () => {
     for (const [outcome, code] of [
       ['error', 'unavailable'],
-      ['exit', 'unavailable'],
+      // A silent exit is the capture failing, not the harness being down: a validation error the model reads, not
+      // an unavailable one that retries the run.
+      ['exit', 'validation'],
       ['hang', 'limit'],
     ] as const) {
       const rt = fakeRuntime()
@@ -203,6 +205,7 @@ describe('env captures', () => {
         .capture({ envId, port: 3000 })
         .catch((e) => e)
       expect(isMpError(err, code), `${outcome}: ${err}`).toBe(true)
+      if (outcome === 'exit') expect(String(err)).toMatch(/stopped without finishing .* before the first step/)
       expect(rt.envs().map((e) => e.info.id)).toEqual([envId])
     }
   })

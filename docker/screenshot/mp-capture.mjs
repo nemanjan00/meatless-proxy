@@ -525,8 +525,16 @@ async function capture(o) {
       }
     }
   } else cdp.kill()
+  finished = true
   send({ type: 'done', ms: Date.now() - t0, ...(failed ? { failed } : {}) })
 }
+
+// Node ends with exit code 0 when nothing is left to wait for, even though a browser call is still pending: the
+// harness then saw the process end without a word. Say why instead.
+let finished = false
+process.on('beforeExit', () => {
+  if (!finished) fail('the capture stopped waiting: a browser call never answered (the page or the browser hung)')
+})
 
 const opts = await new Promise((resolve) => {
   if (job) resolve(job)

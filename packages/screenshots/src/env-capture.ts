@@ -503,8 +503,18 @@ export function createEnvCapturer(deps: EnvCapturerDeps): EnvCapturer {
       },
     })
     onProcess(proc)
+    // Ended without saying done: a failed capture, not the harness being down. As UnavailableError it retried the
+    // whole run, and the call came back as "the harness restarted during this call" three times in a row.
     void proc.exited.then(({ exitCode }) =>
-      setTimeout(() => finish(new UnavailableError(`the capture process ended (exit ${exitCode ?? 'killed'})`)), 200),
+      setTimeout(() => {
+        const ran = stepResults.length ? `after step ${stepResults.length} of ${job.steps.length}` : 'before the first step'
+        const last = notes.length ? `; its last log: ${notes[notes.length - 1]}` : ''
+        finish(
+          new ValidationError(
+            `the capture stopped without finishing (exit ${exitCode ?? 'killed'}) ${ran}: the browser may have crashed or run out of memory${last}. Try fewer or shorter steps, or record with Playwright in the environment.`,
+          ),
+        )
+      }, 200),
     )
     await proc.write(
       `${JSON.stringify({

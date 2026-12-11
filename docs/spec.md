@@ -3112,6 +3112,11 @@ video, saved to the employee's files and posted on the merge request.
   { index, kind, error }`, index 0 being opening the page, e.g.
   `ERR_CONNECTION_REFUSED` when nothing listens), with a screenshot of that
   moment (`failed-<kind>-<n>`), and the video up to then.
+- **A capture that stops without finishing** (the capture process ends
+  without its result, or a browser call never answers) is a tool error that
+  says after which step and the last thing the capture logged, never an
+  outage: as one, it retried the whole run and came back as "the harness
+  restarted during this call", three times in a row.
 - **Saved in the employee's files** under `/captures/<date>-<name>/`
   (`-2`, `-3`… when taken; `/files/captures/…` in the environment):
   `step-NN-<label>.png`, `demo.webm` and `steps.json` (the URL, viewport,
