@@ -125,6 +125,21 @@ export function isSafari(ua: string): boolean {
   return /Safari\//.test(ua) && !/Chrome\/|Chromium\/|Edg\/|Firefox\/|Android/.test(ua)
 }
 
+/**
+ * How a notification click opens its page. `message`: the app is the visible tab, so it navigates itself without a
+ * reload. `navigate`: a tab in the background, which the browser loads at the link (a frozen or discarded tab, as
+ * Firefox keeps them on Android, never handles a message: live, a click only brought Firefox up, on whatever page
+ * the tab was showing). `open`: no tab of the app, a new window.
+ */
+export function clickAction<W extends WindowLike>(
+  windows: W[],
+): { kind: 'message'; window: W } | { kind: 'navigate'; window: W } | { kind: 'open' } {
+  const visible = windows.find((w) => w.focused && w.visibilityState === 'visible')
+  if (visible) return { kind: 'message', window: visible }
+  const any = windows[0]
+  return any ? { kind: 'navigate', window: any } : { kind: 'open' }
+}
+
 /** The app path a notification click opens, on the worker's origin. */
 export function clickTarget(url: string | undefined, origin: string): string {
   const path = parsePushData({ url }).url

@@ -13,6 +13,7 @@ import {
   parsePushData,
   routeOf,
   shellAssets,
+  clickAction,
   shouldShowPush,
 } from '../src/sw/routing.ts'
 
@@ -147,6 +148,16 @@ describe('push in the service worker', () => {
     expect(parsePushData({ url: '//evil.example.com/' }).url).toBe('/inbox')
     expect(clickTarget('/sessions/ses_1', ORIGIN)).toBe(`${ORIGIN}/sessions/ses_1`)
     expect(clickTarget('javascript:alert(1)', ORIGIN)).toBe(`${ORIGIN}/inbox`)
+  })
+
+  it('a click messages the visible app, loads the link in a background tab, and opens a window when there is none', () => {
+    const front = { id: 'a', focused: true, visibilityState: 'visible' }
+    const behind = { id: 'b', focused: false, visibilityState: 'hidden' }
+    expect(clickAction([behind, front])).toEqual({ kind: 'message', window: front })
+    // A background tab (frozen on Firefox for Android) never handles a message: the browser navigates it.
+    expect(clickAction([behind])).toEqual({ kind: 'navigate', window: behind })
+    expect(clickAction([{ ...front, visibilityState: 'hidden' }])).toMatchObject({ kind: 'navigate' })
+    expect(clickAction([])).toEqual({ kind: 'open' })
   })
 
   it('shows nothing while the app is in front, except on Safari (which revokes silent pushes)', () => {

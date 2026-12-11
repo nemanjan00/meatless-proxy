@@ -6,6 +6,7 @@
  * See docs/spec.md#install-and-push.
  */
 import {
+  clickAction,
   cacheName,
   clickTarget,
   isShellResponse,
@@ -33,6 +34,8 @@ interface NotificationEvent extends ExtendableEvent {
 interface WindowClient extends WindowLike {
   url: string
   focus(): Promise<WindowClient>
+  /** Loads `url` in this window (a client the worker controls); resolves null when the browser won't. */
+  navigate(url: string): Promise<WindowClient | null>
   postMessage(m: unknown): void
 }
 interface Scope {
@@ -154,11 +157,18 @@ sw.addEventListener('notificationclick', (e: NotificationEvent) => {
   const target = clickTarget((e.notification.data as { url?: string } | null)?.url, sw.location.origin)
   e.waitUntil(
     sw.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windows) => {
-      const win = windows.find((w) => w.focused) ?? windows[0]
-      if (!win) return void (await sw.clients.openWindow(target))
-      // The app navigates itself (src/lib/pwa.ts), without a reload.
-      win.postMessage({ type: 'vegan:navigate', url: new URL(target).pathname + new URL(target).search + new URL(target).hash })
-      await win.focus()
+      const action = clickAction(windows)
+      if (action.kind === 'open') return void (await sw.clients.openWindow(target))
+      const win = action.window
+      if (action.kind === 'message') {
+        // The visible app navigates itself (src/lib/pwa.ts), without a reload.
+        win.postMessage({ type: 'vegan:navigate', url: new URL(target).pathname + new URL(target).search + new URL(target).hash })
+        return void (await win.focus())
+      }
+      // A tab in the background: the browser loads the link there; a tab the worker can't navigate gets a new window.
+      const focused = await win.focus().catch(() => win)
+      const loaded = await focused.navigate(target).catch(() => null)
+      if (!loaded) await sw.clients.openWindow(target)
     }),
   )
 })
