@@ -3278,7 +3278,7 @@ The model has tools for working with sessions:
 
 | Tool           | What it does                                                  |
 |----------------|---------------------------------------------------------------|
-| create         | start a new session, blank or from a template, with links to contacts, projects and sessions (a contact may be given by a handle, `slack:U0TEST0001` or one contact's bare handle) |
+| create         | start a new session, blank or from a template, with links to contacts, projects and sessions (a contact may be given by a handle, `slack:U0TEST0001` or one contact's bare handle; the requester is linked on its own, so a `requested_by` link to no contact is dropped) |
 | fork           | fork a session at a given point                               |
 | loop           | split a session into *n* children, one per item               |
 | look up        | find sessions by id, title, status, any metadata field, link, or text in their document |

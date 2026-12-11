@@ -375,11 +375,18 @@ export function registerSessionTools(kit: Kit): void {
       if (!a.templateId && !instruction) return fail('give an instruction (or a templateId)')
       if (!a.templateId && !str(a.title)) return fail('give a title')
       const mode = checkMode(a.mode)
-      const links = await resolveContactLinks(
+      const contactExists = async (id: string) => !!(await records.get('contact', id))
+      const resolved = await resolveContactLinks(
         parseLinks(a.links),
         (system, id) => deps.directory.contacts.byHandle(system, id),
-        async (id) => !!(await records.get('contact', id)),
+        contactExists,
       )
+      // The requester is linked on its own (linkRequester): a requested_by link to a contact that doesn't exist
+      // is a guess at that (live, a router made up `con_<name>` and the session wasn't created), so it's dropped.
+      const links: typeof resolved = []
+      for (const l of resolved)
+        if (!(ctx.requesterId && l.ref.kind === 'contact' && l.role === Roles.requestedBy && !(await contactExists(l.ref.id))))
+          links.push(l)
       const output = await kit.once('sessions.create', ctx, async () => {
         const caller = await kit.ownSession(undefined, ctx)
         await kit.refuseOwnedSubject(ctx)

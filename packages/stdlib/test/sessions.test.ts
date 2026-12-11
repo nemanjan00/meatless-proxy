@@ -40,10 +40,19 @@ describe('sessions.create', () => {
       const links = await t.records.links({ from: { kind: 'session', id: o.sessionId } })
       expect(links.filter((l) => l.to.id === bo.id).map((l) => l.role)).toContain('requested_by')
     }
-    const r = await t.call('sessions.create', {
+    // A made-up requester is dropped: the run's requester is linked anyway.
+    const guessed = await t.out('sessions.create', {
       title: 'Y',
       instruction: 'y',
-      links: [{ kind: 'contact', id: 'U0NOBODY', role: 'requested_by' }],
+      links: [{ kind: 'contact', id: 'con_ana_example', role: 'requested_by' }],
+    })
+    const links = await t.records.links({ from: { kind: 'session', id: guessed.sessionId } })
+    expect(links.filter((l) => l.role === 'requested_by').map((l) => l.to.id)).toEqual([t.ana.id])
+    // Any other role still needs a real contact.
+    const r = await t.call('sessions.create', {
+      title: 'Z',
+      instruction: 'z',
+      links: [{ kind: 'contact', id: 'U0NOBODY', role: 'reviewer' }],
     })
     expect(r.isError).toBe(true)
   })
