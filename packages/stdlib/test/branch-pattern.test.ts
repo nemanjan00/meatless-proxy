@@ -65,6 +65,29 @@ describe('branch names per project', () => {
     await expect(t.call('git.push', { branch: 'feature/eng-12-fix' })).rejects.toThrow(/not allowed/)
   })
 
+  it("never pushes the branch of another session that is working right now, and does once it's done", async () => {
+    const t = await stack()
+    const owner = await t.out('git.checkout', { projectId: t.project.id })
+    await t.out('git.write_file', { path: 'a.txt', content: 'a' })
+    await t.out('git.commit', { message: 'Add a' })
+    await t.out('git.push', {})
+    // A second session starts from the owner's branch and tries to push its own work there while the owner works.
+    const other = await t.newSession('helper')
+    const run = await t.startRun(other.id)
+    const c = t.ctxFor(other.id, run.id)
+    await t.out('git.checkout', { projectId: t.project.id, ref: owner.branch }, c)
+    await t.out('git.write_file', { path: 'b.txt', content: 'b' }, c)
+    await t.out('git.commit', { message: 'Add b' }, c)
+    const refused = await t.call('git.push', { branch: owner.branch }, c)
+    expect(refused.isError).toBe(true)
+    expect(JSON.stringify(refused.output)).toMatch(/working right now/)
+    expect(JSON.stringify(refused.output)).toContain(t.session.id)
+    // Its own branch is fine, and so is the owner's once the owner's run has ended.
+    expect((await t.call('git.push', {}, c)).isError).toBeFalsy()
+    await t.sessions.transition(t.run.id, 'running', 'completed', { result: { status: 'completed', output: 'done' } })
+    expect((await t.call('git.push', { branch: owner.branch }, c)).isError).toBeFalsy()
+  })
+
   it('a pattern that names a protected branch still never pushes it', async () => {
     const t = await stack()
     // Stored straight in the record (the API refuses nothing here: the name is valid and owned).

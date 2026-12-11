@@ -2308,7 +2308,12 @@ and can run it.
   checkouts: an existing checkout keeps its branch and still pushes it.
   `git.push` pushes only the employee's own branches: a checkout's branch, or a
   name that matches the pattern with exactly this employee's key; protected
-  branches are refused first, whatever the pattern says.
+  branches are refused first, whatever the pattern says. Nor the branch of
+  another of its sessions' checkouts while that session has a run going
+  (running or queued): the error names it, and says to tell it what to change
+  (`sessions.send`) or wait for it. Live, a fork pushed review fixes to the
+  branch of the session that owned the merge request while that session made
+  the same fixes, and each push replaced the other's commits.
 - `git.write_file` makes a file starting with `#!` executable (scripts, CLI
   entry points), or sets or clears the bit when told (`executable`); git
   records it. Live, a CLI's `bin/` entry point was committed without it.

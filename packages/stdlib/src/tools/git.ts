@@ -416,6 +416,26 @@ async function behindOf(kit: Kit, git: GitCache, w: WorktreeMeta, employeeId: st
 /** Where read-only ref worktrees live under a session's worktrees directory (not a valid host name, so no checkout's key). */
 const REF_WORKTREES_DIR = 'refs@'
 
+/**
+ * Another session whose checkout of this repository is on `branch` and that has a run going (running or queued):
+ * its handle, else null. Live, a fork pushed review fixes to the branch of the session that owned the merge request
+ * while that session was making the same fixes, and the two histories replaced each other.
+ */
+async function busyOwnerOf(kit: Kit, ctx: ToolContext, url: string, branch: string): Promise<string | null> {
+  const name = branch.replace(/^refs\/heads\//, '')
+  const live = await kit.deps.sessions.runs({ employeeId: ctx.employeeId, state: ['running', 'queued'] })
+  const seen = new Set<string>()
+  for (const r of live) {
+    const id = r.data.sessionId
+    if (id === ctx.sessionId || seen.has(id)) continue
+    seen.add(id)
+    const other = await kit.deps.sessions.get(id)
+    if (other && worktreesOf(other).some((x) => x.url === url && x.branch === name))
+      return other.data.slug ? `#${other.data.slug} (${other.id})` : other.id
+  }
+  return null
+}
+
 export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void {
   const { deps } = kit
 
@@ -734,6 +754,11 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
       if (!ownsBranch(emp, branch, { project, checkouts, employees: await branchEmployees(deps.directory) }))
         throw new DeniedError(
           `pushing to ${branch} is not allowed: it isn't one of your branches. You push only your own (${w.branch}, or another name the project's branch pattern gives you), never someone else's.`,
+        )
+      const busy = await busyOwnerOf(kit, ctx, w.url, branch)
+      if (busy)
+        return fail(
+          `${branch} is the branch of ${busy} (another of your sessions), which is working right now: pushing here would race its own pushes and replace its commits. Tell that session what to change (sessions.send), or wait for it to finish (sessions.wait) and push after.`,
         )
       const policy = ownPushPolicy(deps.config.pushPolicy, emp, branch, project)
       const st = await git.status(w.path)
