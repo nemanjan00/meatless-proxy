@@ -5639,8 +5639,15 @@ from support").
   the session then owns the thread. Otherwise it ends with `NO_REPLY` and
   commits nothing (a watched message it stays out of needs no decision line).
   When unsure, it stays out.
-- **Cost.** Every such message is one router model call. Watch channels where
-  the employee is likely to be useful, not busy social ones.
+- **Bursts.** A watched message waits a few seconds before the router looks at
+  it (`WATCH_BATCH_MS`, default 8000; 0 looks at once), and a message in the
+  same conversation (thread) that comes meanwhile joins it: the waiting run
+  is cancelled and one with both messages takes its place, counted from the
+  first and never waiting more than four times as long. A run that already
+  started is left alone, and the next message waits for a new one. Live, a
+  digest posted as forty replies in a few threads cost forty router calls.
+- **Cost.** Every such message, or burst, is one router model call. Watch
+  channels where the employee is likely to be useful, not busy social ones.
 
 #### Subscriptions
 

@@ -142,6 +142,12 @@ export const configSchema = z.object({
    * often does. The work they start uses the employee's model, else MODEL. Default: the employee's model, else MODEL.
    */
   ROUTER_MODEL: optStr,
+  /**
+   * How long a watched channel's message waits (ms) before the router looks at it, so the messages of a burst in one
+   * conversation go to one router call (a digest posted as forty replies made forty calls). It waits at most four
+   * times this from the first. 0 looks at each at once.
+   */
+  WATCH_BATCH_MS: z.coerce.number().int().min(0).max(60_000).default(8000),
   /** The model of the dashboard assistant (same provider). Default: MODEL. */
   ASSISTANT_MODEL: optStr,
   /** Where the docs the assistant and the Docs page read live (a checkout's root, with docs/). Default: this checkout's. */

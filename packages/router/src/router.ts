@@ -1,4 +1,15 @@
-import { defineHook, errorMessage, isMpError, silentLogger, type EventBus, type Hooks, type Json, type Logger } from '@mp/core'
+import {
+  type Clock,
+  defineHook,
+  errorMessage,
+  isMpError,
+  silentLogger,
+  systemClock,
+  type EventBus,
+  type Hooks,
+  type Json,
+  type Logger,
+} from '@mp/core'
 import type { Events, MpEvent, Subject, Trigger } from '@mp/events'
 import type { Queue } from '@mp/queue'
 import type { EntryKind, EventContent, RunMode, Session, Sessions } from '@mp/sessions'
@@ -103,6 +114,8 @@ export interface RouterOptions {
   hooks?: Hooks
   bus?: EventBus
   logger?: Logger
+  /** For the watched-message wait (default: the system clock). */
+  clock?: Clock
   /** The router session of an employee (or the default router when no employee is given). */
   routerSessionFor: (employeeId?: string) => Promise<string | null>
   /** The context session of a procedure. */
@@ -148,6 +161,14 @@ export interface RouterOptions {
    * logged, and the event is rendered as stored.
    */
   prepareEvent?: (event: MpEvent) => Promise<MpEvent>
+  /**
+   * Watched-channel messages wait this long (ms) before their router run starts, and a message in the same
+   * conversation that comes meanwhile joins the waiting run: one router call for a burst, not one per message.
+   * 0 (the default) starts each at once.
+   */
+  watchBatchMs?: number
+  /** The longest a watched message waits for others to join it (ms). Default: four times `watchBatchMs`. */
+  watchBatchMaxMs?: number
 }
 
 export interface EventTags {
@@ -420,6 +441,58 @@ export function createRouter(opts: RouterOptions): Router {
   const requeue = (runId: string, priority: number) =>
     opts.queue.add(QUEUES.runs, { runId }, { jobId: `wake:${runId}:${Date.now()}:${++seq}`, priority })
 
+  /**
+   * A watched message: joins the router run still waiting for this conversation (it's cancelled and a run with
+   * both starts in its place; one that already started is left alone), or waits `watchBatchMs` for others.
+   * The wait is counted from the batch's first message and capped by `watchBatchMaxMs`.
+   */
+  const watchBatch = async (
+    sessionId: string,
+    event: MpEvent,
+    entry: ReturnType<typeof eventEntry>,
+    inputFor: () => Promise<InputEntry[]>,
+    priority: number,
+  ): Promise<DeliveryOutcome | null> => {
+    const window = opts.watchBatchMs ?? 0
+    const max = opts.watchBatchMaxMs ?? window * 4
+    const now = (opts.clock ?? systemClock).now()
+    let input: InputEntry[] | undefined
+    let since = now
+    for (const r of await opts.sessions.runs({ sessionId, state: 'queued' })) {
+      if (r.data.mode !== 'ephemeral' || r.data.cause.note !== 'watch' || !r.data.cause.eventId) continue
+      if ((await opts.events.get(r.data.cause.eventId))?.data.subjectKey !== event.data.subjectKey) continue
+      const own = (await opts.sessions.runHistory(r.id)).filter((e) => e.meta.runId === r.id)
+      try {
+        await opts.sessions.transition(r.id, 'queued', 'cancelled', {
+          result: { status: 'cancelled', output: 'joined a later router run with the messages after it' },
+        })
+      } catch (err) {
+        if (isMpError(err, 'conflict')) continue
+        throw err
+      }
+      input = own.map((e) => ({ kind: e.kind as InputEntry['kind'], content: e.content, meta: ownMeta(e.meta) }))
+      since = Math.min(...own.map((e) => Date.parse(e.createdAt)).filter(Number.isFinite), now)
+      break
+    }
+    const run = await opts.sessions.createRun({
+      sessionId,
+      mode: 'ephemeral',
+      cause: { type: 'event', eventId: event.id, source: event.data.source, note: 'watch' },
+      ...(event.data.actorContactId ? { requesterId: event.data.actorContactId } : {}),
+      priority,
+      input: [...(input ?? (await inputFor())), entry],
+    })
+    const delayMs = Math.max(0, Math.min(now + window, since + max) - now)
+    await opts.queue.add(QUEUES.runs, { runId: run.id }, { jobId: run.id, priority, delayMs })
+    return { type: 'run', runId: run.id, sessionId }
+  }
+
+  /** An entry's meta without where it was stored, for copying it into another run. */
+  const ownMeta = (meta: Record<string, Json>): Record<string, Json> => {
+    const { sessionId: _s, employeeId: _e, runId: _r, ...rest } = meta
+    return rest
+  }
+
   const deliver = async (event: MpEvent, d: Delivery): Promise<DeliveryOutcome> => {
     const decision = opts.hooks ? await opts.hooks.decide(beforeDeliver, { event, delivery: d }) : undefined
     if (decision && 'skip' in decision) return { type: 'skipped', sessionId: d.sessionId, reason: decision.skip }
@@ -509,6 +582,11 @@ export function createRouter(opts: RouterOptions): Router {
         result: { status: 'completed', output: 'noted' },
       })
       return { type: 'noted', sessionId, runId: noted.id }
+    }
+
+    if (d.reason === 'watch' && opts.watchBatchMs && event.data.subjectKey) {
+      const batched = await watchBatch(sessionId, event, eventEntry(shown, d), inputFor, d.priority)
+      if (batched) return batched
     }
 
     const run = await opts.sessions.createRun({

@@ -64,6 +64,8 @@ export async function testApp(opts: TestAppOptions = {}): Promise<TestApp & { po
     // Likewise dreaming and the review: tests of housekeeping turn them on or run them directly.
     DREAMING_ENABLED: '0',
     REVIEW_ENABLED: '0',
+    // Watched messages start their router run at once; the router's own tests cover the wait.
+    WATCH_BATCH_MS: '0',
     ...opts.env,
   })
   const logs: LogLine[] = []

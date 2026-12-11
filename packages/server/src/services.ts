@@ -844,6 +844,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     hooks,
     bus,
     logger: logger.child({ component: 'router' }),
+    clock,
+    watchBatchMs: config.WATCH_BATCH_MS,
     routerSessionFor,
     procedureContext: async (procedureId) => (await directory.procedures.get(procedureId))?.data.contextSessionId ?? null,
     // A scheduled task's firing goes to its session (src/schedules/recipients.ts).

@@ -14,6 +14,8 @@ async function setup(
     watchersOf?: (e: any) => Promise<string[]>
     prepareEvent?: (e: MpEvent) => Promise<MpEvent>
     hasOwnCopies?: (source: string, employeeId: string) => Promise<boolean>
+    watchBatchMs?: number
+    clock?: ManualClock
   } = {},
 ) {
   const bus = createEventBus()
@@ -42,6 +44,8 @@ async function setup(
     ...(opts.watchersOf ? { watchersOf: opts.watchersOf } : {}),
     ...(opts.prepareEvent ? { prepareEvent: opts.prepareEvent } : {}),
     ...(opts.hasOwnCopies ? { hasOwnCopies: opts.hasOwnCopies } : {}),
+    ...(opts.watchBatchMs ? { watchBatchMs: opts.watchBatchMs } : {}),
+    ...(opts.clock ? { clock: opts.clock } : {}),
   })
   const queued: string[] = []
   queue.process<{ runId: string }>('runs', async (j) => void queued.push(j.data.runId))
@@ -320,6 +324,42 @@ describe('router', () => {
     expect(await firstEvent(t.sessions, outcome.runId)).toMatchObject({ expectedToAct: false })
     // Another channel: nobody watches it, and plain chat doesn't fall back.
     expect(await t.router.plan(await post({ channelId: 'ch_random', text: 'lunch anyone?' }))).toEqual([])
+  })
+
+  it('puts a burst of watched messages in one conversation into one router run, and starts a new one after it started', async () => {
+    const clock = new ManualClock(Date.parse('2026-01-05T09:00:00Z'))
+    const t = await setup({ watchersOf: async () => ['emp_a'], watchBatchMs: 5000, clock })
+    const reply = (thread: string, text: string) =>
+      t.ingest({
+        source: 'chat',
+        type: 'message.posted',
+        subject: { system: 'mp', id: thread },
+        actorContactId: 'con_ana',
+        payload: { channelId: 'ch_team', text } as Json,
+      })
+    const runOf = async (thread: string, text: string) =>
+      ((await t.router.route((await reply(thread, text)).id)).deliveries[0]!.outcome as { runId: string }).runId
+    const first = await runOf('thr_digest', 'digest part 1')
+    const second = await runOf('thr_digest', 'digest part 2')
+    const third = await runOf('thr_digest', 'digest part 3')
+    // Another conversation waits on its own.
+    const other = await runOf('thr_lunch', 'lunch anyone?')
+    expect((await t.sessions.getRun(first))!.data.state).toBe('cancelled')
+    expect((await t.sessions.getRun(second))!.data.state).toBe('cancelled')
+    const own = async (runId: string) =>
+      (await t.sessions.runHistory(runId))
+        .filter((e) => e.meta.runId === runId && e.kind === 'event')
+        .map((e) => (e.content as { text: string }).text)
+    const batch = await own(third)
+    expect(batch).toHaveLength(3)
+    expect(batch.map((x) => x.match(/digest part \d/)?.[0])).toEqual(['digest part 1', 'digest part 2', 'digest part 3'])
+    expect(await own(other)).toHaveLength(1)
+    expect((await t.sessions.getRun(other))!.data.state).toBe('queued')
+    // Once the run started, a later message gets a run of its own.
+    await t.sessions.transition(third, 'queued', 'running')
+    const fourth = await runOf('thr_digest', 'digest part 4')
+    expect((await t.sessions.getRun(third))!.data.state).toBe('running')
+    expect(await own(fourth)).toHaveLength(1)
   })
 
   it('leaves a watched channel message to whoever already acts on it, and never wakes a watcher for its own sessions', async () => {
