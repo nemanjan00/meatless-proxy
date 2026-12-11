@@ -317,8 +317,26 @@ describe('event mapping', () => {
       subject: { system: 'slack', id: 'C1/1712345000.000100' },
       actor: { system: 'slack', id: 'U1' },
       text: 'Slack #general U1 edited: fixed typo',
-      payload: { ts: '1712345001.000200', text: 'fixed typo', previous_text: 'fixd typo' },
+      payload: { ts: '1712345001.000200', text: 'fixed typo', previous_text: 'fixd typo', plainConversation: true },
     })
+  })
+
+  it('an edit that mentions the app, or one in a DM, is not plain conversation', async () => {
+    const edit = (channel: string, channel_type: string, text: string) =>
+      envelope({
+        type: 'message',
+        subtype: 'message_changed',
+        channel,
+        channel_type,
+        ts: '1712345009.000000',
+        message: { type: 'message', user: 'U1', text, ts: '1712345001.000200' },
+        previous_message: { type: 'message', user: 'U1', text: 'before', ts: '1712345001.000200' },
+      })
+    const mention = (await deliver(edit('C1', 'channel', '<@UBOT> can you check this?'))).events[0]!
+    expect(mention.payload).toMatchObject({ mentions_app: true })
+    expect(mention.payload).not.toHaveProperty('plainConversation')
+    const dm = (await deliver(edit('D1', 'im', 'actually, the other account'))).events[0]!
+    expect(dm.payload).not.toHaveProperty('plainConversation')
   })
 
   it('message_changed without a text change (unfurls) and edits of own messages are ignored', async () => {

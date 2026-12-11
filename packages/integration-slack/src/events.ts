@@ -292,6 +292,7 @@ export async function mapSlackEvent(env: SlackEnvelope, ctx: MapContext): Promis
         // Slack also sends message_changed for unfurls, where the text stays the same.
         if (ev.previous_message && ev.previous_message.text === m.text) return null
         const who = m.user ?? m.bot_id
+        const mentioned = mentionsApp(m.text, self)
         return base(
           'message.edited',
           m.thread_ts ?? m.ts,
@@ -304,6 +305,11 @@ export async function mapSlackEvent(env: SlackEnvelope, ctx: MapContext): Promis
             thread_ts: m.thread_ts,
             text: m.text ?? '',
             previous_text: ev.previous_message?.text,
+            mentions_app: mentioned,
+            // Like a new message: an edit in a channel that doesn't mention this app is people talking, for the
+            // thread's followers and watchers (live, every edited announcement cost a fallback router call).
+            addressedToOthers: !isDm && !mentioned && addressedToOthers(m.text, self) ? true : undefined,
+            plainConversation: !isDm && !mentioned ? true : undefined,
           }),
         )
       }

@@ -152,7 +152,7 @@ and tags combine as described below:
    whose scope covers the subject, or to the deployment's default router
    session.
    Not for plain chat between people (in chat, or a Slack channel message that
-   doesn't mention the employee, `payload.plainConversation`), not for a message addressed to someone
+   doesn't mention the employee, or an edit of one, `payload.plainConversation`), not for a message addressed to someone
    else (it opens by mentioning others, not this employee, `payload.addressedToOthers`:
    two employees' Slack apps both get it, and only the one mentioned acts; a
    mention later in the sentence, as in "do the same for @Ana", is what it's
