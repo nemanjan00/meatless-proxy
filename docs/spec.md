@@ -5295,6 +5295,13 @@ session later.
   inbox of one that is going). If an answer arrived first, the note still
   comes, and says to check whether it is still needed and end without doing
   anything if not; it can also be cancelled with `schedule.cancel`.
+- **Waiting for something outside isn't polling.** The prompt says to wait for
+  a pipeline, a deploy or a reply by subscribing to it and ending the run (a
+  branch's pipelines are the subject `gitlab:<project>@<branch>`), never by
+  checking again in a loop; GitLab's `pipeline_status` of a pipeline still
+  going says the same, with the subject (`to_wait`). Live, a model checked a
+  pipeline every 30 seconds for 14 minutes in a code cell, holding its run
+  open.
 - **Routers** don't schedule: scheduling is work for the session the router
   starts, which tells the person what it scheduled (a router's own text is
   never posted) and becomes the report's conversation. Routers can still look

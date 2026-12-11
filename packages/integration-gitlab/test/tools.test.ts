@@ -428,6 +428,26 @@ describe('pipelines and jobs', () => {
     expect(none).toEqual({ pipeline: null })
   })
 
+  it('pipeline_status of a pipeline still going says to subscribe instead of polling; a finished one does not', async () => {
+    fake.state.pipelines.push({
+      id: 950,
+      iid: 95,
+      project_id: 42,
+      status: 'running',
+      ref: 'dev',
+      sha: 'abcabc',
+      source: 'push',
+      web_url: 'https://gitlab.example.com/acme/platform/billing/-/pipelines/950',
+      created_at: '2026-09-29T10:00:00.000Z',
+      updated_at: '2026-09-29T10:00:00.000Z',
+    })
+    const going = await ok('pipeline_status', { project: 'acme/platform/billing', ref: 'dev' })
+    expect(going.to_wait).toContain('{ system: "gitlab", id: "acme/platform/billing@dev" }')
+    expect(going.to_wait).toMatch(/Don't poll/)
+    const done = await ok('pipeline_status', { project: 'acme/platform/billing' })
+    expect(done.to_wait).toBeUndefined()
+  })
+
   it('job_log returns the cleaned tail of the trace', async () => {
     const r = await ok('job_log', { project: 42, job_id: 5001, tail_kb: 1 })
     expect(r.truncated).toBe(true)

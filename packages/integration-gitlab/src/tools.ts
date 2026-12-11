@@ -90,6 +90,9 @@ const fail = (e: unknown): Result => {
 }
 
 /** Builds the GitLab MCP server over a client. A new server per connection. */
+/** Pipeline states that are final. */
+const PIPELINE_DONE = new Set(['success', 'failed', 'canceled', 'skipped', 'manual'])
+
 export function createGitlabMcpServer(api: GitlabClient): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION })
   const tool = <S extends z.ZodRawShape>(
@@ -485,7 +488,20 @@ export function createGitlabMcpServer(api: GitlabClient): McpServer {
         api.paginate(`${p(project)}/pipelines/${latest.id}/jobs`, {}, 200),
       ])
       const failed = jobs.filter((j: any) => j.status === 'failed' && !j.allow_failure).map((j: any) => j.name)
-      return { pipeline: f.pipeline(full), failed_jobs: failed.length ? failed : undefined, jobs: jobs.map(f.job) }
+      // Still going: say how to be told when it ends, instead of asking again in a loop (live, a model polled this
+      // every 30 seconds for 14 minutes in a code cell).
+      const subject = iid !== undefined ? `${project}!${iid}` : `${project}@${full.ref ?? ref ?? ''}`
+      const going = !PIPELINE_DONE.has(String(full.status))
+      return {
+        pipeline: f.pipeline(full),
+        failed_jobs: failed.length ? failed : undefined,
+        jobs: jobs.map(f.job),
+        ...(going
+          ? {
+              to_wait: `Don't poll. Subscribe to { system: "gitlab", id: "${subject}" } and end your run: pipeline.succeeded or pipeline.failed brings you back.`,
+            }
+          : {}),
+      }
     },
   )
 
