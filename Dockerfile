@@ -25,7 +25,9 @@ FROM node:26-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
 COPY packages ./packages
-RUN npm ci --no-audit --no-fund
+# Retried: building another platform runs under QEMU, where node now and then dies with an illegal instruction
+# (exit 132, three image builds on one day); a second try passes.
+RUN for i in 1 2 3; do npm ci --no-audit --no-fund && exit 0; echo "npm ci failed (try $i), retrying"; sleep 5; done; exit 1
 # The artifact kit's bundles (Univer for sheets, tldraw for whiteboards): served under every artifact's _kit/.
 RUN npm run build:kit -w @mp/artifacts
 
