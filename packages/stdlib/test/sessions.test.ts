@@ -918,6 +918,15 @@ describe('sessions.message', () => {
     expect(a2.eventId).toBe(a1.eventId)
   })
 
+  it('says how to reach an employee named without a session', async () => {
+    const t = await stack()
+    const r = await t.call('sessions.message', { to: '@billing-bot', text: 'Can you take PAY-7?' })
+    expect(r.isError).toBe(true)
+    expect(JSON.stringify(r.output)).toContain('@billing-bot is an employee, not a session')
+    const none = await t.call('sessions.message', { to: '@nobody-here', text: 'hi' })
+    expect(none.output).toMatchObject({ error: 'no session @nobody-here' })
+  })
+
   it('stops two sessions that keep messaging each other, or paste files at each other', async () => {
     const t = await stack()
     const other = await t.newSession('Verifier')

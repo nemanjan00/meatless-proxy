@@ -1391,7 +1391,16 @@ export function registerSessionTools(kit: Kit): void {
         const slug = to.replace(/^#/, '')
         target = await sessions.bySlug(ctx.employeeId, slug)
       }
-      if (!target) return fail(`no session ${to}`)
+      if (!target) {
+        // Live, a session messaged another employee as `@name` and got a bare "no session".
+        const handle = /^@([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(to)?.[1]
+        const emp = handle ? await deps.directory.employees.byHandle(handle) : null
+        if (emp)
+          return fail(
+            `no session ${to}: @${handle} is an employee, not a session. To ask it something, mention @${handle} in a chat message or thread (it gets a session of its own); to message one of its sessions, use @${handle}#<slug>.`,
+          )
+        return fail(`no session ${to}`)
+      }
       if (target.id === ctx.sessionId) return fail("can't message yourself")
       const sofar = await exchangeWith(ctx.sessionId, target.id)
       if (sofar.count >= MESSAGE_BUDGET.count || sofar.chars + text.length > MESSAGE_BUDGET.chars)
