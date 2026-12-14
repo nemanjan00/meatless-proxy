@@ -147,6 +147,9 @@ const allowedBy = (def: ToolDefinition, lists: ToolLists) =>
   (lists.allow ?? []).some((p) => globMatch(p, def.name) && (!def.optIn || namesNamespace(p, def.name))) &&
   !(lists.deny ?? []).some((p) => globMatch(p, def.name))
 
+/** Errors a tool throws to refuse a call: logged at debug, since the model gets them back and the runner logs that. */
+const EXPECTED_ERROR_CODES: readonly string[] = ['validation', 'not_found', 'conflict']
+
 /** An in-process tool registry. */
 export function createToolRegistry(): ToolRegistry {
   const tools = new Map<string, RegisteredTool>()
@@ -211,7 +214,11 @@ export function createToolRegistry(): ToolRegistry {
       } catch (e) {
         if (ctx.signal?.aborted) throw e
         if (e instanceof MpError && RETHROWN_ERROR_CODES.includes(e.code)) throw e
-        ctx.logger?.warn('tool failed', { tool: name, callId: ctx.callId, err: e })
+        // A refusal (bad input, nothing there, a clash) is an answer for the model, not a fault: the runner logs it as
+        // a failed call. Anything else is worth a warning, with its stack.
+        if (e instanceof MpError && EXPECTED_ERROR_CODES.includes(e.code))
+          ctx.logger?.debug('tool refused the call', { tool: name, callId: ctx.callId, code: e.code, err: e.message })
+        else ctx.logger?.warn('tool failed', { tool: name, callId: ctx.callId, err: e })
         return { output: { error: errorMessage(e) }, isError: true }
       }
     },

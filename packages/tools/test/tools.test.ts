@@ -2,7 +2,9 @@ import {
   ConflictError,
   DeniedError,
   LimitError,
+  type LogLine,
   ManualClock,
+  memoryLogger,
   NotFoundError,
   UnavailableError,
   ValidationError,
@@ -275,6 +277,25 @@ describe('execute', () => {
     expect(await reg.execute('a.fail', {}, ctx())).toEqual({ output: { error: 'boom' }, isError: true })
     expect(await reg.execute('a.validation', {}, ctx())).toEqual({ output: { error: 'bad input' }, isError: true })
     expect((await reg.execute('a.empty', {}, ctx())).isError).toBe(true)
+  })
+
+  it('warns about a tool that crashed, and only notes a refusal at debug', async () => {
+    const lines: LogLine[] = []
+    const reg = createToolRegistry()
+    reg.register(def('a.fail'), async () => {
+      throw new Error('boom')
+    })
+    reg.register(def('a.validation'), async () => {
+      throw new ValidationError('limit reached: fork depth 5 is over the limit of 4')
+    })
+    const logger = memoryLogger(lines)
+    await reg.execute('a.fail', {}, ctx({ logger }))
+    await reg.execute('a.validation', {}, ctx({ logger }))
+    expect(lines.map((l) => [l.level, l.msg, l.fields.tool])).toEqual([
+      ['warn', 'tool failed', 'a.fail'],
+      ['debug', 'tool refused the call', 'a.validation'],
+    ])
+    expect(lines[1]!.fields).toMatchObject({ code: 'validation', err: 'limit reached: fork depth 5 is over the limit of 4' })
   })
 
   it('rethrows denied, limit and unavailable errors, and errors after abort', async () => {
