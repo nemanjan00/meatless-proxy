@@ -114,7 +114,11 @@ const LOGGED_ERROR_TAIL = 120
 export function errorText(output: Json): string {
   const o = output as Record<string, Json> | null
   const text =
-    o && typeof o === 'object' && !Array.isArray(o) && typeof o.error === 'string' ? o.error : (JSON.stringify(output) ?? '')
+    typeof output === 'string'
+      ? output
+      : o && typeof o === 'object' && !Array.isArray(o) && typeof o.error === 'string'
+        ? o.error
+        : (JSON.stringify(output) ?? '')
   if (text.length <= LOGGED_ERROR_CHARS) return text
   const head = LOGGED_ERROR_CHARS - LOGGED_ERROR_TAIL
   return `${text.slice(0, head)} … ${text.slice(-LOGGED_ERROR_TAIL).trimStart()}`

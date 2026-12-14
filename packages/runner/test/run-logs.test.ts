@@ -108,10 +108,11 @@ describe('run logs', () => {
 })
 
 describe('errorText', () => {
-  it('takes the error message, else the whole output, cut short at both ends', () => {
+  it('takes the error message or the string, else the whole output, cut short at both ends', () => {
     expect(errorText({ error: 'denied: not yours' })).toBe('denied: not yours')
     expect(errorText({ code: 'timeout' })).toBe('{"code":"timeout"}')
-    expect(errorText('plain')).toBe('"plain"')
+    // An MCP tool's error is often a bare string: logged as it is, not quoted.
+    expect(errorText('Tool x failed: column "y" does not exist')).toBe('Tool x failed: column "y" does not exist')
     expect(errorText(null)).toBe('null')
     expect(errorText({ error: 'y'.repeat(500) })).toHaveLength(LOGGED_ERROR_CHARS + 3)
     // A traceback keeps the exception at its end.
