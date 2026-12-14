@@ -125,6 +125,26 @@ describe('records', () => {
     expect((await t.req('GET', `/api/records/contact/${c.id}`)).status).toBe(404)
   })
 
+  it("saves over the harness's own changes to other fields, never over a person's", async () => {
+    const s = t.a.services
+    const c = (await t.req('POST', '/api/records/contact', { data: { name: 'Bo Example', kind: 'person' } })).body
+    // The harness writes to it after the page loaded it (as a router rebuild does to an employee).
+    await s.records.update('contact', c.id, { notes: 'set by the harness' }, { actor: { type: 'system', id: 'upgrade' } })
+    const ok = await t.req('PATCH', `/api/records/contact/${c.id}`, { data: { role: 'Engineer' }, version: 1 })
+    expect(ok.status).toBe(200)
+    expect(ok.body.data).toMatchObject({ role: 'Engineer', notes: 'set by the harness' })
+
+    // The same field the harness changed: stale.
+    await s.records.update('contact', c.id, { notes: 'again' }, { actor: { type: 'system', id: 'upgrade' } })
+    const clash = await t.req('PATCH', `/api/records/contact/${c.id}`, { data: { notes: 'mine' }, version: 3 })
+    expect(clash.status).toBe(409)
+
+    // A person's change in between: stale, whatever it touched.
+    const v = (await t.req('GET', `/api/records/contact/${c.id}`)).body.version
+    await t.req('PATCH', `/api/records/contact/${c.id}`, { data: { title: 'Lead' }, version: v })
+    expect((await t.req('PATCH', `/api/records/contact/${c.id}`, { data: { role: 'CTO' }, version: v })).status).toBe(409)
+  })
+
   it('validates against the schema (422) and rejects bad bodies (400) and duplicate keys (409)', async () => {
     const bad = await t.req('POST', '/api/records/project', { data: { name: 42 } })
     expect(bad.status).toBe(422)

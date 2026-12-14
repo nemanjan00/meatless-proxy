@@ -6824,6 +6824,11 @@ All of these update live over the WebSocket.
   the employee rules or the hard limits. Work sessions get an edit at their
   next run and the router context is rebuilt with it
   ([whitelist and blacklist](#whitelist-and-blacklist-per-employee)).
+  The rebuild points the employee at its new router context, a change the
+  settings page didn't load; a save based on an older version still goes
+  through when everything changed since was the harness's own and touched
+  none of the fields it saves. A change by a person in between still makes
+  it a conflict (409).
 - **New employee** (admins), in Settings → Employees (not on each employee's
   page, whose header has **Edit**): a short dialog (optionally **Start from** a preset, e.g. HR), then
   straight to the new employee's page with its integrations as the next

@@ -11,7 +11,7 @@ import type { SlackIntegration } from '@mp/integration-slack'
 import type { SecretScope as DomainScope } from '@mp/secrets'
 import { ANY_EMPLOYEE, UNKNOWN_SENDER, type CapturedSecret } from '../captured-secrets.ts'
 import { TERMINAL_RUN_STATES, type RunState, type Session } from '@mp/sessions'
-import { matches as matchesAll, normalizeWhere, type Condition, type StoredRecord } from '@mp/store'
+import { matches as matchesAll, normalizeWhere, type Condition, type Revision, type StoredRecord } from '@mp/store'
 import type { UsageData } from '@mp/usage'
 import { Hono, type Context } from 'hono'
 import { AUTH_KINDS } from '../auth/access.ts'
@@ -143,6 +143,24 @@ const isoHour = (at: string) => `${at.slice(0, 13)}:00:00.000Z`
 const isoDay = (at: string) => `${at.slice(0, 10)}T00:00:00.000Z`
 
 /** The HTTP API of `@mp/api`, as a hono app mounted at the root. */
+/**
+ * Whether every change to a record after `since` was made by the harness itself and touched none of `fields`:
+ * then a save based on `since` that sets only `fields` can't undo anything a person did.
+ */
+export function onlySystemChanges(revisions: Revision[], since: number, fields: string[]): boolean {
+  const sorted = [...revisions].sort((a, b) => a.version - b.version)
+  let previous = sorted.find((r) => r.version === since)?.data
+  if (!previous) return false
+  const later = sorted.filter((r) => r.version > since)
+  for (const r of later) {
+    if (r.actor.type !== 'system' || !r.data) return false
+    const before = previous
+    if (fields.some((f) => JSON.stringify(before[f]) !== JSON.stringify(r.data![f]))) return false
+    previous = r.data
+  }
+  return later.length > 0
+}
+
 export function apiRoutes(deps: ApiDeps): Hono {
   const s = deps.services
   const app = new Hono()
@@ -281,20 +299,30 @@ export function apiRoutes(deps: ApiDeps): Hono {
     guardContactIdentity(c, await requireVisible(c, await s.records.get(kind, id)), body.data as Record<string, unknown>)
     const patch: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(body.data as Record<string, unknown>)) patch[k] = v === null ? undefined : v
+    const by = await actor(c)
+    // An employee's rename also renames its contact and moves its @handle (the directory does both).
+    const save = (expectedVersion?: number) => {
+      const opts = { actor: by, ...(expectedVersion !== undefined ? { expectedVersion } : {}) }
+      return kind === 'employee' && 'name' in patch
+        ? s.directory.employees.update(id, patch as Parameters<typeof s.directory.employees.update>[1], opts)
+        : s.records.update(kind, id, patch, opts)
+    }
     try {
-      const opts = { actor: await actor(c), ...(typeof body.version === 'number' ? { expectedVersion: body.version } : {}) }
-      // An employee's rename also renames its contact and moves its @handle (the directory does both).
-      const r =
-        kind === 'employee' && 'name' in patch
-          ? await s.directory.employees.update(id, patch as Parameters<typeof s.directory.employees.update>[1], opts)
-          : await s.records.update(kind, id, patch, opts)
-      return c.json(r)
+      return c.json(await save(typeof body.version === 'number' ? body.version : undefined))
     } catch (e) {
-      if (isMpError(e, 'conflict')) {
-        const current = await s.records.get(kind, id)
-        throw new ConflictError(e.message, { current })
+      if (!isMpError(e, 'conflict') || typeof body.version !== 'number') throw e
+      const current = await s.records.get(kind, id)
+      // Changes the harness made since (an employee's router context, rebuilt after each save of its prompt) to
+      // fields this save leaves alone don't make it stale. Live, every second save of an employee's settings
+      // was refused. Anyone else's change still is.
+      if (current && onlySystemChanges(await s.records.revisions(kind, id), body.version, Object.keys(patch))) {
+        try {
+          return c.json(await save(current.version))
+        } catch (again) {
+          if (!isMpError(again, 'conflict')) throw again
+        }
       }
-      throw e
+      throw new ConflictError(e.message, { current: await s.records.get(kind, id) })
     }
   })
 
