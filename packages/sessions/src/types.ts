@@ -215,6 +215,10 @@ export interface RunData extends Record<string, unknown> {
   offloaded?: number
   /** Tool calls made from inside code.run cells in this run (code mode; set by the runner). */
   nestedCalls?: number
+  /** Tool calls in this run by tool, its own and those from code, with how many returned an error (set by the runner). */
+  toolCalls?: Record<string, { calls: number; errors: number }>
+  /** Automatic compactions in this run (set by the runner). */
+  compactions?: number
   /**
    * The tools the run offers the model, in the order it offers them (set by the runner). Append-only within a run:
    * a tool loaded mid-run goes at the end, so the tools already offered keep their place. A run starts from the

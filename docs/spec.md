@@ -5332,6 +5332,17 @@ session later.
   runs finished). It answers 503 over the thresholds (`HEALTH_*`). It is
   public and gives counts only, never messages or ids, and the commit the
   image was built from, so a deploy guard can poll it.
+- **Run logs:** besides its warnings and errors, the runner logs one
+  `tool call failed` line per tool result that is an error (the tool, the
+  call, `nestedIn` for a call made from code, and the first 200 characters
+  of the redacted error; never the arguments), and one `run finished` line
+  when a run completes, fails or is cancelled: its status, active time,
+  model calls, tool calls and errors, the five busiest tools and the
+  failing ones, calls from code, offloaded results, automatic compactions
+  and its last context size. The counts are kept on the run
+  (`toolCalls`, `compactions`), so they hold across a retry or a resume.
+  A log watcher can follow how employees use their tools without reading
+  sessions.
 - **Alerts** through chat: failed runs, paused runs that wait longer than a
   threshold, and a provider or MCP server that keeps failing post to an
   `#alerts` channel. The owner or the requester is tagged. When errors

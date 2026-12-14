@@ -92,6 +92,26 @@ export function timedOutResult(def: Pick<ToolDefinition, 'name' | 'effect'>, ms:
   return { output: { error: `${def.name} timed out after ${secs} s`, code: 'timeout', ...after }, isError: true }
 }
 
+/** A tool call's outcome as the run logs and counts it. */
+interface ToolOutcome {
+  name: string
+  callId: string
+  output: Json
+  isError?: boolean
+  nestedIn?: string
+}
+
+/** How much of a failed call's error a log line keeps. */
+export const LOGGED_ERROR_CHARS = 200
+
+/** A failed call's error for a log line: its message (the output is already redacted), cut short. */
+export function errorText(output: Json): string {
+  const o = output as Record<string, Json> | null
+  const text =
+    o && typeof o === 'object' && !Array.isArray(o) && typeof o.error === 'string' ? o.error : (JSON.stringify(output) ?? '')
+  return text.length > LOGGED_ERROR_CHARS ? `${text.slice(0, LOGGED_ERROR_CHARS)}…` : text
+}
+
 /**
  * How long after a model call the provider's prompt cache is surely gone (Anthropic keeps a prefix 5 minutes, or an
  * hour at most): a run woken after longer re-reads its whole prompt anyway.
@@ -346,6 +366,51 @@ export function createRunner(opts: RunnerOptions): Runner {
     const since = run.data.runningSince ?? run.data.startedAt
     return (run.data.activeMs ?? 0) + (since ? Math.max(0, clock.now() - Date.parse(since)) : 0)
   }
+  /**
+   * Counts a step's tool results on the run, by tool, and logs each error (its start, never the arguments): what the
+   * logs tell about how a run uses its tools, live and across resumes (docs/spec.md#observability).
+   */
+  const countTools = async (runId: string, results: ToolOutcome[], logger: Logger) => {
+    if (!results.length) return
+    for (const r of results.filter((x) => x.isError))
+      logger.info('tool call failed', {
+        tool: r.name,
+        callId: r.callId,
+        ...(r.nestedIn ? { nestedIn: r.nestedIn } : {}),
+        error: errorText(r.output),
+      })
+    try {
+      const run = await sessions.requireRun(runId)
+      const toolCalls = { ...(run.data.toolCalls ?? {}) }
+      for (const r of results) {
+        const t = toolCalls[r.name] ?? { calls: 0, errors: 0 }
+        toolCalls[r.name] = { calls: t.calls + 1, errors: t.errors + (r.isError ? 1 : 0) }
+      }
+      await sessions.updateRun(runId, { toolCalls })
+    } catch (err) {
+      logger.warn('could not count tool calls', { err: errorMessage(err) })
+    }
+  }
+  /** Logs how a run went when it ends, from what the runner kept on it (docs/spec.md#observability). */
+  const logFinished = (run: Run, status: string, logger: Logger) => {
+    const tools = Object.entries(run.data.toolCalls ?? {}).sort((a, b) => b[1].calls - a[1].calls)
+    const sum = (k: 'calls' | 'errors') => tools.reduce((n, [, t]) => n + t[k], 0)
+    logger.info('run finished', {
+      status,
+      durationMs: activeMs(run),
+      modelCalls: run.data.steps,
+      toolCalls: sum('calls'),
+      toolErrors: sum('errors'),
+      ...(tools.length ? { topTools: tools.slice(0, 5).map(([name, t]) => `${name}×${t.calls}`) } : {}),
+      ...(tools.some(([, t]) => t.errors)
+        ? { failingTools: tools.filter(([, t]) => t.errors).map(([name, t]) => `${name}×${t.errors}`) }
+        : {}),
+      ...(run.data.nestedCalls ? { nestedCalls: run.data.nestedCalls } : {}),
+      ...(run.data.offloaded ? { offloaded: run.data.offloaded } : {}),
+      ...(run.data.compactions ? { compactions: run.data.compactions } : {}),
+      ...(run.data.context ? { contextTokens: run.data.context.tokens, contextWindow: run.data.context.window } : {}),
+    })
+  }
   const minutes = (ms: number) => {
     const m = Math.round(ms / 60_000)
     return m < 1 ? `${Math.round(ms / 1000)} seconds` : m === 1 ? '1 minute' : `${m} minutes`
@@ -424,6 +489,7 @@ export function createRunner(opts: RunnerOptions): Runner {
       }
     }
     current = await sessions.transition(run.id, 'running', result.status, { result, endedAt: clock.iso() })
+    logFinished(current, result.status, baseLogger.child({ runId: run.id, sessionId: session.id }))
     await hooks.decide(afterRun, { run: current, session, result })
     await wakeWaiters(run.id)
     await followUpInbox(current, session)
@@ -1021,6 +1087,7 @@ export function createRunner(opts: RunnerOptions): Runner {
         }
       }
       await sessions.updateRun(run.id, { nestedCalls: used }).catch(() => {})
+      await countTools(run.id, [{ name, callId, output, isError, nestedIn: outer.id }], logger)
       try {
         anchor ??= (await sessions.requireRun(run.id)).data.tip ?? run.data.base
         const parent = tip ?? anchor
@@ -1248,6 +1315,7 @@ export function createRunner(opts: RunnerOptions): Runner {
         if (pending.length) {
           const step = run.data.steps
           let control: ControlSignal[] = []
+          const outcomes: ToolOutcome[] = []
           for (const call of pending) {
             const r = await callTool(run, session, call, step, resumed, logger)
             const entry = await sessions.append(runId, {
@@ -1257,7 +1325,9 @@ export function createRunner(opts: RunnerOptions): Runner {
             })
             await offloadOversized(run, entry, r.content, logger)
             control = control.concat(r.control)
+            outcomes.push({ name: r.content.name, callId: call.id, output: r.content.output, isError: r.content.isError })
           }
+          await countTools(runId, outcomes, logger)
           resumed = false
           const c = await applyControl(run, control)
           if (c.end) {
@@ -1378,6 +1448,7 @@ export function createRunner(opts: RunnerOptions): Runner {
               ...(beforeRun ? { beforeRun: true } : {}),
             })
             logger.info('context compacted automatically', { before, after: tokens, window, keptEntries: r.kept, beforeRun })
+            run = await sessions.updateRun(runId, { compactions: (run.data.compactions ?? 0) + 1 })
           } else {
             compactError = r.error
             emit(ContextTopics.compactFailed, { runId, sessionId: session.id, error: r.error })
@@ -1597,6 +1668,7 @@ export function createRunner(opts: RunnerOptions): Runner {
       logger.error('run failed', { err: errorMessage(err) })
       const current = await sessions.getRun(runId)
       if (current?.data.state === 'running') {
+        logFinished(current, 'failed', logger)
         // Its request and what it did stay in the session's history, as for a run that finishes as failed.
         try {
           const keep = current.data.mode === 'continuing' ? current.data.commit !== false : current.data.commit === true

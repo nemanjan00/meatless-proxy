@@ -96,6 +96,8 @@ export const runSchema: KindSchema = {
     { name: 'context', type: 'json' },
     { name: 'offloaded', type: 'number', description: 'Tool results kept as previews in this run.' },
     { name: 'nestedCalls', type: 'number', description: 'Tool calls made from inside code.run cells in this run.' },
+    { name: 'toolCalls', type: 'json', description: 'Tool calls in this run by tool: { calls, errors }.' },
+    { name: 'compactions', type: 'number', description: 'Automatic compactions in this run.' },
     { name: 'response', type: 'json', description: 'Response times of a run a person asked for (RunResponse)' },
   ],
 }

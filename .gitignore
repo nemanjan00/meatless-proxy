@@ -10,3 +10,6 @@ coverage/
 
 # Private names, ids and text from a live deployment: checked against by check:secrets, never committed.
 .private-terms
+
+# Local state of the log-watching tool: holds live log lines
+.claude/diversity-classifier.json
