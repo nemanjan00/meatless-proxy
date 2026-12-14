@@ -33,8 +33,8 @@ describe('run logs', () => {
     const failed = named(lines, 'tool call failed')
     expect(failed).toHaveLength(1)
     expect(failed[0]!.fields).toMatchObject({ runId: run.id, sessionId: s.id, tool: 'data.write', callId: 'call_w' })
-    expect(String(failed[0]!.fields.error)).toMatch(/^no such table x+…$/)
-    expect(String(failed[0]!.fields.error)).toHaveLength(LOGGED_ERROR_CHARS + 1)
+    expect(String(failed[0]!.fields.error)).toMatch(/^no such table x+ … x+$/)
+    expect(String(failed[0]!.fields.error)).toHaveLength(LOGGED_ERROR_CHARS + 3)
     expect(JSON.stringify(lines)).not.toContain('lunch anyone?')
   })
 
@@ -108,11 +108,14 @@ describe('run logs', () => {
 })
 
 describe('errorText', () => {
-  it('takes the error message, else the whole output, cut short', () => {
+  it('takes the error message, else the whole output, cut short at both ends', () => {
     expect(errorText({ error: 'denied: not yours' })).toBe('denied: not yours')
     expect(errorText({ code: 'timeout' })).toBe('{"code":"timeout"}')
     expect(errorText('plain')).toBe('"plain"')
     expect(errorText(null)).toBe('null')
-    expect(errorText({ error: 'y'.repeat(500) })).toHaveLength(LOGGED_ERROR_CHARS + 1)
+    expect(errorText({ error: 'y'.repeat(500) })).toHaveLength(LOGGED_ERROR_CHARS + 3)
+    // A traceback keeps the exception at its end.
+    const tb = `Traceback (most recent call last):\n${'  File "x.py", line 1, in <module>\n'.repeat(20)}ImportError: Missing optional dependency 'openpyxl'.`
+    expect(errorText({ error: tb })).toMatch(/^Traceback .* … .*ImportError: Missing optional dependency 'openpyxl'\.$/s)
   })
 })

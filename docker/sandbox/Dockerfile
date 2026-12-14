@@ -20,8 +20,9 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
   && node --version
 
 # hadolint ignore=DL3013
-RUN pip install --no-cache-dir numpy pandas sympy matplotlib \
-  && python3 -c "import numpy, pandas, sympy, matplotlib"
+# openpyxl and tabulate: pandas' read_excel / to_excel and to_markdown (live, a read_excel failed for want of one).
+RUN pip install --no-cache-dir numpy pandas sympy matplotlib openpyxl tabulate \
+  && python3 -c "import numpy, pandas, sympy, matplotlib, openpyxl, tabulate"
 
 # uid 1000, the same as the harness's own user, so files it writes on the shared files volume stay its own.
 # /work is the sandbox's scratch space; /work/files and /work/shared are where the employee's own and

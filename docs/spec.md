@@ -4986,7 +4986,7 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   container, `mp-<employee>-sandbox` (with `DOCKER_NAME_PREFIX`,
   `<prefix><employee>-sandbox`), from `SANDBOX_IMAGE` (default: the
   published image built from `docker/sandbox/Dockerfile`: Python 3 with numpy,
-  pandas, sympy and matplotlib, and Node). Sessions share it, each with
+  pandas (with openpyxl and tabulate, for Excel files and to_markdown), sympy and matplotlib, and Node). Sessions share it, each with
   kernels of its own.
 - **No network** by default: the container's network is internal. Hosts come
   from the employee's network setting (a sandbox has no project, so its own
@@ -5334,8 +5334,9 @@ session later.
   image was built from, so a deploy guard can poll it.
 - **Run logs:** besides its warnings and errors, the runner logs one
   `tool call failed` line per tool result that is an error (the tool, the
-  call, `nestedIn` for a call made from code, and the first 200 characters
-  of the redacted error; never the arguments), and one `run finished` line
+  call, `nestedIn` for a call made from code, and the redacted error cut to
+  200 characters, its start and its end, where a traceback names the
+  exception; never the arguments), and one `run finished` line
   when a run completes, fails or is cancelled: its status, active time,
   model calls, tool calls and errors, the five busiest tools and the
   failing ones, calls from code, offloaded results, automatic compactions

@@ -104,12 +104,20 @@ interface ToolOutcome {
 /** How much of a failed call's error a log line keeps. */
 export const LOGGED_ERROR_CHARS = 200
 
-/** A failed call's error for a log line: its message (the output is already redacted), cut short. */
+/** How much of a long error's end a log line keeps: where a traceback names the exception. */
+const LOGGED_ERROR_TAIL = 120
+
+/**
+ * A failed call's error for a log line: its message (the output is already redacted), cut short. A long one keeps its
+ * start and its end: live, a Python traceback cut after its first lines hid the exception that said what was missing.
+ */
 export function errorText(output: Json): string {
   const o = output as Record<string, Json> | null
   const text =
     o && typeof o === 'object' && !Array.isArray(o) && typeof o.error === 'string' ? o.error : (JSON.stringify(output) ?? '')
-  return text.length > LOGGED_ERROR_CHARS ? `${text.slice(0, LOGGED_ERROR_CHARS)}…` : text
+  if (text.length <= LOGGED_ERROR_CHARS) return text
+  const head = LOGGED_ERROR_CHARS - LOGGED_ERROR_TAIL
+  return `${text.slice(0, head)} … ${text.slice(-LOGGED_ERROR_TAIL).trimStart()}`
 }
 
 /**
