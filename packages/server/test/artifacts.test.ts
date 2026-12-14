@@ -19,9 +19,9 @@ async function person(t: T, name: string, access: 'viewer' | 'member' | 'admin')
 }
 
 /** A session of the bootstrap employee working for `requesterId`, and a way to call stdlib tools as its run. */
-async function work(t: T, requesterId?: string) {
+async function work(t: T, requesterId?: string, handle = 'meatless') {
   const s = t.a.services
-  const employee = (await s.directory.employees.byHandle('meatless'))!
+  const employee = (await s.directory.employees.byHandle(handle))!
   const ses = await s.sessions.create({ employeeId: employee.id, title: 'Reports' })
   const tool = async (name: string, args: unknown) => {
     const callId = newId('call')
@@ -398,6 +398,30 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
     const got = await w.tool('artifacts.get', { id: reportId, version: 1 })
     expect(got.output.content).toContain('<h1>Q3</h1>')
     expect(got.output.versions.map((v: any) => v.version)).toEqual([2, 1])
+  })
+
+  it('lets another employee read an artifact shared where it can see it, never change it', async () => {
+    const s = t.a.services
+    const bot = await s.directory.employees.create({ name: 'Billing Bot', toolAllow: ['**'] })
+    const other = await work(t, undefined, bot.key ?? 'billing-bot')
+    const id = (await w.tool('artifacts.publish', { title: 'Retention notes', markdown: '# Retention' })).output.id
+    // Private to its owner and requester: another employee can't see it.
+    const hidden = await other.tool('artifacts.get', { id })
+    expect(hidden.isError).toBe(true)
+    expect(hidden.output.error).toMatch(/not found/)
+
+    await w.tool('artifacts.share', { id, with: 'company' })
+    const got = await other.tool('artifacts.get', { id })
+    expect(got.isError).toBeFalsy()
+    expect(got.output).toMatchObject({ id, yours: false, owner: w.employee.data.name })
+    expect(got.output.content).toBeTruthy()
+    expect(got.output).not.toHaveProperty('sharedWith')
+    expect(got.output).not.toHaveProperty('publicUrl')
+    // Reading isn't owning.
+    expect((await other.tool('artifacts.publish', { id, title: 'Mine now', markdown: '# x' })).isError).toBe(true)
+    expect((await other.tool('artifacts.share', { id, with: 'company', unshare: true })).isError).toBe(true)
+    // The owner still sees all of it.
+    expect((await w.tool('artifacts.get', { id })).output).toHaveProperty('sharedWith')
   })
 
   it('renders Markdown and CSV as kit pages that run only the kit; downloads are attachments', async () => {

@@ -1,5 +1,5 @@
 import type { Artifact, ArtifactRpc, ArtifactSharing, Artifacts, ArtifactVersion, RuntimeCaller, SourceFile } from '@mp/artifacts'
-import { ARTIFACT_GUIDE } from '@mp/artifacts'
+import { ARTIFACT_GUIDE, canViewArtifact } from '@mp/artifacts'
 import { NotFoundError, ValidationError, type Json } from '@mp/core'
 import type { ToolContext } from '@mp/tools'
 import { clip, fail, ok, type Kit } from '../kit.ts'
@@ -106,6 +106,21 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
     const a = await arts.get(id)
     if (!a || a.data.ownerEmployeeId !== ctx.employeeId) throw new NotFoundError('artifact of yours', id)
     return a
+  }
+
+  /**
+   * One of its own artifacts, or one someone else shared where the employee would see it as a person does (its
+   * contact, a channel it's in, the company). Live, an employee couldn't read the analysis another employee had
+   * shared in the Slack channel they were both working in, and tried the link with web.fetch.
+   */
+  const readable = async (id: string, ctx: ToolContext): Promise<{ art: Artifact; mine: boolean }> => {
+    const a = await arts.get(id)
+    if (a && a.data.ownerEmployeeId === ctx.employeeId) return { art: a, mine: true }
+    if (a && deps.artifactViewFacts) {
+      const contactId = (await kit.employee(ctx.employeeId)).data.contactId
+      if (await canViewArtifact(a, { contactId }, deps.artifactViewFacts)) return { art: a, mine: false }
+    }
+    throw new NotFoundError('artifact you can see', id)
   }
 
   const whereAsked = (ctx: ToolContext) => whereAskedFor(kit, ctx)
@@ -240,12 +255,12 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
     {
       name: 'artifacts.get',
       description:
-        'One of your artifacts: its versions and files, who sees it, and the text of its page (to change it and publish a new version with id).',
+        "An artifact: its versions and files, who sees it, and the text of its page. Yours, to change it and publish a new version with id; or one someone shared where you'd see it (with you, a channel you're in, the company), to read only.",
       effect: 'read',
       params: { properties: { id: { type: 'string' }, version: { type: 'number' } }, required: ['id'] },
     },
     async (a, ctx) => {
-      const art = await own(String(a.id), ctx)
+      const { art, mine } = await readable(String(a.id), ctx)
       let v: ArtifactVersion
       try {
         v = await arts.version(art.id, a.version === undefined ? undefined : Number(a.version))
@@ -260,8 +275,18 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
       }
       const versions = await arts.versions(art.id)
       const collections = await arts.runtime.collections(art)
+      const owner = mine ? undefined : (await deps.directory.employees.get(art.data.ownerEmployeeId))?.data.name
+      // Someone else's: what a viewer sees, without its public link (a token) or who else it's shared with.
+      const { publicUrl: _p, sharedWith: _w, ...seen } = view(arts, art)
       return ok({
-        ...view(arts, art),
+        ...(mine ? view(arts, art) : seen),
+        ...(mine
+          ? {}
+          : {
+              yours: false,
+              owner: owner ?? art.data.ownerEmployeeId,
+              note: "Someone else's artifact: read it, but you can't publish to it or share it.",
+            }),
         ...(collections.length ? { collections: collections.map((c) => ({ name: c.name, docs: c.docs })) } : {}),
         shown: { version: v.data.version, entry: v.data.entry, files: v.data.files.map((f) => ({ path: f.path, size: f.size })) },
         versions: versions.map((x) => ({ version: x.data.version, createdAt: x.data.createdAt, size: x.data.size })),

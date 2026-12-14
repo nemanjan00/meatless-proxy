@@ -2,7 +2,7 @@
  * The contract between the standard library and the composition root. The
  * server builds `StdlibDeps` and calls `registerStdlib` and `registerPolicies`.
  */
-import type { Artifacts } from '@mp/artifacts'
+import type { Artifacts, ViewFacts } from '@mp/artifacts'
 import type { Apps } from '@mp/apps'
 import type { Clock, EventBus, Json, Logger } from '@mp/core'
 import type { Checklists } from '@mp/checklists'
@@ -115,6 +115,11 @@ export interface StdlibDeps {
   artifacts?: Artifacts
   /** Apps (`apps.*`): server apps at a stable address that sleep when idle. Optional: without it those tools aren't registered. */
   apps?: Apps
+  /**
+   * Channel memberships for the artifact access check, so artifacts.get also reads what others shared where the
+   * employee is (a channel it's in, its contact, the company), as people see it. Without it: only its own.
+   */
+  artifactViewFacts?: ViewFacts
   /** Origins artifact pages may load scripts, styles and fonts from (`ARTIFACT_CDNS`), for the tools' descriptions. */
   artifactCdns?: string[]
   /** Chat image attachments. Optional: without it chat.post and chat.reply take no attachments. */

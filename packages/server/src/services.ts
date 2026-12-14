@@ -24,6 +24,7 @@ import { createEvents, createScheduledTasks, type Events, type MpEvent, type Sch
 import { createApps, type Apps } from '@mp/apps'
 import { createArtifacts, type Artifacts } from '@mp/artifacts'
 import { createEnvCapturer, createThumbnails, type EnvCapturer, type Screenshotter, type Thumbnails } from '@mp/screenshots'
+import { artifactViewFacts } from './artifacts/index.ts'
 import { artifactOriginLinks } from './artifacts/serve.ts'
 import {
   SKILLS_DIR,
@@ -1132,6 +1133,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       attachments,
       artifacts,
       apps,
+      artifactViewFacts: artifactViewFacts(services),
       artifactCdns: config.ARTIFACT_CDNS,
       vision: { enabled: vision.enabled, maxSide: vision.maxSide, maxBytes: vision.maxBytes },
       describer,
