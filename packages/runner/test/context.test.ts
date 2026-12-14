@@ -978,6 +978,23 @@ describe('compacting a long-lived session before a run', () => {
     expect(history.some((e) => e.kind === 'summary' && e.meta.automatic === true)).toBe(true)
   })
 
+  it('counts only the history after the prompt: a big prompt with little history is left alone', async () => {
+    const target = { id: '' }
+    const h = harness(script(), opts(target))
+    withGrow(h, 1000)
+    // The prompt alone is over the size; the runs' history stays under it.
+    const s = await h.sessions.create({
+      employeeId: 'emp_test',
+      title: 'Hourly digest',
+      toolset: ['grow'],
+      entries: [{ kind: 'system', content: { text: `You are a test employee. ${'p'.repeat(8000)}` } }],
+    })
+    target.id = s.id
+    await h.runner.execute((await h.start(s.id, 'first firing', 'continuing')).id)
+    await h.runner.execute((await h.start(s.id, 'second firing', 'continuing')).id)
+    expect(h.model.calls.filter(isSummaryCall)).toHaveLength(0)
+  })
+
   it('leaves other sessions of the same size alone, and carries on when the summary fails', async () => {
     const other = { id: 'ses_none' }
     const h = harness(script(), opts(other))

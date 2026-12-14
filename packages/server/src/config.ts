@@ -444,8 +444,9 @@ export const configSchema = z.object({
    */
   TASK_DEFAULT_MODEL: optStr,
   /**
-   * A scheduled task that keeps one session compacts it before a run whose context is over this many tokens
-   * (estimated), so every model call of the run doesn't re-read every earlier run (0 = never).
+   * A scheduled task that keeps one session compacts it before a run whose history (after the prompt, tools not
+   * counted) is over this many tokens (estimated), so every model call of the run doesn't re-read every earlier run
+   * (0 = never).
    */
   TASK_COMPACT_TOKENS: z.coerce.number().int().min(0).default(50_000),
   /** Chat attachments: bytes per image (PNG, JPEG, GIF, WebP). */

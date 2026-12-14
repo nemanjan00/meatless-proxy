@@ -300,9 +300,9 @@ export interface RunnerOptions {
    */
   compactAt?: number
   /**
-   * A size in tokens over which a run compacts its context before its first model call, whatever the window: for
-   * sessions every run re-reads, such as a scheduled task's own session (`TASK_COMPACT_TOKENS`). Undefined or 0
-   * for a run leaves it to `compactAt`.
+   * A size in tokens over which a run compacts its history (what follows the prompt; tool definitions don't count)
+   * before its first model call, whatever the window: for sessions every run re-reads, such as a scheduled task's own
+   * session (`TASK_COMPACT_TOKENS`). Undefined or 0 for a run leaves it to `compactAt`.
    */
   compactBeforeRun?: (run: Run, session: Session) => number | undefined
   /**
@@ -1432,7 +1432,15 @@ export function createRunner(opts: RunnerOptions): Runner {
         let compactError: string | undefined
         // Before the first model call, a session every run re-reads may be compacted at a smaller size.
         const startAt = freshStart ? (opts.compactBeforeRun?.(run, session) ?? 0) : 0
-        const beforeRun = startAt > 0 && tokens >= startAt
+        // Measured on what compaction can shrink, the history after the prompt: live, a scheduled task whose prompt and
+        // tools alone came near the size was compacted at every firing to free a few thousand tokens.
+        const beforeRun =
+          startAt > 0 &&
+          tokens >= startAt &&
+          estimateTokens(
+            chars - JSON.stringify(messages[0] ?? '').length - (specs.length ? JSON.stringify(specs).length : 0),
+            sizing,
+          ) >= startAt
         if (
           compactTried !== stepNow &&
           (beforeRun || (compactAt > 0 && (overflowAt === stepNow || tokens >= (window * compactAt) / 100)))

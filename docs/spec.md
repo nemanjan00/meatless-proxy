@@ -5235,8 +5235,9 @@ session later.
   `sessionMode`, the edit dialog's **Session**). A follow-up runs in the
   session that left it.
 - **Compacting a long-lived session.** A continuing task's own session is
-  compacted before a run once its context is over `TASK_COMPACT_TOKENS`
-  (estimated; default 50,000, `0` turns it off), with the runner's automatic
+  compacted before a run once its history (what follows the prompt; tool
+  definitions don't count) is over `TASK_COMPACT_TOKENS` (estimated; default
+  50,000, `0` turns it off), with the runner's automatic
   compaction (its summary call, kept tail and the line in the session
   document; see [CONTEXT.md](../CONTEXT.md)), so a daily task's history
   doesn't grow without end. So is a run of it woken from a wait (a run that
