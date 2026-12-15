@@ -1407,6 +1407,14 @@ export function registerSessionTools(kit: Kit): void {
           return fail(
             `no session ${to}: @${handle} is an employee, not a session. To ask it something, mention @${handle} in a chat message or thread (it gets a session of its own); to message one of its sessions, use @${handle}#<slug>.`,
           )
+        // Live, a session took an entry id from a sessions.search hit, swapped its prefix for ses_ and got a bare "no session".
+        const entryId = /^(?:ses|ent)_([A-Z0-9]+)$/.exec(to)?.[1]
+        const entry = entryId ? await records.store.entries.get(`ent_${entryId}`) : null
+        if (entry && typeof entry.meta.sessionId === 'string')
+          return fail(
+            `no session ${to}: ent_${entryId} is a history entry (a sessions.search hit), not a session. It is in session ${entry.meta.sessionId}: message that.`,
+            { sessionId: entry.meta.sessionId },
+          )
         return fail(`no session ${to}`)
       }
       if (target.id === ctx.sessionId) return fail("can't message yourself")

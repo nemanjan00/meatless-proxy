@@ -5152,7 +5152,11 @@ Built-in policies, each configurable per deployment, employee or project:
   counted). Past that the tool refuses and tells the model to stop, tell the
   person who asked what's blocking, and hand files over with `fs.share`
   instead of pasting them. (Live, two employees relayed a repository to each
-  other in dozens of messages.)
+  other in dozens of messages.) A target that isn't a session gets a
+  refusal that says what it is instead: an employee's `@handle` (mention it,
+  or use `@handle#slug`), or a history entry's id, also with its `ent_`
+  prefix swapped for `ses_` (the refusal names the entry's session, as
+  `sessionId` too).
 
 When a policy blocks, the run gets the reason as a message and carries on:
 it fixes the problem (updates the docs, checks the item) and tries again, like

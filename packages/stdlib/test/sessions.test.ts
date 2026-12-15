@@ -932,6 +932,21 @@ describe('sessions.message', () => {
     expect(none.output).toMatchObject({ error: 'no session @nobody-here' })
   })
 
+  it('names the session of an entry id given as the target, with its prefix swapped or not', async () => {
+    const t = await stack()
+    const e = await t.sessions.append(t.run.id, { kind: 'user', content: { text: 'lunch anyone?' } })
+    const suffix = e.id.slice('ent_'.length)
+    for (const to of [`ses_${suffix}`, e.id]) {
+      const r = await t.call('sessions.message', { to, text: 'hi' })
+      expect(r.isError).toBe(true)
+      expect(r.output).toMatchObject({ sessionId: t.session.id })
+      expect(JSON.stringify(r.output)).toContain(`${e.id} is a history entry`)
+    }
+    expect((await t.call('sessions.message', { to: 'ses_01NOSUCHSESSION', text: 'hi' })).output).toMatchObject({
+      error: 'no session ses_01NOSUCHSESSION',
+    })
+  })
+
   it('stops two sessions that keep messaging each other, or paste files at each other', async () => {
     const t = await stack()
     const other = await t.newSession('Verifier')
