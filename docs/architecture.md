@@ -224,8 +224,11 @@ loads the current state over HTTP, then applies changes from the socket.
   (database and queue reachable, migrations applied), and `GET /api/health/deep`
   (those, the model provider and the recent error rate; what
   `scripts/deploy-guard.sh` polls before it keeps or rolls back an update).
-- Graceful shutdown: on `SIGTERM` the server stops taking jobs, lets running
-  steps reach a boundary, closes the queue and the database, then exits.
+- Graceful shutdown: on `SIGTERM` the server stops taking requests and jobs,
+  lets running jobs finish (30 s at most; the rest resume from their journal
+  on the next start) while the MCP servers, environments and terminals they
+  use are still open, then closes those, the queue and the database, and
+  exits.
 - Configuration goes in `.env`, which compose reads. See `.env.example`.
 
 Development doesn't use Docker at all. See the
