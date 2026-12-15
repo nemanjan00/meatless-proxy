@@ -2415,8 +2415,10 @@ and work that has no GitLab project yet.
   ref`). Files over 1 MB come without content, binary files are flagged, and
   ranges are read with `offset`/`limit`, numbered like `git.read_file`. For a
   project on a git host they point to the host's tools
-  (`mcp.gitlab.get_file`, `list_tree`). Both are read-only and kept for
-  routers.
+  (`mcp.gitlab.get_file`, `list_tree`) with the argument to pass, the
+  repository's path there (`project: "acme/team/billing"`, or `repo` on
+  GitHub): live, a session guessed the path from the project's name and got
+  404. Both are read-only and kept for routers.
 - **Pushing.** `git.checkout` and `git.push` work as for any repository, under
   the same push policy: the employee's own `mp/**` branches, never `main`,
   `master`, `production` or `release/**`. The repository also refuses

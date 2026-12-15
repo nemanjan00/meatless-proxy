@@ -85,6 +85,12 @@ export function registerProjectTools(kit: Kit, localProjects: NonNullable<Stdlib
     },
   )
 
+  /** A repository's path on its git host (`acme/billing` of `git@git.example.com:acme/billing.git`), or null. */
+  const hostPath = (url: string) => {
+    const m = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?[^/:]+(?::\d+)?[:/](.+?)(?:\.git)?\/?$/i.exec(url.trim())
+    return m?.[1] ?? null
+  }
+
   /** The local repository of a project (by index), or why it can't be read here. */
   const localRepoOf = async (projectId: unknown, index: unknown, hostTools: string) => {
     const project = await kit.deps.directory.projects.get(String(projectId ?? ''))
@@ -94,14 +100,19 @@ export function registerProjectTools(kit: Kit, localProjects: NonNullable<Stdlib
     if (!repo) return { failure: fail(`project ${project.data.name} has no repository #${i}`) }
     const slug = localRepoSlug(repo.url)
     // A repository on GitHub is read with GitHub's tools, any other git host's with GitLab's.
-    const tools = /(^|[@/.])github\.com[:/]/i.test(repo.url) ? hostTools.replace('mcp.gitlab.', 'mcp.github.') : hostTools
-    if (!slug)
+    const github = /(^|[@/.])github\.com[:/]/i.test(repo.url)
+    const tools = github ? hostTools.replace('mcp.gitlab.', 'mcp.github.') : hostTools
+    if (!slug) {
+      // The argument those tools take, ready to pass: live, a session guessed the path from the project's name and got 404.
+      const path = hostPath(repo.url)
+      const arg = github ? 'repo' : 'project'
       return {
         failure: fail(
-          `${project.data.name}'s repository is on a git host, not hosted by the harness: read it with ${tools}, or git.checkout it`,
-          { repository: repo.url },
+          `${project.data.name}'s repository is on a git host, not hosted by the harness: read it with ${tools}${path ? ` (${arg}: "${path}")` : ''}, or git.checkout it`,
+          { repository: repo.url, ...(path ? { [arg]: path } : {}) },
         ),
       }
+    }
     return { project, url: repo.url, slug }
   }
 

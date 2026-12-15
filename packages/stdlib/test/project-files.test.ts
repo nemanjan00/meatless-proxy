@@ -106,16 +106,22 @@ describe('projects.read_file and projects.list_files', () => {
     const t = await stack()
     const r = await t.call('projects.read_file', { projectId: t.project.id, path: 'README.md' })
     expect(r.isError).toBe(true)
-    // The project's repository is on GitHub: GitHub's tools.
+    // The project's repository is on GitHub: GitHub's tools, with its owner/name.
     expect(JSON.stringify(r.output)).toContain('mcp.github.get_file')
+    expect(r.output).toMatchObject({ repo: expect.stringMatching(/^[^/]+\/[^/]+$/) })
     expect(JSON.stringify((await t.call('projects.list_files', { projectId: t.project.id })).output)).toContain(
       'mcp.github.list_tree',
     )
     // Any other git host: GitLab's.
-    await t.directory.projects.update(t.project.id, { repositories: [{ url: 'git@git.example.com:acme/billing.git' }] })
-    expect(JSON.stringify((await t.call('projects.read_file', { projectId: t.project.id, path: 'README.md' })).output)).toContain(
-      'mcp.gitlab.get_file',
-    )
+    await t.directory.projects.update(t.project.id, { repositories: [{ url: 'git@git.example.com:acme/team/billing.git' }] })
+    const gitlab = await t.call('projects.read_file', { projectId: t.project.id, path: 'README.md' })
+    expect(JSON.stringify(gitlab.output)).toContain('mcp.gitlab.get_file (project: \\"acme/team/billing\\")')
+    // The argument to pass, so the path isn't guessed from the project's name.
+    expect(gitlab.output).toMatchObject({ project: 'acme/team/billing' })
+    await t.directory.projects.update(t.project.id, { repositories: [{ url: 'https://git.example.com/acme/team/billing' }] })
+    expect((await t.call('projects.read_file', { projectId: t.project.id, path: 'README.md' })).output).toMatchObject({
+      project: 'acme/team/billing',
+    })
     expect((await t.call('projects.read_file', { projectId: 'prj_nope', path: 'a' })).isError).toBe(true)
   })
 
