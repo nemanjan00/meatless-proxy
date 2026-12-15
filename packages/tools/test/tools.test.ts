@@ -192,6 +192,16 @@ describe('checkArgs', () => {
       'tags must be array or null',
     ])
   })
+
+  it('names an argument the tool does not take when a required one is missing: most likely the same, misnamed', () => {
+    expect(checkArgs(schema, { name: 'x' })).toEqual([
+      'title is required',
+      'name is not an argument of this tool (it takes title, n, tags, any)',
+    ])
+    expect(checkArgs(schema, { name: 'x', label: 'y' })[1]).toMatch(/^name, label are not arguments of this tool/)
+    // An extra argument next to complete ones is left alone, as before.
+    expect(checkArgs(schema, { title: 'x', extra: true })).toEqual([])
+  })
 })
 
 describe('execute', () => {

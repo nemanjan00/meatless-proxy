@@ -60,8 +60,15 @@ export function checkArgs(schema: Record<string, unknown>, args: unknown): strin
   const a = args as Record<string, unknown>
   const issues: string[] = []
   const required = Array.isArray(schema.required) ? (schema.required as unknown[]) : []
-  for (const r of required) if (typeof r === 'string' && (a[r] === undefined || a[r] === null)) issues.push(`${r} is required`)
   const props = (schema.properties ?? {}) as Record<string, { type?: unknown }>
+  for (const r of required) if (typeof r === 'string' && (a[r] === undefined || a[r] === null)) issues.push(`${r} is required`)
+  // A missing field next to one the tool doesn't take is most likely a misnamed one: say so, in the message itself (code
+  // gets only the message). Live, code sent query= to eight SQL tools that take sql, and each said only "sql is required".
+  const unknown = Object.keys(a).filter((k) => !(k in props))
+  if (issues.length && unknown.length && Object.keys(props).length)
+    issues.push(
+      `${unknown.join(', ')} ${unknown.length > 1 ? 'are not arguments' : 'is not an argument'} of this tool (it takes ${Object.keys(props).join(', ')})`,
+    )
   for (const [k, v] of Object.entries(a)) {
     const t = props[k]?.type
     if (v === undefined || t === undefined) continue

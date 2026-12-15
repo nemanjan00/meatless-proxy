@@ -832,6 +832,14 @@ standard library tools and every tool of every connected MCP server.
   non-idempotent call that timed out is marked `uncertain` with the same note
   as after a restart: it may or may not have happened, check before trying
   again. `TOOL_TIMEOUT_S=0` turns the default off (declared limits stay).
+- **Arguments are checked against the schema** before the handler runs:
+  obvious slips are fixed (`"120"` where a number is wanted), and an invalid
+  call is refused with what arrived and an example of valid arguments. When a
+  required field is missing and the call has one the tool doesn't take, the
+  message itself names it and the arguments the tool takes (`sql is
+  required; query is not an argument of this tool (it takes sql)`), since
+  code gets only the message: live, code sent `query=` to eight SQL tools that
+  take `sql`. An extra argument next to complete ones is still passed through.
 
 #### Whitelist and blacklist per employee
 
