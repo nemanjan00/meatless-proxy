@@ -93,6 +93,16 @@ describe('git tools', () => {
     await t.out('git.checkout', { projectId: t.project.id, repo: 1 })
     expect(JSON.stringify((await t.call('git.status', {})).output)).toContain('several checkouts')
     expect((await t.out('git.status', { repo: 'github.com/acme/web' })).clean).toBe(true)
+    // Reading or editing an existing file: the checkout that has it, when only one does.
+    await t.out('git.write_file', { path: 'only-web.txt', content: 'hello', repo: 'github.com/acme/web' })
+    expect((await t.out('git.read_file', { path: 'only-web.txt' })).content).toContain('hello')
+    expect(await t.out('git.edit_file', { path: 'only-web.txt', old: 'hello', new: 'hi' })).toMatchObject({
+      key: 'github.com/acme/web',
+    })
+    // In none of them (or in several): still asks which one.
+    expect(JSON.stringify((await t.call('git.read_file', { path: 'nowhere.txt' })).output)).toContain(
+      'several checkouts: pass repo',
+    )
   })
 
   it("starts from the remote's own default branch when none is given (no guessed main)", async () => {

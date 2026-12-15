@@ -2340,6 +2340,11 @@ and can run it.
   in a new session. Live, a model asked for an unmerged branch this way, got
   its own (empty) branch back without a word, and searched for the files for
   many steps.
+- With several checkouts in a session, a `git.*` call names one with
+  `repo`. `git.read_file` and `git.edit_file` without it use the checkout
+  that has the file, when only one does, and otherwise ask (naming the
+  checkouts that have it). Live, a session with two checkouts sent edits
+  without `repo` and each was refused.
 - **Pulling: `git.sync { repo?, abort? }`.** A checkout fetches only when it
   is made, so without this its branch never sees new commits on its base or
   on its own remote branch. `git.sync` fetches (with the employee's key, as

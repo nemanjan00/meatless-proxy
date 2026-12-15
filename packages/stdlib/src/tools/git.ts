@@ -462,6 +462,38 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
     const s = await kit.ownSession(sessionId, ctx)
     return worktreeFor(s, repo)
   }
+  /**
+   * The checkout for a call on an existing file: without repo and with several checkouts, the one that has the file, when
+   * only one does. Live, a session with two checkouts sent edits without repo and each was refused.
+   */
+  const worktreeWithFile = async (ctx: ToolContext, repo: string | undefined, path: string | undefined, sessionId?: string) => {
+    const s = await kit.ownSession(sessionId, ctx)
+    const all = worktreesOf(s)
+    if (repo || all.length < 2) return worktreeFor(s, repo)
+    const has = await Promise.all(
+      all.map(async (w) => {
+        // A path outside a checkout is refused afterwards, by the checkout the call ends up with.
+        const rel = (() => {
+          try {
+            return safeRelPath(w.path, path)
+          } catch {
+            return ''
+          }
+        })()
+        return rel
+          ? await fs.read(w.path, rel).then(
+              () => true,
+              () => false,
+            )
+          : false
+      }),
+    )
+    const holding = all.filter((_, i) => has[i])
+    if (holding.length === 1) return holding[0]!
+    throw new ValidationError(
+      `several checkouts${holding.length ? ` have ${String(path)}` : ''}: pass repo (one of ${(holding.length ? holding : all).map((w) => w.key).join(', ')})`,
+    )
+  }
 
   kit.tool(
     {
@@ -829,7 +861,7 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
       },
     },
     async (a, ctx) => {
-      const w = await worktree(ctx, a.repo, a.sessionId)
+      const w = await worktreeWithFile(ctx, a.repo, a.path, a.sessionId)
       const rel = safeRelPath(w.path, a.path)
       if (!rel) return fail('path is a directory')
       const content = await fs.read(w.path, rel)
@@ -856,7 +888,7 @@ export function registerGitTools(kit: Kit, git: GitCache, fs: WorktreeFs): void 
       },
     },
     async (a, ctx) => {
-      const w = await worktree(ctx, a.repo)
+      const w = await worktreeWithFile(ctx, a.repo, a.path)
       const rel = safeRelPath(w.path, a.path)
       if (!rel) return fail('path is a directory')
       const oldText = String(a.old ?? '')
