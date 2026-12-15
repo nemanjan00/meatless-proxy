@@ -1246,7 +1246,8 @@ export function registerSessionTools(kit: Kit): void {
       const target = entryOrCall(path, String(a.entryId ?? ''))
       if (!target) return fail(`${a.entryId} is not a tool call or entry in the current history`)
       if (target.id === path[0]?.id) return fail("the first entry of a history can't be offloaded")
-      if (target.kind === 'pointer') return fail(`${a.entryId} is already offloaded`)
+      // Offloading an offloaded entry changes nothing: done, not an error (live, a model offloaded the same two results twice).
+      const already = target.kind === 'pointer'
       let docId: string | undefined = str(a.docId)
       const chapter = str(a.chapter)
       if (a.content !== undefined) {
@@ -1261,6 +1262,13 @@ export function registerSessionTools(kit: Kit): void {
         await deps.docs.writeChapter(docId, chapter, a.content, kit.actor(ctx))
       } else if (docId && !(await deps.docs.get(docId))) return fail(`doc ${docId} not found`)
       const pointer: PointerContent['doc'] | undefined = docId ? { id: docId, ...(chapter ? { chapter } : {}) } : undefined
+      if (already)
+        return ok({
+          offloaded: (target.content as unknown as PointerContent).original ?? target.id,
+          alreadyOffloaded: true,
+          note: 'It was already a pointer, so nothing changed in the history.',
+          ...(pointer ? { doc: pointer } : {}),
+        })
       const pointerText = `${text} (the original is entry ${target.id}: sessions.restore reads it back)`
       return {
         output: { offloaded: target.id, ...(pointer ? { doc: pointer } : {}) },

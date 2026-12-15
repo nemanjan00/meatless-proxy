@@ -580,6 +580,11 @@ describe('run control', () => {
     const text = 'abcdefghij'.repeat(5000)
     const big = await t.recordCall(t.run.id, 'docs.read', text)
     await t.sessions.offload(t.run.id, big.entryId, { text: 'preview' })
+    // Offloading it again is done, not an error, and changes nothing.
+    const again = await t.call('sessions.offload', { entryId: big.callId, text: 'again' })
+    expect(again.isError).toBeFalsy()
+    expect(again.control).toBeUndefined()
+    expect(again.output).toMatchObject({ offloaded: big.entryId, alreadyOffloaded: true })
     const before = await t.sessions.runHistory(t.run.id)
     const r = await t.call('sessions.restore', { entryId: big.entryId, offset: 10, length: 25 })
     expect(r.control).toBeUndefined()

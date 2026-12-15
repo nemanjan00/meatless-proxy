@@ -451,7 +451,9 @@ flowchart TD
   to read pieces, or without them to put the whole result back. Results with
   images are left alone.
 - **By the model:** `sessions.offload { entryId, text }`, optionally pointing
-  to a docs chapter it wrote first.
+  to a docs chapter it wrote first. Offloading an entry that is already a
+  pointer changes nothing and says so (`alreadyOffloaded: true`), rather than
+  failing.
 - **In the tree:** a `pointer` entry is created next to the original, with
   the same tool call id, so the history is still a valid tool exchange. The
   entries after it are re-created on top with the same content hashes, which
