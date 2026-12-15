@@ -94,7 +94,27 @@ describe('run logs', () => {
     await h.runner.execute(run.id)
 
     expect(named(lines, 'tool call failed')[0]!.fields).toMatchObject({ tool: 'data.write', nestedIn: 'call_outer' })
-    expect(named(lines, 'run finished')[0]!.fields).toMatchObject({ toolCalls: 3, toolErrors: 1, nestedCalls: 2 })
+    expect(named(lines, 'run finished')[0]!.fields).toMatchObject({
+      toolCalls: 3,
+      toolErrors: 0,
+      nestedCalls: 2,
+      nestedErrors: 1,
+      failingTools: ['data.write×1'],
+    })
+  })
+
+  it('count a failed call from code once in toolErrors when it fails its code.run too', async () => {
+    const { h, lines } = setup([callTools([{ id: 'call_outer', name: 'outer' }]), reply('done')])
+    h.tool({ name: 'outer', effect: 'non_idempotent' }, async (_a, ctx) => {
+      const r = await ctx.nested!.call('data.write', {})
+      return { output: { error: `raised: ${JSON.stringify(r)}` } as Json, isError: true }
+    })
+    const s = await h.session(['outer', 'data.write'])
+    const run = await h.start(s.id)
+    await h.runner.execute(run.id)
+
+    expect(named(lines, 'tool call failed')).toHaveLength(2)
+    expect(named(lines, 'run finished')[0]!.fields).toMatchObject({ toolCalls: 2, toolErrors: 1, nestedErrors: 1 })
   })
 
   it('sum up a failed run too', async () => {

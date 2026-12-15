@@ -215,6 +215,8 @@ export interface RunData extends Record<string, unknown> {
   offloaded?: number
   /** Tool calls made from inside code.run cells in this run (code mode; set by the runner). */
   nestedCalls?: number
+  /** Of those, how many returned an error (set by the runner). */
+  nestedErrors?: number
   /** Tool calls in this run by tool, its own and those from code, with how many returned an error (set by the runner). */
   toolCalls?: Record<string, { calls: number; errors: number }>
   /** Automatic compactions in this run (set by the runner). */

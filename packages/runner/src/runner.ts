@@ -398,7 +398,11 @@ export function createRunner(opts: RunnerOptions): Runner {
         const t = toolCalls[r.name] ?? { calls: 0, errors: 0 }
         toolCalls[r.name] = { calls: t.calls + 1, errors: t.errors + (r.isError ? 1 : 0) }
       }
-      await sessions.updateRun(runId, { toolCalls })
+      const nested = results.filter((r) => r.nestedIn && r.isError).length
+      await sessions.updateRun(runId, {
+        toolCalls,
+        ...(nested ? { nestedErrors: (run.data.nestedErrors ?? 0) + nested } : {}),
+      })
     } catch (err) {
       logger.warn('could not count tool calls', { err: errorMessage(err) })
     }
@@ -407,17 +411,20 @@ export function createRunner(opts: RunnerOptions): Runner {
   const logFinished = (run: Run, status: string, logger: Logger) => {
     const tools = Object.entries(run.data.toolCalls ?? {}).sort((a, b) => b[1].calls - a[1].calls)
     const sum = (k: 'calls' | 'errors') => tools.reduce((n, [, t]) => n + t[k], 0)
+    // A call from code that fails usually fails its code.run too: toolErrors counts what the model saw fail, once.
+    const nestedErrors = run.data.nestedErrors ?? 0
     logger.info('run finished', {
       status,
       durationMs: activeMs(run),
       modelCalls: run.data.steps,
       toolCalls: sum('calls'),
-      toolErrors: sum('errors'),
+      toolErrors: sum('errors') - nestedErrors,
       ...(tools.length ? { topTools: tools.slice(0, 5).map(([name, t]) => `${name}×${t.calls}`) } : {}),
       ...(tools.some(([, t]) => t.errors)
         ? { failingTools: tools.filter(([, t]) => t.errors).map(([name, t]) => `${name}×${t.errors}`) }
         : {}),
       ...(run.data.nestedCalls ? { nestedCalls: run.data.nestedCalls } : {}),
+      ...(nestedErrors ? { nestedErrors } : {}),
       ...(run.data.offloaded ? { offloaded: run.data.offloaded } : {}),
       ...(run.data.compactions ? { compactions: run.data.compactions } : {}),
       ...(run.data.context ? { contextTokens: run.data.context.tokens, contextWindow: run.data.context.window } : {}),

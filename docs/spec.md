@@ -5339,10 +5339,12 @@ session later.
   200 characters, its start and its end, where a traceback names the
   exception; never the arguments), and one `run finished` line
   when a run completes, fails or is cancelled: its status, active time,
-  model calls, tool calls and errors, the five busiest tools and the
-  failing ones, calls from code, offloaded results, automatic compactions
-  and its last context size. The counts are kept on the run
-  (`toolCalls`, `compactions`), so they hold across a retry or a resume.
+  model calls, tool calls, the errors the model saw (a failed call from
+  code, which usually fails its `code.run` too, counts once there, and
+  separately as `nestedErrors`), the five busiest tools and the failing
+  ones, calls from code, offloaded results, automatic compactions and its
+  last context size. The counts are kept on the run (`toolCalls`,
+  `nestedErrors`, `compactions`), so they hold across a retry or a resume.
   A log watcher can follow how employees use their tools without reading
   sessions.
 - **Alerts** through chat: failed runs, paused runs that wait longer than a
