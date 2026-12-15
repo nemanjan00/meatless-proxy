@@ -37,7 +37,37 @@ export interface RenderOptions {
 /** How a system note after the run's starting history is shown: from the harness, not from a person. */
 export const HARNESS_NOTE = '[harness note, not from a person]'
 
-export function renderMessages(entries: Entry[], o: RenderOptions = {}): ChatMessage[] {
+/**
+ * The entries with each tool call's results right after it: a result that comes after a note (a wake, an event)
+ * but before the next assistant turn moves up to its call. The API refuses a request with anything between a call
+ * and its result, and a history that has it fails every request: live, a run killed in a deploy just after it
+ * suspended woke with its note before the result, and the session's next runs all failed. Only reorders a history
+ * that is already wrong.
+ */
+export function resultsAfterCalls(entries: Entry[]): Entry[] {
+  let out: Entry[] | undefined
+  for (let i = 0; i < entries.length; i++) {
+    const e = (out ?? entries)[i]!
+    if (e.kind !== 'assistant') continue
+    const ids = new Set(((e.content as unknown as AssistantContent).toolCalls ?? []).map((t) => t.id))
+    if (!ids.size) continue
+    const list = out ?? entries
+    let j = i + 1
+    while (j < list.length && ids.has(answeredCall(list[j]!) ?? '')) j++
+    // Results of this turn further on, before the next assistant turn: move them up to j.
+    const late: number[] = []
+    for (let k = j; k < list.length && list[k]!.kind !== 'assistant'; k++) if (ids.has(answeredCall(list[k]!) ?? '')) late.push(k)
+    if (!late.length) continue
+    out = [...list]
+    const moved = late.map((k) => out![k]!)
+    for (const k of [...late].reverse()) out.splice(k, 1)
+    out.splice(j, 0, ...moved)
+  }
+  return out ?? entries
+}
+
+export function renderMessages(allEntries: Entry[], o: RenderOptions = {}): ChatMessage[] {
+  const entries = resultsAfterCalls(allEntries)
   const out: ChatMessage[] = []
   // Past the history the run started from: its own input and notes (recalled memories, projects, context notes).
   let pastBase = false

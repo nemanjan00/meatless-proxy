@@ -13,6 +13,7 @@ import {
   ContextTopics,
   notedInHistory,
   renderMessages,
+  resultsAfterCalls,
   withCompactionLine,
 } from '../src/index.ts'
 import { harness } from './harness.ts'
@@ -519,6 +520,21 @@ describe('oversized tool results', () => {
     const s2 = await off.session(['dump'])
     await off.runner.execute((await off.start(s2.id)).id)
     expect((await off.sessions.history(s2.id)).some((e) => e.kind === 'pointer')).toBe(false)
+  })
+
+  it("moves a call's result up to it when a note came between them, and leaves a right history as it is", () => {
+    const e = (id: string, kind: string, content: Json) => ({ id, kind, content, meta: {} }) as unknown as Entry
+    const broken = [
+      e('1', 'system', { text: 's' }),
+      e('2', 'assistant', { text: null, toolCalls: [{ id: 'c1', name: 't', arguments: '{}' }] }),
+      e('3', 'user', { text: '[wait finished]' }),
+      e('4', 'tool_result', { toolCallId: 'c1', name: 't', output: 'r' }),
+      e('5', 'user', { text: 'next' }),
+    ]
+    expect(renderMessages(broken).map((m) => m.role)).toEqual(['system', 'assistant', 'tool', 'user', 'user'])
+    expect(String(renderMessages(broken)[3]!.content)).toBe('[wait finished]')
+    const right = [broken[0]!, broken[1]!, broken[3]!, broken[2]!, broken[4]!]
+    expect(resultsAfterCalls(right)).toBe(right)
   })
 
   it('renders a pointer for a tool result as the answer to its call', () => {

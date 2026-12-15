@@ -1293,7 +1293,10 @@ export function createRunner(opts: RunnerOptions): Runner {
       run.data.steps === 0 ||
       (!!run.data.wait && !resumed && !!run.data.context?.at && clock.now() - Date.parse(run.data.context.at) >= COLD_CACHE_MS)
 
-    // Resuming after a wait: tell the model what it was waiting for.
+    // Resuming after a wait: tell the model what it was waiting for. After the results of calls left open (a crash
+    // between a suspend and its result): a note between a call and its result is a request the provider refuses.
+    // Live, a run killed in a deploy just after sessions.wait suspended it woke with the note first and failed.
+    let wakeNote: string | undefined
     if (run.data.wait && !resumed) {
       const wait = run.data.wait
       let text = '[wait finished]'
@@ -1313,7 +1316,8 @@ export function createRunner(opts: RunnerOptions): Runner {
           2,
         )}`
       } else if (wait.type === 'timer') text += ` (timer until ${wait.until})`
-      await sessions.append(runId, { kind: 'user', content: { text }, meta: { wake: true } })
+      if (pendingCalls(await sessions.runHistory(runId)).length) wakeNote = text
+      else await sessions.append(runId, { kind: 'user', content: { text }, meta: { wake: true } })
       await sessions.updateRun(runId, { wait: undefined } as any)
     }
 
@@ -1349,6 +1353,10 @@ export function createRunner(opts: RunnerOptions): Runner {
           await countTools(runId, outcomes, logger)
           resumed = false
           const c = await applyControl(run, control)
+          if (wakeNote && !c.suspend) {
+            await sessions.append(runId, { kind: 'user', content: { text: wakeNote }, meta: { wake: true } })
+            wakeNote = undefined
+          }
           if (c.end) {
             const o = await finishWithPolicies(run, session, c.end, () => finishBlocks++)
             if (o) return o

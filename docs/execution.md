@@ -332,6 +332,13 @@ Anything that takes a while **suspends** the run instead of holding a worker:
   optional timeout). When the condition is met, the run goes back to `queued`.
   When it resumes, it gets the results as a `tool_result` entry for its
   `wait` call: each child's output, error and structured `result` (as is).
+- **A call is always answered before anything else is said.** A run killed
+  after it suspended but before its call's result was written answers that
+  call first when it wakes, and only then gets its `[wait finished]` note.
+  Rendering a request also moves a result that ended up after a note back
+  next to its call, since the provider refuses anything between them: live,
+  a run killed in a deploy woke with the note first and failed, and so did
+  every later run of its session.
 - Long tools such as container jobs are asynchronous: the tool returns a
   handle straight away, and the model can `wait` on it or keep working.
 - **Timeouts and cancelling children** (an open question in the spec): `wait`

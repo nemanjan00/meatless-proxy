@@ -602,6 +602,29 @@ describe('wake race', () => {
   })
 })
 
+describe('a run killed between a suspend and its result', () => {
+  it('wakes with the result right after its call and the wait note after it, never between', async () => {
+    const h = harness([reply('resumed')])
+    h.tool({ name: 'waiter', effect: 'idempotent' }, async () => ({ output: 'waited' }))
+    const s = await h.session(['waiter'])
+    const run = await h.start(s.id, 'go')
+    await h.sessions.transition(run.id, 'queued', 'running')
+    // The step recorded the call and the run suspended, then the process died before the result was written.
+    await h.sessions.append(run.id, {
+      kind: 'assistant',
+      content: { text: null, toolCalls: [{ id: 'call_w', name: 'waiter', arguments: '{}' }] } as Json,
+    })
+    await h.sessions.suspend(run.id, { type: 'timer', until: new Date(0).toISOString() })
+    await h.runner.wake(run.id)
+    expect((await h.runner.execute(run.id)).status).toBe('completed')
+
+    const msgs = h.model.calls[0]!.messages
+    const at = msgs.findIndex((m) => m.role === 'assistant' && m.tool_calls?.some((t) => t.id === 'call_w'))
+    expect(msgs[at + 1]).toMatchObject({ role: 'tool', tool_call_id: 'call_w' })
+    expect(String(msgs[at + 2]?.content)).toMatch(/^\[wait finished\]/)
+  })
+})
+
 describe('sessions started before their tools and prompt changed', () => {
   it('get the tools added since, with a note that earlier claims of a missing tool are out of date', async () => {
     const h = harness([reply('first'), reply('second')], {
