@@ -5356,7 +5356,10 @@ session later.
   last context size. The counts are kept on the run (`toolCalls`,
   `nestedErrors`, `compactions`), so they hold across a retry or a resume.
   A log watcher can follow how employees use their tools without reading
-  sessions.
+  sessions. A tool that refuses a call the model can fix (invalid
+  arguments, not found, a conflict, or a Slack error that comes with a hint,
+  such as the app not being in a channel) logs it at debug, not as a
+  warning: warnings stay for faults.
 - **Alerts** through chat: failed runs, paused runs that wait longer than a
   threshold, and a provider or MCP server that keeps failing post to an
   `#alerts` channel. The owner or the requester is tagged. When errors

@@ -189,7 +189,11 @@ export function createSlackMcpServer(
       try {
         return ok(await run(args as z.infer<z.ZodObject<S>>))
       } catch (err) {
-        logger.warn('slack tool failed', { tool: name, err: errorMessage(err) })
+        // An error the model can act on (it gets a hint) is a refused call, not a fault: the runner logs it as a failed
+        // call already. Live, reading a channel the app wasn't in logged a warning.
+        const code = slackErrorCode(err)
+        if (code && HINTS[code]) logger.debug('slack refused the call', { tool: name, code })
+        else logger.warn('slack tool failed', { tool: name, err: errorMessage(err) })
         return fail(err)
       }
     }) as never)

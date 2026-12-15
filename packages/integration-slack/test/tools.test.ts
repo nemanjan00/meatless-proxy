@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { type LogLine, memoryLogger } from '@mp/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createSlackIntegration } from '../src/index.ts'
 import { compactMessage } from '../src/tools.ts'
@@ -8,13 +9,16 @@ import { BOT_USER, type FakeSlack, startFakeSlack, TOKEN } from './fake-slack.ts
 let slack: FakeSlack
 let client: Client
 let closeServer: () => Promise<void>
+let logs: LogLine[]
 
 beforeEach(async () => {
   slack = await startFakeSlack()
+  logs = []
   const integration = createSlackIntegration({
     secrets: { botToken: TOKEN, signingSecret: 'shh-test' },
     baseUrl: slack.url,
     sleep: async () => {},
+    logger: memoryLogger(logs),
   })
   const server = integration.createMcpServer()
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
@@ -119,6 +123,12 @@ describe('slack MCP tools', () => {
     const r = await call('post_message', { channel: 'C2', text: 'x' })
     expect(r.isError).toBe(true)
     expect(r.value).toMatchObject({ error: 'not_in_channel', hint: expect.stringContaining('invite') })
+    // One the model can act on: a refused call at debug, never a warning.
+    expect(logs.filter((l) => l.level === 'warn')).toEqual([])
+    expect(logs.find((l) => l.msg === 'slack refused the call')?.fields).toMatchObject({
+      tool: 'post_message',
+      code: 'not_in_channel',
+    })
   })
 
   it('rejects invalid arguments', async () => {
