@@ -445,7 +445,7 @@ its working directory, so a chart it saves is a file it can share.
 
 | Variable | Default | What it does |
 |----------|---------|--------------|
-| `SANDBOX_IMAGE` | `ghcr.io/nemanjan00/meatless-proxy-sandbox:latest` | the image (`docker/sandbox/Dockerfile`: Python with numpy, pandas, sympy and matplotlib, and Node) |
+| `SANDBOX_IMAGE` | `ghcr.io/nemanjan00/meatless-proxy-sandbox:latest` | the image (`docker/sandbox/Dockerfile`: Python with numpy, pandas, scipy, sympy and matplotlib, and Node) |
 | `DESKTOP_IMAGE` | `ghcr.io/nemanjan00/meatless-proxy-desktop:latest` | the desktop sidecar of `env.up { desktop: true }` (`docker/desktop/Dockerfile`: Xvfb, x11vnc and websockify; build your own with `docker build -t mp-desktop docker/desktop`) |
 | `SCREENSHOT_IMAGE` | `ghcr.io/nemanjan00/meatless-proxy-screenshot:latest` | page thumbnails of artifacts and apps (`docker/screenshot/Dockerfile`: headless Chromium and a relay script; a short-lived container per capture with no network; build your own with `docker build -t mp-screenshot docker/screenshot`). Settings → Features "Page thumbnails" turns them off; without Docker the galleries draw placeholders |
 | `SCREENSHOT_CONCURRENCY` | `1` | thumbnail captures at a time per instance (1-4) |
