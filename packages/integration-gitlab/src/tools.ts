@@ -22,6 +22,7 @@ export const LIMITS = {
 
 /** The tools this server exposes. There is deliberately no merge, approve or auto-merge tool. */
 export const TOOL_NAMES = [
+  'search_projects',
   'get_project',
   'list_branches',
   'get_file',
@@ -45,6 +46,7 @@ export const TOOL_NAMES = [
 
 /** The tools that only read (MCP annotation `readOnlyHint`): the harness registers them with effect `read`. */
 export const READ_TOOLS: ReadonlySet<string> = new Set<(typeof TOOL_NAMES)[number]>([
+  'search_projects',
   'get_project',
   'list_branches',
   'get_file',
@@ -80,11 +82,20 @@ const limitArg = z
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
 
 const ok = (value: unknown): Result => ({ content: [{ type: 'text', text: JSON.stringify(f.compact(value)) }] })
+/**
+ * Added to a "Project Not Found": live, a session guessed seven paths for one project from code, each a 404 (GitLab says
+ * the same for a project the token can't see).
+ */
+export const PROJECT_NOT_FOUND_HINT =
+  'No project at that path that this account can see. Find its path with search_projects { search: "<part of its name>" } instead of guessing.'
+
 const fail = (e: unknown): Result => {
   const status = e instanceof MpError ? e.details?.status : undefined
   const code = e instanceof MpError ? e.code : 'error'
+  const message = errorMessage(e)
+  const hint = status === 404 && /Project Not Found/.test(message) ? { hint: PROJECT_NOT_FOUND_HINT } : {}
   return {
-    content: [{ type: 'text', text: JSON.stringify({ error: errorMessage(e), code, ...(status ? { status } : {}) }) }],
+    content: [{ type: 'text', text: JSON.stringify({ error: message, code, ...(status ? { status } : {}), ...hint }) }],
     isError: true,
   }
 }
@@ -128,6 +139,29 @@ export function createGitlabMcpServer(api: GitlabClient): McpServer {
     )
   }
   const mrPath = (project: string | number, iid: number) => `${p(project)}/merge_requests/${iid}`
+
+  tool(
+    'search_projects',
+    "Find GitLab projects this account can see by part of their name or path (namespaces included), most recently active first. Use it to learn a project's path instead of guessing one.",
+    {
+      search: z.string().min(2).describe('Part of the project name or path, e.g. "billing"'),
+      limit: limitArg,
+    },
+    async ({ search, limit }) =>
+      (
+        await api.paginate(
+          '/projects',
+          { search, search_namespaces: true, membership: true, order_by: 'last_activity_at', simple: true },
+          limit ?? LIMITS.listDefault,
+        )
+      ).map((x: any) => ({
+        path: x.path_with_namespace,
+        name: x.name,
+        default_branch: x.default_branch,
+        last_activity_at: x.last_activity_at,
+        archived: x.archived || undefined,
+      })),
+  )
 
   tool(
     'get_project',

@@ -150,6 +150,7 @@ export const gitlabSpec: IntegrationSpec = {
   optionalSecrets: ['GITLAB_BASE_URL'],
   baseUrlSecret: 'GITLAB_BASE_URL',
   effects: {
+    search_projects: 'read',
     get_project: 'read',
     list_branches: 'read',
     get_file: 'read',

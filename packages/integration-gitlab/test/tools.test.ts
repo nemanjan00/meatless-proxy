@@ -111,6 +111,20 @@ describe('projects, branches and files', () => {
     expect(r.isError).toBe(true)
     expect(r.data).toMatchObject({ code: 'integration_request', status: 404 })
     expect(r.data.error).toContain('404 Project Not Found')
+    expect(r.data.hint).toContain('search_projects')
+    // Other 404s keep no hint.
+    const file = await call('get_file', { project: 'acme/platform/billing', path: 'nope.txt' })
+    expect(file.isError).toBe(true)
+    expect(file.data.hint).toBeUndefined()
+  })
+
+  it('search_projects finds a project by part of its path, only among those the account belongs to', async () => {
+    const found = await ok('search_projects', { search: 'billing' })
+    expect(found).toEqual([expect.objectContaining({ path: 'acme/platform/billing', default_branch: 'main' })])
+    const q = lastRequest('GET', '/projects').query
+    expect(q.get('membership')).toBe('true')
+    expect(q.get('search_namespaces')).toBe('true')
+    expect(await ok('search_projects', { search: 'nothing-like-it' })).toEqual([])
   })
 
   it('list_branches follows pagination up to the limit', async () => {

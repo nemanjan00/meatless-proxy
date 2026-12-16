@@ -2431,7 +2431,10 @@ and work that has no GitLab project yet.
   (`mcp.gitlab.get_file`, `list_tree`) with the argument to pass, the
   repository's path there (`project: "acme/team/billing"`, or `repo` on
   GitHub): live, a session guessed the path from the project's name and got
-  404. Both are read-only and kept for routers.
+  404. Both are read-only and kept for routers. For a repository that isn't
+  a harness project, GitLab's `search_projects { search }` finds its path
+  among the projects the account belongs to, and a "Project Not Found" says
+  to use it (live, a session guessed seven paths for one project from code).
 - **Pushing.** `git.checkout` and `git.push` work as for any repository, under
   the same push policy: the employee's own `mp/**` branches, never `main`,
   `master`, `production` or `release/**`. The repository also refuses

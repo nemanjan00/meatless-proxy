@@ -62,10 +62,11 @@ This is the hard rule, and it's enforced three times:
 ## Tools
 
 `project` is a numeric id (`42`) or a full path (`group/sub/repo`) everywhere. Results are compact JSON, and errors come
-back as `isError` results with `{ error, code, status? }`.
+back as `isError` results with `{ error, code, status? }`; a "Project Not Found" adds a `hint` to use `search_projects`.
 
 | Tool | What it does |
 |------|--------------|
+| `search_projects` | projects this account belongs to whose name or path (namespaces included) contains `search`, most recently active first: path, default branch |
 | `get_project` | path, default branch, SSH and HTTP clone URLs, visibility |
 | `list_branches` | branches with their last commit, `protected` and `default`; `search`, `limit` |
 | `get_file` | a file's raw content at `ref` (default: the default branch): up to `max_bytes` (15,000 characters, below the harness's limit for a tool result) cut at a line with `next: "start_line N reads on"`, a range (`start_line`, `end_line`), or only the lines matching `grep`, numbered; binary files are reported, not returned |

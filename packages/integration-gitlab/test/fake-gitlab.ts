@@ -493,6 +493,14 @@ function route(s: FakeState, method: string, seg: string[], q: URLSearchParams, 
     const u = s.users.find((x) => String(x.id) === b)
     return u ? send(res, 200, u) : notFound(res, '404 User Not Found')
   }
+  if (method === 'GET' && a === 'projects' && !b) {
+    const term = (q.get('search') ?? '').toLowerCase()
+    return send(
+      res,
+      200,
+      [s.project, ...s.otherProjects].filter((x) => !term || x.path_with_namespace.toLowerCase().includes(term)),
+    )
+  }
   if (a !== 'projects' || !b) return notFound(res)
   const p = [s.project, ...s.otherProjects].find((x) => b === String(x.id) || b === x.path_with_namespace)
   if (!p) return notFound(res, '404 Project Not Found')
