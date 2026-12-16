@@ -4946,8 +4946,9 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   `employees.get` and `proposals.status`, each seeing what a direct call
   sees (the employee's own sessions, its own proposals), and
   `sessions.restore` with `offset` or `length` (reading a piece of an
-  entry); without them it puts an entry back into the history, which code
-  can't. Live, an employee asked to find what people liked about talking to
+  entry). Code can't put an entry back into the history, so a restore from
+  code without them reads from the start (`offset: 0`; live, a cell called
+  it with only an entry id and was refused). Live, an employee asked to find what people liked about talking to
   it paged through its sessions from code and got Python's
   `AttributeError: '_Tools' object has no attribute 'sessions'`. A tool code
   may never call is still bound, marked refused: calling it fails at once in

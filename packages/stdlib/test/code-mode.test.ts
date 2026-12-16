@@ -356,14 +356,15 @@ describe('code mode: tools called from code.run', () => {
           const hits = await tools.sessions.search({ text: 'lunch anyone' })
           const one = await tools.sessions.get({ sessionId: hits.entries[0].sessionId })
           const piece = await tools.sessions.restore({ entryId: hits.entries[0].entryId, offset: 0, length: 5 })
+          // Without a piece, code reads from the start: it can't put an entry back.
+          const whole = await tools.sessions.restore({ entryId: hits.entries[0].entryId })
           const refused = []
           for (const f of [
-            () => tools.sessions.restore({ entryId: hits.entries[0].entryId }),
             () => tools.sessions.get({ sessionId: '${other.id}' }),
             () => tools.sessions.finish({ output: 'placeholder', status: 'failed' }),
           ])
             try { await f(); refused.push('ran') } catch (e) { refused.push(e.name + ': ' + e.message) }
-          return JSON.stringify({ titles: seen, hits: hits.entries.map((e) => e.sessionId), one: one.title, piece: piece.text, refused })
+          return JSON.stringify({ titles: seen, hits: hits.entries.map((e) => e.sessionId), one: one.title, piece: piece.text, whole, refused })
         `),
       ),
       reply('Read my past sessions.'),
@@ -377,9 +378,10 @@ describe('code mode: tools called from code.run', () => {
     expect(r.hits).not.toContain(other.id)
     expect(r.one).toMatch(/^Past request/)
     expect(r.piece).toBe('lunch')
-    expect(r.refused[0]).toContain('ToolError: sessions.restore from code only reads a piece of an entry')
-    expect(r.refused[1]).toMatch(/^ToolError: /)
-    expect(r.refused[2]).toBe("ToolError: sessions.finish can't be called from code: call it directly")
+    expect(r.whole).toMatchObject({ offset: 0, done: true })
+    expect(r.whole.text).toContain('lunch anyone?')
+    expect(r.refused[0]).toMatch(/^ToolError: /)
+    expect(r.refused[1]).toBe("ToolError: sessions.finish can't be called from code: call it directly")
     // The finish never reached the runner: the run ended with the model's own answer.
     expect(run.data.result).toMatchObject({ status: 'completed', output: 'Read my past sessions.' })
   })

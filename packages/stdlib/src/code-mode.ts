@@ -85,7 +85,7 @@ export function codeRefusal(def: ToolDefinition, allowWrites: boolean, args?: un
   if (def.name === 'sessions.restore') {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>
     if (a.offset === undefined && a.length === undefined)
-      return "sessions.restore from code only reads a piece of an entry (give offset, e.g. 0, and length): putting an offloaded entry back into your history can't be done from code: call it directly"
+      return "sessions.restore from code only reads a piece of an entry (offset and length): putting an offloaded entry back into your history can't be done from code: call it directly"
   }
   if (access === 'write' && !allowWrites)
     return `${def.name} changes things outside your files, so code may call it only in a code.run with allowWrites: true (or call it directly)${def.name.startsWith('mcp.') ? MCP_READ_ONLY_NOTE : ''}`
@@ -274,7 +274,14 @@ export async function cellTools(
       }
       count.calls++
       try {
-        const r = await nested.call(name, args, { signal, refuse: (def, a) => codeRefusal(def, o.allowWrites, a) })
+        // Code can't put an entry back into the history, so a restore without a piece reads one from the start. Live, a
+        // cell called it with only an entry id and failed.
+        const a = args as Record<string, unknown> | undefined
+        const wholeRestore = name === 'sessions.restore' && !!a && a.offset === undefined && a.length === undefined
+        const r = await nested.call(name, wholeRestore ? { ...a, offset: 0 } : args, {
+          signal,
+          refuse: (def, a) => codeRefusal(def, o.allowWrites, a),
+        })
         if (r.isError) {
           count.errors++
           return { ok: false, error: errorText(r.output) }
