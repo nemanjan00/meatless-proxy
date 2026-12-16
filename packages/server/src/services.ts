@@ -123,6 +123,7 @@ import { McpServers } from './mcp-servers/index.ts'
 import { privateEvents, privateSessions, watchDmLinks } from './private-work.ts'
 import { scheduledTaskRecipients } from './schedules/recipients.ts'
 import { createLocalProjectForEmployee, startDefaultBranch } from './local-projects/index.ts'
+import { waitForDatabase } from './wait-for-database.ts'
 
 /** Integrations whose webhooks are per employee (an app each), by event source: the secret that sets one up. */
 const SLACK_SOURCE = 'integration:slack'
@@ -335,6 +336,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     pool = new pg.Pool({ connectionString: config.DATABASE_URL, max: 10 })
     pool.on('error', (err) => logger.error('postgres pool error', { err: errorMessage(err) }))
     const schema = config.DATABASE_SCHEMA ?? 'public'
+    await waitForDatabase(pool, logger)
     const { applied } = await runMigrations({ pool, schema, logger })
     if (applied.length) logger.info('migrations applied', { applied })
     store = await postgresStore({ pool, schema, bus, clock, logger })

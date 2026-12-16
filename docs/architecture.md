@@ -194,6 +194,11 @@ loads the current state over HTTP, then applies changes from the socket.
 - The server applies pending migrations **at startup**, under a Postgres
   advisory lock, so several app instances starting at once can't race.
   `npm run migrate` does the same on its own.
+- Before that it waits up to 60 s for the database to answer: a database
+  that is starting, restarting or whose host doesn't resolve yet is waited
+  for; any other error (a wrong password) stops startup at once. Live, a
+  deploy restarted the database at the moment the new app task started; it
+  exited on `getaddrinfo ENOTFOUND postgres` and the update was rolled back.
 - Domain schema changes (new record kinds, new extension fields) need no
   migration, because they're data in `records`.
 
