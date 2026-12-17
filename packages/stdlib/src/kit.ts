@@ -290,6 +290,12 @@ export async function promptForEmployee(
 
 export function createKit(registry: ToolRegistry, deps: StdlibDeps): Kit {
   const { records, sessions, directory } = deps
+  /** A session by its slug, of the employee with this handle (default: the caller). */
+  const bySlugOf = async (handle: string | undefined, slug: string, ctx: ToolContext) => {
+    const emp = handle ? await directory.employees.byHandle(handle) : null
+    if (handle && !emp) return null
+    return (await sessions.bySlug(emp?.id ?? ctx.employeeId, slug)) ?? null
+  }
   if (!records.kinds.has(ONCE_KIND))
     records.kinds.define({
       kind: ONCE_KIND,
@@ -398,8 +404,11 @@ export function createKit(registry: ToolRegistry, deps: StdlibDeps): Kit {
     },
 
     async ownSession(id, ctx) {
-      const sid = id ?? ctx.sessionId
-      const s = await sessions.get(sid)
+      const sid = (id ?? ctx.sessionId).trim()
+      // Live, a session passed one of its own sessions as chat names it (@handle#slug) and got "not found".
+      const tag = /^(?:@([A-Za-z0-9][A-Za-z0-9._-]*))?#?([A-Za-z0-9][A-Za-z0-9_-]*)$/.exec(sid)
+      const own = tag && !/^ses_/.test(sid) ? await bySlugOf(tag[1], tag[2]!, ctx) : undefined
+      const s = own ?? (await sessions.get(sid))
       if (!s || s.data.employeeId !== ctx.employeeId) throw new NotFoundError('session', sid)
       return s
     },

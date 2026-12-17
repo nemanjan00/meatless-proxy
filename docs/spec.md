@@ -3368,6 +3368,10 @@ record says more, and the session tools and the web UI show it:
   one line (the text of the event that caused it, else the instruction), the
   outcome (the result output, shortened), a structured result if any, later
   requests with who sent them, and what a run that hasn't finished waits for.
+- **Session tools take a session as chat names it**: wherever a tool takes one
+  of the employee's own sessions (`sessionId`), its id, `@handle#slug`,
+  `#slug` or the bare slug all work. Another employee's session is not found.
+  Live, a session passed `@name#slug` to `sessions.get` and got "not found".
 - **Each session has an outcome**, in `sessions.get`, `sessions.list`,
   `sessions.tree`, the sessions list and the session page: the last finished
   run's outcome; what it produced (merge requests from its GitLab

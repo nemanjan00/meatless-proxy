@@ -446,6 +446,17 @@ describe('finding sessions', () => {
     expect(result.entries[0]).toMatchObject({ sessionId: old.id, kind: 'tool_result' })
   })
 
+  it('gets a session named as chat names it (@handle#slug or #slug), only its own', async () => {
+    const t = await stack()
+    const s = await t.newSession('Intake')
+    for (const sessionId of [`@billing-bot#${s.data.slug}`, `#${s.data.slug}`, s.data.slug, ` ${s.id} `])
+      expect(await t.out('sessions.get', { sessionId })).toMatchObject({ id: s.id })
+    const other = await t.directory.employees.create({ name: 'Other Bot', handle: 'other-bot' })
+    const theirs = await t.newSession('Intake', other.id)
+    expect((await t.call('sessions.get', { sessionId: `@other-bot#${theirs.data.slug}` })).isError).toBe(true)
+    expect((await t.call('sessions.get', { sessionId: `@nobody#${s.data.slug}` })).isError).toBe(true)
+  })
+
   it("search doesn't see other employees' sessions", async () => {
     const t = await stack()
     const other = await t.directory.employees.create({ name: 'Other Bot' })

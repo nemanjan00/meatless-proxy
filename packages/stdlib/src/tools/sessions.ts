@@ -868,7 +868,7 @@ export function registerSessionTools(kit: Kit): void {
       effect: 'read',
       params: {
         properties: {
-          sessionId: { type: 'string' },
+          sessionId: { type: 'string', description: 'ses_… id, or @handle#slug as chat names it (default: this session).' },
           runs: { type: 'number', description: `How many runs to list (default ${RUNS_DEFAULT}, at most ${RUNS_MAX}).` },
           runsOffset: { type: 'number', description: 'Skip this many of the newest runs (paging back).' },
         },
