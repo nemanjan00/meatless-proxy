@@ -6,6 +6,7 @@ import {
   aggregateSql,
   conditionSql,
   ident,
+  jsonText,
   likePattern,
   orderSql,
   pageSql,
@@ -96,5 +97,13 @@ describe('sql builder', () => {
     expect((mapPgError(err('ECONNREFUSED')) as Error).name).toBe('UnavailableError')
     const plain = new Error('other')
     expect(mapPgError(plain)).toBe(plain)
+  })
+})
+
+describe('jsonText', () => {
+  it('turns a NUL into U+FFFD and leaves an escaped backslash before u0000 alone', () => {
+    expect(JSON.parse(jsonText({ a: 'x\u0000y\u0000' }))).toEqual({ a: 'x\ufffdy\ufffd' })
+    expect(JSON.parse(jsonText({ a: 'back\\u0000', b: 'two\\\u0000' }))).toEqual({ a: 'back\\u0000', b: 'two\\\ufffd' })
+    expect(jsonText(undefined)).toBeUndefined()
   })
 })

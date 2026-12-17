@@ -58,7 +58,9 @@ Known differences from the in-memory store:
   (`pg_trgm`, created in `public` by `0002_entry_search_index.sql` when the
   database user may) serves those `ilike`s; without the extension entry search
   still works, scanning every blob.
-- Postgres can't store `\u0000` in jsonb. Such writes fail with `ValidationError`.
+- Postgres can't store `\u0000` in jsonb, so a NUL in a string or key is stored as
+  U+FFFD (`\ufffd`); the in-memory store keeps it. Live, a command's output with a
+  NUL byte in it failed the whole run when its result was written.
 - Object key order in `data` isn't kept (jsonb normalises it).
 
 ## Tests

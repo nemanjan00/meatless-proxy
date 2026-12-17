@@ -15,6 +15,18 @@ export function ident(name: string): string {
   return `"${name.replace(/"/g, '""')}"`
 }
 
+/** A `\u0000` escape in JSON text, not preceded by an odd number of backslashes (so not an escaped backslash). */
+const NUL_ESCAPE = /(?<!\\)((?:\\\\)*)\\u0000/g
+
+/**
+ * A value as JSON text for a `jsonb` column. Postgres's jsonb can't hold the NUL character ("unsupported Unicode
+ * escape sequence"), so a NUL in a string becomes U+FFFD. Live, a command's output with a NUL byte in it failed the
+ * whole run when its result was stored.
+ */
+export function jsonText(value: unknown): string {
+  return (JSON.stringify(value) as string | undefined)?.replace(NUL_ESCAPE, '$1\\ufffd') as string
+}
+
 /** Collects positional parameters while an SQL string is being built. */
 export class Params {
   readonly values: unknown[] = []
@@ -24,7 +36,7 @@ export class Params {
   }
   /** A JSON value as a `jsonb` parameter. */
   json(value: unknown): string {
-    return `${this.add(JSON.stringify(value))}::jsonb`
+    return `${this.add(jsonText(value))}::jsonb`
   }
 }
 
@@ -89,7 +101,7 @@ export function conditionSql(c: Condition, p: Params): string {
     case 'in':
     case 'nin': {
       if (!Array.isArray(c.value)) throw new ValidationError(`${c.op} needs an array value`, [c.field])
-      const any = `${e} = any(${p.add(c.value.map((v) => JSON.stringify(v)))}::jsonb[])`
+      const any = `${e} = any(${p.add(c.value.map((v) => jsonText(v)))}::jsonb[])`
       return c.op === 'in' ? `coalesce(${any}, false)` : `(${any}) is not true`
     }
     case 'gt':

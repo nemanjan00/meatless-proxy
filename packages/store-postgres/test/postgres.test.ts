@@ -172,6 +172,17 @@ describe.skipIf(!url)('postgres store adapter', () => {
       expect((await store.entries.search({ text: 'üüü', limit: 1 })).total).toBeGreaterThanOrEqual(1)
     })
 
+    it('stores a NUL character as U+FFFD instead of failing (jsonb has no NUL)', async () => {
+      const r = await store.records.create('nul', { out: 'a\u0000b', 'k\u0000': 1 })
+      expect((await store.records.get<any>('nul', r.id))?.data).toEqual({ out: 'a\ufffdb', 'k\ufffd': 1 })
+      const e = await store.entries.append({
+        parent: null,
+        kind: 'tool_result',
+        content: { stdout: 'x\u0000y', lit: 'back\\u0000slash' },
+      })
+      expect((await store.entries.get<any>(e.id))!.content).toEqual({ stdout: 'x\ufffdy', lit: 'back\\u0000slash' })
+    })
+
     it('round-trips JSON edge cases', async () => {
       const data: Record<string, Json> = {
         unicode: 'Zdravo, šđčćž, 日本語, العربية, 🚀👩‍💻',
@@ -198,10 +209,6 @@ describe.skipIf(!url)('postgres store adapter', () => {
       expect(await store.records.count('json', { 'deep.a.b.c.d.e.f': 'deep' })).toBe(1)
       expect(await store.records.count('json', [{ field: 'unicode', op: 'like', value: '日本' }])).toBe(1)
       expect(await store.records.count('json', [{ field: 'nested', op: 'contains', value: [{ a: [{ b: null }] }] }])).toBe(1)
-    })
-
-    it('rejects NUL characters with a ValidationError', async () => {
-      await expect(store.records.create('json', { bad: 'a\u0000b' })).rejects.toBeInstanceOf(ValidationError)
     })
 
     it('keeps revisions after deletion and re-creation with the same id', async () => {

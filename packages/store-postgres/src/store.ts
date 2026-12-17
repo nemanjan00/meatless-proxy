@@ -32,7 +32,18 @@ import {
 } from '@mp/store'
 import pg from 'pg'
 import { pendingMigrations, runMigrations } from './migrate.ts'
-import { aggregateSql, Params, ident, likePattern, numericSql, orderSql, pageSql, toAggregateRow, whereSql } from './sql.ts'
+import {
+  aggregateSql,
+  Params,
+  ident,
+  jsonText,
+  likePattern,
+  numericSql,
+  orderSql,
+  pageSql,
+  toAggregateRow,
+  whereSql,
+} from './sql.ts'
 
 export interface PostgresStoreOptions {
   /** Use this pool. The store never ends a pool it didn't create. */
@@ -292,7 +303,7 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
     ) =>
       db.query(
         `insert into ${T.revisions} (record_id, kind, version, op, data, actor, at) values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7)`,
-        [r.id, r.kind, r.version, op, data === null ? null : JSON.stringify(data), JSON.stringify(actor), now()],
+        [r.id, r.kind, r.version, op, data === null ? null : jsonText(data), jsonText(actor), now()],
       )
 
     /** Inserts a record; returns null on a key or id conflict (without aborting the transaction). */
@@ -311,7 +322,7 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
       const res = await db.query<RecordRow>(
         `insert into ${T.records} (id, kind, key, version, data, created_at, updated_at)
          values ($1, $2, $3, 1, $4::jsonb, $5, $5) on conflict do nothing returning *`,
-        [id, kind, o.key ?? null, JSON.stringify(data), at],
+        [id, kind, o.key ?? null, jsonText(data), at],
       )
       const row = res.rows[0]
       if (!row) return null
@@ -527,7 +538,7 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
             const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
             const next = fn(plain(row.data) as any)
             if (!same(next, row.data)) {
-              await db.query(`update ${T.records} set data = $2::jsonb where id = $1`, [id, JSON.stringify(next)])
+              await db.query(`update ${T.records} set data = $2::jsonb where id = $1`, [id, jsonText(next)])
               changed++
             }
             const revs = await db.query<{ id: string; data: any }>(
@@ -537,7 +548,7 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
             for (const r of revs.rows) {
               const data = fn(plain(r.data) as any)
               if (same(data, r.data)) continue
-              await db.query(`update ${T.revisions} set data = $2::jsonb where id = $1`, [r.id, JSON.stringify(data)])
+              await db.query(`update ${T.revisions} set data = $2::jsonb where id = $1`, [r.id, jsonText(data)])
               changed++
             }
             return changed
@@ -566,7 +577,7 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
               await db.query<LinkRow>(
                 `insert into ${T.links} (id, from_kind, from_id, to_kind, to_id, role, data, created_at)
                  values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8) on conflict (from_id, to_id, role) do nothing returning *`,
-                [newId('lnk', clock.now()), from.kind, from.id, to.kind, to.id, role, JSON.stringify(data ?? {}), now()],
+                [newId('lnk', clock.now()), from.kind, from.id, to.kind, to.id, role, jsonText(data ?? {}), now()],
               )
             ).rows[0]
             if (!row) {
@@ -597,7 +608,7 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
             const row = (
               await db.query<LinkRow>(`update ${T.links} set data = $2::jsonb where id = $1 returning *`, [
                 id,
-                JSON.stringify(data ?? {}),
+                jsonText(data ?? {}),
               ])
             ).rows[0]
             if (!row) throw new NotFoundError('link', id)
@@ -657,7 +668,7 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
             }
             const id = e.id ?? newId('ent', clock.now())
             const hash = contentHash(e.content)
-            const content = JSON.stringify(e.content === undefined ? null : e.content)
+            const content = jsonText(e.content === undefined ? null : e.content)
             await db.query(`insert into ${T.blobs} (hash, content) values ($1, $2::jsonb) on conflict (hash) do nothing`, [
               hash,
               content,
@@ -666,7 +677,7 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
               await db.query<EntryRow>(
                 `insert into ${T.entries} (id, parent, kind, hash, meta, created_at) values ($1, $2, $3, $4, $5::jsonb, $6)
                  on conflict (id) do nothing returning *`,
-                [id, e.parent, e.kind, hash, JSON.stringify(e.meta ?? {}), now()],
+                [id, e.parent, e.kind, hash, jsonText(e.meta ?? {}), now()],
               )
             ).rows[0]
             if (!row) throw new ConflictError(`entry ${id} already exists`)
@@ -723,7 +734,7 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
             if (q.kinds) parts.push(`e.kind = any(${p.add(q.kinds)}::text[])`)
             const metaEquals = (k: string, v: Json | Json[]) =>
               Array.isArray(v)
-                ? `coalesce(e.meta -> ${p.add(k)} = any(${p.add(v.map((x) => JSON.stringify(x)))}::jsonb[]), false)`
+                ? `coalesce(e.meta -> ${p.add(k)} = any(${p.add(v.map((x) => jsonText(x)))}::jsonb[]), false)`
                 : v === null || typeof v !== 'object'
                   ? `e.meta @> ${p.json({ [k]: v })}`
                   : `coalesce(e.meta -> ${p.add(k)} = ${p.json(v)}, false)`
@@ -756,7 +767,7 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
             const hash = contentHash(content)
             await db.query(`insert into ${T.blobs} (hash, content) values ($1, $2::jsonb) on conflict (hash) do nothing`, [
               hash,
-              JSON.stringify(content === undefined ? null : content),
+              jsonText(content === undefined ? null : content),
             ])
             await db.query(`update ${T.entries} set hash = $2 where id = $1`, [id, hash])
             if (row.hash !== hash)
