@@ -170,6 +170,27 @@ describe.skipIf(!PYTHON)('code mode in the Python driver', () => {
     expect(calls).toEqual([{ name: 'mcp.shop_db.rows', args: { sql: 'select 1' } }])
   })
 
+  it('describes a tool named with - for _ in its server and without mcp., and suggests one of that name elsewhere', async () => {
+    const k = await start('python')
+    const f = done(
+      await k.run(
+        [
+          "print(tools.describe('shop-db.rows').splitlines()[0])",
+          'try:',
+          "    tools.describe('mcp.other.shop__rows')",
+          'except tools.ToolError as e:',
+          '    print(e)',
+        ].join('\n'),
+        10_000,
+        undefined,
+        fakeTools(1).tools,
+      ),
+    )
+    expect(f.error).toBeUndefined()
+    expect(f.stdout).toContain('tools.shop_db.rows(*, sql')
+    expect(f.stdout).toContain('no tool mcp.other.shop__rows here: did you mean tools.shop_db.rows? tools.search() lists them')
+  })
+
   it('raises ToolError with the tool’s message, and the cell can catch it', async () => {
     const k = await start('python')
     const { tools } = fakeTools()
@@ -355,6 +376,25 @@ describe('code mode in the Node driver', () => {
     expect(f.result).toContain('"call":"tools.shop_db.rows"')
     expect(f.result).toContain('"also":["tools.mcp.shop_db.rows"]')
     expect(calls).toEqual([{ name: 'mcp.shop_db.rows', args: { sql: 'select 1' } }])
+  })
+
+  it('describes a tool named with - for _ in its server and without mcp., and suggests one of that name elsewhere', async () => {
+    const k = await start('node')
+    const f = done(
+      await k.run(
+        [
+          "console.log(tools.describe('shop-db.rows').split('\\n')[0])",
+          "let err; try { tools.describe('mcp.other.shop__rows') } catch (e) { err = e.message }",
+          'err',
+        ].join('\n'),
+        10_000,
+        undefined,
+        fakeTools(1).tools,
+      ),
+    )
+    expect(f.error).toBeUndefined()
+    expect(f.stdout).toContain('await tools.shop_db.rows({ sql, from })')
+    expect(f.result).toContain('no tool mcp.other.shop__rows here: did you mean tools.shop_db.rows? tools.search() lists them')
   })
 
   it('a tool code may never call rejects with the reason, a missing one says so, and search offers neither', async () => {

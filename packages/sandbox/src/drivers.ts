@@ -194,11 +194,17 @@ tools.describe('name') gives one's signature and description."""
                     node = nxt
                 setattr(node, path[-1], fn)
     def _find(self, name):
-        n = name[6:] if name.startswith('tools.') else name
+        # A name as the tool's own (mcp.my-server.tool) or a path (my_server.tool), with or without mcp. and with
+        # - or _ in the server's name. Live, a cell described my-server.<tool> (no mcp.) and got 'no tool'.
+        n = (name[6:] if name.startswith('tools.') else name).replace('-', '_')
         for b in self._bindings:
-            if b['name'] == n or any('.'.join(p) == n for p in [b['path']] + list(b.get('aliases') or [])):
+            forms = [b['name'].replace('-', '_')] + ['.'.join(p) for p in [b['path']] + list(b.get('aliases') or [])]
+            if n in forms or 'mcp.' + n in forms:
                 return b
-        raise ToolError('no tool %s here: tools.search() lists them' % name)
+        # A tool of that name on another server (sentry.search_issues asked for as other.sentry__search_issues).
+        tail = n.split('.')[-1].split('__')[-1]
+        near = ['tools.' + '.'.join(b['path']) for b in self._bindings if b['path'][-1].split('__')[-1] == tail]
+        raise ToolError('no tool %s here: %stools.search() lists them' % (name, 'did you mean %s? ' % ', '.join(near[:3]) if near else ''))
     def search(self, query='', limit=20):
         """Tools whose name or description has every word of query: [{call, tool, summary, writes, also?}]
 (also: other paths the same tool answers to, e.g. tools.mcp.<server>.<tool>)."""
@@ -304,11 +310,18 @@ while True:
  */
 export const NODE_TOOLS = String.raw`(function makeTools(list, call, ToolError) {
   const tools = {}
+  // A name as the tool's own (mcp.my-server.tool) or a path (my_server.tool), with or without mcp. and with - or _
+  // in the server's name; else tools of that name on other servers are suggested.
   const find = (name) => {
-    const n = String(name).replace(/^tools\./, '')
-    const b = list.find((x) => x.name === n || [x.path].concat(x.aliases || []).some((p) => p.join('.') === n))
-    if (!b) throw new ToolError('no tool ' + name + ' here: tools.search() lists them')
-    return b
+    const n = String(name).replace(/^tools\./, '').replace(/-/g, '_')
+    const b = list.find((x) => {
+      const forms = [x.name.replace(/-/g, '_')].concat([x.path].concat(x.aliases || []).map((p) => p.join('.')))
+      return forms.includes(n) || forms.includes('mcp.' + n)
+    })
+    if (b) return b
+    const tail = n.split('.').pop().split('__').pop()
+    const near = list.filter((x) => x.path[x.path.length - 1].split('__').pop() === tail).map((x) => 'tools.' + x.path.join('.'))
+    throw new ToolError('no tool ' + name + ' here: ' + (near.length ? 'did you mean ' + near.slice(0, 3).join(', ') + '? ' : '') + 'tools.search() lists them')
   }
   for (const b of list) {
     const fn = (args) => {

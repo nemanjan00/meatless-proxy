@@ -4912,6 +4912,9 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   a failure raises `tools.ToolError` with the tool's error. Discovery inside
   code, not in the prompt: `tools.search(words)`, `tools.describe(name)`
   (the signature and description), and `tools.list()` / `tools.help()`.
+  `describe` takes the tool's name or a path, with or without `mcp.` and with
+  `-` or `_` in a server's name; for a name that isn't there it suggests
+  tools of the same name on other servers (`did you mean tools.sentry.search_issues?`).
   The bindings are the session's tools as the runner sees them at that
   moment: its toolset, the employee's allow and deny lists (opt-in tools
   only when named), tools of integrations without a token left out, vision
