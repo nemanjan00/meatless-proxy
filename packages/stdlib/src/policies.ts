@@ -237,6 +237,22 @@ async function postReport(
  *
  * Returns a function that removes them all.
  */
+/** SQL errors for a column or table that isn't there: Postgres, MySQL and SQLite wordings. */
+const MISSING_COLUMN = /column "?[\w.]+"? (?:of relation "?\w+"? )?does not exist|unknown column '?[\w.]+'?|no such column:/i
+const MISSING_TABLE = /relation "?[\w.]+"? does not exist|table '?[\w.]+'? doesn't exist|no such table:/i
+
+/**
+ * The note for a server's SQL tool that failed on a column or table that isn't there, or undefined. Live, guessed
+ * column names (updated_at, created_at on tables without them) were the most common failed call, several a day.
+ */
+export function sqlSchemaHint(error: string): string | undefined {
+  if (MISSING_COLUMN.test(error))
+    return "[harness note] Look the table's columns up instead of guessing them: select column_name, data_type from information_schema.columns where table_name = '<table>' (one query, then use those names)."
+  if (MISSING_TABLE.test(error))
+    return "[harness note] Look the tables up instead of guessing them: select table_schema, table_name from information_schema.tables where table_name ilike '%<part>%'."
+  return undefined
+}
+
 export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyConfig = {}): () => void {
   const offs: (() => void)[] = []
   const { sessions } = deps
@@ -572,6 +588,31 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
           }
         }
         return undefined
+      }),
+    )
+  }
+
+  // SQL schema hints: a server's tool that failed on a column or table that isn't there gets a note to look the
+  // schema up, once per run and kind (live, guessed column names were the most common failed call).
+  if (config.sqlSchemaHints !== false) {
+    const hinted = new Set<string>()
+    offs.push(
+      hooks.onTransform(afterToolCall, async (p) => {
+        if (!p.result.isError || !p.tool.name.startsWith('mcp.')) return p
+        const out = p.result.output
+        const note = sqlSchemaHint(typeof out === 'string' ? out : JSON.stringify(out ?? ''))
+        if (!note) return p
+        const key = `${p.run.id} ${note.slice(0, 40)}`
+        if (hinted.has(key)) return p
+        hinted.add(key)
+        if (hinted.size > 10_000) hinted.delete(hinted.values().next().value!)
+        const output: Json =
+          typeof out === 'string'
+            ? `${out}\n\n${note}`
+            : out && typeof out === 'object' && !Array.isArray(out)
+              ? { ...out, harnessNote: note }
+              : { result: out ?? null, harnessNote: note }
+        return { ...p, result: { ...p.result, output } }
       }),
     )
   }

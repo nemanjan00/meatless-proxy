@@ -5116,6 +5116,13 @@ Built-in policies, each configurable per deployment, employee or project:
   message that arrives during the work (the harness adds the 👀). Live, a person wrote three times
   during seven minutes and 40 tool calls of work and heard nothing until the
   end.
+- **SQL schema hints.** A server's tool (`mcp.*`) that fails on a column or
+  table that isn't there (Postgres, MySQL or SQLite wording) gets a note on
+  its error: look the columns up in `information_schema.columns` (or the
+  tables in `information_schema.tables`) instead of guessing. Once per run for
+  each, and in an error from code too. Live, guessed column names
+  (`updated_at`, `created_at` on tables without them) were the most common
+  failed call. `sqlSchemaHints: false` turns it off.
 - **Tell the person how it ended.** A run started by a person's message
   (as for response times, below) that is about to end, failed or done,
   while nothing has reached that person since their request but an

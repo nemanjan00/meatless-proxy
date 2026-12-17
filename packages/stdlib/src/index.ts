@@ -37,6 +37,7 @@ export {
   NO_DOCS_PHRASE,
   DOCS_PATH,
   AI_STREAK_TOPIC,
+  sqlSchemaHint,
 } from './policies.ts'
 export { finishedResponse, markReplied, responseStart } from './response-times.ts'
 export { nodeWorktreeFs, safeRelPath } from './worktree-fs.ts'

@@ -373,6 +373,8 @@ export interface PolicyConfig {
   tellOutcome?: boolean
   /** Keep response times on runs a person's message started (docs/spec.md#response-times). Default true. */
   responseTimes?: boolean
+  /** A server's tool that failed on a missing SQL column or table gets a note to look the schema up. Default true. */
+  sqlSchemaHints?: boolean
 }
 
 /** What `nameTask` names, and whose call it is (for usage). */

@@ -17,6 +17,7 @@ import {
   TELL_OUTCOME_MARK,
   heardFromRun,
   isAcknowledgement,
+  sqlSchemaHint,
 } from '../src/index.ts'
 import { checkoutPath, REPO, type Stack, stack } from './helpers.ts'
 
@@ -598,6 +599,47 @@ describe('progress reminders', () => {
     const t = await stack()
     registerPolicies(t.hooks, t.deps, { progressEvery: 0 })
     for (let i = 0; i < PROGRESS_EVERY * 2; i++) expect((await call(t, {}, 'mcp.crm.query')).result.output).toEqual({ ok: true })
+  })
+})
+
+describe('SQL schema hints', () => {
+  const call = (t: Stack, name: string, output: unknown, isError = true, runId = 'run_s1') =>
+    t.hooks.transform(afterToolCall, {
+      run: { id: runId, createdAt: '2026-09-29T08:00:00.000Z', data: { mode: 'continuing' } },
+      session: { id: 'ses_s1', data: { meta: {} } },
+      tool: { name },
+      result: { output, isError },
+    } as never)
+
+  it('knows a missing column or table in Postgres, MySQL and SQLite wording', () => {
+    expect(sqlSchemaHint('Tool rows failed: column c.updated_at does not exist')).toMatch(/information_schema\.columns/)
+    expect(sqlSchemaHint('column "kind" of relation "orders" does not exist')).toMatch(/information_schema\.columns/)
+    expect(sqlSchemaHint("Unknown column 'o.total' in 'field list'")).toMatch(/information_schema\.columns/)
+    expect(sqlSchemaHint('no such column: total')).toMatch(/information_schema\.columns/)
+    expect(sqlSchemaHint('relation "public.order" does not exist')).toMatch(/information_schema\.tables/)
+    expect(sqlSchemaHint("Table 'shop.order' doesn't exist")).toMatch(/information_schema\.tables/)
+    expect(sqlSchemaHint('canceling statement due to statement timeout')).toBeUndefined()
+  })
+
+  it("adds the note to a server's failed call, once per run, and leaves other calls alone", async () => {
+    const t = await stack()
+    registerPolicies(t.hooks, t.deps, { progressEvery: 0 })
+    const err = 'Tool rows failed: column c.updated_at does not exist'
+    expect((await call(t, 'mcp.shop_db.rows', err)).result.output).toMatch(
+      /does not exist\n\n\[harness note\] Look the table's columns up/,
+    )
+    expect((await call(t, 'mcp.shop_db.rows', err)).result.output).toBe(err)
+    expect((await call(t, 'mcp.shop_db.rows', err, true, 'run_s2')).result.output).toMatch(/harness note/)
+    expect((await call(t, 'mcp.shop_db.rows', 'column x does not exist in the answer', false)).result.output).toBe(
+      'column x does not exist in the answer',
+    )
+    expect((await call(t, 'fs.read', err)).result.output).toBe(err)
+  })
+
+  it('can be turned off', async () => {
+    const t = await stack()
+    registerPolicies(t.hooks, t.deps, { progressEvery: 0, sqlSchemaHints: false })
+    expect((await call(t, 'mcp.shop_db.rows', 'no such column: total')).result.output).toBe('no such column: total')
   })
 })
 
