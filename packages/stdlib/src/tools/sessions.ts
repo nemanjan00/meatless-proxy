@@ -1299,6 +1299,17 @@ export function registerSessionTools(kit: Kit): void {
     async (a, ctx) => {
       const id = str(a.entryId) ?? str(a.pointerEntryId)
       if (!id) return fail('entryId is required')
+      // Live, a session passed a run id here to read what that run found.
+      const run = /^run_/.test(id) ? await sessions.getRun(id) : null
+      if (run && run.data.employeeId === ctx.employeeId)
+        return fail(
+          `${id} is a run, not an entry: sessions.get { sessionId: "${run.data.sessionId}" } lists its runs with their outcomes, and sessions.search finds what was said in them`,
+          { sessionId: run.data.sessionId },
+        )
+      if (/^ses_/.test(id))
+        return fail(
+          `${id} is a session, not an entry: sessions.get { sessionId: "${id}" } reads it, sessions.search finds what was said in it`,
+        )
       const path = await runPath(ctx)
       const pointer =
         path.find((e) => e.kind === 'pointer' && (e.id === id || (e.content as unknown as PointerContent).original === id)) ??

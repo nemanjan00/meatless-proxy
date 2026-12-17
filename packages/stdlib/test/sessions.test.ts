@@ -457,6 +457,23 @@ describe('finding sessions', () => {
     expect((await t.call('sessions.get', { sessionId: `@nobody#${s.data.slug}` })).isError).toBe(true)
   })
 
+  it('sessions.restore given a run or a session id says where to read it', async () => {
+    const t = await stack()
+    const s = await t.newSession('Intake')
+    const r = await t.startRun(s.id, 'count the orders')
+    const byRun = await t.call('sessions.restore', { entryId: r.id, offset: 0 })
+    expect(byRun.isError).toBe(true)
+    expect(byRun.output).toMatchObject({
+      error: expect.stringContaining(`is a run, not an entry: sessions.get { sessionId: "${s.id}" }`),
+    })
+    const bySession = await t.call('sessions.restore', { entryId: s.id })
+    expect(JSON.stringify(bySession.output)).toContain('is a session, not an entry')
+    // Another employee's run is just not an entry.
+    const other = await t.directory.employees.create({ name: 'Other Bot' })
+    const theirs = await t.startRun((await t.newSession('secret work', other.id)).id, 'x')
+    expect(JSON.stringify((await t.call('sessions.restore', { entryId: theirs.id, offset: 0 })).output)).not.toContain('is a run')
+  })
+
   it("search doesn't see other employees' sessions", async () => {
     const t = await stack()
     const other = await t.directory.employees.create({ name: 'Other Bot' })
