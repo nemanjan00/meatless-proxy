@@ -593,7 +593,8 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
   }
 
   // SQL schema hints: a server's tool that failed on a column or table that isn't there gets a note to look the
-  // schema up, once per run and kind (live, guessed column names were the most common failed call).
+  // schema up, once per run, tool and kind: each tool is its own database (live, guessed column names were the most
+  // common failed call, and a run that guessed in four databases got the note on the first only).
   if (config.sqlSchemaHints !== false) {
     const hinted = new Set<string>()
     offs.push(
@@ -602,7 +603,7 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
         const out = p.result.output
         const note = sqlSchemaHint(typeof out === 'string' ? out : JSON.stringify(out ?? ''))
         if (!note) return p
-        const key = `${p.run.id} ${note.slice(0, 40)}`
+        const key = `${p.run.id} ${p.tool.name} ${note.slice(0, 40)}`
         if (hinted.has(key)) return p
         hinted.add(key)
         if (hinted.size > 10_000) hinted.delete(hinted.values().next().value!)

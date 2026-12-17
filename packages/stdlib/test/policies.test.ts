@@ -621,7 +621,7 @@ describe('SQL schema hints', () => {
     expect(sqlSchemaHint('canceling statement due to statement timeout')).toBeUndefined()
   })
 
-  it("adds the note to a server's failed call, once per run, and leaves other calls alone", async () => {
+  it("adds the note to a server's failed call, once per run and tool, and leaves other calls alone", async () => {
     const t = await stack()
     registerPolicies(t.hooks, t.deps, { progressEvery: 0 })
     const err = 'Tool rows failed: column c.updated_at does not exist'
@@ -630,6 +630,9 @@ describe('SQL schema hints', () => {
     )
     expect((await call(t, 'mcp.shop_db.rows', err)).result.output).toBe(err)
     expect((await call(t, 'mcp.shop_db.rows', err, true, 'run_s2')).result.output).toMatch(/harness note/)
+    // Another database in the same run has its own columns: it gets the note too, once.
+    expect((await call(t, 'mcp.stock_db.rows', err)).result.output).toMatch(/harness note/)
+    expect((await call(t, 'mcp.stock_db.rows', err)).result.output).toBe(err)
     expect((await call(t, 'mcp.shop_db.rows', 'column x does not exist in the answer', false)).result.output).toBe(
       'column x does not exist in the answer',
     )
