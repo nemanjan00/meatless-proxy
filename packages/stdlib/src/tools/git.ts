@@ -369,7 +369,12 @@ export async function refWorktree(
     info = await git.createWorktree(repo.url, { path, ref, ...(fetched.auth ? { auth: fetched.auth } : {}) })
   } catch (err) {
     if (err instanceof NotFoundError)
-      return { failure: fail(`${project.data.name} has no branch or commit ${ref}: projects.branches lists its branches`) }
+      // Live, a session asked for master on a project whose default branch is main.
+      return {
+        failure: fail(
+          `${project.data.name} has no branch or commit ${ref}${repo.defaultBranch && repo.defaultBranch !== ref ? ` (its default branch is ${repo.defaultBranch})` : ''}: projects.branches lists its branches`,
+        ),
+      }
     throw err
   }
   const r: RefWorktreeMeta = { key, projectId: project.id, repoIndex: index, url: repo.url, path: info.path, ref, sha: info.head }

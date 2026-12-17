@@ -97,6 +97,7 @@ describe('env.up with several repositories', () => {
     const r = await t.call('env.up', { image: 'x', repos: [{ project: t.project.id, ref: 'mp/nope' }] })
     expect(r.isError).toBe(true)
     expect(JSON.stringify(r.output)).toContain('no branch or commit mp/nope')
+    expect(JSON.stringify(r.output)).toMatch(/its default branch is \w+/)
   })
 
   it('a running environment asked for more repositories says how to restart, and restarts with restart: true', async () => {

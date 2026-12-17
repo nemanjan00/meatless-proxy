@@ -2591,7 +2591,8 @@ person follows a project's contributing guide.
   as `git.checkout` does); `{ project, ref }` mounts a **read-only** worktree
   of that branch or commit instead (detached, made fresh on each start, kept
   in session meta `refWorktrees`, never committed to), so an unmerged branch
-  of one project can be read next to another in one call. `/workspace` is
+  of one project can be read next to another in one call; a ref that isn't
+  there is refused with the project's default branch named. `/workspace` is
   the entry marked `primary`, else the first. Without `repos`, every checkout
   of the session is mounted and `/workspace` is the one named by `repo`, else
   the most recent, and the result says which; a `repo` that isn't checked
