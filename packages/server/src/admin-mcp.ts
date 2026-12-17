@@ -199,8 +199,8 @@ export class AdminMcpServer {
       try {
         parsed = raw ? JSON.parse(raw) : null
       } catch {}
-      const out = JSON.stringify({ status, body: parsed }, null, 2)
-      return status >= 400 ? fail(clip(out)) : text(clip(out))
+      const out = fitJson({ status, body: parsed })
+      return status >= 400 ? fail(out) : text(out)
     }
     if (!type || /^text\/|xml|javascript|yaml/.test(type)) {
       const out = `HTTP ${status}\n\n${clip(await res.text())}`
@@ -223,6 +223,64 @@ export class AdminMcpServer {
       ...(status >= 400 ? { isError: true } : {}),
     }
   }
+}
+
+/**
+ * `value` as pretty JSON of at most `max` characters that still parses: the longest array in it loses items from
+ * its end, and `truncated` says how many of how many were kept. Live, a long answer was cut mid-way into invalid JSON.
+ */
+export function fitJson(value: { status: number; body: unknown }, max = ADMIN_MCP_MAX_TEXT): string {
+  const full = JSON.stringify(value, null, 2)
+  if (full.length <= max) return full
+  // The longest array: the body itself, or one of its fields (e.g. { items: [...] }).
+  const body = value.body
+  const fields = body && typeof body === 'object' && !Array.isArray(body) ? Object.entries(body as Record<string, unknown>) : []
+  const arrays: [string | null, unknown[]][] = [
+    ...(Array.isArray(body) ? [[null, body] as [null, unknown[]]] : []),
+    ...fields.filter((e): e is [string, unknown[]] => Array.isArray(e[1])),
+  ]
+  const longest = arrays.sort((a, b) => JSON.stringify(b[1]).length - JSON.stringify(a[1]).length)[0]
+  if (longest) {
+    const [key, items] = longest
+    const shaped = (n: number) => {
+      const kept = items.slice(0, n)
+      const truncated = {
+        field: key ?? 'body',
+        kept: n,
+        total: items.length,
+        note: 'the rest was cut: page or filter the request',
+      }
+      return JSON.stringify(
+        { status: value.status, truncated, body: key === null ? kept : { ...(body as object), [key]: kept } },
+        null,
+        2,
+      )
+    }
+    let lo = 0
+    let hi = items.length - 1
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2)
+      if (shaped(mid).length <= max) lo = mid
+      else hi = mid - 1
+    }
+    const out = shaped(lo)
+    if (out.length <= max) return out
+  }
+  // No array to shorten (or one item is already too big): the start of the text, as a JSON string.
+  const cut = (n: number) =>
+    JSON.stringify(
+      {
+        status: value.status,
+        truncated: { chars: full.length, note: 'cut: page or filter the request' },
+        text: full.slice(0, n),
+      },
+      null,
+      2,
+    )
+  // Escaping makes the string longer than its text: shrink until it fits.
+  let n = max - 200
+  while (n > 0 && cut(n).length > max) n = Math.floor(n * 0.9)
+  return cut(n)
 }
 
 function clip(s: string): string {

@@ -1864,7 +1864,10 @@ sessions and runs, and the kill switch.
   sessions and attribution are the API's: every write is the admin's, as in
   the web UI.
 - **Answers.** It returns the status and the parsed JSON, or text (cut at
-  200,000 characters), or a file such as an export as an embedded resource
+  200,000 characters). JSON over that stays valid: its longest list loses
+  items from the end and `truncated` says how many of how many were kept
+  (with no list, the start of the text comes as a JSON string); live, a long
+  answer was cut mid-way into invalid JSON. Or it returns a file such as an export as an embedded resource
   (up to 8 MB). A status of 400 or more is a tool error that carries the
   API's message, so the agent can fix its call. Secret values are
   write-only, as in the API.

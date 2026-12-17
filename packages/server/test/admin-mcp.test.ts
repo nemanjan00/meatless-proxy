@@ -1,6 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { fitJson } from '../src/admin-mcp.ts'
 import { createMcpToken } from '../src/tokens.ts'
 import { adminOf, testApp, type TestApp } from './helpers.ts'
 
@@ -136,5 +137,29 @@ describe('admin MCP server /mcp/admin', () => {
     const client = await connect(tok)
     await s.directory.contacts.update(cleo.id, { access: 'member' })
     await expect(client.callTool({ name: 'api_routes', arguments: {} })).rejects.toThrow()
+  })
+})
+
+describe('fitJson', () => {
+  it('keeps a long answer valid JSON: the longest list loses items from its end, and says so', () => {
+    const items = Array.from({ length: 500 }, (_, i) => ({ id: i, name: `Ana ${i}`, note: 'x'.repeat(80) }))
+    const out = fitJson({ status: 200, body: { total: 500, items } }, 10_000)
+    expect(out.length).toBeLessThanOrEqual(10_000)
+    const parsed = JSON.parse(out)
+    expect(parsed.body.total).toBe(500)
+    expect(parsed.truncated).toMatchObject({ field: 'items', total: 500 })
+    expect(parsed.body.items).toHaveLength(parsed.truncated.kept)
+    expect(parsed.body.items[0]).toEqual(items[0])
+    // A bare array, and short answers left as they are.
+    expect(JSON.parse(fitJson({ status: 200, body: items }, 10_000)).truncated.field).toBe('body')
+    expect(fitJson({ status: 200, body: { ok: true } }, 10_000)).toBe(
+      JSON.stringify({ status: 200, body: { ok: true } }, null, 2),
+    )
+  })
+
+  it('cuts an answer with no list to shorten into a JSON string, still valid', () => {
+    const out = fitJson({ status: 200, body: { blob: 'y'.repeat(50_000) } }, 10_000)
+    expect(out.length).toBeLessThanOrEqual(10_000)
+    expect(JSON.parse(out)).toMatchObject({ status: 200, truncated: { chars: expect.any(Number) } })
   })
 })
