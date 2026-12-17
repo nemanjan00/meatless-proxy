@@ -49,6 +49,15 @@ export async function createMcpToken(
 }
 
 /** The contact a bearer token belongs to, or null. */
+/** The token's person and its record id (what the token signs in as, for as long as it lives), or null. */
+export async function tokenSignIn(records: Records, token: string): Promise<{ contactId: string; signIn: string } | null> {
+  ensureKind(records)
+  if (!token) return null
+  const rec = (await records.getByKey<McpTokenData>('mcp_token', hashToken(token))) as StoredRecord<McpTokenData> | null
+  if (!rec || rec.data.revoked) return null
+  return { contactId: rec.data.contactId, signIn: rec.id }
+}
+
 export async function contactForToken(records: Records, token: string): Promise<string | null> {
   ensureKind(records)
   if (!token) return null

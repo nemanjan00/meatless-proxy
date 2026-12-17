@@ -4,6 +4,7 @@ export {
   ACCESS_PREFIX,
   ACCESS_TOKEN_TTL_MS,
   contactForBearer,
+  signInForBearer,
   CODE_TTL_MS,
   REFRESH_TOKEN_TTL_MS,
   revokeGrantsOf,

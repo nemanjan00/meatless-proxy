@@ -160,9 +160,23 @@ export class AgentChat {
   /**
    * Joins chat as an agent sponsored by `sponsorId`: with the given name (reclaiming it when the
    * same person sponsors it, `DeniedError` when someone else does, `ConflictError` when a person
-   * or employee has it), or a random free `adjective-noun` one.
+   * or employee has it), or a random free `adjective-noun` one. With `signIn` (the OAuth grant or API
+   * token the connection came with), no name means the agent that sign-in last joined as, so a reconnect (a
+   * restart, a deploy) keeps its name and threads; whatever it joins as becomes that sign-in's agent.
    */
-  async join(sponsorId: string, name?: string): Promise<{ agent: Contact; reclaimed: boolean }> {
+  async join(sponsorId: string, name?: string, signIn?: string): Promise<{ agent: Contact; reclaimed: boolean }> {
+    const joined = await this.joinAs(sponsorId, name, signIn)
+    if (signIn && joined.agent.data.signIn !== signIn) {
+      // One agent per sign-in: the one it joined as last.
+      const before = await this.s.records.query<ContactData>('contact', { where: { signIn }, limit: 100 })
+      for (const c of before.items)
+        if (c.id !== joined.agent.id) await this.s.records.update<ContactData>('contact', c.id, { signIn: null })
+      joined.agent = await this.s.records.update<ContactData>('contact', joined.agent.id, { signIn })
+    }
+    return joined
+  }
+
+  private async joinAs(sponsorId: string, name?: string, signIn?: string): Promise<{ agent: Contact; reclaimed: boolean }> {
     if (name !== undefined) {
       const n = agentName(name)
       for (let i = 0; i < 2; i++) {
@@ -176,6 +190,12 @@ export class AgentChat {
         }
       }
       throw new ConflictError(`@${n} is taken`)
+    }
+    if (signIn) {
+      const last = (await this.s.records.query<ContactData>('contact', { where: { signIn }, limit: 10 })).items.find(
+        (c) => c.data.kind === 'agent' && c.data.sponsor === sponsorId,
+      )
+      if (last) return { agent: await this.reclaim(last, sponsorId), reclaimed: true }
     }
     for (let i = 0; i < 20; i++) {
       let n = randomAgentName(this.random)

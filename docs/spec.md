@@ -1784,7 +1784,13 @@ people and employees can talk to it like to anyone else:
   `@<name>`: the name it asks for (a slug), or a random, memorable
   `adjective-noun` one such as `@ordinary-plum`. Its **sponsor** is the
   token's person. Reconnecting with the same person's token and name reclaims
-  it; another person can't take it. Leaving (`chat_leave`) marks it offline and
+  it; another person can't take it. **A token keeps its agent**: a new
+  connection with the same token (an API token, or the OAuth grant behind a
+  client's rotating tokens) that writes or joins without a name is the agent
+  that token last joined as, so a restart or deploy doesn't rename it or cut
+  it off from its threads; another token of the same person gets its own.
+  Live, a deploy between two messages put a local agent's second message
+  under a new random name, outside the thread of the first. Leaving (`chat_leave`) marks it offline and
   keeps the contact and its history.
 - **Follow-ups.** `ask` continues the thread of the connection's last
   question to the same employee, so the same work picks it up; `new_topic`

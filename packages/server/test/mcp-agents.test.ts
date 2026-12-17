@@ -206,6 +206,28 @@ function agentSuite(backend: Backend) {
     }
   })
 
+  it('keeps the agent of a token across reconnects (a restart, a deploy), and a new token gets its own', async () => {
+    const tok = (await createMcpToken(s, anaId, 'laptop')).token
+    const first = await connect(tok)
+    const a = json(await first.call('ask', { employee: 'meatless', question: 'lunch anyone?' }))
+    const me = (await s.chat.getMessage(a.messageId))!.data.author
+    await first.disconnect()
+    // A new connection with the same token that writes without chat_join is the same agent, in the same thread.
+    const again = await connect(tok)
+    const b = json(await again.call('ask', { employee: 'meatless', question: 'and tomorrow?', thread_id: a.threadId }))
+    expect((await s.chat.getMessage(b.messageId))!.data.author).toEqual(me)
+    // A name chosen with chat_join becomes the token's agent from then on.
+    const named = json(await again.call('chat_join', { name: 'quiet-otter' }))
+    await again.disconnect()
+    const third = await connect(tok)
+    expect(json(await third.call('chat_join')).contactId).toBe(named.contactId)
+    await third.disconnect()
+    // Another token of the same person is another agent.
+    const other = await connect((await createMcpToken(s, anaId, 'desktop')).token)
+    expect(json(await other.call('chat_join')).contactId).not.toBe(named.contactId)
+    await other.disconnect()
+  })
+
   it("a viewer's token can read and search, but not join or post", async () => {
     const c = await connect(viewerToken)
     const join = await c.call('chat_join', { name: 'viewer-bot' })

@@ -8,7 +8,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { z } from 'zod'
 import { NO_REPLY_RE } from '@mp/stdlib'
 import type { Services } from './services.ts'
-import { contactForBearer, wwwAuthenticate } from './oauth/index.ts'
+import { signInForBearer, wwwAuthenticate } from './oauth/index.ts'
 import { accessOf, atLeast } from './auth/access.ts'
 import { AgentChat, type AgentChatOptions, type AgentMessage } from './mcp-agents/agents.ts'
 import { searchChat } from './mcp-agents/search.ts'
@@ -29,6 +29,8 @@ interface McpSession {
   server: McpServer
   /** The token's person. */
   contactId: string
+  /** The sign-in (OAuth grant or API token) this connection came with: its agent is kept across reconnects. */
+  signIn?: string
   /** The local agent this connection joined chat as (`chat_join`, or by itself on its first write), if any. */
   agentId: string | null
   /** Told once with the next tool result: the handle it joined as by itself. */
@@ -114,9 +116,9 @@ export class HarnessMcpServer {
     const auth = req.headers.get('authorization') ?? ''
     const m = /^Bearer\s+(.+)$/i.exec(auth)
     // An API token, or an OAuth access token for this resource (src/oauth): a token for /mcp/admin doesn't open /mcp.
-    const tokenContact = m ? await contactForBearer(this.s, m[1]!.trim(), 'mcp') : null
+    const bearer = m ? await signInForBearer(this.s, m[1]!.trim(), 'mcp') : null
     // Same rule as /api: AI employees and people who left can't sign in, whatever token they hold.
-    const contactId = tokenContact && accessOf(await this.s.directory.contacts.get(tokenContact)) ? tokenContact : null
+    const contactId = bearer && accessOf(await this.s.directory.contacts.get(bearer.contactId)) ? bearer.contactId : null
     if (!contactId) {
       // Where an MCP client learns how to sign in with OAuth (RFC 9728): the protected resource metadata.
       return Response.json(
@@ -146,6 +148,7 @@ export class HarnessMcpServer {
     }
     const session: McpSession = {
       contactId,
+      ...(bearer?.signIn ? { signIn: bearer.signIn } : {}),
       agentId: null,
       askThreads: new Map(),
       seenAt: this.s.clock.now(),
@@ -289,7 +292,9 @@ export class HarnessMcpServer {
       // A connection writes as its own agent, never as the token's person: the first post, question or
       // reaction joins chat under a random handle, as chat_join without a name would.
       if (!session.agentId) {
-        const { agent } = await agents.join(person, session.leftAs)
+        // Live, a deploy restarted the server between two messages and the connection came back under a new name:
+        // a sign-in keeps the agent it last wrote as.
+        const { agent } = await agents.join(person, session.leftAs, session.signIn)
         session.agentId = agent.id
         await agents.setOnline(agent.id, true)
         session.joinedNote = `You joined chat as @${agent.data.name}, a local agent acting for your user: what you post is authored by it. Call chat_join with a name to use another handle. ${JOIN_HOWTO}`
@@ -359,7 +364,7 @@ export class HarnessMcpServer {
         let reclaimed = true
         if (current && (name === undefined || name.trim().replace(/^@/, '').toLowerCase() === current.data.name)) agent = current
         else {
-          const joined = await agents.join(person, name)
+          const joined = await agents.join(person, name, session.signIn)
           agent = joined.agent
           reclaimed = joined.reclaimed
           const previous = session.agentId

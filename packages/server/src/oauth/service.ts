@@ -4,7 +4,7 @@ import { DeniedError, NotFoundError, isMpError } from '@mp/core'
 import type { ContactData } from '@mp/directory'
 import type { StoredRecord } from '@mp/store'
 import type { Services } from '../services.ts'
-import { contactForToken, hashToken } from '../tokens.ts'
+import { contactForToken, hashToken, tokenSignIn } from '../tokens.ts'
 import { accessOf } from '../auth/access.ts'
 import type { Principal } from '../auth/guard.ts'
 import {
@@ -699,6 +699,22 @@ export async function grantFor(s: Deps, id: string, p: Principal): Promise<Store
  * The person behind a bearer token on `/mcp` or `/mcp/admin`: an OAuth access token for that resource, or an API
  * token (which works on both). Null when it doesn't check out.
  */
+/**
+ * The person a bearer token signs in, and the sign-in itself: the OAuth grant (it outlives its rotating access
+ * tokens) or the API token's record. Stable across reconnects and restarts.
+ */
+export async function signInForBearer(
+  s: Pick<Services, 'records' | 'directory' | 'clock'>,
+  token: string,
+  resource: OAuthResource,
+): Promise<{ contactId: string; signIn: string } | null> {
+  if (token.startsWith(ACCESS_PREFIX)) {
+    const v = await verifyAccessToken(s, token, resource)
+    return v ? { contactId: v.contactId, signIn: v.grantId } : null
+  }
+  return tokenSignIn(s.records, token)
+}
+
 export async function contactForBearer(
   s: Pick<Services, 'records' | 'directory' | 'clock'>,
   token: string,
