@@ -177,7 +177,7 @@ _Namespace.__getitem__ = lambda self, name: getattr(self, name)
 class _Tools(_Namespace):
     """The tools of this session, callable from code: tools.<namespace>.<tool>(arg=...). The value is the
 tool's output (parsed JSON); a failure raises tools.ToolError. tools.search('words') finds tools,
-tools.describe('name') gives one's signature and description."""
+tools.describe('name') gives one's signature and description, tools.call('name', {args}) calls one by name."""
     ToolError = ToolError
     def __init__(self, bindings):
         _Namespace.__init__(self, [])
@@ -224,6 +224,13 @@ tools.describe('name') gives one's signature and description."""
     def list(self, query=''):
         """Every tool (or the ones matching query), like search without a limit."""
         return self.search(query, 0)
+    def call(self, name, args=None, **kwargs):
+        """Calls a tool by its name or path, as describe takes it: tools.call('mcp.server.tool', {'arg': 1})."""
+        # Live, a cell called tools.call(name, args), a form other harnesses have, and got 'no such tool'.
+        node = self
+        for seg in self._find(name)['path']:
+            node = vars(node)[seg]
+        return node(args, **kwargs) if args is not None else node(**kwargs)
     def describe(self, name):
         """A tool's signature and description, by its name (fs.read, mcp.server.tool) or its path (tools.fs.read)."""
         b = self._find(name)
@@ -366,9 +373,17 @@ export const NODE_TOOLS = String.raw`(function makeTools(list, call, ToolError) 
     search,
     list: (query) => search(query, 0),
     describe: (name) => { const b = find(name); return b.node + '\n\n' + b.doc },
+    // A tool by its name or path, as describe takes it: await tools.call('mcp.server.tool', { arg }).
+    call: (name, args) => {
+      try {
+        return find(name).path.reduce((node, seg) => node[seg], tools)(args)
+      } catch (e) {
+        return Promise.reject(e)
+      }
+    },
     help: (name) => {
       if (name) return console.log(hidden.describe(name))
-      console.log('The tools of this session, callable from code: await tools.<namespace>.<tool>({ arg }). The value is the tool output (parsed JSON); a failure rejects with tools.ToolError. tools.search(words) finds tools, tools.describe(name) gives one\'s signature and description.\n\n' +
+      console.log('The tools of this session, callable from code: await tools.<namespace>.<tool>({ arg }). The value is the tool output (parsed JSON); a failure rejects with tools.ToolError. tools.search(words) finds tools, tools.describe(name) gives one\'s signature and description, tools.call(name, { arg }) calls one by name.\n\n' +
         search('', 0).map((t) => t.call + '  ' + t.summary).join('\n'))
     },
   }

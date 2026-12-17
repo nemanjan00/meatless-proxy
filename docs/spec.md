@@ -4925,7 +4925,8 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   `tools['clients-db']`). The value is the tool's output, JSON text parsed;
   a failure raises `tools.ToolError` with the tool's error. Discovery inside
   code, not in the prompt: `tools.search(words)`, `tools.describe(name)`
-  (the signature and description), and `tools.list()` / `tools.help()`.
+  (the signature and description), `tools.list()` / `tools.help()`, and
+  `tools.call(name, args)`, which calls a tool by the names `describe` takes.
   `describe` takes the tool's name or a path, with or without `mcp.` and with
   `-` or `_` in a server's name; for a name that isn't there it suggests
   tools of the same name on other servers (`did you mean tools.sentry.search_issues?`).

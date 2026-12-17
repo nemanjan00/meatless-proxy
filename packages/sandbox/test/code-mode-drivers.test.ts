@@ -191,6 +191,33 @@ describe.skipIf(!PYTHON)('code mode in the Python driver', () => {
     expect(f.stdout).toContain('no tool mcp.other.shop__rows here: did you mean tools.shop_db.rows? tools.search() lists them')
   })
 
+  it('calls a tool by its name with tools.call, and an unknown name raises ToolError', async () => {
+    const k = await start('python')
+    const { tools, calls } = fakeTools(3)
+    const f = done(
+      await k.run(
+        [
+          "print(len(tools.call('mcp.shop_db.rows', {'sql': 'select 1'})))",
+          "print(len(tools.call('shop-db.rows', sql='select 2')))",
+          'try:',
+          "    tools.call('mcp.other.shop__rows', {})",
+          'except tools.ToolError as e:',
+          '    print(e)',
+        ].join('\n'),
+        10_000,
+        undefined,
+        tools,
+      ),
+    )
+    expect(f.error).toBeUndefined()
+    expect(f.stdout).toContain('3\n3\n')
+    expect(f.stdout).toContain('no tool mcp.other.shop__rows here: did you mean tools.shop_db.rows?')
+    expect(calls).toEqual([
+      { name: 'mcp.shop_db.rows', args: { sql: 'select 1' } },
+      { name: 'mcp.shop_db.rows', args: { sql: 'select 2' } },
+    ])
+  })
+
   it('raises ToolError with the tool’s message, and the cell can catch it', async () => {
     const k = await start('python')
     const { tools } = fakeTools()
@@ -395,6 +422,27 @@ describe('code mode in the Node driver', () => {
     expect(f.error).toBeUndefined()
     expect(f.stdout).toContain('await tools.shop_db.rows({ sql, from })')
     expect(f.result).toContain('no tool mcp.other.shop__rows here: did you mean tools.shop_db.rows? tools.search() lists them')
+  })
+
+  it('calls a tool by its name with tools.call, and an unknown name rejects with ToolError', async () => {
+    const k = await start('node')
+    const { tools, calls } = fakeTools(3)
+    const f = done(
+      await k.run(
+        [
+          "console.log((await tools.call('mcp.shop_db.rows', { sql: 'select 1' })).length)",
+          "let err; try { await tools.call('mcp.other.shop__rows', {}) } catch (e) { err = e.name + ': ' + e.message }",
+          'err',
+        ].join('\n'),
+        10_000,
+        undefined,
+        tools,
+      ),
+    )
+    expect(f.error).toBeUndefined()
+    expect(f.stdout).toContain('3')
+    expect(f.result).toContain('ToolError: no tool mcp.other.shop__rows here: did you mean tools.shop_db.rows?')
+    expect(calls).toEqual([{ name: 'mcp.shop_db.rows', args: { sql: 'select 1' } }])
   })
 
   it('a tool code may never call rejects with the reason, a missing one says so, and search offers neither', async () => {
