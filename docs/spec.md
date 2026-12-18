@@ -840,6 +840,12 @@ standard library tools and every tool of every connected MCP server.
   required; query is not an argument of this tool (it takes sql)`), since
   code gets only the message: live, code sent `query=` to eight SQL tools that
   take `sql`. An extra argument next to complete ones is still passed through.
+  A misnamed field is taken under its schema name when exactly one required
+  field is missing and the call has exactly one argument the tool doesn't
+  take, of a type the field accepts, and the names are related (`id` for
+  `customer_id`, `project_id` for `project`, `projectId` for `project_id`) or
+  the tool only reads (`query` for `search`). A call that changes things with
+  an unrelated name is still refused: a guessed target could be the wrong one.
 
 #### Whitelist and blacklist per employee
 

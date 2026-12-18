@@ -78,6 +78,37 @@ export function checkArgs(schema: Record<string, unknown>, args: unknown): strin
   return issues
 }
 
+const argKey = (k: string) => k.replace(/[-_]/g, '').toLowerCase()
+const argSegments = (k: string) => k.split(/[-_]|(?<=[a-z0-9])(?=[A-Z])/).map((x) => x.toLowerCase())
+/** `id` and `customer_id`, `project` and `project_id`, `projectId` and `project_id`: one name is the other, or a part of it. */
+const relatedArgs = (a: string, b: string) =>
+  argKey(a) === argKey(b) ||
+  argSegments(a).join('_') === argKey(b) ||
+  argSegments(b).includes(argKey(a)) ||
+  argSegments(a).includes(argKey(b))
+
+/**
+ * Arguments with a misnamed field taken under its schema name: when exactly one required field is missing and the call
+ * has exactly one the tool doesn't take, of a type the field accepts, and the names are related (`id` for `customer_id`,
+ * `project_id` for `project`), or the tool only reads (`query` for `sql`). A call that changes things with an unrelated
+ * name is left for `checkArgs` to refuse. Live, code sent `id=`, `project_id=` and `query=` to tools that take
+ * `customer_id`, `project` and `search`, and every call was refused.
+ */
+export function renameArgs(schema: Record<string, unknown>, args: unknown, readOnly: boolean): unknown {
+  if (!TYPE_CHECKS.object!(args)) return args
+  const a = args as Record<string, unknown>
+  const props = (schema.properties ?? {}) as Record<string, { type?: unknown }>
+  const required = Array.isArray(schema.required) ? (schema.required as unknown[]) : []
+  const missing = required.filter((r): r is string => typeof r === 'string' && (a[r] === undefined || a[r] === null))
+  const unknown = Object.keys(a).filter((k) => !(k in props) && a[k] !== undefined && a[k] !== null)
+  if (missing.length !== 1 || unknown.length !== 1) return args
+  const [to, from] = [missing[0]!, unknown[0]!]
+  if (!readOnly && !relatedArgs(from, to)) return args
+  const out = { ...a, [to]: a[from] }
+  delete out[from]
+  return checkArgs({ properties: { [to]: props[to] ?? {} } }, { [to]: out[to] }).length ? args : out
+}
+
 /**
  * Arguments with obvious slips fixed: a top-level string where the schema wants no string, but a number
  * (`"120"`), a boolean (`"true"`) or JSON (`"[1, 2]"`) of a type it wants. Live, a model sent
@@ -201,7 +232,7 @@ export function createToolRegistry(): ToolRegistry {
     async execute(name, args, ctx): Promise<ToolResult> {
       const t = tools.get(name)
       if (!t) throw new NotFoundError('tool', name)
-      args = coerceArgs(t.def.parameters, args) as typeof args
+      args = coerceArgs(t.def.parameters, renameArgs(t.def.parameters, args, t.def.effect === 'read')) as typeof args
       const issues = checkArgs(t.def.parameters, args)
       if (issues.length)
         return {

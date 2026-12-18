@@ -17,6 +17,7 @@ import {
   createToolRegistry,
   mcpToolName,
   registerMcpTools,
+  renameArgs,
   toProviderName,
   type ToolContext,
   type ToolDefinition,
@@ -204,6 +205,33 @@ describe('checkArgs', () => {
   })
 })
 
+describe('renameArgs', () => {
+  const schema = (required: string, extra: Record<string, unknown> = {}) => ({
+    type: 'object',
+    required: [required],
+    properties: { [required]: { type: 'string' }, status: { type: 'string' }, ...extra },
+  })
+  it('takes one misnamed field as the one required field missing, when the names are related', () => {
+    expect(renameArgs(schema('customer_id'), { id: 'c1' }, false)).toEqual({ customer_id: 'c1' })
+    expect(renameArgs(schema('project'), { project_id: 'g/p', status: 'open' }, false)).toEqual({
+      project: 'g/p',
+      status: 'open',
+    })
+    expect(renameArgs(schema('project_id'), { projectId: 'g/p' }, false)).toEqual({ project_id: 'g/p' })
+  })
+  it('takes an unrelated name only for a tool that reads', () => {
+    expect(renameArgs(schema('search'), { query: 'haku' }, true)).toEqual({ search: 'haku' })
+    expect(renameArgs(schema('channel'), { user: 'U0TEST0001' }, false)).toEqual({ user: 'U0TEST0001' })
+  })
+  it('leaves a call alone when it is not one missing field and one unknown one of the right type', () => {
+    const two = { type: 'object', required: ['a', 'b'], properties: { a: { type: 'string' }, b: { type: 'string' } } }
+    expect(renameArgs(two, { x: '1' }, true)).toEqual({ x: '1' })
+    expect(renameArgs(schema('search'), { query: 'a', q: 'b' }, true)).toEqual({ query: 'a', q: 'b' })
+    expect(renameArgs(schema('search'), { query: 5 }, true)).toEqual({ query: 5 })
+    expect(renameArgs(schema('search'), { search: 'a', query: 'b' }, true)).toEqual({ search: 'a', query: 'b' })
+  })
+})
+
 describe('execute', () => {
   it('runs the handler with args and context', async () => {
     const seen: unknown[] = []
@@ -221,6 +249,19 @@ describe('execute', () => {
 
   it('throws NotFoundError for unknown tools', async () => {
     await expect(reg.execute('nope', {}, ctx())).rejects.toBeInstanceOf(NotFoundError)
+  })
+
+  it('runs a call whose one misnamed field is related to the missing one, and refuses an unrelated name for a write', async () => {
+    const seen: unknown[] = []
+    const parameters = { type: 'object', required: ['customer_id'], properties: { customer_id: { type: 'string' } } }
+    reg.register(def('a.get', { parameters }), async (args) => {
+      seen.push(args)
+      return { output: 'ok' }
+    })
+    reg.register(def('a.set', { parameters, effect: 'non_idempotent' }), async () => ({ output: 'ok' }))
+    expect(await reg.execute('a.get', { id: 'c1' }, ctx())).toEqual({ output: 'ok' })
+    expect(seen).toEqual([{ customer_id: 'c1' }])
+    expect((await reg.execute('a.set', { name: 'c1' }, ctx())).isError).toBe(true)
   })
 
   it('returns invalid arguments as a tool error without calling the handler', async () => {
