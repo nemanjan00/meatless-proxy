@@ -183,6 +183,14 @@ describe.skipIf(!url)('postgres store adapter', () => {
       expect((await store.entries.get<any>(e.id))!.content).toEqual({ stdout: 'x\ufffdy', lit: 'back\\u0000slash' })
     })
 
+    it('stores half a surrogate pair as U+FFFD instead of failing (jsonb refuses it)', async () => {
+      const cut = 'ab🚀'.slice(0, 3)
+      const r = await store.records.create('half', { out: cut })
+      expect((await store.records.get<any>('half', r.id))?.data).toEqual({ out: 'ab\ufffd' })
+      const e = await store.entries.append({ parent: null, kind: 'tool_result', content: { text: cut, whole: '🚀' } })
+      expect((await store.entries.get<any>(e.id))!.content).toEqual({ text: 'ab\ufffd', whole: '🚀' })
+    })
+
     it('round-trips JSON edge cases', async () => {
       const data: Record<string, Json> = {
         unicode: 'Zdravo, šđčćž, 日本語, العربية, 🚀👩‍💻',

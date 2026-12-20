@@ -61,6 +61,9 @@ Known differences from the in-memory store:
 - Postgres can't store `\u0000` in jsonb, so a NUL in a string or key is stored as
   U+FFFD (`\ufffd`); the in-memory store keeps it. Live, a command's output with a
   NUL byte in it failed the whole run when its result was written.
+- Nor half a surrogate pair (a string cut in the middle of an emoji), which
+  becomes U+FFFD the same way. Live, a result cut to a preview mid-emoji failed
+  the run when the preview was written.
 - Object key order in `data` isn't kept (jsonb normalises it).
 
 ## Tests

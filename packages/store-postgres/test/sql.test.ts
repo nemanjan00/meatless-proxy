@@ -106,4 +106,14 @@ describe('jsonText', () => {
     expect(JSON.parse(jsonText({ a: 'back\\u0000', b: 'two\\\u0000' }))).toEqual({ a: 'back\\u0000', b: 'two\\\ufffd' })
     expect(jsonText(undefined)).toBeUndefined()
   })
+
+  it('turns half a surrogate pair into U+FFFD, keeps whole pairs and an escaped backslash before ud83d', () => {
+    const cut = '🚀'.slice(0, 1)
+    expect(JSON.parse(jsonText({ a: `x${cut}`, b: `${'🚀'.slice(1)}y`, [cut]: '🚀' }))).toEqual({
+      a: 'x\ufffd',
+      b: '\ufffdy',
+      '\ufffd': '🚀',
+    })
+    expect(JSON.parse(jsonText({ a: 'back\\ud83d' }))).toEqual({ a: 'back\\ud83d' })
+  })
 })

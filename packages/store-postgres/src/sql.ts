@@ -15,16 +15,20 @@ export function ident(name: string): string {
   return `"${name.replace(/"/g, '""')}"`
 }
 
-/** A `\u0000` escape in JSON text, not preceded by an odd number of backslashes (so not an escaped backslash). */
-const NUL_ESCAPE = /(?<!\\)((?:\\\\)*)\\u0000/g
+/**
+ * A `\u0000` or lone-surrogate escape in JSON text, not preceded by an odd number of backslashes (so not an escaped
+ * backslash). JSON.stringify writes a surrogate pair as the character itself, so an escaped surrogate is a lone one.
+ */
+const BAD_ESCAPE = /(?<!\\)((?:\\\\)*)\\u(?:0000|d[89a-f][0-9a-f]{2})/g
 
 /**
  * A value as JSON text for a `jsonb` column. Postgres's jsonb can't hold the NUL character ("unsupported Unicode
- * escape sequence"), so a NUL in a string becomes U+FFFD. Live, a command's output with a NUL byte in it failed the
- * whole run when its result was stored.
+ * escape sequence") or half a surrogate pair ("invalid input syntax for type json"), so either becomes U+FFFD. Live,
+ * a command's output with a NUL byte in it, and text cut in the middle of an emoji, each failed the whole run when
+ * it was stored.
  */
 export function jsonText(value: unknown): string {
-  return (JSON.stringify(value) as string | undefined)?.replace(NUL_ESCAPE, '$1\\ufffd') as string
+  return (JSON.stringify(value) as string | undefined)?.replace(BAD_ESCAPE, '$1\\ufffd') as string
 }
 
 /** Collects positional parameters while an SQL string is being built. */

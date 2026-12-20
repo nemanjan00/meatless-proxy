@@ -16,6 +16,7 @@ import {
   resultsAfterCalls,
   withCompactionLine,
 } from '../src/index.ts'
+import { headAndTail } from '../src/context-window.ts'
 import { harness } from './harness.ts'
 
 const kinds = (entries: { kind: string }[]) => entries.map((e) => e.kind)
@@ -1035,5 +1036,17 @@ describe('compacting a long-lived session before a run', () => {
     expect((await f.runner.execute(r.id)).status).toBe('completed')
     expect(failed).toEqual([expect.objectContaining({ runId: r.id, error: 'provider hiccup' })])
     expect((await f.sessions.history(s2.id)).some((e) => e.kind === 'summary')).toBe(false)
+  })
+})
+
+describe('headAndTail', () => {
+  it('never cuts an emoji in half at either end', () => {
+    const text = `ab🚀${'x'.repeat(20)}🚀cd`
+    const cut = headAndTail(text, 3, 3)
+    expect(cut.startsWith('ab\n\n')).toBe(true)
+    expect(cut.endsWith('\n\ncd')).toBe(true)
+    expect(cut).toContain(`[… ${text.length - 4} characters left out …]`)
+    expect(cut).not.toMatch(/[\ud800-\udfff]/u)
+    expect(headAndTail(text, 4, 4)).toMatch(/^ab🚀\n\n[\s\S]*\n\n🚀cd$/)
   })
 })

@@ -3555,7 +3555,8 @@ was. The session page shows it ("context 112k / 200k").
   history again (and may compact again), unless it commits.
 - **Oversized tool results.** A tool result longer than 20,000 characters
   (`TOOL_RESULT_MAX_CHARS`) is stored in full and kept in the history only as
-  a preview (its head and tail) with a pointer. The model reads the rest in
+  a preview (its head and tail, never cutting an emoji in half: half of one
+  can't be stored, and live it failed the run) with a pointer. The model reads the rest in
   pieces, or puts the whole result back, with `restore`. A piece is at most
   15,000 characters, and shorter for text that grows as JSON, so it is never
   offloaded again (live, 20,000-character pieces came back as pointers).

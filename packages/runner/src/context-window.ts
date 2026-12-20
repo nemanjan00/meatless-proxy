@@ -347,8 +347,14 @@ export function withCompactionLine(
 /** A string longer than `max` characters as its head and tail, with a marker between them. */
 export function headAndTail(text: string, head: number, tail: number): string {
   if (text.length <= head + tail) return text
-  return `${text.slice(0, head)}\n\n[… ${(text.length - head - tail).toLocaleString('en-US')} characters left out …]\n\n${text.slice(-tail)}`
+  // Never cut a surrogate pair (an emoji) in half: half of one isn't text, and Postgres refuses to store it.
+  const h = isHighSurrogate(text.charCodeAt(head - 1)) ? head - 1 : head
+  const t = isLowSurrogate(text.charCodeAt(text.length - tail)) ? tail - 1 : tail
+  return `${text.slice(0, h)}\n\n[… ${(text.length - h - t).toLocaleString('en-US')} characters left out …]\n\n${text.slice(text.length - t)}`
 }
+
+const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff
+const isLowSurrogate = (c: number) => c >= 0xdc00 && c <= 0xdfff
 
 /** The pointer text standing for an oversized tool result. */
 export function oversizedPointerText(o: {
