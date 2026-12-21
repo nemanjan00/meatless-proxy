@@ -5030,7 +5030,7 @@ out.to_csv("/work/files/tmp/out.csv", index=False)
   container, `mp-<employee>-sandbox` (with `DOCKER_NAME_PREFIX`,
   `<prefix><employee>-sandbox`), from `SANDBOX_IMAGE` (default: the
   published image built from `docker/sandbox/Dockerfile`: Python 3 with numpy,
-  pandas (with openpyxl and tabulate, for Excel files and to_markdown), scipy (statistics and fitting), sympy and matplotlib, and Node). Sessions share it, each with
+  pandas (with openpyxl and tabulate, for Excel files and to_markdown), scipy (statistics and fitting), statsmodels (regressions and time series), sympy and matplotlib, and Node). Sessions share it, each with
   kernels of its own.
 - **No network** by default: the container's network is internal. Hosts come
   from the employee's network setting (a sandbox has no project, so its own

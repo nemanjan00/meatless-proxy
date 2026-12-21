@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# The code.run sandbox: Python 3 (numpy, pandas, scipy, sympy, matplotlib) and Node, run as a non-root user.
+# The code.run sandbox: Python 3 (numpy, pandas, scipy, statsmodels, sympy, matplotlib) and Node, run as a non-root user.
 # The harness starts one container per employee from it, with a read-only root filesystem, no network
 # (unless the employee's network setting or DEFAULT_EGRESS allows hosts through the egress proxy) and the employee's files at /work/files.
 # Build: docker build -t mp-sandbox docker/sandbox  (or `docker compose --profile build build sandbox`)
@@ -22,8 +22,9 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # hadolint ignore=DL3013
 # openpyxl and tabulate: pandas' read_excel / to_excel and to_markdown (live, a read_excel failed for want of one).
 # scipy: statistics and fitting (live, an analysis reached for scipy.stats and it was missing).
-RUN pip install --no-cache-dir numpy pandas scipy sympy matplotlib openpyxl tabulate \
-  && python3 -c "import numpy, pandas, scipy.stats, sympy, matplotlib, openpyxl, tabulate"
+# statsmodels: regressions and time series (live, an analysis reached for statsmodels.api and it was missing).
+RUN pip install --no-cache-dir numpy pandas scipy statsmodels sympy matplotlib openpyxl tabulate \
+  && python3 -c "import numpy, pandas, scipy.stats, statsmodels.api, sympy, matplotlib, openpyxl, tabulate"
 
 # uid 1000, the same as the harness's own user, so files it writes on the shared files volume stay its own.
 # /work is the sandbox's scratch space; /work/files and /work/shared are where the employee's own and
