@@ -5194,7 +5194,9 @@ Built-in policies, each configurable per deployment, employee or project:
   refusal that says what it is instead: an employee's `@handle` (mention it,
   or use `@handle#slug`), or a history entry's id, also with its `ent_`
   prefix swapped for `ses_` (the refusal names the entry's session, as
-  `sessionId` too).
+  `sessionId` too), or the session itself: a fork that messages itself is
+  told the session that started it, as `sessionId` too (live, a handed-over
+  session messaged its own id to report back).
 
 When a policy blocks, the run gets the reason as a message and carries on:
 it fixes the problem (updates the docs, checks the item) and tries again, like

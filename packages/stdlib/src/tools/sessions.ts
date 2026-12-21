@@ -1428,7 +1428,16 @@ export function registerSessionTools(kit: Kit): void {
           )
         return fail(`no session ${to}`)
       }
-      if (target.id === ctx.sessionId) return fail("can't message yourself")
+      if (target.id === ctx.sessionId) {
+        // Live, a session handed work by another messaged its own id to report back, and got a bare refusal.
+        const from = target.data.parent?.sessionId
+        return fail(
+          from
+            ? `can't message yourself: ${to} is this session. The session that started you is ${from}: message that to report back.`
+            : `can't message yourself: ${to} is this session.`,
+          from ? { sessionId: from } : undefined,
+        )
+      }
       const sofar = await exchangeWith(ctx.sessionId, target.id)
       if (sofar.count >= MESSAGE_BUDGET.count || sofar.chars + text.length > MESSAGE_BUDGET.chars)
         return fail(

@@ -975,6 +975,17 @@ describe('sessions.message', () => {
     })
   })
 
+  it('names the session that started a fork that messages itself', async () => {
+    const t = await stack()
+    const root = await t.call('sessions.message', { to: t.session.id, text: 'done' })
+    expect(root.output).toMatchObject({ error: `can't message yourself: ${t.session.id} is this session.` })
+    const fork = await t.sessions.fork(t.session.id, { title: 'Ana report' })
+    const r = await t.call('sessions.message', { to: `#${fork.data.slug}`, text: 'done' }, t.ctx({ sessionId: fork.id }))
+    expect(r.isError).toBe(true)
+    expect(r.output).toMatchObject({ sessionId: t.session.id })
+    expect(JSON.stringify(r.output)).toContain(`The session that started you is ${t.session.id}`)
+  })
+
   it('stops two sessions that keep messaging each other, or paste files at each other', async () => {
     const t = await stack()
     const other = await t.newSession('Verifier')
