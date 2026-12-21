@@ -36,7 +36,8 @@ One JSON object per line. The harness sends `{ type: 'capture', url, width, heig
 timeoutMs }`, then answers each `{ type: 'request', id, url, method, headers, resourceType, body? }` with
 `{ type: 'response', id, status, headers: [[name, value]…], body (base64) }` or `{ type: 'fail', id, reason }`. The
 script ends with `{ type: 'shot', mime, data (base64), width, height }` or `{ type: 'error', message }`; on the way it
-may send `{ type: 'log', text }` (the page's errors, logged at debug).
+may send `{ type: 'log', text }` (the page's errors, logged at debug). Its stdout is blocking, so the last line is
+written in full before the script exits (an asynchronous pipe dropped all but the first 64 KB of a bigger picture).
 
 It shoots once the page is ready, under `prefers-reduced-motion: reduce`: the load event, the network quiet (no relayed
 request for 500 ms), `document.fonts.ready`, the page's own signal when it says it gives one (`data-mp-ready` on

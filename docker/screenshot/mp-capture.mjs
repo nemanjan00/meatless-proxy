@@ -53,6 +53,9 @@ const KEYS = {
 }
 const MODIFIERS = { Alt: 1, Control: 2, Ctrl: 2, Meta: 4, Cmd: 4, Shift: 8 }
 
+// Writes to a pipe are asynchronous, and process.exit drops what the pipe hasn't taken yet (64 KB): live, every
+// image bigger than that arrived cut off and the harness saw the process end without it. Blocking writes finish first.
+process.stdout._handle?.setBlocking?.(true)
 const send = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`)
 const fail = (message) => {
   send({ type: 'error', message: String(message).slice(0, 500) })

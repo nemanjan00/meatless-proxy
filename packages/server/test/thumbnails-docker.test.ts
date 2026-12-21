@@ -82,6 +82,19 @@ describe.skipIf(!ENABLED)('page thumbnails with real Docker', () => {
     expect(left.filter((c) => c.Names.some((n) => n.includes(PREFIX)))).toEqual([])
   }, 120_000)
 
+  it('takes a busy page whose picture is bigger than a pipe holds (64 KB as base64)', async () => {
+    // Live, the script exited right after writing the picture and the pipe dropped all but its first 64 KB.
+    const bytes = await shotOf('busy', {
+      title: 'Busy',
+      html: `<!doctype html><html><body style="margin:0"><canvas id="c" width="1280" height="800"></canvas><script>
+        const x = document.getElementById('c').getContext('2d'); let s = 7
+        const r = () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648)
+        for (let i = 0; i < 6000; i++) { x.fillStyle = 'hsl(' + r() * 360 + ',70%,' + (30 + r() * 50) + '%)'; x.fillRect(r() * 1280, r() * 800, 4 + r() * 16, 4 + r() * 16) }
+      </script></body></html>`,
+    })
+    expect(bytes.length).toBeGreaterThan(64 * 1024)
+  }, 120_000)
+
   it('waits for a page that draws after a fetch of its own data and a short timer (no signal)', async () => {
     const employeeId = (await t.a.services.directory.employees.byHandle('meatless'))!.id
     const rows = Array.from({ length: 12 }, (_, i) => ({ name: `Row ${i + 1}`, value: (i * 37) % 100 }))
