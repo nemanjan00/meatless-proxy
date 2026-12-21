@@ -1,9 +1,10 @@
 import { UnavailableError, type Json } from '@mp/core'
 import { callTools, reply } from '@mp/model'
-import type { AssistantContent, ToolResultContent } from '@mp/sessions'
+import type { AssistantContent, RunResult, ToolResultContent } from '@mp/sessions'
 import { describe, expect, it } from 'vitest'
 import {
   afterModelCall,
+  afterRun,
   beforeFinish,
   beforeModelCall,
   beforeToolCall,
@@ -367,6 +368,24 @@ describe('runner', () => {
     const run = await h.start(s.id)
     expect(await h.runner.execute(run.id)).toMatchObject({ status: 'failed' })
     expect((await h.sessions.requireRun(run.id)).data.result?.error).toContain('model broke')
+  })
+
+  it('runs the end-of-run policies after a crash, with the result marked crashed', async () => {
+    const h = harness([new Error('invalid input syntax for type json')])
+    const seen: RunResult[] = []
+    h.hooks.on(afterRun, (p) => void seen.push(p.result))
+    const s = await h.session()
+    const run = await h.start(s.id)
+    expect(await h.runner.execute(run.id)).toMatchObject({ status: 'failed' })
+    expect(seen).toEqual([{ status: 'failed', error: 'invalid input syntax for type json', crashed: true }])
+    // A policy that throws doesn't keep the run from ending.
+    const h2 = harness([new Error('model broke')])
+    h2.hooks.on(afterRun, () => {
+      throw new Error('policy broke')
+    })
+    const run2 = await h2.start((await h2.session()).id)
+    expect(await h2.runner.execute(run2.id)).toMatchObject({ status: 'failed' })
+    expect((await h2.sessions.requireRun(run2.id)).data.state).toBe('failed')
   })
 
   it('keeps a failed run in the session: its request and work stay in the history the next run reads', async () => {

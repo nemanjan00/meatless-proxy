@@ -8,6 +8,7 @@ import { createHmac } from 'node:crypto'
 import { type Json, silentLogger, systemClock } from '@mp/core'
 import { encodeContent, solidPng } from '@mp/files'
 import { callTools, type ModelRequest, reply, type ScriptResult } from '@mp/model'
+import { CRASH_NOTICE } from '@mp/stdlib'
 import type { ToolContext } from '@mp/tools'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createRateLimiter } from '../src/http/webhooks.ts'
@@ -465,6 +466,7 @@ const ASK_ARGS = {
 /** The scripted employee: acts on each integration's event with that integration's tools. */
 const script = async (req: ModelRequest): Promise<ScriptResult> => {
   const tool = lastToolName(req)
+  if (tool === 'mcp.slack.reply' && lastUser(req).includes('please crash')) throw new Error('invalid input syntax for type json')
   // Asks with a form, then waits in the same run for the answer.
   if (tool === 'mcp.slack.ask') return callTools([{ name: 'sessions.wait', args: { delivery: true } }])
   if (!tool && lastUser(req).includes('interaction.answered')) return reply('Deploying to Production.')
@@ -478,6 +480,9 @@ const script = async (req: ModelRequest): Promise<ScriptResult> => {
   const text = lastUser(req)
   if (text.includes('merge request merged') || text.includes('pull request merged') || text.includes('moved to Done'))
     return reply('NO_REPLY')
+  // Says "on it" in the thread, then the harness fails mid-work (live: a write the database refused).
+  if (text.includes('integration:slack') && text.includes('please crash'))
+    return callTools([{ name: 'mcp.slack.reply', args: { channel: 'C1', thread_ts: '1700000030.000100', text: 'On it.' } }])
   if (text.includes('integration:slack') && text.includes('please react'))
     return callTools([{ name: 'mcp.slack.react', args: { channel: 'C1', ts: '1700000000.000100', name: 'eyes' } }])
   // A router that ends with its decision and no answer (live: "Logged." was posted in Slack).
@@ -709,6 +714,21 @@ function integrationSuite(backend: Backend) {
     // And the session follows the thread from now on.
     const subs = await s.events.subscriptions.forSubject({ system: 'slack', id: 'C1/1700000000.000100' })
     expect(subs.map((x) => x.data.sessionId)).toEqual([session.id])
+  })
+
+  it('a run that crashes mid-work tells the person in their thread, even after its "on it"', async () => {
+    api.reset()
+    await post(
+      '/webhooks/slack/meatless',
+      slackRequest(SLACK_SECRET_A, mention('EvCrash1', 'U_ANA', '<@UBOT> please crash', '1700000030.000100')),
+    )
+    await settle()
+    const posts = () => api.calls.filter((c) => c.path === 'chat.postMessage').map((c) => c.body as Record<string, unknown>)
+    const notice = await until(() => posts().find((b) => b.text === CRASH_NOTICE), 'the crash notice')
+    expect(notice).toMatchObject({ channel: 'C1', thread_ts: '1700000030.000100' })
+    expect(posts().map((b) => b.text)).toEqual(['On it.', CRASH_NOTICE])
+    const [failed] = await t.a.services.sessions.runs({ state: ['failed'] })
+    expect(failed!.data.result).toMatchObject({ crashed: true, error: 'invalid input syntax for type json' })
   })
 
   it('no 👀 for an employee that turned it off, nor for a watched channel message it only reads', async () => {

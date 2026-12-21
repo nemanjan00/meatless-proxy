@@ -395,6 +395,33 @@ describe('answer where asked: needsAutoReply', async () => {
   })
 })
 
+describe('a crashed run tells the person: needsCrashNotice', async () => {
+  const { needsCrashNotice } = await import('../src/policies.ts')
+  const ev = (source = 'chat', expectedToAct = true) =>
+    ({
+      kind: 'event',
+      content: { source, expectedToAct, text: 'q', type: 'message.posted', eventId: 'e', trusted: false },
+    }) as any
+  const res = (name: string, isError = false) =>
+    ({ kind: 'tool_result', content: { toolCallId: 'c', name, output: {}, isError } }) as any
+  const crashed = { status: 'failed', crashed: true } as const
+
+  it('only for a crash in a run asked from that source, even after it said "on it"', () => {
+    expect(needsCrashNotice([ev()], crashed, 'chat')).toBe(true)
+    expect(needsCrashNotice([ev(), res('chat.reply')], crashed, 'chat')).toBe(true)
+    expect(needsCrashNotice([ev('integration:slack'), res('mcp.slack.reply')], crashed, 'integration:slack')).toBe(true)
+    // The model ended it failed itself (and was made to tell the person), or it isn't a failure.
+    expect(needsCrashNotice([ev()], { status: 'failed' }, 'chat')).toBe(false)
+    expect(needsCrashNotice([ev()], { status: 'completed', crashed: true }, 'chat')).toBe(false)
+    // Not asked from there, or not asked to act.
+    expect(needsCrashNotice([ev('integration:slack')], crashed, 'chat')).toBe(false)
+    expect(needsCrashNotice([ev('chat', false)], crashed, 'chat')).toBe(false)
+    // Handed the work on: the other session answers.
+    expect(needsCrashNotice([ev(), res('sessions.create')], crashed, 'chat')).toBe(false)
+    expect(needsCrashNotice([ev(), res('sessions.create', true)], crashed, 'chat')).toBe(true)
+  })
+})
+
 describe('answer where asked: the agent may decide not to answer', async () => {
   const { needsAutoReply, NO_REPLY_RE } = await import('../src/policies.ts')
   const ev = {

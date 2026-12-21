@@ -153,6 +153,8 @@ export interface RunResult {
   /** Final assistant text, if any. */
   output?: string
   error?: string
+  /** The run didn't end itself: the harness hit an error mid-work (the model never got to say so). */
+  crashed?: boolean
   /**
    * Structured data the run ended with (`sessions.finish { result }`), stored as given. A parent waiting on
    * the run gets it as is, next to `output`, so it doesn't have to parse text.

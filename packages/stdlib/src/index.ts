@@ -50,6 +50,7 @@ export * from './agent-instructions.ts'
 export * from './router-prompt.ts'
 export * from './subscription-presets.ts'
 export {
+  CRASH_NOTICE,
   HANDOFF_TOOLS,
   NO_REPLY,
   NO_REPLY_RE,
@@ -64,6 +65,7 @@ export {
   isAcknowledgement,
   isRouterLog,
   needsAutoReply,
+  needsCrashNotice,
   routerLogView,
 } from './policies.ts'
 export { ROUTER_MARK, routerAwareScript } from './testing/router-aware.ts'

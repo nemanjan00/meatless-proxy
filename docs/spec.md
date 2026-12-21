@@ -5159,6 +5159,16 @@ Built-in policies, each configurable per deployment, employee or project:
   the usual limit of finish blocks. Live, an employee answered "On it…",
   worked for ten steps, then ended `failed` with the output "placeholder":
   the person never heard it had failed.
+  A run the harness ends mid-work (an error the model never saw: its result
+  is `crashed`) can't be blocked, so the harness tells the person itself: a
+  fixed notice, posted in their thread (harness chat, Slack, Telegram) as
+  the final answer would be, that it hit an internal error, the admins are
+  alerted, and a reply picks it up again. Even after an acknowledgement or a
+  partial answer, since neither was the end; not when the run handed the
+  work to another session, nor for router contexts. The end-of-run
+  policies run for a crashed run as for one that ends itself (its response
+  times end `unanswered`). Live, a run crashed while storing a tool result
+  and the person waited until they asked the next day.
 - **Response times.** <a id="response-times"></a>A run started by a
   person's message (an event from a contact who is a person; not another
   employee, a local agent or a schedule; a session a router starts for the
@@ -5411,7 +5421,9 @@ session later.
   warning: warnings stay for faults.
 - **Alerts** through chat: failed runs, paused runs that wait longer than a
   threshold, and a provider or MCP server that keeps failing post to an
-  `#alerts` channel. The owner or the requester is tagged. When errors
+  `#alerts` channel. The owner or the requester is tagged; the requester of
+  a run that crashed also hears it where they asked (see "Tell the person
+  how it ended"). When errors
   logged plus runs failed over `ALERT_ERROR_MINUTES` reach
   `ALERT_ERROR_COUNT`, one error-rate alert tags the admins (and goes to a
   Slack channel too when `ALERT_ERROR_SLACK_CHANNEL` is set), at most once

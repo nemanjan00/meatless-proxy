@@ -1711,14 +1711,19 @@ export function createRunner(opts: RunnerOptions): Runner {
         } catch (e) {
           if (!isMpError(e, 'conflict')) logger.warn('a failed run could not be kept in its session', { err: errorMessage(e) })
         }
+        const result: RunResult = { status: 'failed', error: errorMessage(err), crashed: true }
+        let ended: Run | null = null
         try {
-          await sessions.transition(runId, 'running', 'failed', {
-            result: { status: 'failed', error: errorMessage(err) },
-            endedAt: clock.iso(),
-          })
+          ended = await sessions.transition(runId, 'running', 'failed', { result, endedAt: clock.iso() })
         } catch (e) {
           if (!(e instanceof ConflictError)) throw e
         }
+        // Like a run that ends itself: the end-of-run policies run, so the person who asked hears it failed. Live, a
+        // run crashed mid-work and nobody was told until the person asked the next day.
+        if (ended)
+          await hooks
+            .decide(afterRun, { run: ended, session, result })
+            .catch((e) => logger.warn('end-of-run policies failed after a crash', { err: errorMessage(e) }))
         await wakeWaiters(runId)
       }
       return { status: 'failed', runId }

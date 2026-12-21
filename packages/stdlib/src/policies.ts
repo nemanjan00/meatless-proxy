@@ -3,7 +3,7 @@ import { errorMessage, globMatch, type Hooks, type Json } from '@mp/core'
 import type { ChatEventPayload } from '@mp/chat'
 import { beforeDeliver } from '@mp/router'
 import { afterModelCall, afterRun, afterToolCall, beforeFinish, beforeModelCall, beforeToolCall } from '@mp/runner'
-import type { AssistantContent, Run, Session, ToolResultContent } from '@mp/sessions'
+import type { AssistantContent, Run, RunResult, Session, ToolResultContent } from '@mp/sessions'
 import type { Entry } from '@mp/store'
 import { worktreesOf } from './kit.ts'
 import { finishedResponse, markReplied, responseStart, responseStarter } from './response-times.ts'
@@ -52,6 +52,23 @@ export function isRouterLog(session: { data: { meta?: Record<string, unknown> } 
 export const CHAT_ANSWER_TOOLS = ['chat.post', 'chat.reply', 'chat.invite']
 /** Tools that hand the work to another session: that session answers, not this run. */
 export const HANDOFF_TOOLS = ['sessions.fork', 'sessions.loop', 'sessions.create', 'sessions.message', 'procedures.run']
+
+/** What the person who asked hears when their run crashed (docs/spec.md#tell-the-person-how-it-ended). */
+export const CRASH_NOTICE =
+  "Sorry, I hit an internal error and couldn't finish this. The admins have been alerted. Reply here and I'll pick it up again."
+
+/**
+ * Whether a run the harness ended with an error mid-work (`crashed`) should tell the person who asked through `source`
+ * (`chat`, `integration:slack`): it was asked to act on a message from there, and the model never got to say how it
+ * ended, so whatever it posted before ("On it…", a partial answer) wasn't the end. Not when it handed the work on.
+ */
+export function needsCrashNotice(entries: Entry[], result: Pick<RunResult, 'status' | 'crashed'>, source: string): boolean {
+  if (result.status !== 'failed' || result.crashed !== true) return false
+  const asked = entries.some(
+    (e) => e.kind === 'event' && (e.content as any)?.source === source && (e.content as any)?.expectedToAct === true,
+  )
+  return asked && !results(entries).some((r) => !r.isError && HANDOFF_TOOLS.includes(r.name))
+}
 
 /** Bus topic published when an AI-to-AI streak pauses deliveries in a thread. */
 export const AI_STREAK_TOPIC = 'limit.ai_streak'
@@ -482,7 +499,10 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
   if (config.answerWhereAsked !== false)
     offs.push(
       hooks.on(afterRun, async ({ run, session, result }) => {
-        if (result.status !== 'completed') return undefined
+        // A run that crashed mid-work tells the person instead (CRASH_NOTICE); a router's crash doesn't (it reads
+        // messages nobody addressed to it).
+        const crashed = result.status === 'failed' && result.crashed === true && session.data.meta?.role !== 'router'
+        if (result.status !== 'completed' && !crashed) return undefined
         // A router's decision log isn't an answer (a plain answer to a quick question still is).
         if (isRouterLog(session, result.output)) return undefined
         const eventId = run.data.cause.eventId
@@ -490,7 +510,7 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
         try {
           const event = await deps.events.get(eventId)
           // A scheduled task's run reports where the task says (docs/spec.md#scheduled-tasks).
-          const report = await chatReportOf(deps, run)
+          const report = crashed ? null : await chatReportOf(deps, run)
           if (report) {
             await postReport(deps, run, session, result.output, report)
             return undefined
@@ -498,15 +518,15 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
           const payload = event?.data.payload as ChatEventPayload | undefined
           if (event?.data.source !== 'chat' || !payload?.channelId || !payload.messageId) return undefined
           const entries = await runEntries(deps, run)
-          if (!needsAutoReply(entries, result.output)) return undefined
+          if (crashed ? !needsCrashNotice(entries, result, 'chat') : !needsAutoReply(entries, result.output)) return undefined
           const threadId = payload.threadId ?? payload.messageId
           await deps.chat.post({
             channelId: payload.channelId,
             threadId,
             author: { kind: 'session', id: session.id },
-            text: result.output!,
+            text: crashed ? CRASH_NOTICE : result.output!,
           })
-          await markReplied(deps, run.id)
+          if (!crashed) await markReplied(deps, run.id)
           // A router context never holds conversations: a follow-up comes back through its trigger,
           // and it decides again (answer, forward, or start a session).
           if (session.data.meta?.role === 'router') return undefined

@@ -4,7 +4,7 @@ import type { Events, MpEvent, Subject } from '@mp/events'
 import { LOCAL_GIT_SYSTEM } from '@mp/git'
 import { afterRun, afterToolCall } from '@mp/runner'
 import type { AssistantContent, Run, Session, Sessions, ToolResultContent } from '@mp/sessions'
-import { markReplied } from '@mp/stdlib'
+import { CRASH_NOTICE, markReplied, needsCrashNotice } from '@mp/stdlib'
 import type { Entry } from '@mp/store'
 import { type ChatPolicy, isSlackDm, objectOf, slackChat, slackDmSubject, telegramChat } from './chat.ts'
 import type { IntegrationInstance } from './instances.ts'
@@ -321,8 +321,10 @@ export function registerIntegrationPolicies(deps: IntegrationPolicyDeps): () => 
     offs.push(
       // Answers go back where they were asked: a run caused by a chat message it was expected to act on, which
       // ends with a final answer without posting itself, has that answer posted there with the employee's bot.
+      // A run that crashed mid-work tells the person instead (CRASH_NOTICE): live, nobody heard until they asked again.
       deps.hooks.on(afterRun, async ({ run, session, result }) => {
-        if (result.status !== 'completed') return undefined
+        const crashed = result.status === 'failed' && result.crashed === true
+        if (result.status !== 'completed' && !crashed) return undefined
         const eventId = run.data.cause.eventId
         if (!eventId) return undefined
         let name = 'chat'
@@ -334,11 +336,13 @@ export function registerIntegrationPolicies(deps: IntegrationPolicyDeps): () => 
           name = spec.name
           const source = `integration:${spec.name}`
           const entries = await runEntries(deps.sessions, run)
-          const output = result.output ?? lastAssistantText(entries)
+          if (crashed && (isRouter(session) || !/^message\./.test(event.data.type) || !needsCrashNotice(entries, result, source)))
+            return undefined
+          const output = crashed ? CRASH_NOTICE : (result.output ?? lastAssistantText(entries))
           // A router's decision log ("Logged.", "… → NO_REPLY (…)") isn't an answer: live, both were posted.
           if (isRouter(session) && output && ROUTER_LOG_RE.test(output)) return undefined
           const answerTools = (spec.answerTools ?? []).map((t) => `mcp.${spec.name}.${t}`)
-          if (!needsExternalReply(entries, output, source, answerTools)) return undefined
+          if (!crashed && !needsExternalReply(entries, output, source, answerTools)) return undefined
           const call = chat.answer(event.data.subject, objectOf(event.data.payload), output!)
           if (!call) return undefined
           const instance = await deps.instanceFor(spec, run.data.employeeId)
@@ -351,7 +355,7 @@ export function registerIntegrationPolicies(deps: IntegrationPolicyDeps): () => 
             logger.warn(`${name} reply failed`, { runId: run.id, output: r.output })
             return undefined
           }
-          if (deps.clock) await markReplied({ sessions: deps.sessions, clock: deps.clock, logger }, run.id)
+          if (deps.clock && !crashed) await markReplied({ sessions: deps.sessions, clock: deps.clock, logger }, run.id)
           await subscribeOnce(events, session, event.data.subject, false)
           // The answer may start a conversation of its own (a DM's top-level answer): replies to it come here too.
           const posted = chat.posted[call.tool]?.(objectOf(r.output))
