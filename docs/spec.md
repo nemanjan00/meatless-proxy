@@ -5966,6 +5966,10 @@ in automatically when a session starts working on a project or with a person.
 - **Scope and visibility.** A memory can be scoped to a contact, a project, or
   the whole company. It is only recalled in sessions allowed to see it, under
   the same confidentiality rules as the [employee](employee.md#4-boundaries).
+  A contact that doesn't exist (in the scope or `about`) is refused with the
+  contacts whose name matches the id (`con_ana` → Ana Lima's real id), or a
+  pointer to `directory.find_contact`: live, a run wrote `con_<first name>`
+  and got a bare "not found".
 - **Use.** Each time an employee recalls a memory (`memory.recall`, or loaded at
   the start of work), the time and a count are kept per employee, apart from
   the memory itself, so using a memory makes no new version.

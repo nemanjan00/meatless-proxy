@@ -162,6 +162,21 @@ describe('docs', () => {
 })
 
 describe('memory', () => {
+  it('names the contact when a memory is scoped to or about a made-up contact id', async () => {
+    const t = await stack()
+    for (const args of [
+      { summary: 'Ana prefers async reviews', scope: { type: 'contact', id: 'con_ana' } },
+      { summary: 'Ana prefers async reviews', about: [{ kind: 'contact', id: 'con_ana' }] },
+    ]) {
+      const r = await t.call('memory.remember', args)
+      expect(r.isError).toBe(true)
+      expect(r.output).toMatchObject({ contacts: [{ id: t.ana.id, name: 'Ana Lima' }] })
+      expect(JSON.stringify(r.output)).toContain(`${t.ana.id} (Ana Lima)`)
+    }
+    const none = await t.call('memory.remember', { summary: 'x', scope: { type: 'contact', id: 'con_nobody_here' } })
+    expect(JSON.stringify(none.output)).toContain('directory.find_contact')
+  })
+
   it('remember, recall with visibility, link, verify, forget', async () => {
     const t = await stack()
     const m = await t.out('memory.remember', {

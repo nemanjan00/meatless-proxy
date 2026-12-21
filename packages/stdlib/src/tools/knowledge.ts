@@ -267,6 +267,23 @@ export function registerKnowledgeTools(kit: Kit): void {
         if (existing) await visibleMemory(a.id, ctx)
       }
       const about = ((a.about ?? []) as unknown[]).map((r, i) => checkRef(r, REF_KINDS, `about[${i}]`))
+      const scope = a.scope as { type?: string; id?: string } | undefined
+      const contactIds = [
+        ...(scope?.type === 'contact' && str(scope.id) ? [scope.id!] : []),
+        ...about.filter((r) => r.kind === 'contact').map((r) => r.id),
+      ]
+      for (const id of new Set(contactIds)) {
+        if (await deps.directory.contacts.get(id)) continue
+        // Live, a run wrote con_<first name> for a contact and got a bare "not found".
+        const name = id.replace(/^con_/, '').replace(/[_-]+/g, ' ').trim()
+        const like = name && !/^[0-9A-Z]{20,}$/.test(name) ? await deps.directory.contacts.search(name, { limit: 5 }) : []
+        return fail(
+          like.length
+            ? `no contact ${id}: contact ids aren't names. Contacts matching "${name}": ${like.map((c) => `${c.id} (${c.data.name})`).join(', ')}.`
+            : `no contact ${id}: contact ids aren't names; look the person up with directory.find_contact.`,
+          like.length ? { contacts: like.map((c) => ({ id: c.id, name: c.data.name })) } : undefined,
+        )
+      }
       // Which scheduled task wrote it, if any: dreaming lets the same task's newer memory replace its older one.
       const session = await kit.ownSession(undefined, ctx).catch(() => null)
       const taskId = session?.data.meta?.scheduledTaskId
