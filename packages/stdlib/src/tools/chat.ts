@@ -244,6 +244,21 @@ export function registerChatTools(kit: Kit): void {
     async (a, ctx) => {
       const text = str(a.text) ?? ''
       if (!text && !a.attachments?.length) return fail('text is required')
+      if (!(await chat.getMessage(threadRef(a.threadId)))) {
+        // Live, a run passed its own session id as the thread and got a bare "not found".
+        const follows = (await deps.events.subscriptions.forSession(ctx.sessionId))
+          .map((s) => s.data.subject)
+          .filter((s) => s.system === 'mp')
+          .map((s) => s.id)
+        const ref = threadRef(a.threadId)
+        const what = /^msg_/.test(ref) ? `no message ${ref}` : `${ref} isn't a chat message: threadId is a message id (msg_…)`
+        return fail(
+          follows.length
+            ? `${what}. Threads you follow: ${follows.join(', ')}.`
+            : `${what}. Find the thread with chat.read or chat.search.`,
+          follows.length ? { threads: follows } : undefined,
+        )
+      }
       const output = await kit.once('chat.reply', ctx, async () => {
         const m = await chat.getMessage(threadRef(a.threadId))
         if (!m) throw new NotFoundError('message', threadRef(a.threadId))

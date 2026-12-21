@@ -28,6 +28,18 @@ describe('chat', () => {
     expect((await t.out('chat.search', { text: 'invoice', channel: 'billing' })).messages).toHaveLength(2)
   })
 
+  it('reply to an id that is no message names the threads the session follows', async () => {
+    const t = await stack()
+    await t.chat.createChannel({ name: 'billing', createdBy: { kind: 'contact', id: t.ana.id } })
+    const p = await t.out('chat.post', { channel: '#billing', text: 'lunch anyone?' })
+    const r = await t.call('chat.reply', { threadId: t.session.id, text: 'done' })
+    expect(r.isError).toBe(true)
+    expect(JSON.stringify(r.output)).toContain(`${t.session.id} isn't a chat message`)
+    expect(JSON.stringify(r.output)).toContain(`Threads you follow: ${p.messageId}.`)
+    const none = await (await stack()).call('chat.reply', { threadId: 'msg_missing', text: 'done' })
+    expect(JSON.stringify(none.output)).toContain('no message msg_missing. Find the thread with chat.read or chat.search.')
+  })
+
   it('post is idempotent per call, and refuses unknown channels', async () => {
     const t = await stack()
     await t.chat.createChannel({ name: 'ops', createdBy: { kind: 'contact', id: t.ana.id } })

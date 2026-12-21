@@ -1171,6 +1171,12 @@ the top level of the same channel, within 2 minutes, `chat.post` and
 threadId, note }`, the note telling the model it already posted it. (A model
 confused by a tool error otherwise tends to post the same answer again.)
 
+**A reply to something that isn't a message says so.** When `chat.reply`'s
+`threadId` is no chat message (a session or channel id, or a message that
+doesn't exist), the error says that `threadId` is a message id (`msg_…`) and
+lists the harness chat threads the session follows (also as `threads`), or
+points to `chat.read` and `chat.search` when it follows none.
+
 #### People can join
 
 Harness chat isn't just for machines. It can be reached from the
