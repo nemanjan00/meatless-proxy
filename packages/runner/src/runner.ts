@@ -1065,7 +1065,8 @@ export function createRunner(opts: RunnerOptions): Runner {
       let refusal: string | undefined
       if (!registered) {
         const like = similarTools(asked, session.data.toolset)
-        refusal = `unknown tool ${asked}${like.length ? `. Did you mean: ${like.join(', ')}?` : ''}`
+        const gone = offlineTool(asked, session.data.toolset, tools.providerName)
+        refusal = gone ? offlineError(gone) : `unknown tool ${asked}${like.length ? `. Did you mean: ${like.join(', ')}?` : ''}`
       } else if (blind(registered.def)) refusal = "this model can't see images"
       else if (!session.data.toolset.includes(name) || !tools.isAllowed(name, lists))
         refusal = `tool ${name} is not available in this session`
@@ -1153,7 +1154,10 @@ export function createRunner(opts: RunnerOptions): Runner {
       // Live, models wrote names the way other harnesses spell them (`mcp__gitlab__list_commits`): say which
       // of the session's tools look like what was meant.
       const like = similarTools(call.name, session.data.toolset)
-      const error = `unknown tool ${call.name}${like.length ? `. Did you mean: ${like.join(', ')}?` : ''}`
+      const gone = offlineTool(call.name, session.data.toolset, tools.providerName)
+      const error = gone
+        ? offlineError(gone)
+        : `unknown tool ${call.name}${like.length ? `. Did you mean: ${like.join(', ')}?` : ''}`
       return { content: { ...base, output: { error }, isError: true }, control: [] }
     }
     const def = registered.def
@@ -1181,7 +1185,9 @@ export function createRunner(opts: RunnerOptions): Runner {
           ...base,
           output: {
             uncertain: true,
-            note: 'The harness restarted during this call. It may or may not have happened. Check (e.g. read the thread or search for the ticket) before trying again.',
+            note: runNow.data.retriedFor
+              ? `This call was cut off (${runNow.data.retriedFor}) and the run was tried again. It may or may not have happened. Check (e.g. read the thread or search for the ticket) before trying again.`
+              : 'The harness restarted during this call. It may or may not have happened. Check (e.g. read the thread or search for the ticket) before trying again.',
             ...(calls.length
               ? {
                   calls_made: calls as unknown as Json,
@@ -1351,6 +1357,7 @@ export function createRunner(opts: RunnerOptions): Runner {
             outcomes.push({ name: r.content.name, callId: call.id, output: r.content.output, isError: r.content.isError })
           }
           await countTools(runId, outcomes, logger)
+          if (resumed && run.data.retriedFor) await sessions.updateRun(runId, { retriedFor: null })
           resumed = false
           const c = await applyControl(run, control)
           if (wakeNote && !c.suspend) {
@@ -1698,6 +1705,9 @@ export function createRunner(opts: RunnerOptions): Runner {
     } catch (err) {
       if (isMpError(err, 'unavailable')) {
         logger.warn('run hit an unavailable dependency; will retry', { err: errorMessage(err) })
+        // The call that was cut off is told why when the run resumes: live, an MCP server that was down came back as
+        // "the harness restarted during this call".
+        await sessions.updateRun(runId, { retriedFor: errorMessage(err) }).catch(() => undefined)
         throw err
       }
       logger.error('run failed', { err: errorMessage(err) })
@@ -1861,6 +1871,22 @@ export function looseToolName(asked: string, toolset: readonly string[]): string
  * Up to `max` tools of a toolset whose names look like `asked`: the same last part (`list_commits`), or
  * many words in common, best first.
  */
+/**
+ * The session's tool that `asked` names (as itself or its provider name) when it isn't registered right now: an MCP
+ * server that is down or needs reconnecting takes its tools away. Live, such a call was "unknown tool …, did you
+ * mean" the very same tool.
+ */
+export function offlineTool(asked: string, toolset: readonly string[], providerName: (n: string) => string): string | null {
+  return toolset.find((n) => n === asked || providerName(n) === asked) ?? null
+}
+
+function offlineError(name: string): string {
+  const server = /^mcp\.([^.]+)\./.exec(name)?.[1]
+  return server
+    ? `${name} isn't available right now: the MCP server ${server} isn't connected (down, or it needs reconnecting). Try again later, or carry on without it.`
+    : `${name} isn't available right now. Try again later, or carry on without it.`
+}
+
 export function similarTools(asked: string, toolset: readonly string[], max = 3): string[] {
   const parts = (n: string) =>
     n

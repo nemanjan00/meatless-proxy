@@ -161,6 +161,17 @@ describe('runner', () => {
     expect(similarTools('weather.today', toolset)).toEqual([])
   })
 
+  it("says a session's tool whose MCP server is offline isn't available, not unknown", async () => {
+    const h = harness([callTools([{ name: 'mcp.wiki.search' }]), reply('without it')])
+    const s = await h.session(['mcp.wiki.search'])
+    const run = await h.start(s.id)
+    expect(await h.runner.execute(run.id)).toMatchObject({ status: 'completed' })
+    const [result] = (await h.sessions.history(s.id)).filter((e) => e.kind === 'tool_result').map((e) => e.content as any)
+    expect(result.output.error).toBe(
+      "mcp.wiki.search isn't available right now: the MCP server wiki isn't connected (down, or it needs reconnecting). Try again later, or carry on without it.",
+    )
+  })
+
   it('runs the tool a stray-prefixed name ends with, only when one tool matches', async () => {
     const pn = (n: string) => n.replace(/\./g, '__')
     const toolset = [
@@ -360,6 +371,26 @@ describe('runner', () => {
     await expect(h.runner.execute(run.id)).rejects.toThrow('provider down')
     expect((await h.sessions.requireRun(run.id)).data.state).toBe('running')
     expect(await h.runner.execute(run.id)).toMatchObject({ status: 'completed' })
+  })
+
+  it('a non-idempotent call cut off by an unavailable dependency is told why when the run resumes, not "restarted"', async () => {
+    const h = harness([callTools([{ name: 'wiki.edit' }]), reply('carried on')])
+    let tries = 0
+    h.tool({ name: 'wiki.edit', effect: 'non_idempotent' }, async () => {
+      tries++
+      throw new UnavailableError('MCP server wiki unavailable: fetch failed')
+    })
+    const s = await h.session(['wiki.edit'])
+    const run = await h.start(s.id)
+    await expect(h.runner.execute(run.id)).rejects.toThrow('fetch failed')
+    expect(await h.runner.execute(run.id)).toMatchObject({ status: 'completed' })
+    expect(tries).toBe(1)
+    const [result] = (await h.sessions.history(s.id)).filter((e) => e.kind === 'tool_result').map((e) => e.content as any)
+    expect(result.output.uncertain).toBe(true)
+    expect(result.output.note).toContain('This call was cut off (MCP server wiki unavailable: fetch failed)')
+    expect(result.output.note).not.toContain('restarted')
+    // Told once: a later restart isn't put down to it.
+    expect((await h.sessions.requireRun(run.id)).data.retriedFor).toBeNull()
   })
 
   it('fails the run on other errors and records the error', async () => {

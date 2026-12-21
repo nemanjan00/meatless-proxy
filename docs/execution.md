@@ -361,6 +361,10 @@ Every tool is registered with an **effect class**:
   ("this call may or may not have happened"). The model then checks, e.g. by
   reading the thread or searching for the ticket, before deciding to retry.
   This is what a person would do after a network error.
+  When the run was tried again because a dependency it needed was
+  unavailable (an MCP server that couldn't be reached), the note says the
+  call was cut off and why (`retriedFor` on the run, cleared once told),
+  not that the harness restarted.
 - The harness's own systems (chat, database, git branches, containers) are
   designed to be idempotent, so uncertainty only comes from outside systems.
 - **Calls from code** (code mode) are tool calls of their own, each with the

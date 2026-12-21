@@ -217,6 +217,8 @@ export interface RunData extends Record<string, unknown> {
   context?: RunContextSize
   /** Tool results too long for the context that the runner kept as previews in this run (set by the runner). */
   offloaded?: number
+  /** Why the run was last tried again: a dependency it needed was unavailable (set by the runner). */
+  retriedFor?: string | null
   /** Tool calls made from inside code.run cells in this run (code mode; set by the runner). */
   nestedCalls?: number
   /** Of those, how many returned an error (set by the runner). */

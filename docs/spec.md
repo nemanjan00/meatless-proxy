@@ -936,6 +936,12 @@ tools** from the start and loads the rest when it needs them
   an `mcp.` tool also matches without its `mcp__`). Only a whole namespaced
   name counts and the match must be unique; otherwise the call fails as an
   unknown tool, with the session's tools that look like it.
+- **A tool whose MCP server is offline** (down, or needing reconnecting, so
+  its tools aren't registered) is still in the session's toolset: a call to
+  it, by its name or its provider name, says it isn't available right now
+  because that server isn't connected, to try later or carry on without it,
+  not "unknown tool". Live, such a call was told "did you mean" the very
+  same tool.
 - **MCP results are passed on as returned:** a result that breaks its tool's
   own output schema isn't turned into an error.
 - **The toolset stays the permission boundary**: only its tools, allowed

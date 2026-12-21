@@ -95,6 +95,7 @@ export const runSchema: KindSchema = {
     { name: 'committed', type: 'json' },
     { name: 'context', type: 'json' },
     { name: 'offloaded', type: 'number', description: 'Tool results kept as previews in this run.' },
+    { name: 'retriedFor', type: 'text', description: 'Why the run was last tried again (an unavailable dependency).' },
     { name: 'nestedCalls', type: 'number', description: 'Tool calls made from inside code.run cells in this run.' },
     { name: 'nestedErrors', type: 'number', description: 'Tool calls from code.run cells that returned an error.' },
     { name: 'toolCalls', type: 'json', description: 'Tool calls in this run by tool: { calls, errors }.' },
