@@ -1,4 +1,4 @@
-import { UnavailableError, type Json } from '@mp/core'
+import { MpError, UnavailableError, type Json } from '@mp/core'
 import { callTools, reply } from '@mp/model'
 import type { AssistantContent, RunResult, ToolResultContent } from '@mp/sessions'
 import { describe, expect, it } from 'vitest'
@@ -386,6 +386,15 @@ describe('runner', () => {
     const run2 = await h2.start((await h2.session()).id)
     expect(await h2.runner.execute(run2.id)).toMatchObject({ status: 'failed' })
     expect((await h2.sessions.requireRun(run2.id)).data.state).toBe('failed')
+  })
+
+  it('marks a run the model refused to go on with as refused, next to crashed', async () => {
+    const h = harness([new MpError('model_refusal', 'model stream error: refusal')])
+    const seen: RunResult[] = []
+    h.hooks.on(afterRun, (p) => void seen.push(p.result))
+    const run = await h.start((await h.session()).id)
+    expect(await h.runner.execute(run.id)).toMatchObject({ status: 'failed' })
+    expect(seen).toEqual([{ status: 'failed', error: 'model stream error: refusal', crashed: true, refused: true }])
   })
 
   it('keeps a failed run in the session: its request and work stay in the history the next run reads', async () => {

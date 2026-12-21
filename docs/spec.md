@@ -5175,6 +5175,12 @@ Built-in policies, each configurable per deployment, employee or project:
   policies run for a crashed run as for one that ends itself (its response
   times end `unanswered`). Live, a run crashed while storing a tool result
   and the person waited until they asked the next day.
+  When the model itself declined to go on (its safety filter: the model
+  adapter reports a refusal as `model_refusal`, and the result is also
+  `refused`), the notice says the request was stopped by the model's
+  safety filter, the admins are alerted, and rephrasing or narrowing it may
+  get it through, not that a reply picks it up: asking again the same way
+  gets the same answer. Live, the first crash notice went out for a refusal.
 - **Response times.** <a id="response-times"></a>A run started by a
   person's message (an event from a contact who is a person; not another
   employee, a local agent or a schedule; a session a router starts for the

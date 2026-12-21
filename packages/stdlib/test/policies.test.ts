@@ -422,6 +422,15 @@ describe('a crashed run tells the person: needsCrashNotice', async () => {
   })
 })
 
+describe('a refused run gets a notice that says so: crashNotice', async () => {
+  const { crashNotice, CRASH_NOTICE, REFUSAL_NOTICE } = await import('../src/policies.ts')
+  it('the refusal notice for a refused run, the internal error one otherwise', () => {
+    expect(crashNotice({ refused: true })).toBe(REFUSAL_NOTICE)
+    expect(crashNotice({})).toBe(CRASH_NOTICE)
+    expect(REFUSAL_NOTICE).not.toContain('pick it up again')
+  })
+})
+
 describe('answer where asked: the agent may decide not to answer', async () => {
   const { needsAutoReply, NO_REPLY_RE } = await import('../src/policies.ts')
   const ev = {

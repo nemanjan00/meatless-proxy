@@ -55,6 +55,9 @@ export interface OpenAiModelOptions {
 const RETRYABLE = (status: number) => status === 408 || status === 429 || status >= 500
 
 /** An error event in a stream that means the provider is overloaded or failing, not that the request is wrong. */
+/** An error event saying the model declined (a safety filter), as the proxy reports it: "claude refusal (…)". */
+const REFUSAL_STREAM_ERROR = /\brefusal\b|safeguards? flagged/i
+
 const TRANSIENT_STREAM_ERROR =
   /overload|rate[ _-]?limit|too many requests|capacity|server[ _-]?error|api[ _-]?error|internal error|timeout|timed out|unavailable|\b(429|5\d\d)\b/i
 
@@ -484,6 +487,8 @@ async function readStream(res: Response, req: ModelRequest, model: string, strea
       const message = `model stream error: ${chunk.error.message ?? JSON.stringify(chunk.error)}`
       // Providers report overload and server trouble as an error event in a stream that began fine: transient.
       if (TRANSIENT_STREAM_ERROR.test(JSON.stringify(chunk.error))) throw new UnavailableError(message, { model })
+      // The model's safety filter declined the request: asking again the same way gets the same answer.
+      if (REFUSAL_STREAM_ERROR.test(JSON.stringify(chunk.error))) throw new MpError('model_refusal', message, { model })
       throw new MpError('model_request', message, { model })
     }
     if (chunk.model) respModel = chunk.model

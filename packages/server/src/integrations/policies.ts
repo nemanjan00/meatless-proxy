@@ -4,7 +4,7 @@ import type { Events, MpEvent, Subject } from '@mp/events'
 import { LOCAL_GIT_SYSTEM } from '@mp/git'
 import { afterRun, afterToolCall } from '@mp/runner'
 import type { AssistantContent, Run, Session, Sessions, ToolResultContent } from '@mp/sessions'
-import { CRASH_NOTICE, markReplied, needsCrashNotice } from '@mp/stdlib'
+import { crashNotice, markReplied, needsCrashNotice } from '@mp/stdlib'
 import type { Entry } from '@mp/store'
 import { type ChatPolicy, isSlackDm, objectOf, slackChat, slackDmSubject, telegramChat } from './chat.ts'
 import type { IntegrationInstance } from './instances.ts'
@@ -338,7 +338,7 @@ export function registerIntegrationPolicies(deps: IntegrationPolicyDeps): () => 
           const entries = await runEntries(deps.sessions, run)
           if (crashed && (isRouter(session) || !/^message\./.test(event.data.type) || !needsCrashNotice(entries, result, source)))
             return undefined
-          const output = crashed ? CRASH_NOTICE : (result.output ?? lastAssistantText(entries))
+          const output = crashed ? crashNotice(result) : (result.output ?? lastAssistantText(entries))
           // A router's decision log ("Logged.", "… → NO_REPLY (…)") isn't an answer: live, both were posted.
           if (isRouter(session) && output && ROUTER_LOG_RE.test(output)) return undefined
           const answerTools = (spec.answerTools ?? []).map((t) => `mcp.${spec.name}.${t}`)

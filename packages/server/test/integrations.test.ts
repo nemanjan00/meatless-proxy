@@ -5,10 +5,10 @@
  * `fetch` stub that records every call (and the token it carried).
  */
 import { createHmac } from 'node:crypto'
-import { type Json, silentLogger, systemClock } from '@mp/core'
+import { type Json, MpError, silentLogger, systemClock } from '@mp/core'
 import { encodeContent, solidPng } from '@mp/files'
 import { callTools, type ModelRequest, reply, type ScriptResult } from '@mp/model'
-import { CRASH_NOTICE } from '@mp/stdlib'
+import { CRASH_NOTICE, REFUSAL_NOTICE } from '@mp/stdlib'
 import type { ToolContext } from '@mp/tools'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createRateLimiter } from '../src/http/webhooks.ts'
@@ -483,6 +483,9 @@ const script = async (req: ModelRequest): Promise<ScriptResult> => {
   // Says "on it" in the thread, then the harness fails mid-work (live: a write the database refused).
   if (text.includes('integration:slack') && text.includes('please crash'))
     return callTools([{ name: 'mcp.slack.reply', args: { channel: 'C1', thread_ts: '1700000030.000100', text: 'On it.' } }])
+  // The model's safety filter declines the request (live: a refusal event in the stream).
+  if (text.includes('integration:slack') && text.includes('please refuse'))
+    throw new MpError('model_refusal', 'model stream error: claude refusal (test)')
   if (text.includes('integration:slack') && text.includes('please react'))
     return callTools([{ name: 'mcp.slack.react', args: { channel: 'C1', ts: '1700000000.000100', name: 'eyes' } }])
   // A router that ends with its decision and no answer (live: "Logged." was posted in Slack).
@@ -729,6 +732,19 @@ function integrationSuite(backend: Backend) {
     expect(posts().map((b) => b.text)).toEqual(['On it.', CRASH_NOTICE])
     const [failed] = await t.a.services.sessions.runs({ state: ['failed'] })
     expect(failed!.data.result).toMatchObject({ crashed: true, error: 'invalid input syntax for type json' })
+  })
+
+  it('a run the model refuses tells the person so in their thread, not to just ask again', async () => {
+    api.reset()
+    await post(
+      '/webhooks/slack/meatless',
+      slackRequest(SLACK_SECRET_A, mention('EvRefuse1', 'U_ANA', '<@UBOT> please refuse', '1700000031.000100')),
+    )
+    await settle()
+    const posts = () => api.calls.filter((c) => c.path === 'chat.postMessage').map((c) => c.body as Record<string, unknown>)
+    const notice = await until(() => posts().find((b) => b.text === REFUSAL_NOTICE), 'the refusal notice')
+    expect(notice).toMatchObject({ channel: 'C1', thread_ts: '1700000031.000100' })
+    expect(posts().map((b) => b.text)).toEqual([REFUSAL_NOTICE])
   })
 
   it('no 👀 for an employee that turned it off, nor for a watched channel message it only reads', async () => {

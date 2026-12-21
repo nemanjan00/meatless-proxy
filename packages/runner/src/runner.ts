@@ -1711,7 +1711,12 @@ export function createRunner(opts: RunnerOptions): Runner {
         } catch (e) {
           if (!isMpError(e, 'conflict')) logger.warn('a failed run could not be kept in its session', { err: errorMessage(e) })
         }
-        const result: RunResult = { status: 'failed', error: errorMessage(err), crashed: true }
+        const result: RunResult = {
+          status: 'failed',
+          error: errorMessage(err),
+          crashed: true,
+          ...(isMpError(err, 'model_refusal') ? { refused: true } : {}),
+        }
         let ended: Run | null = null
         try {
           ended = await sessions.transition(runId, 'running', 'failed', { result, endedAt: clock.iso() })

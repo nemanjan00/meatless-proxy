@@ -155,6 +155,8 @@ export interface RunResult {
   error?: string
   /** The run didn't end itself: the harness hit an error mid-work (the model never got to say so). */
   crashed?: boolean
+  /** With `crashed`: the model declined to go on (its safety filter), so asking again the same way won't help. */
+  refused?: boolean
   /**
    * Structured data the run ended with (`sessions.finish { result }`), stored as given. A parent waiting on
    * the run gets it as is, next to `output`, so it doesn't have to parse text.

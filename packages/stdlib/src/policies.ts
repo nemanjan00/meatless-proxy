@@ -57,6 +57,15 @@ export const HANDOFF_TOOLS = ['sessions.fork', 'sessions.loop', 'sessions.create
 export const CRASH_NOTICE =
   "Sorry, I hit an internal error and couldn't finish this. The admins have been alerted. Reply here and I'll pick it up again."
 
+/** What the person hears instead when the model declined to go on: retrying as is gets the same answer. */
+export const REFUSAL_NOTICE =
+  "Sorry, I couldn't finish this: the model's safety filter stopped the request. The admins have been alerted. If it's legitimate work, rephrasing or narrowing the request may get it through."
+
+/** The notice for a crashed run: a model refusal (`refused`) or an internal error. */
+export function crashNotice(result: Pick<RunResult, 'refused'>): string {
+  return result.refused === true ? REFUSAL_NOTICE : CRASH_NOTICE
+}
+
 /**
  * Whether a run the harness ended with an error mid-work (`crashed`) should tell the person who asked through `source`
  * (`chat`, `integration:slack`): it was asked to act on a message from there, and the model never got to say how it
@@ -524,7 +533,7 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
             channelId: payload.channelId,
             threadId,
             author: { kind: 'session', id: session.id },
-            text: crashed ? CRASH_NOTICE : result.output!,
+            text: crashed ? crashNotice(result) : result.output!,
           })
           if (!crashed) await markReplied(deps, run.id)
           // A router context never holds conversations: a follow-up comes back through its trigger,

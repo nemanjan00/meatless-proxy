@@ -401,6 +401,16 @@ describe('openAiModel streaming', () => {
     expect(seen).toHaveLength(1)
   })
 
+  it('reports a refusal error event as model_refusal, not retried', async () => {
+    handlers.push(sse([{ error: { message: 'claude refusal (cyber): safeguards flagged this message' } }]))
+    const err = await make()
+      .complete({ messages: [], onDelta: () => {} })
+      .catch((e) => e)
+    expect(err.code).toBe('model_refusal')
+    expect(err).not.toBeInstanceOf(UnavailableError)
+    expect(seen).toHaveLength(1)
+  })
+
   it('retries an overload error event that comes before any output', async () => {
     handlers.push(
       sse([{ error: { type: 'overloaded_error', message: 'Overloaded' } }]),
