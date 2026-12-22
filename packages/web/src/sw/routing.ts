@@ -145,3 +145,26 @@ export function clickTarget(url: string | undefined, origin: string): string {
   const path = parsePushData({ url }).url
   return new URL(path, origin).href
 }
+
+/**
+ * Where the worker leaves the page a notification click asked for, for the app to open when it comes to the
+ * front (`takePendingClick` in src/lib/pwa.ts). Not a `vegan-` cache: activating a new worker drops those.
+ */
+export const PENDING_CLICK_CACHE = 'pending-click'
+export const PENDING_CLICK_KEY = '/__pending-click'
+/** A click older than this is forgotten: opening the app later doesn't jump to an old notification's page. */
+export const PENDING_CLICK_MS = 2 * 60_000
+
+/** What the worker stores for a click on `target` (a URL on its origin). */
+export function pendingClickOf(target: string, now: number): { path: string; at: number } {
+  const u = new URL(target)
+  return { path: u.pathname + u.search + u.hash, at: now }
+}
+
+/** The page a stored click asks for: a path on this origin, clicked less than `PENDING_CLICK_MS` ago. */
+export function pendingClickPath(raw: unknown, now: number): string | null {
+  const d = (raw && typeof raw === 'object' ? raw : {}) as { path?: unknown; at?: unknown }
+  if (typeof d.path !== 'string' || !d.path.startsWith('/') || d.path.startsWith('//')) return null
+  if (typeof d.at !== 'number' || now - d.at > PENDING_CLICK_MS || d.at - now > PENDING_CLICK_MS) return null
+  return d.path
+}

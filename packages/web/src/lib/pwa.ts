@@ -1,5 +1,6 @@
 import type { ApiClient } from '@mp/api'
 import { useEffect, useState } from 'react'
+import { PENDING_CLICK_CACHE, PENDING_CLICK_KEY, pendingClickPath } from '../sw/routing.ts'
 
 /**
  * The installable app (docs/spec.md#install-and-push): the service worker's registration and update
@@ -22,13 +23,32 @@ const swContainer = (): ServiceWorkerContainer | undefined =>
 export function registerServiceWorker(o: SwRegistrationOptions, enabled = import.meta.env.PROD): () => void {
   const sw = swContainer()
   if (!sw || !enabled) return () => {}
+  let stopped = false
+  // The click a message already opened: its stored copy (which may land after the message) isn't opened again.
+  let opened: string | null = null
   const onMessage = (e: MessageEvent) => {
     const d = e.data as { type?: string; url?: unknown } | null
-    if (d?.type === 'vegan:navigate' && typeof d.url === 'string' && d.url.startsWith('/') && !d.url.startsWith('//'))
+    if (d?.type === 'vegan:navigate' && typeof d.url === 'string' && d.url.startsWith('/') && !d.url.startsWith('//')) {
+      opened = d.url
+      void takePendingClick()
       o.onNavigate(d.url)
+    }
   }
   sw.addEventListener('message', onMessage)
-  let stopped = false
+  // A click the worker couldn't bring here itself (a tab Firefox for Android kept frozen): opened once the app
+  // is in front, also when the click's message never arrived.
+  const onFront = () => {
+    if (document.visibilityState !== 'visible') return
+    void takePendingClick().then((path) => {
+      if (!path) return
+      if (!stopped && path !== opened) o.onNavigate(path)
+      opened = null
+    })
+  }
+  document.addEventListener('visibilitychange', onFront)
+  window.addEventListener('focus', onFront)
+  window.addEventListener('pageshow', onFront)
+  onFront()
   const watch = (r: ServiceWorkerRegistration) => {
     // A waiting worker while another controls the page is an update; the first install isn't.
     if (r.waiting && sw.controller) o.onUpdate(r)
@@ -49,6 +69,24 @@ export function registerServiceWorker(o: SwRegistrationOptions, enabled = import
   return () => {
     stopped = true
     sw.removeEventListener('message', onMessage)
+    document.removeEventListener('visibilitychange', onFront)
+    window.removeEventListener('focus', onFront)
+    window.removeEventListener('pageshow', onFront)
+  }
+}
+
+/** The page a recent notification click asked for, if any; it's forgotten once taken. */
+export async function takePendingClick(store: CacheStorage | undefined = globalThis.caches, now = Date.now()) {
+  if (!store) return null
+  try {
+    const cache = await store.open(PENDING_CLICK_CACHE)
+    const res = await cache.match(PENDING_CLICK_KEY)
+    if (!res) return null
+    await cache.delete(PENDING_CLICK_KEY)
+    return pendingClickPath(await res.json().catch(() => null), now)
+  } catch {
+    // No Cache Storage here (a private window): the click's message is all there is.
+    return null
   }
 }
 

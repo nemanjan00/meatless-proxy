@@ -6640,9 +6640,12 @@ items with every tab closed:
   push; with hide DM text a DM's push says who wrote, not what. A push carries
   the title and body of the desktop notification and the item's page;
   clicking it goes there: the app in front navigates itself, a tab in the
-  background is loaded at the page by the browser (a frozen tab, as Firefox
-  keeps them on Android, never handles a message: the click only brought
-  Firefox up), and with no tab a new window opens. While a
+  background is loaded at the page by the browser where it can, and with no
+  tab a new window opens. The worker also leaves the page for the app, which
+  opens it as soon as it comes to the front (once, and only within two
+  minutes of the click): Firefox on Android neither loads a background tab
+  nor lets a click open a window after a second, so a click only brought
+  Firefox up on whatever page the tab showed. While a
   window of the app is in front, the in-app toast tells you instead (except on
   Safari, which needs every push shown). Push endpoints must be a browser push
   service (Google's, Mozilla's, Apple's or Microsoft's, over https), and a

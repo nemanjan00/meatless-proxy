@@ -10,7 +10,10 @@ import {
   cacheName,
   clickTarget,
   isShellResponse,
+  PENDING_CLICK_CACHE,
+  PENDING_CLICK_KEY,
   parsePushData,
+  pendingClickOf,
   routeOf,
   SHELL_URL,
   shouldShowPush,
@@ -155,20 +158,30 @@ sw.addEventListener('push', (e: PushEvent) => {
 sw.addEventListener('notificationclick', (e: NotificationEvent) => {
   e.notification.close()
   const target = clickTarget((e.notification.data as { url?: string } | null)?.url, sw.location.origin)
+  const pending = pendingClickOf(target, Date.now())
+  // Left for the app as well, whichever way the browser comes up: Firefox for Android neither navigates a
+  // background tab nor lets a click open a window once a second has passed, and brought itself up on whatever
+  // page the tab showed. The app opens it when it comes to the front, and forgets it once opened.
+  const remember = caches
+    .open(PENDING_CLICK_CACHE)
+    .then((c) => c.put(PENDING_CLICK_KEY, new Response(JSON.stringify(pending))))
+    .catch(() => undefined)
   e.waitUntil(
     sw.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windows) => {
       const action = clickAction(windows)
-      if (action.kind === 'open') return void (await sw.clients.openWindow(target))
-      const win = action.window
-      if (action.kind === 'message') {
-        // The visible app navigates itself (src/lib/pwa.ts), without a reload.
-        win.postMessage({ type: 'vegan:navigate', url: new URL(target).pathname + new URL(target).search + new URL(target).hash })
-        return void (await win.focus())
+      if (action.kind === 'open') await sw.clients.openWindow(target).catch(() => null)
+      else {
+        // Focus first, while the click still allows it (a second on Firefox); the message reaches a running app.
+        const focused = await action.window.focus().catch(() => null)
+        const win = focused ?? action.window
+        win.postMessage({ type: 'vegan:navigate', url: pending.path })
+        // A tab in the background is loaded at the link by the browser where it can (Chrome; a frozen tab).
+        if (action.kind === 'navigate') {
+          const loaded = await win.navigate(target).catch(() => null)
+          if (!loaded && !focused) await sw.clients.openWindow(target).catch(() => null)
+        }
       }
-      // A tab in the background: the browser loads the link there; a tab the worker can't navigate gets a new window.
-      const focused = await win.focus().catch(() => win)
-      const loaded = await focused.navigate(target).catch(() => null)
-      if (!loaded) await sw.clients.openWindow(target)
+      await remember
     }),
   )
 })

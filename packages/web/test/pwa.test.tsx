@@ -4,13 +4,27 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/app.tsx'
-import { base64UrlToBytes, deviceLabel, installModeOf, isIos, type PushEnv, pushSupportOf } from '../src/lib/pwa.ts'
+import {
+  base64UrlToBytes,
+  deviceLabel,
+  installModeOf,
+  isIos,
+  type PushEnv,
+  pushSupportOf,
+  registerServiceWorker,
+  takePendingClick,
+} from '../src/lib/pwa.ts'
 import { createMockDataLayer } from '../src/mock/index.ts'
 import {
   BYPASS_SEGMENTS,
   clickTarget,
   isShellResponse,
+  PENDING_CLICK_CACHE,
+  PENDING_CLICK_KEY,
+  PENDING_CLICK_MS,
   parsePushData,
+  pendingClickOf,
+  pendingClickPath,
   routeOf,
   shellAssets,
   clickAction,
@@ -158,6 +172,80 @@ describe('push in the service worker', () => {
     expect(clickAction([behind])).toEqual({ kind: 'navigate', window: behind })
     expect(clickAction([{ ...front, visibilityState: 'hidden' }])).toMatchObject({ kind: 'navigate' })
     expect(clickAction([])).toEqual({ kind: 'open' })
+  })
+
+  it('a click is left for the app: a path on this origin, fresh for two minutes', () => {
+    const now = 1_700_000_000_000
+    const stored = pendingClickOf(`${ORIGIN}/chat/chn_1?m=msg_1#end`, now)
+    expect(stored).toEqual({ path: '/chat/chn_1?m=msg_1#end', at: now })
+    expect(pendingClickPath(stored, now + 5_000)).toBe('/chat/chn_1?m=msg_1#end')
+    expect(pendingClickPath(stored, now + PENDING_CLICK_MS + 1)).toBeNull()
+    expect(pendingClickPath({ path: '//evil.example.com/', at: now }, now)).toBeNull()
+    expect(pendingClickPath({ path: 'https://evil.example.com/', at: now }, now)).toBeNull()
+    expect(pendingClickPath({ path: '/inbox' }, now)).toBeNull()
+    expect(pendingClickPath(null, now)).toBeNull()
+  })
+
+  it('the app takes a stored click once, and ignores a stale one', async () => {
+    const entries = new Map<string, Response>()
+    const opened: string[] = []
+    const cache = {
+      match: async (k: string) => entries.get(k)?.clone(),
+      delete: async (k: string) => entries.delete(k),
+    }
+    const store = {
+      open: async (name: string) => {
+        opened.push(name)
+        return cache
+      },
+    } as unknown as CacheStorage
+    const now = 1_700_000_000_000
+    entries.set(PENDING_CLICK_KEY, new Response(JSON.stringify({ path: '/inbox', at: now - 1_000 })))
+    expect(await takePendingClick(store, now)).toBe('/inbox')
+    expect(await takePendingClick(store, now)).toBeNull()
+    entries.set(PENDING_CLICK_KEY, new Response(JSON.stringify({ path: '/inbox', at: now - PENDING_CLICK_MS - 1 })))
+    expect(await takePendingClick(store, now)).toBeNull()
+    expect(entries.size).toBe(0)
+    expect(opened.every((n) => n === PENDING_CLICK_CACHE)).toBe(true)
+    // Not a cache a new worker drops when it activates.
+    expect(PENDING_CLICK_CACHE.startsWith('vegan-')).toBe(false)
+    expect(await takePendingClick(undefined, now)).toBeNull()
+  })
+
+  it('the app opens a stored click when it comes to the front, once even if the message came too', async () => {
+    const entries = new Map<string, Response>()
+    const cache = { match: async (k: string) => entries.get(k)?.clone(), delete: async (k: string) => entries.delete(k) }
+    vi.stubGlobal('caches', { open: async () => cache })
+    const listeners: ((e: MessageEvent) => void)[] = []
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        controller: null,
+        addEventListener: (_: string, fn: (e: MessageEvent) => void) => listeners.push(fn),
+        removeEventListener: () => {},
+        register: () => Promise.reject(new Error('no worker in tests')),
+      },
+    })
+    const settle = () => new Promise((r) => setTimeout(r, 0))
+    const at = Date.now()
+    try {
+      entries.set(PENDING_CLICK_KEY, new Response(JSON.stringify({ path: '/sessions/ses_1', at })))
+      const onNavigate = vi.fn()
+      const stop = registerServiceWorker({ onUpdate: () => {}, onNavigate }, true)
+      await settle()
+      expect(onNavigate.mock.calls).toEqual([['/sessions/ses_1']])
+      // The message is handled first and the stored copy lands after it: opened once.
+      for (const fn of listeners) fn(new MessageEvent('message', { data: { type: 'vegan:navigate', url: '/inbox' } }))
+      entries.set(PENDING_CLICK_KEY, new Response(JSON.stringify({ path: '/inbox', at })))
+      window.dispatchEvent(new Event('focus'))
+      await settle()
+      expect(onNavigate.mock.calls).toEqual([['/sessions/ses_1'], ['/inbox']])
+      expect(entries.size).toBe(0)
+      stop()
+    } finally {
+      vi.unstubAllGlobals()
+      Reflect.deleteProperty(navigator, 'serviceWorker')
+    }
   })
 
   it('shows nothing while the app is in front, except on Safari (which revokes silent pushes)', () => {
