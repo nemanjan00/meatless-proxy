@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { argvOf, execHint, gitHint, plainSleep } from '../src/tools/env.ts'
+import { argvOf, execHint, gitHint, parseRepoRequests, plainSleep } from '../src/tools/env.ts'
 
 describe('env.exec hints for git', () => {
   it('says how to get a repository when git over https has no credentials, or a copy is read-only', () => {
@@ -84,5 +84,12 @@ describe('env.exec with no environment', () => {
     expect(r.isError).toBeFalsy()
     expect(t.containers.created).toHaveLength(1)
     expect(t.containers.calls.at(-1)!.cmd).toEqual(['sh', '-c', 'curl -s https://example.com | wc -c'])
+  })
+})
+
+describe('env.up repos', () => {
+  it("an empty list says to leave repos out for this session's checkouts, or name projects", () => {
+    expect(parseRepoRequests([])).toContain('leave it out')
+    expect(parseRepoRequests(['prj_1'])).toEqual([{ target: 'prj_1', primary: false }])
   })
 })

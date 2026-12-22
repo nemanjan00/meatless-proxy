@@ -91,7 +91,7 @@ interface RepoRequest {
   primary: boolean
 }
 
-function parseRepoRequests(v: unknown): RepoRequest[] | string {
+export function parseRepoRequests(v: unknown): RepoRequest[] | string {
   if (!Array.isArray(v)) return 'repos must be a list of project ids, checkout keys or { project, ref } objects'
   const out: RepoRequest[] = []
   for (const item of v as unknown[]) {
@@ -112,7 +112,8 @@ function parseRepoRequests(v: unknown): RepoRequest[] | string {
       })
     } else return 'repos must be a list of project ids, checkout keys or { project, ref } objects'
   }
-  if (!out.length) return 'repos is empty'
+  if (!out.length)
+    return 'repos is empty: leave it out to bring up every checkout of this session (none if it has none), or name the projects to mount'
   if (out.filter((r) => r.primary).length > 1) return 'only one entry of repos can be primary'
   return out
 }
