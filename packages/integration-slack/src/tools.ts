@@ -86,6 +86,8 @@ const HINTS: Record<string, string> = {
   thread_not_found: 'no such thread; thread_ts must be the ts of the thread root message',
   invalid_thread_ts: 'no such thread; thread_ts must be the ts of the thread root message',
   message_not_found: 'no such message in this channel',
+  invalid_cursor:
+    'cursor must be the next_cursor of the previous page of this same read (same channel or thread), as returned; leave it out to start from the first page',
   cant_update_message: 'only messages the app posted itself can be updated',
   users_not_found: 'no user with that email',
   user_not_found: 'no such user',

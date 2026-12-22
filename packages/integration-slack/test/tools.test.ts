@@ -119,6 +119,11 @@ describe('slack MCP tools', () => {
     expect(bad.value).toMatchObject({ error: 'thread_not_found', hint: expect.stringContaining('thread root') })
   })
 
+  it('a cursor Slack refuses gets a hint on what a cursor is', async () => {
+    const { slackErrorHint } = await import('../src/tools.ts')
+    expect(slackErrorHint('invalid_cursor')).toContain('next_cursor of the previous page')
+  })
+
   it('post_message into a channel the app is not in explains how to fix it', async () => {
     const r = await call('post_message', { channel: 'C2', text: 'x' })
     expect(r.isError).toBe(true)

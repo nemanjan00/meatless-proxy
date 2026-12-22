@@ -90,7 +90,7 @@ available.
 ## Tools
 
 Results are compact JSON. Failures are `isError` results of the form `{ error, message, hint?, slack_messages?, retryable? }`,
-where `error` is Slack's code, `hint` says what to do about it (e.g. `not_in_channel` → invite the app), and
+where `error` is Slack's code, `hint` says what to do about it (e.g. `not_in_channel` → invite the app; `invalid_cursor` → pass the previous page's `next_cursor` as returned, or none), and
 `slack_messages` is Slack's own explanation when it gives one (`response_metadata.messages` and `errors`, at most 10
 lines): for `invalid_blocks`, which block failed and why (`[ERROR] … [json-pointer:/blocks/1/text]`).
 
