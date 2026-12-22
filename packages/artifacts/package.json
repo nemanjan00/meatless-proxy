@@ -12,7 +12,7 @@
     "kit:preview": "tsx src/dev/kit-preview.ts"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/inter": "^5.3.2",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "@marp-team/marp-core": "^4.4.0",
     "@mp/api": "0.0.0",
