@@ -56,6 +56,21 @@ describe('createMcpHub', () => {
     ])
   })
 
+  it("a connect that fetch failed says why: the cause's code and message, not only 'fetch failed'", async () => {
+    const reset = Object.assign(new Error('Client network socket disconnected before secure TLS connection was established'), {
+      code: 'ECONNRESET',
+    })
+    hub = createMcpHub({
+      servers: [cfg('flaky')],
+      transportFactory: () => {
+        throw new TypeError('fetch failed', { cause: reset })
+      },
+    })
+    const [result] = await hub.start()
+    expect(result!.error).toContain('fetch failed (ECONNRESET: Client network socket disconnected')
+    expect(hub.status('flaky').lastError).toContain('ECONNRESET')
+  })
+
   it('lists tools across servers, with schemas', async () => {
     const other = () => {
       const s = new McpServer({ name: 'other', version: '0' })

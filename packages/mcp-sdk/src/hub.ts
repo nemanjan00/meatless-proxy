@@ -542,8 +542,22 @@ function wrap(e: unknown, server: string, conn: Conn): Error {
   return new UnavailableError(`MCP server ${server} unavailable: ${redact(errorText(e), conn.secretValues)}`, { server })
 }
 
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
+/**
+ * An error's message with what caused it: fetch says only "fetch failed", and the reason (ECONNRESET, a TLS
+ * handshake cut off, ENOTFOUND, a connect timeout) is in its cause. Live, an MCP server's connections failed for
+ * minutes with nothing but "fetch failed" in the log.
+ */
+export function errorText(e: unknown): string {
+  if (!(e instanceof Error)) return String(e)
+  let out = e.message
+  let cause: unknown = e.cause
+  for (let depth = 0; cause && depth < 3; depth++) {
+    const c = cause as { code?: unknown; message?: unknown; cause?: unknown }
+    const parts = [c.code, c.message].filter((x): x is string => typeof x === 'string' && !!x && !out.includes(x))
+    if (parts.length) out += ` (${parts.join(': ')})`
+    cause = c.cause
+  }
+  return out
 }
 
 function redact(text: string, secrets: string[]): string {
