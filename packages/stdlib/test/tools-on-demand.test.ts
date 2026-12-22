@@ -114,6 +114,15 @@ describe('tools.find', () => {
     delete t.deps.offeredToolsetFor
     expect((await t.out('tools.find', { query: 'schedule.create' })).tools[0]).toMatchObject({ name: 'schedule.create' })
   })
+
+  it("says a session's tool whose MCP server is offline isn't available right now, not that nothing matches", async () => {
+    const t = await stack()
+    const s = await t.sessions.require(t.session.id)
+    await t.sessions.update(s.id, { toolset: [...s.data.toolset, 'mcp.wiki.search'] })
+    const r = await t.call('tools.load', { names: ['mcp.wiki.search'] })
+    expect(r.isError).toBe(true)
+    expect(JSON.stringify(r.output)).toContain("the MCP server wiki isn't connected")
+  })
 })
 
 describe('tools.load', () => {

@@ -1,7 +1,7 @@
 import { globMatch, type Json } from '@mp/core'
 import { VISION_TAG } from '@mp/runner'
 import type { Session } from '@mp/sessions'
-import { LOADED_TOOLS_META, loadedToolsOf, type ToolContext, type ToolDefinition } from '@mp/tools'
+import { LOADED_TOOLS_META, loadedToolsOf, offlineToolError, type ToolContext, type ToolDefinition } from '@mp/tools'
 import { fail, ok, type Kit } from '../kit.ts'
 import { groupOf, groupsFor, isOnDemandTool, onDemandFor } from '../on-demand.ts'
 
@@ -169,6 +169,9 @@ export function registerToolTools(kit: Kit) {
           m[LOADED_TOOLS_META] = [...new Set([...have, ...add])].sort()
           return m
         })
+      // A session's tool whose MCP server is offline isn't registered: say so, not "no tool matches" (live).
+      const offline = unknown.find((n) => session.data.toolset.includes(n) && !registry.get(n))
+      if (!add.length && !already.length && offline) return fail(offlineToolError(offline), { offline: [offline] })
       if (!add.length && !already.length)
         return fail(`no tool you can use matches ${unknown.join(', ')}: search with tools.find`, { unknown })
       return ok({

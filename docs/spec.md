@@ -941,7 +941,9 @@ tools** from the start and loads the rest when it needs them
   it, by its name or its provider name, says it isn't available right now
   because that server isn't connected, to try later or carry on without it,
   not "unknown tool". Live, such a call was told "did you mean" the very
-  same tool.
+  same tool. `tools.load` says the same, and code cells bind such a tool
+  under its usual name, refused with that reason, instead of reporting its
+  server's namespace as "not in this session's tools".
 - **MCP results are passed on as returned:** a result that breaks its tool's
   own output schema isn't turned into an error.
 - **The toolset stays the permission boundary**: only its tools, allowed

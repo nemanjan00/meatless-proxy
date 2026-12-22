@@ -24,6 +24,23 @@ export function toProviderName(name: string): string {
   return `${safe.slice(0, MAX_PROVIDER_NAME - 9)}_${hash}`
 }
 
+/**
+ * The session's tool that `asked` names (as itself or its provider name) when it isn't registered right now: an MCP
+ * server that is down or needs reconnecting takes its tools away. Live, such a call was "unknown tool …, did you
+ * mean" the very same tool.
+ */
+export function offlineTool(asked: string, toolset: readonly string[], providerName: (n: string) => string): string | null {
+  return toolset.find((n) => n === asked || providerName(n) === asked) ?? null
+}
+
+/** What a call of a tool whose server is offline is told. */
+export function offlineToolError(name: string): string {
+  const server = /^mcp\.([^.]+)\./.exec(name)?.[1]
+  return server
+    ? `${name} isn't available right now: the MCP server ${server} isn't connected (down, or it needs reconnecting). Try again later, or carry on without it.`
+    : `${name} isn't available right now. Try again later, or carry on without it.`
+}
+
 const NAME_RE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/
 const EFFECTS = new Set(['read', 'idempotent', 'non_idempotent'])
 

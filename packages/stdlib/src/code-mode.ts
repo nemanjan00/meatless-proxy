@@ -1,6 +1,6 @@
 import { errorMessage, globMatch, type Json } from '@mp/core'
 import type { CellTools, ToolBinding } from '@mp/sandbox'
-import type { NestedTools, ToolDefinition } from '@mp/tools'
+import { offlineToolError, type NestedTools, type ToolDefinition } from '@mp/tools'
 
 /**
  * Code mode: code.run cells call the session's tools as `tools.<namespace>.<tool>(…)` (Python) or
@@ -261,9 +261,22 @@ export async function cellTools(
   o: { allowWrites: boolean; maxCalls: number },
 ): Promise<{ tools: CellTools; count: CellToolsCount }> {
   const defs = await nested.available()
+  // A tool whose MCP server is offline is bound too, refused with why: live, a cell was told its server's
+  // namespace was "not in this session's tools" while the server was down for a minute.
+  const offline = ((await nested.offline?.()) ?? []).filter((n) => n.startsWith('mcp.'))
+  const stubs: ToolDefinition[] = offline.map((name) => ({
+    name,
+    description: offlineToolError(name),
+    parameters: { type: 'object', properties: {} },
+    effect: 'read',
+    source: 'mcp',
+  }))
+  const bindings = toolBindings([...defs, ...stubs]).map((b) =>
+    offline.includes(b.name) ? { ...b, refused: offlineToolError(b.name) } : b,
+  )
   const count: CellToolsCount = { calls: 0, errors: 0 }
   const tools: CellTools = {
-    bindings: toolBindings(defs),
+    bindings,
     async call(name, args, signal) {
       if (count.calls >= o.maxCalls) {
         count.errors++

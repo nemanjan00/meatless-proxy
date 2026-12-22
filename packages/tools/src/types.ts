@@ -72,6 +72,8 @@ export interface ToolContext {
 export interface NestedTools {
   /** The tools a nested call may name now: the session's toolset, registered, allowed by the lists, usable by this model. */
   available(): Promise<ToolDefinition[]>
+  /** The session's tools that aren't registered right now: their MCP server is down or needs reconnecting. */
+  offline?(): Promise<string[]>
   /**
    * Calls one tool (by name or provider-safe name). Never throws for a tool's own failure: refusals, unknown tools,
    * limits and handler errors come back as `{ isError: true, output: { error } }`. Throws only for errors the run

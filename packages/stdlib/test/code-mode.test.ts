@@ -629,6 +629,19 @@ describe('bindings', () => {
     expect(b.find((x) => x.name === 'mcp.data-team.run-query')!.doc).toContain('Also callable as tools.mcp.data_team.run_query.')
   })
 
+  it("bind a tool whose MCP server is offline, refused with why, so the cell isn't told it doesn't exist", async () => {
+    const { cellTools } = await import('../src/code-mode.ts')
+    const nested = {
+      available: async () => [def('fs.read')],
+      offline: async () => ['mcp.wiki.search'],
+      call: async () => ({ output: null }),
+    } as never
+    const { tools } = await cellTools(nested, { allowWrites: false, maxCalls: 10 })
+    const b = tools.bindings.find((x) => x.name === 'mcp.wiki.search')!
+    expect(b.path).toEqual(['wiki', 'search'])
+    expect(b.refused).toContain("the MCP server wiki isn't connected")
+  })
+
   it('skip the mcp alias when another binding already has that path', () => {
     const b = toolBindings([
       def('mcp.slack.search', {}, { source: 'mcp', server: 'slack' }),

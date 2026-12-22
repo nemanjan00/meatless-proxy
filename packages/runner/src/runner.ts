@@ -30,6 +30,8 @@ import type { Entry } from '@mp/store'
 import {
   LOADED_TOOLS_META,
   loadedToolsOf,
+  offlineTool,
+  offlineToolError,
   type ControlSignal,
   type NestedCallOptions,
   type NestedCallResult,
@@ -1051,6 +1053,7 @@ export function createRunner(opts: RunnerOptions): Runner {
         .map((n) => tools.get(n)?.def)
         .filter((d): d is ToolDefinition => !!d && !blind(d) && tools.isAllowed(d.name, lists))
     }
+    const offline = async () => session.data.toolset.filter((n) => !tools.get(n))
     const one = async (asked: string, args: unknown, o: NestedCallOptions = {}): Promise<NestedCallResult> => {
       const n = ++seq
       const callId = `${outer.id}.${n}`
@@ -1066,7 +1069,9 @@ export function createRunner(opts: RunnerOptions): Runner {
       if (!registered) {
         const like = similarTools(asked, session.data.toolset)
         const gone = offlineTool(asked, session.data.toolset, tools.providerName)
-        refusal = gone ? offlineError(gone) : `unknown tool ${asked}${like.length ? `. Did you mean: ${like.join(', ')}?` : ''}`
+        refusal = gone
+          ? offlineToolError(gone)
+          : `unknown tool ${asked}${like.length ? `. Did you mean: ${like.join(', ')}?` : ''}`
       } else if (blind(registered.def)) refusal = "this model can't see images"
       else if (!session.data.toolset.includes(name) || !tools.isAllowed(name, lists))
         refusal = `tool ${name} is not available in this session`
@@ -1127,6 +1132,7 @@ export function createRunner(opts: RunnerOptions): Runner {
     return {
       tools: {
         available,
+        offline,
         // One at a time, so the recorded chain is in call order.
         call: (asked, args, o) => {
           const next = queue.then(() => one(asked, args, o))
@@ -1156,7 +1162,7 @@ export function createRunner(opts: RunnerOptions): Runner {
       const like = similarTools(call.name, session.data.toolset)
       const gone = offlineTool(call.name, session.data.toolset, tools.providerName)
       const error = gone
-        ? offlineError(gone)
+        ? offlineToolError(gone)
         : `unknown tool ${call.name}${like.length ? `. Did you mean: ${like.join(', ')}?` : ''}`
       return { content: { ...base, output: { error }, isError: true }, control: [] }
     }
@@ -1871,22 +1877,6 @@ export function looseToolName(asked: string, toolset: readonly string[]): string
  * Up to `max` tools of a toolset whose names look like `asked`: the same last part (`list_commits`), or
  * many words in common, best first.
  */
-/**
- * The session's tool that `asked` names (as itself or its provider name) when it isn't registered right now: an MCP
- * server that is down or needs reconnecting takes its tools away. Live, such a call was "unknown tool …, did you
- * mean" the very same tool.
- */
-export function offlineTool(asked: string, toolset: readonly string[], providerName: (n: string) => string): string | null {
-  return toolset.find((n) => n === asked || providerName(n) === asked) ?? null
-}
-
-function offlineError(name: string): string {
-  const server = /^mcp\.([^.]+)\./.exec(name)?.[1]
-  return server
-    ? `${name} isn't available right now: the MCP server ${server} isn't connected (down, or it needs reconnecting). Try again later, or carry on without it.`
-    : `${name} isn't available right now. Try again later, or carry on without it.`
-}
-
 export function similarTools(asked: string, toolset: readonly string[], max = 3): string[] {
   const parts = (n: string) =>
     n
