@@ -28,6 +28,8 @@ import {
  *
  * What applies on its own depends on the apply mode (`DREAMING_APPLY`, or the owner's override):
  *
+ * - `everything`: every finding with a concrete edit, as the model suggests, whatever its confidence, kind or
+ *   who corrected the memory; nothing is proposed (a note, which changes nothing, is left on the run);
  * - `all` (default): every finding with a concrete edit (archive into the kept memory, archive a rule, rewrite
  *   one), unless it is a low-confidence call or would change a memory a person corrected or confirmed;
  * - `safe`: a high-confidence duplicate or superseded fact, where neither memory limits behaviour and the one
@@ -362,6 +364,13 @@ export function appliesInAll(f: DreamFinding, byId: Map<string, Memory>, personH
     if (f.type === 'superseded' && changed.some((id) => byId.get(id)!.createdAt >= keep.createdAt)) return false
   }
   return true
+}
+
+/** Whether a finding applies on its own in `everything` mode: it has a concrete edit on memories of this batch. */
+export function appliesInEverything(f: DreamFinding, byId: Map<string, Memory>): boolean {
+  const changed = changedBy(f)
+  if (!changed.length || changed.some((id) => !byId.has(id))) return false
+  return f.type === 'duplicate' || f.type === 'superseded' ? byId.has(f.keep!) : true
 }
 
 /** A finding as proposal edits. */
@@ -816,9 +825,11 @@ export async function dream(
       if (ids.some((id) => touched.has(id))) continue
       for (const id of ids) touched.add(id)
       const auto =
-        o.apply === 'all'
-          ? appliesInAll(f, byId, (id) => people.get(id) ?? true)
-          : o.apply === 'safe' && (isSafe(f, byId) || isSafeRepeat(f, byId, (m) => origin.get(m.id)))
+        o.apply === 'everything'
+          ? appliesInEverything(f, byId)
+          : o.apply === 'all'
+            ? appliesInAll(f, byId, (id) => people.get(id) ?? true)
+            : o.apply === 'safe' && (isSafe(f, byId) || isSafeRepeat(f, byId, (m) => origin.get(m.id)))
       if (!auto) edits.push(...editsOf(f))
       else if (f.type === 'duplicate' || f.type === 'superseded') applied.push(...(await archiveInto(s, f, byId)))
       else applied.push(...(await applySuggestion(s, f, byId)))
@@ -841,7 +852,8 @@ export async function dream(
     reviewedAt: Object.fromEntries(Object.entries(st.reviewedAt ?? {}).filter(([id]) => current.has(id))),
   }))
   const proposalIds = [...d.proposalIds]
-  if (edits.length && !proposalIds.length) {
+  // In `everything` nothing waits for an admin: what's left (notes) stays on the run.
+  if (edits.length && !proposalIds.length && o.apply !== 'everything') {
     const n = edits.length
     const whose = owner.employee ? `${owner.name}'s memories` : 'the memories every employee shares'
     const why =

@@ -6033,6 +6033,12 @@ How:
 - **What applies on its own** is the apply mode: `DREAMING_APPLY` (default
   `all`), or an admin's override per employee (and for the shared memories) on
   its Housekeeping section.
+  - `everything`: every finding with a concrete edit applies as the model
+    suggests, with none of the guardrails below: over-broad rules, memories a
+    person corrected or confirmed, low-confidence calls and a superseded
+    finding that archives the newer memory too. Nothing waits for an admin; a
+    note (no edit) stays on the run. For a deployment whose admins approved
+    every cleanup anyway; Undo is the safety net.
   - `all`: every finding with a concrete edit applies: duplicates merged,
     superseded facts archived, a conflict archived or rewritten as the model
     suggests. An over-broad rule is always a proposal: whether a rule was a
@@ -6238,7 +6244,7 @@ one now. How they run:
   default). The shared memories' section (dreaming only) is on the Memory page
   when it is filtered to "Shared by all".
 - `GET /api/employees/:id/housekeeping`, `PATCH
-  /api/employees/:id/housekeeping` (`{ dreamingApply: all | safe | none |
+  /api/employees/:id/housekeeping` (`{ dreamingApply: everything | all | safe | none |
   null }`), `POST /api/employees/:id/housekeeping/run` (`{ type }`, 202), `GET
   /api/housekeeping/runs/:id` and `POST /api/housekeeping/runs/:id/undo`
   (`{ memoryId }`) are for admins; `:id` is `shared_memories` for the shared

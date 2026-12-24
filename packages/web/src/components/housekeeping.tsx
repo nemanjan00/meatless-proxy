@@ -64,7 +64,8 @@ function ScheduleLine({ type, s }: { type: HousekeepingType; s: HousekeepingSche
 }
 
 const APPLY: Record<DreamingApply, string> = {
-  all: 'Applies everything it finds (undo below)',
+  everything: 'Applies everything it finds (undo below)',
+  all: "Applies what it finds, except rules, people's corrections and unsure calls",
   safe: 'Applies only sure duplicates and older values',
   none: 'Proposes everything',
 }
@@ -284,7 +285,7 @@ function ApplyMode({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="default">Default: {APPLY[value.default].toLowerCase()}</SelectItem>
-          {(['all', 'safe', 'none'] as const).map((m) => (
+          {(['everything', 'all', 'safe', 'none'] as const).map((m) => (
             <SelectItem key={m} value={m}>
               {APPLY[m]}
             </SelectItem>

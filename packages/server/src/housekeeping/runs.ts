@@ -1,4 +1,5 @@
 import type * as Api from '@mp/api'
+import { DREAMING_APPLY_MODES } from '@mp/api'
 import type { Json, KindSchema } from '@mp/core'
 import type { Actor, StoredRecord } from '@mp/store'
 
@@ -62,7 +63,7 @@ export const housekeepingRunSchema: KindSchema = {
     { name: 'stats', type: 'json', required: true },
     { name: 'cursor', type: 'json' },
     { name: 'applied', type: 'json', required: true },
-    { name: 'apply', type: 'enum', values: ['all', 'safe', 'none'] },
+    { name: 'apply', type: 'enum', values: [...DREAMING_APPLY_MODES] },
     { name: 'proposalIds', type: 'json', required: true },
     { name: 'edits', type: 'json' },
     { name: 'report', type: 'json' },
@@ -134,6 +135,6 @@ export const dreamingStateSchema: KindSchema = {
     { name: 'owner', type: 'string', required: true },
     { name: 'reviewedAt', type: 'json', required: true },
     { name: 'baseline', type: 'timestamp' },
-    { name: 'apply', type: 'enum', values: ['all', 'safe', 'none'] },
+    { name: 'apply', type: 'enum', values: [...DREAMING_APPLY_MODES] },
   ],
 }

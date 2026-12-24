@@ -18,12 +18,13 @@ export const SHARED_MEMORIES_NAME = 'Shared memories'
 
 /**
  * What dreaming changes on its own (`DREAMING_APPLY`, or per employee on its Housekeeping section):
- * `all` applies every finding with a concrete edit (except memories a person corrected or confirmed, and
+ * `everything` applies every finding with a concrete edit, with no exceptions (only notes, which change nothing,
+ * are left on the run), `all` applies every finding with a concrete edit (except memories a person corrected or confirmed, and
  * low-confidence calls), `safe` only sure duplicates and superseded facts (and a scheduled task's older
  * value), `none` proposes everything.
  */
-export type DreamingApply = 'all' | 'safe' | 'none'
-export const DREAMING_APPLY_MODES: readonly DreamingApply[] = ['all', 'safe', 'none']
+export type DreamingApply = 'everything' | 'all' | 'safe' | 'none'
+export const DREAMING_APPLY_MODES: readonly DreamingApply[] = ['everything', 'all', 'safe', 'none']
 
 /**
  * Something dreaming did on its own: a memory archived as a duplicate (merged), as superseded or as an

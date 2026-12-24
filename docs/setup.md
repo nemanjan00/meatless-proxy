@@ -96,7 +96,7 @@ an employee.
 | `DREAMING_MODEL` | `TASK_NAME_MODEL`, else `ROUTER_MODEL`, else `MODEL` | the model of dreaming's review calls (and of the review summary) |
 | `DREAMING_MAX_MEMORIES` / `DREAMING_MAX_TOKENS` / `DREAMING_BATCH_SIZE` | `400` / `150000` / `40` | caps of one dreaming run, and memories per call; a capped run is continued by the next |
 | `DREAMING_SHARED_MAX_MEMORIES` / `DREAMING_SHARED_MAX_TOKENS` | the per-employee caps | caps of the shared memories' own dreaming run |
-| `DREAMING_APPLY` | `all` | what dreaming changes on its own: `all` (every finding with a concrete edit, reversibly; never a memory a person corrected or confirmed, never a low-confidence call), `safe` (sure duplicates and superseded facts, and a scheduled task's older value), `none` (everything is a proposal). Admins override it per employee on its Housekeeping section |
+| `DREAMING_APPLY` | `all` | what dreaming changes on its own: `everything` (every finding with a concrete edit, with no exceptions: over-broad rules, corrected memories and unsure calls too; nothing is proposed), `all` (every finding with a concrete edit, reversibly; never an over-broad rule, never a memory a person corrected or confirmed, never a low-confidence call), `safe` (sure duplicates and superseded facts, and a scheduled task's older value), `none` (everything is a proposal). Admins override it per employee on its Housekeeping section |
 | `REVIEW_ENABLED` / `REVIEW_CRON` | `true` / `0 4 * * 1` | the weekly housekeeping review per employee ([spec](spec.md#housekeeping)) |
 | `REVIEW_SUMMARY` | `off` | `model` adds a model-written summary to each review |
 | `REVIEW_SLOW_REPLY_MINUTES` | `15` | The review's struggle report counts a first reply after this long as slow |

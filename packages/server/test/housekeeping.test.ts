@@ -816,6 +816,47 @@ describe('dreaming: apply modes', () => {
     for (const id of [corrected.id, confirmed.id, unsure.id]) expect((await s.memory.require(id)).data.archived).toBeUndefined()
   })
 
+  it('everything: over-broad rules, corrected memories and unsure calls apply too, and nothing is proposed', async () => {
+    const { t, s, remember, dreamNow, answer } = await setup({ DREAMING_APPLY: 'everything' })
+    const admin = await t.admin()
+    const rule = await remember('Stay silent in #random', { kind: 'feedback' })
+    const corrected = await remember('Billing closes at 5')
+    await s.memory.update(corrected.id, {
+      correction: { note: 'confirmed by finance', contactId: admin.contactId, at: s.clock.iso() },
+    } as never)
+    const unsure = await remember('Billing closes at 7')
+    const keep = await remember('Billing closes at 8')
+    const noted = await remember('Billing opens at 9')
+    answer((ids) =>
+      ids.includes(corrected.id)
+        ? {
+            findings: [
+              { type: 'duplicate', keep: keep.id, drop: [corrected.id], confidence: 'high', reason: 'same' },
+              {
+                type: 'conflict',
+                ids: [unsure.id],
+                confidence: 'low',
+                reason: 'maybe',
+                suggestion: { op: 'archive', id: unsure.id },
+              },
+              { type: 'conflict', ids: [noted.id], confidence: 'high', reason: 'look at it' },
+            ],
+          }
+        : { findings: [] },
+    )
+    const run = await dreamNow()
+    expect(run.data.apply).toBe('everything')
+    expect(run.data.proposalIds).toEqual([])
+    expect(run.data.applied.map((x) => x.memoryId).sort()).toEqual([rule.id, corrected.id, unsure.id].sort())
+    for (const id of [rule.id, corrected.id, unsure.id]) expect((await s.memory.require(id)).data.archived?.by).toBe('dreaming')
+    // The note changes nothing: it stays on the run.
+    expect((await s.memory.require(noted.id)).data.archived).toBeUndefined()
+    expect(JSON.stringify(run.data.edits)).toContain(noted.id)
+    // Undo still works.
+    expect((await t.req('POST', `/api/housekeeping/runs/${run.id}/undo`, { memoryId: rule.id })).status).toBe(200)
+    expect((await s.memory.require(rule.id)).data.archived).toBeUndefined()
+  })
+
   it('none: everything is a proposal, even an exact duplicate', async () => {
     const { s, remember, dreamNow } = await setup({ DREAMING_APPLY: 'none' })
     const a = await remember('Lunch is at noon')
@@ -838,7 +879,7 @@ describe('dreaming: apply modes', () => {
     const run = await dreamNow()
     expect(run.data.applied).toEqual([])
     expect((await set(null)).body.dreamingApply).toEqual({ mode: 'all', default: 'all', override: null })
-    expect((await set('everything')).status).toBe(400)
+    expect((await set('most')).status).toBe(400)
     const member = await s.directory.contacts.create({ name: 'Ana', kind: 'person', access: 'member' })
     expect(
       (await t.req('PATCH', `/api/employees/${bo.id}/housekeeping`, { dreamingApply: 'all' }, { 'x-mp-contact': member.id }))
