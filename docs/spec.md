@@ -3955,6 +3955,9 @@ repository.
   7 days by default), or at the time the write that made it asked for
   (`fs.write { expiresIn: "2 hours" }`, a minute to 400 days; only under
   `/tmp`). A later write without `expiresIn` puts the file back on the default.
+  It is the filesystem's `/tmp`, which code.run sees as `/work/files/tmp`, not
+  code.run's own: reading a missing file under `/tmp` says so, and to save
+  there under `/work/files/`.
   The default needs no state (it is the modification time plus the TTL); a
   lifetime of its own is an `fs_expiry` record for that file and that version,
   so a file code rewrites falls back to the default. Lifetimes follow moves

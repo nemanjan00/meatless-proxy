@@ -21,6 +21,7 @@ import {
   employeePath,
   guessMime,
   isWithin,
+  SANDBOX_FILES_DIR,
 } from './paths.ts'
 import { memoryStorage, type FileStorage, type StoredStat } from './storage.ts'
 import { DEFAULT_TMP_TTL_MS, TMP_DIR, checkTtl, expiryKey, expirySchema, isTmpPath, type Expiry, type ExpiryData } from './tmp.ts'
@@ -224,6 +225,12 @@ const isBase64 = (s: string) => s.length % 4 === 0 && BASE64_CHARS.test(s)
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
 /** Content as text when it is valid UTF-8 without NUL bytes, else base64. */
+/**
+ * Why a file under `/tmp` may not be there: code.run's own `/tmp` isn't the filesystem's (that is `/work/files/tmp`
+ * in code.run). Live, a cell saved a CSV to its /tmp and publishing /tmp/… said only that it wasn't found.
+ */
+const TMP_HINT = ` (this /tmp is your filesystem's, which code.run sees as ${SANDBOX_FILES_DIR}/tmp; code.run's own /tmp isn't kept: save there to ${SANDBOX_FILES_DIR}/… instead)`
+
 export function encodeContent(bytes: Uint8Array): { content: string; encoding: Encoding } {
   if (!bytes.includes(0)) {
     try {
@@ -473,7 +480,7 @@ export function createFiles({
     const t = concrete(resolve(reader, path), 'read')
     await authorize(reader, t, 'read')
     const s = t.path === '/' ? null : await storage.stat(t.owner, t.path)
-    if (!s) throw new NotFoundError('file', `${t.prefix}${t.path}`)
+    if (!s) throw new NotFoundError('file', `${t.prefix}${t.path}${!t.prefix && isTmpPath(t.path) ? TMP_HINT : ''}`)
     if (s.type === 'dir') throw new ValidationError(`${t.prefix}${t.path} is a directory`)
     const bytes = await storage.read(t.owner, t.path)
     const expires = !t.readOnly

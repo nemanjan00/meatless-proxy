@@ -165,6 +165,12 @@ describe.each(storages)('files service on %s storage', (_name, makeStorage) => {
       await expect(fs.write(a, '/d/f.txt/g', 'x')).rejects.toThrow(ConflictError)
     })
 
+    it("a missing file under /tmp says code.run's own /tmp isn't the filesystem's", async () => {
+      await expect(fs.read(a, '/tmp/out.csv')).rejects.toThrow('code.run sees as /work/files/tmp')
+      await expect(fs.read(a, '/work/files/tmp/out.csv')).rejects.toThrow("code.run's own /tmp isn't kept")
+      await expect(fs.read(a, '/out.csv')).rejects.not.toThrow('/tmp')
+    })
+
     it('moves files and directories', async () => {
       await fs.write(a, '/d/1.txt', '1')
       await fs.write(a, '/d/e/2.txt', '2')
