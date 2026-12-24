@@ -43,7 +43,9 @@ Lower-level exports: `createLinearClient` (`request(query, variables, { mutation
   "may have been applied", so an issue is never created twice.
 - After the retries run out: `UnavailableError`. Every other failure (a GraphQL error, a 4xx, authentication) is
   `MpError('integration_request')` with `details.status` and `details.code` (Linear's `extensions.code`). The message
-  is Linear's `userPresentableMessage` when it has one. The key is never logged, and it's redacted from error texts.
+  is Linear's `userPresentableMessage` when it has one. A refused key (`AUTHENTICATION_ERROR` or HTTP 401) adds a
+  `details.hint`: retrying won't help, an admin must set Linear up again. The key is never logged, and it's redacted
+  from error texts.
 - **Pagination** follows `first`/`after` and `pageInfo { hasNextPage endCursor }` in pages of 50, up to the limit.
   Tools that page return `nextCursor`.
 

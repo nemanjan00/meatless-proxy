@@ -59,6 +59,10 @@ export interface LinearClient {
 
 const PAGE_SIZE = 50
 
+/** Linear refused the employee's key: retrying won't help. Live, a create_issue got only "You need to authenticate". */
+const AUTH_HINT =
+  "Linear refused this employee's API key (revoked, expired or removed): retrying won't help. Tell the person you're working for that an admin needs to set up Linear again in your integrations (your employee page), and carry on without it."
+
 export function createLinearClient(opts: LinearClientOptions): LinearClient {
   const url = opts.baseUrl ?? DEFAULT_LINEAR_URL
   const doFetch = opts.fetch ?? globalThis.fetch
@@ -127,9 +131,11 @@ export function createLinearClient(opts: LinearClientOptions): LinearClient {
       : `HTTP ${status}${text ? `: ${text.slice(0, 200)}` : ''}`
     const code = first?.extensions?.code ?? first?.extensions?.type
     const note = maybeApplied ? ' (the change may have been applied: check before retrying)' : ''
+    const httpStatus = first?.extensions?.http?.status ?? status
     return new MpError('integration_request', `Linear: ${redact(message)}${note}`, {
-      status: first?.extensions?.http?.status ?? status,
+      status: httpStatus,
       ...(code ? { code } : {}),
+      ...(code === 'AUTHENTICATION_ERROR' || httpStatus === 401 ? { hint: AUTH_HINT } : {}),
       ...(errors.length > 1 ? { errors: errors.slice(0, 5).map((e) => redact(e.message ?? '')) } : {}),
     })
   }

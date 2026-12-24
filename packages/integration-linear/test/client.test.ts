@@ -110,6 +110,37 @@ describe('linear GraphQL client', () => {
     expect(fake.requests).toHaveLength(1)
   })
 
+  it('a refused key says retrying will not help and an admin must set Linear up again', async () => {
+    fake.queue.push({
+      status: 400,
+      body: {
+        errors: [
+          {
+            message: 'Authentication required, not authenticated',
+            extensions: {
+              code: 'AUTHENTICATION_ERROR',
+              userPresentableMessage: 'You need to authenticate to access this operation.',
+            },
+          },
+        ],
+      },
+    })
+    const e = await client()
+      .request(VIEWER)
+      .catch((x) => x)
+    expect(e.message).toBe('Linear: You need to authenticate to access this operation.')
+    expect(e.details.hint).toContain("retrying won't help")
+    fake.queue.push({ status: 401, body: 'Unauthorized' })
+    expect(
+      (
+        await client()
+          .request(VIEWER)
+          .catch((x) => x)
+      ).details.hint,
+    ).toContain('set up Linear again')
+    expect(fake.requests).toHaveLength(2)
+  })
+
   it('maps a plain 4xx to MpError', async () => {
     fake.queue.push({ status: 403, body: 'Forbidden' })
     const e = await client()
