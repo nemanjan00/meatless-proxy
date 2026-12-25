@@ -7,6 +7,7 @@ import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import sheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
 import { createUniver, defaultTheme, LocaleType, mergeLocales } from '@univerjs/presets'
 import '@univerjs/preset-sheets-core/lib/index.css'
+import { shiftRows } from '../templates/formulas.ts'
 
 type Cell = string | number | boolean | null
 
@@ -52,11 +53,7 @@ const PRIMARY = {
   900: '#252a5c',
 }
 
-/** Formulas are stored with the first data row as row 1; in the workbook the header is row 1. */
-export const shiftRows = (formula: string, dr: number) =>
-  formula.replace(/"(?:[^"]|"")*"|(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?![\w(])/g, (m, d1, col, d2, row) =>
-    m.startsWith('"') ? m : `${d1}${col}${d2}${Math.max(1, Number(row) + dr)}`,
-  )
+export { shiftRows }
 
 const cellOf = (v: Cell): Record<string, unknown> | null => {
   if (v === null || v === '') return null

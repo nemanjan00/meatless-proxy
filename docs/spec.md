@@ -4213,7 +4213,10 @@ spreadsheet, a deck, a form, or a small interactive tool. It has two links:
   file runs no script at all. Responses carry `nosniff` and
   `Referrer-Policy: no-referrer`. Downloads (`?download=1`) are attachments,
   with anything a browser could render served as
-  `application/octet-stream`.
+  `application/octet-stream`. A sheet downloads as CSV (`<title>.csv`: the
+  header, then the rows, formulas kept with their rows moved down one for the
+  header), not as its `sheet.json`: live, the viewer's Download gave the JSON
+  to a person who wanted the CSV.
 - **In the web UI.** An **Artifacts** page (a gallery of cards: a
   picture of the page ([page thumbnails](#page-thumbnails)), or a drawn
   placeholder of its type while there is none, and a badge per type, title,

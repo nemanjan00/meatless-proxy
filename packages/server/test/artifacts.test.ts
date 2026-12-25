@@ -461,6 +461,16 @@ describe('artifacts through the API and the artifact origin (port mode)', () => 
     expect(html.res.headers.location).toMatch(/\?download=1$/)
     expect(file.headers['content-type']).toBe('application/octet-stream')
     expect(file.headers['content-disposition']).toBe('attachment; filename="index.html"')
+
+    // Downloading a sheet: a CSV of it, formulas moved down one row for the header, not its sheet.json.
+    await t.a.services.files.write(w.employee.id, '/exports/budget.csv', 'team,budget,spent,left\nDesign,"1,200",800,=B1-C1\n')
+    const sheet = await w.tool('artifacts.publish', { title: 'Q3 budget', type: 'sheet', path: '/exports/budget.csv' })
+    expect(sheet.output.kind).toBe('sheet')
+    const sheetDl = await open(ana.headers, sheet.output.id, { download: true })
+    const got = await get(sheetDl.res.headers.location!)
+    expect(got.headers['content-type']).toBe('text/csv; charset=utf-8')
+    expect(got.headers['content-disposition']).toBe('attachment; filename="Q3 budget.csv"')
+    expect(got.body).toBe('\ufeffteam,budget,spent,left\r\nDesign,"1,200",800,=B2-C2')
   })
 
   it('public links stay off unless the deployment allows them', async () => {

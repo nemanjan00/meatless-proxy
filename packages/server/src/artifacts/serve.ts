@@ -13,6 +13,8 @@ import {
   renderFilePage,
   renderTablePage,
   renderTemplatePage,
+  type Sheet,
+  sheetCsv,
   wrapHtmlPage,
 } from '@mp/artifacts'
 import { escapeHtml, jsonForScript } from '@mp/artifacts'
@@ -550,6 +552,13 @@ export function createArtifactHandler(deps: ArtifactServeDeps) {
     const staticCsp = artifactCsp({ base, cdns: [], frameAncestor, page: 'static' })
     const templateCsp = artifactCsp({ base, cdns: [], frameAncestor, page: 'template' })
     const html = (body: string) => send('text/html; charset=utf-8', body, templateCsp)
+    // A sheet downloads as CSV, not as its sheet.json (what people asked for when they said "download").
+    if (url.searchParams.get('download') === '1' && path === version.data.entry && version.data.kind === 'sheet') {
+      const csv = sheetCsv(JSON.parse(new TextDecoder().decode(bytes)) as Sheet)
+      return send('text/csv; charset=utf-8', csv, staticCsp, {
+        'content-disposition': `attachment; filename="${safeName(version.data.title).trim() || 'sheet'}.csv"`,
+      })
+    }
     if (url.searchParams.get('download') === '1')
       return send(downloadMime(file.mime), bytes, staticCsp, {
         'content-disposition': `attachment; filename="${safeName(fileName(path))}"`,

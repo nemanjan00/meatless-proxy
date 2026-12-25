@@ -20,7 +20,7 @@ export type { PreparedTemplate, RenderContext, TemplateInput, TemplateType } fro
 export { CHART_TYPES, normalizeDataSpec, type DataSpec } from './data.ts'
 export { FORM_COLLECTION, formCapabilities, normalizeForm, type FormSpec } from './form.ts'
 export { renderMarkdown } from './markdown.ts'
-export { inferColumnType, normalizeSheet, SHEET_MAX_ROWS, type Sheet, type SheetColumn } from './sheet.ts'
+export { inferColumnType, normalizeSheet, SHEET_MAX_ROWS, type Sheet, type SheetColumn, sheetCsv } from './sheet.ts'
 export { deckFrontMatter, isTitleSlide, parseSlides, type Slide } from './slides.ts'
 export { escapeHtml, formatNumber, jsonForScript, parseDelimited, parseNumber } from './text.ts'
 export { normalizeBoard, type BoardSpec } from './whiteboard.ts'

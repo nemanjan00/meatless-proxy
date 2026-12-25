@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { ValidationError } from '@mp/core'
+import { shiftRows } from './formulas.ts'
 import { byline, header, shell } from './page.ts'
 import { escapeHtml, parseDelimited, parseNumber } from './text.ts'
 import { isObj, type PreparedTemplate, type RenderContext, type TemplateInput } from './types.ts'
@@ -235,6 +236,26 @@ export function prepareSheet(input: TemplateInput): PreparedTemplate {
 }
 
 const NUMERIC = new Set(['number', 'currency', 'percent'])
+
+const csvCell = (v: SheetCell) => {
+  const s = v === null || v === undefined ? '' : String(v)
+  return /[",\r\n]/.test(s) || /^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+/**
+ * A sheet as CSV (RFC 4180, CRLF, with a BOM so Excel reads it as UTF-8): the header, then the rows, formulas kept
+ * and their rows moved down one for the header, as the sheet's own CSV button writes them. A sheet's download: live,
+ * the viewer's Download gave the sheet's sheet.json, and a person asked for a CSV said it didn't work.
+ */
+export function sheetCsv(sheet: Sheet): string {
+  const rows = sheet.rows.map((r) =>
+    sheet.columns.map((_, c) => {
+      const v = r[c]
+      return isFormula(v ?? null) ? shiftRows(v as string, 1) : (v ?? null)
+    }),
+  )
+  return `\ufeff${[sheet.columns.map((c) => c.label), ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n')}`
+}
 
 /** The sheet page: the first rows as HTML (kit.js then draws the whole grid from the data). */
 export function renderSheet(
