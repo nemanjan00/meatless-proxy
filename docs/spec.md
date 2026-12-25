@@ -5161,10 +5161,12 @@ Built-in policies, each configurable per deployment, employee or project:
 - **SQL schema hints.** A server's tool (`mcp.*`) that fails on a column or
   table that isn't there (Postgres, MySQL or SQLite wording) gets a note on
   its error: look the columns up in `information_schema.columns` (or the
-  tables in `information_schema.tables`) instead of guessing. Once per run for
-  each tool (each is its own database) and kind, and in an error from code
-  too; live, a run that guessed in four databases got the note on the first
-  only. Live, guessed column names
+  tables in `information_schema.tables`) instead of guessing. Counted per run,
+  tool (each is its own database) and kind, and in an error from code too;
+  live, a run that guessed in four databases got the note on the first only.
+  Each further miss of the same kind gets a shorter note with the count and
+  to stop guessing and run that query (live, a run got the note once and
+  guessed two more columns). Live, guessed column names
   (`updated_at`, `created_at` on tables without them) were the most common
   failed call. `sqlSchemaHints: false` turns it off.
 - **Tell the person how it ended.** A run started by a person's message

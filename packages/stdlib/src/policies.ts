@@ -279,6 +279,12 @@ export function sqlSchemaHint(error: string): string | undefined {
   return undefined
 }
 
+/** The note for the `n`th miss of the same kind on the same tool in a run (n ≥ 2): the count, and to stop guessing. */
+export function sqlSchemaRepeat(first: string, n: number): string {
+  const what = first.includes('information_schema.tables') ? 'table' : 'column'
+  return `[harness note] ${n} guessed ${what} names on this database in this run that aren't there. Stop guessing: run the information_schema query from the first note (information_schema.${what}s) now, and use only the names it returns.`
+}
+
 export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyConfig = {}): () => void {
   const offs: (() => void)[] = []
   const { sessions } = deps
@@ -622,20 +628,22 @@ export function registerPolicies(hooks: Hooks, deps: StdlibDeps, config: PolicyC
   }
 
   // SQL schema hints: a server's tool that failed on a column or table that isn't there gets a note to look the
-  // schema up, once per run, tool and kind: each tool is its own database (live, guessed column names were the most
-  // common failed call, and a run that guessed in four databases got the note on the first only).
+  // schema up, per run, tool and kind: each tool is its own database (live, guessed column names were the most
+  // common failed call, and a run that guessed in four databases got the note on the first only). Each miss after
+  // the first gets a shorter one with the count: live, a run got the note once and guessed two more columns.
   if (config.sqlSchemaHints !== false) {
-    const hinted = new Set<string>()
+    const hinted = new Map<string, number>()
     offs.push(
       hooks.onTransform(afterToolCall, async (p) => {
         if (!p.result.isError || !p.tool.name.startsWith('mcp.')) return p
         const out = p.result.output
-        const note = sqlSchemaHint(typeof out === 'string' ? out : JSON.stringify(out ?? ''))
+        let note = sqlSchemaHint(typeof out === 'string' ? out : JSON.stringify(out ?? ''))
         if (!note) return p
         const key = `${p.run.id} ${p.tool.name} ${note.slice(0, 40)}`
-        if (hinted.has(key)) return p
-        hinted.add(key)
-        if (hinted.size > 10_000) hinted.delete(hinted.values().next().value!)
+        const n = (hinted.get(key) ?? 0) + 1
+        hinted.set(key, n)
+        if (hinted.size > 10_000) hinted.delete(hinted.keys().next().value!)
+        if (n > 1) note = sqlSchemaRepeat(note, n)
         const output: Json =
           typeof out === 'string'
             ? `${out}\n\n${note}`

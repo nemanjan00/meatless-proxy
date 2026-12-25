@@ -657,18 +657,26 @@ describe('SQL schema hints', () => {
     expect(sqlSchemaHint('canceling statement due to statement timeout')).toBeUndefined()
   })
 
-  it("adds the note to a server's failed call, once per run and tool, and leaves other calls alone", async () => {
+  it("adds the note to a server's failed call, per run and tool, and leaves other calls alone", async () => {
     const t = await stack()
     registerPolicies(t.hooks, t.deps, { progressEvery: 0 })
     const err = 'Tool rows failed: column c.updated_at does not exist'
     expect((await call(t, 'mcp.shop_db.rows', err)).result.output).toMatch(
       /does not exist\n\n\[harness note\] Look the table's columns up/,
     )
-    expect((await call(t, 'mcp.shop_db.rows', err)).result.output).toBe(err)
-    expect((await call(t, 'mcp.shop_db.rows', err, true, 'run_s2')).result.output).toMatch(/harness note/)
-    // Another database in the same run has its own columns: it gets the note too, once.
-    expect((await call(t, 'mcp.stock_db.rows', err)).result.output).toMatch(/harness note/)
-    expect((await call(t, 'mcp.stock_db.rows', err)).result.output).toBe(err)
+    // Guessing on after the note: each miss says how many, and to stop.
+    expect((await call(t, 'mcp.shop_db.rows', err)).result.output).toMatch(
+      /does not exist\n\n\[harness note\] 2 guessed column names on this database in this run .* Stop guessing/,
+    )
+    expect((await call(t, 'mcp.shop_db.rows', err)).result.output).toMatch(/\[harness note\] 3 guessed column names/)
+    expect((await call(t, 'mcp.shop_db.rows', err, true, 'run_s2')).result.output).toMatch(/Look the table's columns up/)
+    // Another database in the same run has its own columns: it gets the first note too.
+    expect((await call(t, 'mcp.stock_db.rows', err)).result.output).toMatch(/Look the table's columns up/)
+    // A missing table counts on its own.
+    expect((await call(t, 'mcp.shop_db.rows', 'relation "orderz" does not exist')).result.output).toMatch(/Look the tables up/)
+    expect((await call(t, 'mcp.shop_db.rows', 'relation "ordrs" does not exist')).result.output).toMatch(
+      /2 guessed table names .*\(information_schema\.tables\)/,
+    )
     expect((await call(t, 'mcp.shop_db.rows', 'column x does not exist in the answer', false)).result.output).toBe(
       'column x does not exist in the answer',
     )
