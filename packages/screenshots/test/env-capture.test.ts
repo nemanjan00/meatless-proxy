@@ -195,6 +195,7 @@ describe('env captures', () => {
       // A silent exit is the capture failing, not the harness being down: a validation error the model reads, not
       // an unavailable one that retries the run.
       ['exit', 'validation'],
+      ['crash', 'validation'],
       ['hang', 'limit'],
     ] as const) {
       const rt = fakeRuntime()
@@ -205,7 +206,11 @@ describe('env captures', () => {
         .capture({ envId, port: 3000 })
         .catch((e) => e)
       expect(isMpError(err, code), `${outcome}: ${err}`).toBe(true)
-      if (outcome === 'exit') expect(String(err)).toMatch(/stopped without finishing .* before the first step/)
+      if (outcome === 'exit')
+        expect(String(err)).toMatch(/stopped without finishing .* before the first step: the browser may have/)
+      // Node's own words on stderr say why, instead of a guess.
+      if (outcome === 'crash')
+        expect(String(err)).toMatch(/stopped without finishing \(exit 1\) before the first step: Error: write EPIPE\. /)
       expect(rt.envs().map((e) => e.info.id)).toEqual([envId])
     }
   })

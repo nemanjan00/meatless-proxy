@@ -3162,7 +3162,10 @@ video, saved to the employee's files and posted on the merge request.
   moment (`failed-<kind>-<n>`), and the video up to then.
 - **A capture that stops without finishing** (the capture process ends
   without its result, or a browser call never answers) is a tool error that
-  says after which step and the last thing the capture logged, never an
+  says after which step, why it ended (the error the capture process died of,
+  such as the browser's pipe breaking when it crashed, and only when it said
+  nothing a guess that the browser crashed or ran out of memory) and the last
+  thing the page logged, never an
   outage: as one, it retried the whole run and came back as "the harness
   restarted during this call", three times in a row.
 - **Saved in the employee's files** under `/captures/<date>-<name>/`

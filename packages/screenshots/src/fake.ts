@@ -136,7 +136,7 @@ export interface PlayCaptureOptions {
    * How it ends: every step passes (`ok`, default), step `failAt` fails (with its screenshot), an error line
    * (`error`), never (`hang`), or the process exits without a word (`exit`).
    */
-  outcome?: 'ok' | 'error' | 'hang' | 'exit'
+  outcome?: 'ok' | 'error' | 'hang' | 'exit' | 'crash'
   /** The step (0: opening the page) that fails. */
   failAt?: number
   /** The video's size in bytes (default: tiny). */
@@ -194,6 +194,13 @@ export function playEnvCaptures(rt: FakeRuntime, opts: PlayCaptureOptions | (() 
         const outcome = o.outcome ?? 'ok'
         if (outcome === 'hang') return
         if (outcome === 'exit') return host.exit(137)
+        if (outcome === 'crash') {
+          // Node dying of an uncaught error: its stack on stderr, exit 1, nothing on stdout.
+          host.stderr(
+            "node:events:497\n      throw er; // Unhandled 'error' event\n      ^\n\nError: write EPIPE\n    at afterWriteDispatched (node:internal/stream_base_commons:161:15)\n",
+          )
+          return host.exit(1)
+        }
         if (outcome === 'error') {
           send({ type: 'error', message: 'chromium crashed' })
           return host.exit(1)

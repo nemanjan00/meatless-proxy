@@ -110,6 +110,9 @@ function launch(o) {
   child.on('exit', (code) => fail(`chromium exited (${code})`))
   const toChrome = child.stdio[3]
   const fromChrome = child.stdio[4]
+  // A write to a browser that died is EPIPE: unhandled, it killed node with exit 1 before the exit above said why.
+  toChrome.on('error', (e) => fail(`the browser stopped answering (${e.code ?? e.message}): it crashed or ran out of memory`))
+  fromChrome.on('error', (e) => fail(`the browser stopped answering (${e.code ?? e.message}): it crashed or ran out of memory`))
   let nextId = 1
   const pending = new Map()
   const listeners = []
@@ -535,6 +538,9 @@ async function capture(o) {
 // Node ends with exit code 0 when nothing is left to wait for, even though a browser call is still pending: the
 // harness then saw the process end without a word. Say why instead.
 let finished = false
+// Anything else that escapes: the harness hears what it was, not only exit 1.
+process.on('uncaughtException', (e) => fail(e?.stack?.split('\n').slice(0, 2).join(' ') ?? e))
+process.on('unhandledRejection', (e) => fail(e?.message ?? e))
 process.on('beforeExit', () => {
   if (!finished) fail('the capture stopped waiting: a browser call never answered (the page or the browser hung)')
 })

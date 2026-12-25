@@ -17,6 +17,20 @@ import { LimitError, UnavailableError, ValidationError, errorMessage, silentLogg
 
 /** Where the script lives in the image (docker/screenshot). */
 export const CAPTURE_SCRIPT = '/usr/local/lib/mp-shot/mp-capture.mjs'
+
+/**
+ * The reason in what node wrote to stderr when it died: the error line of an uncaught error (`Error: write EPIPE`),
+ * else the last line. Live, a capture ended with exit 1 twice and the model was told only that the browser "may have"
+ * run out of memory.
+ */
+export function stderrReason(stderr: string): string {
+  const lines = stderr
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const error = lines.find((l) => /^\w*Error\b/.test(l))
+  return (error ?? lines.at(-1) ?? '').slice(0, 300)
+}
 /** The label every capture container carries, so ones left by a crash can be found and removed. */
 export const CAPTURE_LABEL = 'mp.capture'
 /** The host the environment's main container has on its own network. */
@@ -485,10 +499,15 @@ export function createEnvCapturer(deps: EnvCapturerDeps): EnvCapturer {
       }
     }
 
+    // What node said when it died: an uncaught error's stack, or the reason it gave.
+    let stderr = ''
     let proc: Process | null = null
     proc = await runtime.spawn!(envId, ['node', CAPTURE_SCRIPT], {
       onOutput: ({ stream, text }) => {
-        if (stream !== 'stdout') return
+        if (stream !== 'stdout') {
+          stderr = (stderr + text).slice(-2000)
+          return
+        }
         buffered += text
         // A line is at most a chunk (192 KB, as base64) and its framing; anything longer is not the script talking.
         if (buffered.length > 1024 * 1024) {
@@ -508,10 +527,12 @@ export function createEnvCapturer(deps: EnvCapturerDeps): EnvCapturer {
     void proc.exited.then(({ exitCode }) =>
       setTimeout(() => {
         const ran = stepResults.length ? `after step ${stepResults.length} of ${job.steps.length}` : 'before the first step'
-        const last = notes.length ? `; its last log: ${notes[notes.length - 1]}` : ''
+        const last = notes.length ? `; the page's last log: ${notes[notes.length - 1]}` : ''
+        const said = stderrReason(stderr)
+        const why = said ? `: ${said}` : ': the browser may have crashed or run out of memory'
         finish(
           new ValidationError(
-            `the capture stopped without finishing (exit ${exitCode ?? 'killed'}) ${ran}: the browser may have crashed or run out of memory${last}. Try fewer or shorter steps, or record with Playwright in the environment.`,
+            `the capture stopped without finishing (exit ${exitCode ?? 'killed'}) ${ran}${why}${last}. Try fewer or shorter steps, or record with Playwright in the environment.`,
           ),
         )
       }, 200),
