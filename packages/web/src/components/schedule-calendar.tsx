@@ -357,7 +357,8 @@ export function ScheduleCalendar({
   const byDay = useMemo(() => entriesByDay(data.data, tasks), [data.data, tasks])
   const shown = new Set(tasks.map((t) => t.id))
   const truncated = (data.data?.items ?? []).filter((x) => x.truncated && shown.has(x.taskId))
-  const todayShown = range.days.some((d) => isToday(d, now))
+  // By the period, not the days on screen: January's grid may start in December's last week, with today in it.
+  const todayShown = rangeTitle(mode, anchor) === rangeTitle(mode, new Date(now))
 
   return (
     <div className="flex min-h-full flex-col">
