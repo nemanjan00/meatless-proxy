@@ -16,7 +16,7 @@ jobs:
     name: Lint, types, architecture, secrets
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -90,7 +90,7 @@ jobs:
       MONGO_TEST_URL: mongodb://root:test@127.0.0.1:27017/?authSource=admin
       ELASTIC_TEST_URL: http://elastic:example-pass@127.0.0.1:9200
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version-file: .tool-versions
@@ -102,7 +102,7 @@ jobs:
     name: Docker image builds
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build the app image
         run: |
           if [ -f Dockerfile ]; then docker build -t meatless-proxy:ci .; else echo "no Dockerfile yet"; fi
