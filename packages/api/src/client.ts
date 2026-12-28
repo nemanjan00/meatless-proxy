@@ -56,6 +56,7 @@ import type {
   UsageGroupBy,
   UsageSeries,
 } from './resources.ts'
+import type { DatabaseChecked, DatabaseCreate, DatabaseInfo, DatabasePatch } from './databases.ts'
 import type { McpOAuthStart, McpServerCreate, McpServerInfo, McpServerPatch, McpServerTool } from './mcp-servers.ts'
 import type { WebhookCreate, WebhookInfo, WebhookPatch, WebhookWithSecret } from './webhooks.ts'
 import { ATTACHMENT_ROUTES, type AttachmentsApi, attachmentsMethods } from './attachments.ts'
@@ -171,6 +172,11 @@ export const ROUTES = {
   updateWebhook: ['PATCH', '/api/webhooks/:id'],
   deleteWebhook: ['DELETE', '/api/webhooks/:id'],
   rotateWebhook: ['POST', '/api/webhooks/:id/rotate'],
+  listDatabases: ['GET', '/api/databases'],
+  createDatabase: ['POST', '/api/databases'],
+  updateDatabase: ['PATCH', '/api/databases/:id'],
+  deleteDatabase: ['DELETE', '/api/databases/:id'],
+  checkDatabase: ['POST', '/api/databases/:id/check'],
   listMcpServers: ['GET', '/api/mcp-servers'],
   createMcpServer: ['POST', '/api/mcp-servers'],
   updateMcpServer: ['PATCH', '/api/mcp-servers/:id'],
@@ -609,6 +615,19 @@ export interface ApiClient
   /** `POST /api/webhooks/:id/rotate` → a new secret, this once; the old one stops working. */
   rotateWebhook(id: string): Promise<WebhookWithSecret>
 
+  // ── Databases employees read (admins) ────────────────────────────────────
+
+  /** `GET /api/databases?employeeId=` → the employee's databases, without their connection URLs. */
+  databases(employeeId: string): Promise<DatabaseInfo[]>
+  /** `POST /api/databases` → the new database. It is connected to first: a URL that fails, or a login that may write, is a 422. */
+  createDatabase(body: DatabaseCreate): Promise<DatabaseChecked>
+  /** `PATCH /api/databases/:id` → the database; a new URL is tried first, like a new database's. */
+  updateDatabase(id: string, patch: DatabasePatch): Promise<DatabaseChecked>
+  /** `DELETE /api/databases/:id` → 204. Its URL is deleted too; queries saved on it stay. */
+  deleteDatabase(id: string): Promise<void>
+  /** `POST /api/databases/:id/check` → connects again and says how it went. */
+  checkDatabase(id: string): Promise<{ ok: boolean; error?: string; warnings: string[] }>
+
   // ── MCP servers (admins) ─────────────────────────────────────────────────
 
   /**
@@ -815,6 +834,11 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     updateWebhook: (id, patch) => call('updateWebhook', { id }, undefined, patch),
     deleteWebhook: (id) => call('deleteWebhook', { id }),
     rotateWebhook: (id) => call('rotateWebhook', { id }, undefined, {}),
+    databases: (employeeId) => call('listDatabases', undefined, { employeeId }),
+    createDatabase: (body) => call('createDatabase', undefined, undefined, body),
+    updateDatabase: (id, patch) => call('updateDatabase', { id }, undefined, patch),
+    deleteDatabase: (id) => call('deleteDatabase', { id }),
+    checkDatabase: (id) => call('checkDatabase', { id }, undefined, {}),
     mcpServers: (q = {}) => call('listMcpServers', undefined, { ...q }),
     createMcpServer: (body) => call('createMcpServer', undefined, undefined, body),
     updateMcpServer: (id, patch) => call('updateMcpServer', { id }, undefined, patch),

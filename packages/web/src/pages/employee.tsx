@@ -6,6 +6,7 @@ import { NavLink, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { CopyButton } from '@/components/copy.tsx'
 import { ErrorState, LoadingRows } from '@/components/empty.tsx'
+import { Databases } from '@/components/databases.tsx'
 import { EmployeeProjects } from '@/components/employee-projects.tsx'
 import { EmployeeIntegrationsSection } from '@/components/integration-setup.tsx'
 import { HousekeepingSection } from '@/components/housekeeping.tsx'
@@ -290,6 +291,8 @@ export function EmployeePage() {
               initial={params.get('setup')}
             />
           </div>
+          {/* The databases it reads (admins; nothing for others). */}
+          <Databases employeeId={e.id} />
           {/* Its own MCP servers (admins; the component renders nothing for others). */}
           <McpServers employeeId={e.id} />
           {/* Its own webhooks (admins; nothing for others). */}

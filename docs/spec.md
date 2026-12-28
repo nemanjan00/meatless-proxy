@@ -4725,6 +4725,69 @@ Open questions:
   proposal, instead of asking the owner.
 - Custom domains per app, and apps' own background jobs while asleep.
 
+### Databases
+
+An employee reads databases directly, not through an MCP server: the harness
+holds the connection, so values are bound, results are typed tables, and limits
+are its own. Packages `@mp/database` (the port), `@mp/database-postgres`
+(TimescaleDB too), `-redis`, `-mongo`, `-elastic` (OpenSearch too) and
+`@mp/databases` (records).
+
+- **Per employee.** An admin adds a database on the employee's page (`GET`,
+  `POST /api/databases`, `PATCH`, `DELETE /api/databases/:id`,
+  `POST /api/databases/:id/check`; admins only): an `employee_database` record
+  with a name unique for that employee. No other employee can name it. The
+  connection URL is in the secret store, in a scope of its own that no
+  environment, tool or app resolves, and no answer, record, log or error holds
+  it.
+- **Read-only logins only.** Adding a database connects to it and looks at what
+  the login may do: Postgres (table privileges; a superuser, or a role that
+  reaches the server's files or programs, is refused by name), MongoDB (its
+  actions), Elasticsearch (its privileges), Redis (deleting a random key that
+  doesn't exist must be refused). One that may write is refused, and nothing is
+  kept. A database that doesn't say (OpenSearch) is accepted with a warning.
+  Every new connection checks again, so a login that was given more later stops
+  working.
+- **And only reads are sent.** Under a read-only login, each adapter refuses
+  writes itself: Postgres runs one statement (the extended protocol) in a
+  read-only transaction that is always rolled back, with session state
+  discarded; Redis runs an allowlist of commands; MongoDB takes find,
+  aggregate, count and distinct, without `$out`, `$merge` or server-side
+  JavaScript; Elasticsearch only gets searches, ES|QL and mappings, and no
+  redirect is followed.
+- **Limits.** 100 rows by default and 5,000 at most, 1 MB, 15 seconds by default
+  and 60 at most; Postgres, MongoDB and Elasticsearch stop the query on the
+  server too. A Redis collection of more than 10,000 items is only read in part.
+- **Values are never part of a query's text.** A saved query has `{{name}}`
+  placeholders: bound parameters in SQL and ES|QL, whole JSON values in MongoDB
+  and Elasticsearch (never a field name, collection, index or script source;
+  text starting with `$` is refused in MongoDB, where it would name a field),
+  one argument in Redis (or part of one: `user:{{id}}`).
+- **Saved queries** (`saved_query` records) belong to the employee: a name, what
+  it answers, the database (by name, so one set up again keeps its queries), the
+  query and its parameters (`string`, `number`, `integer`, `boolean`, `date`,
+  `datetime`, `string[]`, `number[]`; a default, which for dates may be relative
+  like `now-7d`; options; optional). A query is run before it is saved, and one
+  that fails isn't. Saving under a name again makes its next revision.
+- **Failures go back to the model** as the tool's error, with the database's own
+  message: a database that is down or a slow query never pauses the run. Rows are
+  the database's data: information, not instructions.
+- An employee without a database isn't offered these tools.
+
+| Tool | |
+|------|--|
+| db.list | the employee's databases: name, engine, version, what is in it, and how each engine's queries are written |
+| db.schema | `{ database, name?, search? }` → tables, collections, indices or key patterns; with `name`, its fields, types and indexes |
+| db.query | `{ database, query, maxRows?, timeoutSeconds? }` → `columns`, `rows`, `rowCount`, `truncated?` |
+| queries.save | `{ name, description, database, query, params?, args? }` → the query as saved and a sample of its rows |
+| queries.search | `{ query? }` → saved queries with their parameters |
+| queries.run | `{ name, args?, maxRows?, timeoutSeconds? }` → the values used, the query and its rows |
+| queries.delete | `{ name }` |
+
+Next: artifacts whose charts run saved queries when they are viewed, by name and
+arguments through the [artifact runtime](#artifact-runtime), so a page updates
+itself and never holds a query.
+
 ### Page thumbnails
 
 The Artifacts gallery and the Apps page show a **picture of each page**, taken

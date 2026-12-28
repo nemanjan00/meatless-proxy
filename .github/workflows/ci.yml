@@ -33,7 +33,7 @@ jobs:
         run: npm run build -w @mp/web
 
   test:
-    name: Tests (with Postgres and Redis)
+    name: Tests (with real databases)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -57,9 +57,38 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      mongo:
+        image: mongo:7
+        env:
+          MONGO_INITDB_ROOT_USERNAME: root
+          MONGO_INITDB_ROOT_PASSWORD: test
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+      elastic:
+        image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+        env:
+          discovery.type: single-node
+          ELASTIC_PASSWORD: example-pass
+          xpack.security.http.ssl.enabled: 'false'
+          ES_JAVA_OPTS: -Xms512m -Xmx512m
+        ports:
+          - 9200:9200
+        options: >-
+          --health-cmd "curl -sf -u elastic:example-pass http://127.0.0.1:9200"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 40
     env:
       DATABASE_URL: postgres://postgres@127.0.0.1:5432/meatless_proxy
       REDIS_URL: redis://127.0.0.1:6379
+      # The databases employees read (packages/database-*).
+      MONGO_TEST_URL: mongodb://root:test@127.0.0.1:27017/?authSource=admin
+      ELASTIC_TEST_URL: http://elastic:example-pass@127.0.0.1:9200
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -5,6 +5,7 @@ import { registerArtifactTools } from './tools/artifacts.ts'
 import { registerChatTools } from './tools/chat.ts'
 import { registerChecklistTools } from './tools/checklist.ts'
 import { registerCodeTools } from './tools/code.ts'
+import { registerDatabaseTools } from './tools/databases.ts'
 import { registerDirectoryTools } from './tools/directory.ts'
 import { registerEnvTools } from './tools/env.ts'
 import { registerWebhookTools } from './tools/webhooks.ts'
@@ -47,6 +48,7 @@ export function registerStdlib(registry: ToolRegistry, deps: StdlibDeps): string
   registerSkillSourceTools(kit)
   if (deps.artifacts) registerArtifactTools(kit, deps.artifacts)
   if (deps.apps) registerAppTools(kit, deps.apps)
+  if (deps.databases) registerDatabaseTools(kit, deps.databases)
   if (deps.config.toolsOnDemand !== false) registerToolTools(kit)
   if (deps.localProjects) registerProjectTools(kit, deps.localProjects)
   if (deps.git) registerGitTools(kit, deps.git, deps.worktreeFs ?? nodeWorktreeFs())

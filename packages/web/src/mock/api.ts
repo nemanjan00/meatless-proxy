@@ -52,6 +52,7 @@ import {
 import { type MockDb, mockId } from './data.ts'
 import { createMockSetupApi } from './setup.ts'
 import { createMockAssistantApi } from './assistant.ts'
+import { createMockDatabasesApi } from './databases.ts'
 import { createMockMcpApi } from './mcp.ts'
 import { createMockWebhooksApi } from './webhooks.ts'
 import { createMockAttachmentsApi } from './attachments.ts'
@@ -1392,6 +1393,8 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
 
     // MCP servers, global and per employee (./mcp.ts).
     ...createMockMcpApi({ db, iso, delay }),
+    // The databases an employee reads (./databases.ts).
+    ...createMockDatabasesApi({ iso, delay }),
 
     // Employees' own webhooks (./webhooks.ts).
     ...createMockWebhooksApi({ db, iso, delay }),

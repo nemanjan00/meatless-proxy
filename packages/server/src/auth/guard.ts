@@ -242,6 +242,9 @@ export const GUARD_RULES: GuardRule[] = [
   // Employees' own webhooks (src/webhooks): their secrets and rules are for admins.
   { method: '*', path: '/api/webhooks', need: 'admin' },
   { method: '*', path: '/api/webhooks/*', need: 'admin' },
+  // Employees' databases (src/http/databases.ts), reading included: where they are, and what they hold.
+  { method: '*', path: '/api/databases', need: 'admin' },
+  { method: '*', path: '/api/databases/*', need: 'admin' },
   { method: '*', path: '/api/mcp-servers', need: 'admin' },
   { method: '*', path: '/api/mcp-servers/*', need: 'admin' },
   // The MCP OAuth callback checks the sign-in itself: its state is bound to the admin who started it.

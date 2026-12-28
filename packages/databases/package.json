@@ -1,0 +1,17 @@
+{
+  "name": "@mp/databases",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Databases an employee may read, set up by admins, and the queries it saves on them.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mp/core": "0.0.0",
+    "@mp/database": "0.0.0",
+    "@mp/records": "0.0.0",
+    "@mp/secrets": "0.0.0",
+    "@mp/store": "0.0.0"
+  }
+}

@@ -42,6 +42,7 @@ import {
   usageFilter,
 } from './views.ts'
 import type { NowTracker } from '../live.ts'
+import { DATABASE_RECORD_KINDS } from '@mp/databases'
 import { projectByRepository } from '../projects/index.ts'
 import { canSeeMemoryRecord } from '../knowledge/memory-access.ts'
 import { assertLocalReposUnchanged, assertMayGrantRole } from '../local-projects/access.ts'
@@ -78,6 +79,8 @@ HIDDEN_KINDS.add('preview_share')
 // Artifacts have their own API (src/artifacts): who may see one is decided per viewer.
 for (const k of ARTIFACT_RECORD_KINDS) HIDDEN_KINDS.add(k)
 for (const k of APP_RECORD_KINDS) HIDDEN_KINDS.add(k)
+// Databases and saved queries (src/http/databases.ts): where a company's data is, for admins.
+for (const k of DATABASE_RECORD_KINDS) HIDDEN_KINDS.add(k)
 // The dashboard assistant's prepared changes are the person's own (src/assistant).
 HIDDEN_KINDS.add('assistant_change')
 // A person's push subscriptions hold their browser's push keys (src/push): theirs alone, through /api/me/push-subscriptions.

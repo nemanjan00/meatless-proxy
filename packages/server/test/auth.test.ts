@@ -107,6 +107,7 @@ describe('nobody is trusted on their word', () => {
           'allShares',
           // The first-run checklist (src/setup-checklist.ts): what is set up, for the admins who set it up.
           'setupChecklist',
+          'listDatabases',
         ].includes(name)
       )
         expect(['guest', 'viewer', 'public'], name).toContain(need)

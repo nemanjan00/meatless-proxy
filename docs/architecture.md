@@ -45,11 +45,11 @@ touching the rest.
                     │
  L4  engine       router · runner
                     │
- L3  domain       records · directory · memory · skills · files · events · sessions · checklists · chat · tools · usage · sandbox · artifacts · apps · screenshots
+ L3  domain       records · directory · memory · skills · files · events · sessions · checklists · chat · tools · usage · sandbox · artifacts · apps · screenshots · databases
                     │
- L2  adapters     store-postgres · queue-bullmq · model-openai · mcp-sdk · containers-docker · git-cli · secrets-store
+ L2  adapters     store-postgres · queue-bullmq · model-openai · mcp-sdk · containers-docker · git-cli · secrets-store · database-*
                     │   (only the server may depend on adapters, and the evals, for the real model)
- L1  ports        store · queue · model · mcp · containers · git · secrets · api
+ L1  ports        store · queue · model · mcp · containers · git · secrets · database · api
                     │
  L0  foundation   core: ids, errors, clock, logger, event bus, hooks, schema
 ```
@@ -64,6 +64,7 @@ touching the rest.
 | L1 | `@mp/containers` | `ContainerRuntime` (environments, exec, interactive processes, file copies, logs, persistent volumes, helpers that join an environment's network) + fake + contract tests |
 | L1 | `@mp/git` | `GitCache` (mirrors, fetch, worktrees, push) + protected-branch guard + fake; `LocalRepos` (the harness's own bare repositories: branches, compare, merge, browse, push to a remote) |
 | L1 | `@mp/secrets` | `SecretStore`, injection and redaction helpers + in-memory implementation |
+| L1 | `@mp/database` | `DatabaseAdapter` (one read-only database: its structure, one query, a check of its login), `{{name}}` placeholders, results as tables + fake + contract tests |
 | L1 | `@mp/api` | HTTP and WebSocket contract types shared by server and web |
 | L2 | `@mp/store-postgres` | Postgres adapter for `@mp/store`, with SQL migrations |
 | L2 | `@mp/queue-bullmq` | BullMQ adapter for `@mp/queue` |
@@ -72,6 +73,7 @@ touching the rest.
 | L2 | `@mp/containers-docker` | Docker adapter (dockerode) for `@mp/containers`, including the allowlisting egress proxy sidecar |
 | L2 | `@mp/git-cli` | git CLI adapter for `@mp/git` (`GitCache` and `LocalRepos`) |
 | L2 | `@mp/secrets-store` | encrypted secrets stored through `@mp/store` |
+| L2 | `@mp/database-postgres`, `-redis`, `-mongo`, `-elastic` | adapters for `@mp/database`: Postgres and TimescaleDB, Redis and Valkey, MongoDB, Elasticsearch and OpenSearch |
 | L2 | `@mp/integration-slack`, `-telegram`, `-gitlab`, `-github`, `-linear` | the first-party integrations, each an `Integration` from `@mp/mcp`: an MCP server with the system's tools, its webhooks verified and mapped to events, and user lookup. Only the server builds them (`src/integrations/specs.ts`); what chat integrations share (the 👀, answering where asked, following a conversation) is one policy over a `ChatPolicy` per chat (`src/integrations/chat.ts`) |
 | L3 | `@mp/records` | generic extendable records: kinds, schemas, validation, links with roles, docs with id links, backlinks, revisions |
 | L3 | `@mp/directory` | contacts, employees (identity, personality, scope, tool lists), projects, procedures |
@@ -88,6 +90,7 @@ touching the rest.
 | L3 | `@mp/artifacts` | shareable artifacts: records and immutable versions (bytes on the files volume under `artifacts/`), sharing and its history, access checks, public links, and the pages it renders for Markdown, CSV and other files |
 | L3 | `@mp/apps` | apps: standalone server apps with an owner, maintainers and a project; releases (snapshots of a commit or of files on the files volume under `apps/`), a container each while they run (the start supervisor, a persistent volume at `/data`, secrets at start), wake with one start across instances, idle sleep, the running cap, read-only SQL and backups through a helper container |
 | L3 | `@mp/screenshots` | screenshots of pages in a short-lived headless Chromium container with no network (every request relayed through the harness), a debounced capture queue, and the thumbnails of artifacts and apps (`thumbnail` records, bytes on the files volume under `thumbnails/`); `env.capture`'s recordings of an environment's app (screenshots and a WebM video, from a container on that environment's network only) |
+| L3 | `@mp/databases` | the databases an employee may read (records, with the URL in the secret store), and the queries it saves on them, with typed parameters |
 | L4 | `@mp/router` | events → deliveries → runs or inbox items, deterministically |
 | L4 | `@mp/runner` | executes a run: context assembly, model calls, tool calls, journal, outbox, secrets, redaction, suspend and wake, commit |
 | L5 | `@mp/stdlib` | the model's standard library of tools, the employee prompt, and the policy hooks (checklist gate, docs maintenance, commit on stop, budgets, AI-to-AI streak) |

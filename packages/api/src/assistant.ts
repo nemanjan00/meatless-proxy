@@ -275,6 +275,7 @@ export const APP_PAGES: AppPage[] = [
       { id: 'employee-profile', label: 'Profile' },
       { id: 'employee-projects', label: 'Projects' },
       { id: 'employee-ssh-key', label: 'SSH key' },
+      { id: 'employee-databases', label: 'Databases' },
       { id: 'employee-integrations', label: 'Integrations' },
       { id: 'employee-housekeeping', label: 'Housekeeping' },
     ],

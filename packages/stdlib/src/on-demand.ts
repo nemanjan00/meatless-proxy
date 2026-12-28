@@ -163,6 +163,12 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
     list: 'fs.move/delete, code.reset, git.log/sync',
   },
   {
+    name: 'databases',
+    about: "reading your databases directly (SQL, Redis, MongoDB, Elasticsearch) and the queries you've saved on them",
+    tools: ['db.*', 'queries.*'],
+    list: 'db.list/schema/query, queries.search/run/save/delete',
+  },
+  {
     name: 'artifacts',
     about:
       "your published artifacts: listing them, reading one back to change it, their data (form answers, a tracker's rows), answering their questions, the page guide",

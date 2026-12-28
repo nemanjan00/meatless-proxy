@@ -3,6 +3,8 @@ import { createChat, createChatAttachments, createImageDescriber, type ImageDesc
 import { createChecklists } from '@mp/checklists'
 import { fakeRuntime } from '@mp/containers'
 import { createEnvCapturer } from '@mp/screenshots'
+import { fakeDatabaseAdapter } from '@mp/database'
+import { createDatabases } from '@mp/databases'
 import { createDirectory } from '@mp/directory'
 import { createEvents } from '@mp/events'
 import { createApps } from '@mp/apps'
@@ -15,6 +17,7 @@ import { createDocs, createRecords } from '@mp/records'
 import { createSandbox, fakeSandboxRuntime } from '@mp/sandbox'
 import { createSessions } from '@mp/sessions'
 import { createSkillTree, createSkills, memorySkillBlobs } from '@mp/skills'
+import { memorySecretStore } from '@mp/secrets'
 import { memoryStore } from '@mp/store'
 import { createToolRegistry, type ToolContext } from '@mp/tools'
 import { createUsage, type LimitDefaults } from '@mp/usage'
@@ -247,6 +250,23 @@ export async function stack(opts: StackOptions = {}) {
     list: async (sessionId) => shareList.filter((s) => s.sessionId === sessionId) as never,
     publicAllowed: () => opts.publicShares === true,
   }
+  const databaseAdapter = fakeDatabaseAdapter({
+    tables: {
+      orders: [
+        { id: 1, status: 'paid' },
+        { id: 2, status: 'open' },
+      ],
+    },
+  })
+  const databases = createDatabases({
+    records,
+    secrets: memorySecretStore({ clock }),
+    adapters: [databaseAdapter],
+    clock,
+    logger,
+    bus,
+  })
+
   const deps: StdlibDeps = {
     ...(opts.previewShares === false ? {} : { previewShares }),
     ...(opts.previewDomain
@@ -278,6 +298,7 @@ export async function stack(opts: StackOptions = {}) {
     attachments,
     artifacts,
     apps,
+    databases,
     vision: { enabled: opts.vision ?? true },
     ...(describer ? { describer } : {}),
     ...(opts.git === false ? {} : { git }),

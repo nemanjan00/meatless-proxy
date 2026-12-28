@@ -8,6 +8,7 @@ import type { Clock, EventBus, Json, Logger } from '@mp/core'
 import type { Checklists } from '@mp/checklists'
 import type { Chat, ChatAttachments, ImageDescriber } from '@mp/chat'
 import type { ContainerRuntime } from '@mp/containers'
+import type { Databases } from '@mp/databases'
 import type { Directory, EmployeeNetwork } from '@mp/directory'
 import type { Events, ScheduledTasks } from '@mp/events'
 import type { FilesService } from '@mp/files'
@@ -115,6 +116,8 @@ export interface StdlibDeps {
   artifacts?: Artifacts
   /** Apps (`apps.*`): server apps at a stable address that sleep when idle. Optional: without it those tools aren't registered. */
   apps?: Apps
+  /** Databases employees read (`db.*`) and their saved queries (`queries.*`). Optional: without it those tools aren't registered. */
+  databases?: Databases
   /**
    * Channel memberships for the artifact access check, so artifacts.get also reads what others shared where the
    * employee is (a channel it's in, its contact, the company), as people see it. Without it: only its own.

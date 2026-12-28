@@ -1,0 +1,14 @@
+{
+  "name": "@mp/database",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Database port: read-only connections to a company's databases, their structure and queries. Includes a fake and a contract suite.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contract": "./src/contract.ts"
+  },
+  "dependencies": {
+    "@mp/core": "0.0.0"
+  }
+}

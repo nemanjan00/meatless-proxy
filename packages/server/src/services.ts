@@ -119,6 +119,12 @@ import type { OAuthRoutesOptions } from './oauth/index.ts'
 import { selfContainer } from './previews/self.ts'
 import { previewsOff, publicPreviewOrigin, publicPreviewUrl } from './previews/origins.ts'
 import { PreviewShares } from './previews/shares.ts'
+import type { DatabaseAdapter } from '@mp/database'
+import { elasticDatabase } from '@mp/database-elastic'
+import { mongoDatabase } from '@mp/database-mongo'
+import { postgresDatabase } from '@mp/database-postgres'
+import { redisDatabase } from '@mp/database-redis'
+import { createDatabases, type Databases } from '@mp/databases'
 import { McpServers } from './mcp-servers/index.ts'
 import { privateEvents, privateSessions, watchDmLinks } from './private-work.ts'
 import { scheduledTaskRecipients } from './schedules/recipients.ts'
@@ -175,6 +181,8 @@ export interface AppOverrides {
   containers?: ContainerRuntime
   /** Where employee files live. Default: `directoryStorage` on FILES_DIR. */
   fileStorage?: FileStorage
+  /** What employees' databases are read with. Default: Postgres, Redis, MongoDB and Elasticsearch. */
+  databaseAdapters?: DatabaseAdapter[]
   secrets?: SecretStore
   clock?: Clock
   logger?: Logger
@@ -277,6 +285,8 @@ export interface Services {
   mcpTools: string[]
   /** MCP servers added at runtime (src/mcp-servers), null when the hub can't add servers. */
   mcpServers: McpServers | null
+  /** The databases employees read, set up by admins, and their saved queries. */
+  databases: Databases
   /** Employees' own incoming webhooks (src/webhooks). */
   webhooks: Webhooks
   /** The first-party integrations (Slack, Linear, GitLab, GitHub, Telegram), null when none is enabled. */
@@ -699,6 +709,14 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     return typeof def === 'string' ? def : null
   }
 
+  const databases = createDatabases({
+    records,
+    secrets,
+    adapters: o.databaseAdapters ?? [postgresDatabase(), redisDatabase(), mongoDatabase(), elasticDatabase()],
+    clock,
+    logger,
+    bus,
+  })
   const baseToolLists = async (employeeId: string): Promise<ToolLists> => {
     const e = await employee(employeeId)
     return { allow: e?.data.toolAllow ?? [], deny: e?.data.toolDeny ?? [] }
@@ -729,6 +747,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       const m = integrationPattern.exec(p)
       return !m || !configServerNames.has(m[1]!)
     })
+    // Without a database, the tools that read one only cost context.
+    if (!(await databases.list(employeeId)).length) hidden.push('db.*', 'queries.*')
     return hidden.length ? { ...lists, deny: [...lists.deny, ...hidden] } : lists
   }
 
@@ -1086,6 +1106,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     schedules: null,
     mcpTools: [],
     mcpServers: null,
+    databases,
     webhooks,
     integrations: null,
     feedback,
@@ -1102,6 +1123,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       await sandbox?.close().catch((e) => logger.warn('sandbox close failed', { err: errorMessage(e) }))
       await services.integrations?.close().catch((e) => logger.warn('integrations close failed', { err: errorMessage(e) }))
       await mcpServers?.close().catch((e) => logger.warn('mcp servers close failed', { err: errorMessage(e) }))
+      await databases.close().catch((e) => logger.warn('databases close failed', { err: errorMessage(e) }))
       await mcpHub?.close().catch((e) => logger.warn('mcp close failed', { err: errorMessage(e) }))
       await bus.idle().catch(() => {})
       gitStores?.close()
@@ -1132,6 +1154,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       files,
       checklists,
       usage,
+      databases,
       attachments,
       artifacts,
       apps,

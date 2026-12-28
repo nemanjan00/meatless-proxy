@@ -16,6 +16,7 @@ import { Metrics, metricsRoutes } from './http/metrics.ts'
 import { defaultWebDist, serveWeb } from './http/static.ts'
 import { webhookRoutes } from './http/webhooks.ts'
 import { customWebhookRoutes } from './http/custom-webhooks.ts'
+import { databaseRoutes } from './http/databases.ts'
 import { mcpServerRoutes } from './http/mcp-servers.ts'
 import { limitRoutes } from './http/limits.ts'
 import { setupChecklistRoutes } from './setup-checklist.ts'
@@ -285,6 +286,7 @@ export async function createApp(config: Config, overrides: AppOverrides = {}): P
   )
   app.route('/', identityRoutes(services)) // integration users and their contacts (src/integrations/identity-routes.ts)
   app.route('/', mcpServerRoutes(services))
+  app.route('/', databaseRoutes(services))
   app.route('/', projectRoutes(services))
   app.route('/', localProjectRoutes(services)) // repositories the harness hosts (src/local-projects)
   app.route('/', procedureRoutes(services))

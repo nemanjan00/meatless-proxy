@@ -1,0 +1,15 @@
+{
+  "name": "@mp/database-redis",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Database adapter for Redis and Valkey.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mp/core": "0.0.0",
+    "@mp/database": "0.0.0",
+    "ioredis": "^6.2.0"
+  }
+}

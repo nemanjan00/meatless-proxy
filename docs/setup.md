@@ -418,6 +418,26 @@ e.g. `claude --dangerously-load-development-channels server:vegan`
 (see its docs; they describe stdio servers, and whether an HTTP server is
 accepted is not verified here). Without it, ask Claude to check `chat_inbox`.
 
+## Databases
+
+An employee can read your databases directly: Postgres, TimescaleDB, Redis,
+MongoDB and Elasticsearch. Admins add them on the employee's page, under
+**Databases**: a name, a connection URL and a line on what is in it.
+
+Only read-only logins are accepted; one that may write is refused when you add
+it. A login that only reads:
+
+| Database | URL | Login |
+|----------|-----|-------|
+| Postgres, TimescaleDB | `postgres://reader:…@host:5432/shop` (`?sslmode=verify-full` for TLS; `?uselibpqcompat=true&sslmode=require` when its certificate is self-signed) | `create role reader login password '…'; grant pg_read_all_data to reader;`, or `grant select` on just the tables it should see. Not a superuser. |
+| Redis, Valkey | `redis://reader:…@host:6379/0` (`rediss://` for TLS) | `ACL SETUSER reader on >… ~* resetchannels -@all +@read +info +ping +select` |
+| MongoDB | `mongodb://reader:…@host:27017/shop` or `mongodb+srv://…` | a user with the `read` role on that database (`?authSource=admin` when it was made there) |
+| Elasticsearch, OpenSearch | `https://reader:…@host:9200`, or `https://host:9200?api_key=…` | a role with `read` and `view_index_metadata` on the indices, and `monitor` on the cluster |
+
+What the login can see, the employee can tell people: leave out the tables and
+columns it shouldn't. A replica keeps its queries away from production. The
+harness must reach the host. See [spec.md](spec.md#databases).
+
 ## Connecting MCP servers
 
 Employees reach outside systems through MCP servers. Admins add them in

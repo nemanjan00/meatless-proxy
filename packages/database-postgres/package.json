@@ -1,0 +1,19 @@
+{
+  "name": "@mp/database-postgres",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Database adapter for Postgres and TimescaleDB.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mp/core": "0.0.0",
+    "@mp/database": "0.0.0",
+    "pg": "^8.23.1",
+    "pg-cursor": "^2.22.1"
+  },
+  "devDependencies": {
+    "@types/pg-cursor": "^2.7.2"
+  }
+}
