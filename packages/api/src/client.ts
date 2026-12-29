@@ -56,7 +56,14 @@ import type {
   UsageGroupBy,
   UsageSeries,
 } from './resources.ts'
-import type { DatabaseChecked, DatabaseCreate, DatabaseInfo, DatabasePatch } from './databases.ts'
+import type {
+  DatabaseChecked,
+  DatabaseCreate,
+  DatabaseInfo,
+  DatabasePatch,
+  DatabaseTest,
+  DatabaseTestRequest,
+} from './databases.ts'
 import type { McpOAuthStart, McpServerCreate, McpServerInfo, McpServerPatch, McpServerTool } from './mcp-servers.ts'
 import type { WebhookCreate, WebhookInfo, WebhookPatch, WebhookWithSecret } from './webhooks.ts'
 import { ATTACHMENT_ROUTES, type AttachmentsApi, attachmentsMethods } from './attachments.ts'
@@ -176,6 +183,7 @@ export const ROUTES = {
   createDatabase: ['POST', '/api/databases'],
   updateDatabase: ['PATCH', '/api/databases/:id'],
   deleteDatabase: ['DELETE', '/api/databases/:id'],
+  testDatabase: ['POST', '/api/databases/test'],
   checkDatabase: ['POST', '/api/databases/:id/check'],
   listMcpServers: ['GET', '/api/mcp-servers'],
   createMcpServer: ['POST', '/api/mcp-servers'],
@@ -626,7 +634,9 @@ export interface ApiClient
   /** `DELETE /api/databases/:id` → 204. Its URL is deleted too; queries saved on it stay. */
   deleteDatabase(id: string): Promise<void>
   /** `POST /api/databases/:id/check` → connects again and says how it went. */
-  checkDatabase(id: string): Promise<{ ok: boolean; error?: string; warnings: string[] }>
+  checkDatabase(id: string): Promise<DatabaseTest>
+  /** `POST /api/databases/test` → connects with a URL that isn't kept, and says how it went. */
+  testDatabase(body: DatabaseTestRequest): Promise<DatabaseTest>
 
   // ── MCP servers (admins) ─────────────────────────────────────────────────
 
@@ -838,6 +848,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     createDatabase: (body) => call('createDatabase', undefined, undefined, body),
     updateDatabase: (id, patch) => call('updateDatabase', { id }, undefined, patch),
     deleteDatabase: (id) => call('deleteDatabase', { id }),
+    testDatabase: (body) => call('testDatabase', undefined, undefined, body),
     checkDatabase: (id) => call('checkDatabase', { id }, undefined, {}),
     mcpServers: (q = {}) => call('listMcpServers', undefined, { ...q }),
     createMcpServer: (body) => call('createMcpServer', undefined, undefined, body),

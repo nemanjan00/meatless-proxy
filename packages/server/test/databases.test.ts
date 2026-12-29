@@ -36,7 +36,12 @@ describe('databases API', () => {
     const list = await t.req('GET', `/api/databases?employeeId=${ana}`)
     expect(list.body).toHaveLength(1)
     expect((await t.req('GET', `/api/databases?employeeId=${bo}`)).body).toEqual([])
-    expect((await t.req('POST', `/api/databases/${id}/check`)).body).toEqual({ ok: true, warnings: [] })
+    expect((await t.req('POST', `/api/databases/${id}/check`)).body).toEqual({
+      ok: true,
+      version: 'Fake 1.0',
+      readOnlyLogin: true,
+      warnings: [],
+    })
     fake.failure = new Error('gone')
     expect((await t.req('POST', `/api/databases/${id}/check`)).body).toMatchObject({ ok: false, error: 'gone' })
     delete fake.failure
@@ -51,5 +56,18 @@ describe('databases API', () => {
     )
     expect((await t.req('DELETE', `/api/databases/${id}`)).status).toBe(204)
     expect((await t.req('GET', `/api/databases?employeeId=${ana}`)).body).toEqual([])
+  })
+
+  it('tests a connection without keeping it', async () => {
+    const good = await t.req('POST', '/api/databases/test', { url: URL, engine: 'postgres' })
+    expect(good).toMatchObject({ status: 200, body: { ok: true, version: 'Fake 1.0', readOnlyLogin: true } })
+    fake.failure = new Error('refused')
+    expect((await t.req('POST', '/api/databases/test', { url: URL })).body).toEqual({ ok: false, error: 'refused', warnings: [] })
+    delete fake.failure
+    expect((await t.req('POST', '/api/databases/test', { url: 'ftp://x' })).body).toMatchObject({ ok: false })
+    expect((await t.req('POST', '/api/databases/test', { url: URL, engine: 'oracle' })).body.error).toMatch(/engine must be/)
+    expect((await t.req('GET', `/api/databases?employeeId=${bo}`)).body).toEqual([])
+    const person = await t.a.services.directory.contacts.create({ name: 'Di', kind: 'person', access: 'member' })
+    expect((await t.req('POST', '/api/databases/test', { url: URL }, await t.as(person.id))).status).toBe(403)
   })
 })

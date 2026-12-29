@@ -98,6 +98,8 @@ export interface Databases {
     patch: { description?: string; url?: string },
     actor: Actor,
   ): Promise<{ database: DatabaseRecord; warnings: string[] }>
+  /** Connects with a URL and keeps nothing: what `create` would find. Throws what went wrong. */
+  test(input: { url: string; engine?: string }): Promise<DatabaseCheck>
   /** Connects anew. Throws what went wrong. */
   check(id: string): Promise<DatabaseCheck>
   /** Its URL goes with it. Saved queries stay, for a database set up again under its name. */
@@ -320,6 +322,11 @@ export function createDatabases(d: DatabasesDeps): Databases {
         { actor, expectedVersion: rec.version },
       )
       return { database, warnings }
+    },
+
+    async test(input) {
+      const { fields, warnings } = await tryUrl(input.url, input.engine)
+      return { version: fields.version, readOnly: fields.readOnlyLogin || null, warnings }
     },
 
     async check(id) {

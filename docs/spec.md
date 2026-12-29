@@ -4735,11 +4735,20 @@ are its own. Packages `@mp/database` (the port), `@mp/database-postgres`
 
 - **Per employee.** An admin adds a database on the employee's page (`GET`,
   `POST /api/databases`, `PATCH`, `DELETE /api/databases/:id`,
-  `POST /api/databases/:id/check`; admins only): an `employee_database` record
+  `POST /api/databases/:id/check`, `POST /api/databases/test`; admins only): an `employee_database` record
   with a name unique for that employee. No other employee can name it. The
   connection URL is in the secret store, in a scope of its own that no
   environment, tool or app resolves, and no answer, record, log or error holds
   it.
+- **Entering a connection.** The type is picked from the list of what is
+  supported (`DATABASE_TYPES`: PostgreSQL, TimescaleDB, Redis, Valkey, MongoDB,
+  Elasticsearch, OpenSearch), then the connection is given as fields (host,
+  port, database, username, password, TLS, and MongoDB's auth database or
+  Elasticsearch's API key) or as a URL. Fields are made into a URL in the
+  browser (`databaseUrl`), so the API takes only URLs. **Test connection** says
+  what adding it would: the version and whether the login only reads, or what
+  is wrong. It keeps nothing; when editing with nothing entered, it tests the
+  stored connection.
 - **Read-only logins only.** Adding a database connects to it and looks at what
   the login may do: Postgres (table privileges; a superuser, or a role that
   reaches the server's files or programs, is refused by name), MongoDB (its

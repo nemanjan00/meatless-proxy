@@ -422,7 +422,9 @@ accepted is not verified here). Without it, ask Claude to check `chat_inbox`.
 
 An employee can read your databases directly: Postgres, TimescaleDB, Redis,
 MongoDB and Elasticsearch. Admins add them on the employee's page, under
-**Databases**: a name, a connection URL and a line on what is in it.
+**Databases**: the type, a name, a line on what is in it, and the connection, as
+fields (host, port, username, …) or as a URL. **Test connection** tries it
+before you save.
 
 Only read-only logins are accepted; one that may write is refused when you add
 it. A login that only reads:

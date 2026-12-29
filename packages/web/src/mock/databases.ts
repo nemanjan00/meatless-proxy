@@ -1,7 +1,10 @@
 import { type ApiClient, ApiRequestError, type DatabaseEngineName, type DatabaseInfo } from '@mp/api'
 import { EMP, mockId } from './data.ts'
 
-type DatabasesApi = Pick<ApiClient, 'databases' | 'createDatabase' | 'updateDatabase' | 'deleteDatabase' | 'checkDatabase'>
+type DatabasesApi = Pick<
+  ApiClient,
+  'databases' | 'createDatabase' | 'updateDatabase' | 'deleteDatabase' | 'checkDatabase' | 'testDatabase'
+>
 
 const ENGINES: Record<string, { engine: DatabaseEngineName; version: string }> = {
   'postgres:': { engine: 'postgres', version: 'PostgreSQL 18.1' },
@@ -83,9 +86,17 @@ export function createMockDatabasesApi(h: { iso(): string; delay<T>(v: T): Promi
       list = list.filter((d) => d.id !== id)
       await h.delay(null)
     },
+    async testDatabase({ url }) {
+      try {
+        const { version, readOnlyLogin } = look(url)
+        return await h.delay({ ok: true, version, readOnlyLogin, warnings: [] })
+      } catch (e) {
+        return h.delay({ ok: false, error: (e as Error).message, warnings: [] })
+      }
+    },
     async checkDatabase(id) {
-      find(id)
-      return h.delay({ ok: true, warnings: [] })
+      const { version, readOnlyLogin } = find(id)
+      return h.delay({ ok: true, version, readOnlyLogin, warnings: [] })
     },
   }
 }
