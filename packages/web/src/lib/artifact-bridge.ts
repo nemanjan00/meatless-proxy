@@ -148,6 +148,11 @@ function checkArgs(op: ArtifactRpcOp, a: Record<string, unknown>) {
     case 'ask.create':
       str(a, 'question', ARTIFACT_RUNTIME_LIMITS.questionChars)
       return
+    case 'query.run':
+      str(a, 'name', 64, COLLECTION_RE)
+      if (a.args !== undefined && !isPlain(a.args)) bad('args must be an object')
+      if (jsonBytes(a.args ?? {}) > 32 * 1024) bad('args are too large')
+      return
     // A whiteboard's calls: shapes the server checks against tldraw's schema; here only their shape and size.
     case 'board.open':
       if (a.session !== undefined) str(a, 'session', 64, ID_RE)
@@ -227,6 +232,8 @@ export interface RateLimits {
 export const BRIDGE_RATE_LIMITS: RateLimits = { requests: 30, writes: 10, windowMs: 10_000 }
 /** A whiteboard's calls (cursors, edits as they happen): a budget of their own. */
 export const BOARD_RATE_LIMITS: RateLimits = { requests: 250, writes: 120, windowMs: 10_000 }
+/** Live queries: a dashboard asks for every panel at once. */
+export const QUERY_RATE_LIMITS: RateLimits = { requests: 150, writes: 0, windowMs: 10_000 }
 
 /** A sliding-window limiter for one frame: `take(op)` is false when the page is over its budget. */
 export function createRateLimiter(
@@ -252,9 +259,11 @@ export function createRateLimiter(
   }
   const page = bucket(limits)
   const board = bucket(boardLimits)
+  const queries = bucket(QUERY_RATE_LIMITS)
   return {
     take(op: ArtifactRpcOp): boolean {
       if (BOARD_RPC_OPS.includes(op)) return board(op === 'board.push' || op === 'board.ask' || op === 'board.undo')
+      if (op === 'query.run') return queries(false)
       return page(WRITE_OPS.includes(op))
     },
   }

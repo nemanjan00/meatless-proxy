@@ -26,7 +26,8 @@ import { type FileStorage, sha256Hex } from '@mp/files'
 import type { Records } from '@mp/records'
 import type { Actor, Condition, Ref, StoredRecord } from '@mp/store'
 import { ARTIFACT_RUNTIME_LIMITS, COLLECTION_RE, DOC_ID_RE, FIELD_RE, checkAgainstSchema } from './capabilities.ts'
-import type { Artifact } from './schema.ts'
+import { type LiveData, requireBinding } from './live.ts'
+import type { Artifact, ArtifactVersionData } from './schema.ts'
 import type { BoardHub } from './whiteboard/hub.ts'
 
 /**
@@ -196,6 +197,8 @@ export interface ArtifactRuntimeDeps {
   clock?: Clock
   bus?: EventBus
   limits?: Partial<RuntimeLimits>
+  /** Queries pages run on the employee's databases (docs/spec.md#live-data). */
+  live?: LiveData
   /** Whiteboards' boards: `board.*` calls go there (docs/spec.md#whiteboards). */
   board?: BoardHub
 }
@@ -685,6 +688,24 @@ export function createArtifactRuntime(deps: ArtifactRuntimeDeps): ArtifactRuntim
           return dbUpdate(a, who, args as { collection: unknown; id: unknown; patch: unknown })
         case 'db.delete':
           return dbDelete(a, who, args as { collection: unknown; id: unknown })
+
+        case 'query.run': {
+          need(a, who, 'query')
+          if (who.kind === 'public') throw new DeniedError('live data is for people signed in: open this from vegan')
+          if (args.args !== undefined && !isObj(args.args)) throw new ValidationError('args is { parameter: value }')
+          if (!deps.live) throw new ValidationError('live queries are not available here')
+          const { versionId } = a.data
+          const version = await records.get<ArtifactVersionData>('artifact_version', versionId)
+          return deps.live.run({
+            scope: versionId,
+            employeeId: a.data.ownerEmployeeId,
+            name: str(args.name, 'name', 64),
+            binding: requireBinding(version?.data.queries, args.name),
+            args: (args.args ?? {}) as Record<string, unknown>,
+            fresh: args.fresh === true,
+            details: who.kind === 'employee' || who.manager === true,
+          })
+        }
 
         case 'viewer.get': {
           const r = await getEntry(a, viewerOf(a, who), storeKey(args.key))

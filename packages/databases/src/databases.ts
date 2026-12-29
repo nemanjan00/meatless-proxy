@@ -129,6 +129,17 @@ export interface Databases {
       limits?: RunLimits,
     ): Promise<{ saved: SavedQuery; args: Record<string, Json>; result: QueryResult }>
     remove(employeeId: string, name: string, actor: Actor): Promise<void>
+    /** One saved query, `NotFoundError` without it. */
+    get(employeeId: string, name: string): Promise<SavedQuery>
+    /** Throws `ValidationError` for values these parameters don't take. */
+    check(params: QueryParam[], args: Record<string, unknown>): void
+    /** Runs a copy of a saved query (a published artifact keeps the one it was published with). */
+    runCopy(
+      employeeId: string,
+      q: Pick<SavedQueryData, 'database' | 'query' | 'params'>,
+      args: Record<string, unknown>,
+      limits?: RunLimits,
+    ): Promise<QueryResult>
   }
   close(): Promise<void>
 }
@@ -403,6 +414,15 @@ export function createDatabases(d: DatabasesDeps): Databases {
           result: await execute(employeeId, saved.data.database, saved.data.query, bound, limits),
         }
       },
+
+      get: savedNamed,
+
+      check(params, args) {
+        bindArgs(params, args, clock.now())
+      },
+
+      runCopy: async (employeeId, q, args, limits) =>
+        execute(employeeId, q.database, q.query, bindArgs(q.params, args, clock.now()), limits),
 
       async remove(employeeId, name, actor) {
         const saved = await savedNamed(employeeId, name)

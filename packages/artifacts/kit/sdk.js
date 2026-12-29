@@ -5,6 +5,7 @@
  *   const me = vegan.use('viewer')          // who is viewing, and their own small store
  *   const files = vegan.use('files')        // files viewers upload
  *   const ask = vegan.use('ask')            // ask the employee a question
+ *   const query = vegan.use('query')        // run a saved query of the employee's databases, by its declared name
  *   vegan.hot.ready((state) => start(state)) // keep state when the employee publishes a new version
  *
  * Calls go to the harness viewer framing the page (postMessage, the bridge), or, in a tab of its own (a personal link,
@@ -19,7 +20,9 @@
   const LIMITS = { docBytes: 64 * 1024, fileBytes: 10 * 1024 * 1024, questionChars: 4000 }
   const HELLO_TIMEOUT_MS = 1500
   const CALL_TIMEOUT_MS = 30000
-  const CAPS = ['db', 'viewer', 'files', 'ask', 'board']
+  /** A query may wait for others on its database, then run for a while. */
+  const QUERY_TIMEOUT_MS = 90000
+  const CAPS = ['db', 'viewer', 'files', 'ask', 'board', 'query']
   const BOARD_OPS = ['board.open', 'board.push', 'board.pull', 'board.presence', 'board.ask', 'board.undo']
 
   const randomId = () => {
@@ -147,8 +150,8 @@
   }
 
   let transport = null // 'bridge' | 'path' | null
-  const call = (op, args) => {
-    if (transport === 'bridge') return viaBridge(op, args)
+  const call = (op, args, timeoutMs) => {
+    if (transport === 'bridge') return viaBridge(op, args, timeoutMs)
     if (transport === 'path') return viaPath(op, args)
     return Promise.reject(fail('unavailable', OPEN_IN_VEGAN))
   }
@@ -369,6 +372,21 @@
     },
   )
 
+  // ── query ──────────────────────────────────────────────────────────────
+  /**
+   * Runs a declared query: `query(name, { parameter: value }, { fresh? })` → `{ columns, rows, records, truncated, at,
+   * stale? }`. `records` are the rows as objects. Answers are shared for the query's `refresh` seconds; `fresh` asks for
+   * a newer one. `stale`: the query fails now, and these are its last rows.
+   */
+  const query = guarded('query', (name, args = {}, opts = {}) =>
+    call('query.run', { name: String(name), args: args ?? {}, ...(opts.fresh ? { fresh: true } : {}) }, QUERY_TIMEOUT_MS).then(
+      (r) => ({
+        ...r,
+        records: r.rows.map((row) => Object.fromEntries(r.columns.map((c, i) => [c, row[i]]))),
+      }),
+    ),
+  )
+
   // ── hot updates ────────────────────────────────────────────────────────
   const hot = {
     /** The state handed over after a republish (what `snapshot` returned), else undefined. */
@@ -417,7 +435,7 @@
     },
   }
 
-  const caps = { db, viewer, files, ask, board }
+  const caps = { db, viewer, files, ask, board, query }
   const vegan = {
     version: VERSION,
     ready,
@@ -426,7 +444,7 @@
     ask,
     /** Whether the artifact declared a capability (after `ready`). */
     has: (name) => declared(name),
-    /** A capability the artifact declared at publishing: `db`, `viewer`, `files`, `ask` or `board` (whiteboards). */
+    /** A capability the artifact declared at publishing: `db`, `viewer`, `files`, `ask`, `query` or `board` (whiteboards). */
     use: (name) => {
       if (!CAPS.includes(name)) throw fail('validation', `no capability ${name}: one of ${CAPS.join(', ')}`)
       if (state.hello && !declared(name)) throw fail('denied', `this artifact did not declare the ${name} capability`)

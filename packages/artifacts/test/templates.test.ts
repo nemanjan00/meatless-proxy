@@ -152,7 +152,7 @@ describe('artifact types', () => {
   it('data specs are checked, with errors that say where', () => {
     const bad = (spec: unknown, msg: RegExp) => expect(() => prepareTemplate('data', { content: spec })).toThrow(msg)
     bad('{nope', /JSON/)
-    bad({}, /needs stats, charts, tables or sections/)
+    bad({}, /needs panels, stats, charts, tables or sections/)
     bad({ stats: [{ label: 'A' }] }, /stats\[0\]\.value/)
     bad({ charts: [{ title: 'C', type: 'radar', labels: [], series: [] }] }, /charts\[0\]\.type is one of/)
     bad({ charts: [{ title: 'C', labels: ['a', 'b'], series: [{ name: 'S', values: [1] }] }] }, /1 values for 2 labels/)
@@ -376,7 +376,17 @@ describe('artifact types', () => {
   })
 
   it('the guide covers each type, the runtime and hand-written pages', () => {
-    expect(Object.keys(ARTIFACT_GUIDE).sort()).toEqual(['data', 'doc', 'form', 'html', 'sdk', 'sheet', 'slides', 'whiteboard'])
+    expect(Object.keys(ARTIFACT_GUIDE).sort()).toEqual([
+      'dashboard',
+      'data',
+      'doc',
+      'form',
+      'html',
+      'sdk',
+      'sheet',
+      'slides',
+      'whiteboard',
+    ])
     expect(ARTIFACT_GUIDE.html).toContain(':root:not([data-theme="light"])')
     expect(ARTIFACT_GUIDE.sdk).toContain("vegan.use('db')")
     for (const t of Object.values(ARTIFACT_GUIDE)) expect(t.length).toBeLessThan(5000)

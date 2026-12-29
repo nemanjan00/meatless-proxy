@@ -212,7 +212,8 @@ describe('a model per task', () => {
 
 describe("compacting a continuing task's session", () => {
   it('compacts before a run once the session is over TASK_COMPACT_TOKENS; a fresh task is never compacted', async () => {
-    const big = 'row '.repeat(3000)
+    // Well over what compaction keeps verbatim (15% of the whole request, the tools' definitions included).
+    const big = 'row '.repeat(8000)
     const { t, s, employee, requests, fire } = await setup({ TASK_COMPACT_TOKENS: '2000' }, (_r, n) => `Rows ${n}: ${big}`)
     const task = await s.schedules!.create(
       {

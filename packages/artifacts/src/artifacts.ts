@@ -21,7 +21,9 @@ import { mergeCapabilities, normalizeCapabilities } from './capabilities.ts'
 import { KIT_DIR } from './kit.ts'
 import { ARTIFACT_RUNTIME_TOPIC, type ArtifactRuntime, type RuntimeChange, createArtifactRuntime } from './runtime.ts'
 import { type BoardHub, createBoardHub } from './whiteboard/hub.ts'
+import { createLiveData, type LiveQuerySource, type QueryBinding, queryRequests } from './live.ts'
 import { type TemplateType, prepareTemplate, templateType } from './templates/index.ts'
+import { bindDashboard, checkPanels, dashboardQueries } from './templates/panels.ts'
 import { artifactMime, artifactPath, kindOfEntry } from './paths.ts'
 import {
   type Artifact,
@@ -197,6 +199,8 @@ export interface ArtifactsDeps {
   originLinks?: { standalone(artifactId: string): string; public(token: string): string }
   /** A whiteboard's employee: its name and the handles people @mention it by (from the directory). */
   boardOwner?: (employeeId: string) => Promise<{ name?: string; handles: string[] }>
+  /** Where live panels' queries come from (docs/spec.md#live-data). Without it, an artifact with any is refused. */
+  liveQueries?: LiveQuerySource
 }
 
 interface Collected {
@@ -279,7 +283,17 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
         payload: { text: ask.text, shapes: ask.shapes, mention: ask.mention },
       } satisfies RuntimeChange),
   })
-  const runtime = createArtifactRuntime({ records, storage, clock, board, ...(deps.bus ? { bus: deps.bus } : {}) })
+  const live = deps.liveQueries
+    ? createLiveData({ source: deps.liveQueries, clock, ...(deps.logger ? { logger: deps.logger } : {}) })
+    : undefined
+  const runtime = createArtifactRuntime({
+    records,
+    storage,
+    clock,
+    board,
+    ...(live ? { live } : {}),
+    ...(deps.bus ? { bus: deps.bus } : {}),
+  })
 
   const base = deps.publicUrl ? deps.publicUrl.replace(/\/+$/, '') : ''
   const link = (id: string) => `${base}/a/${encodeURIComponent(id)}`
@@ -332,6 +346,7 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
     kind: ArtifactKind
     source?: string
     capabilities?: ArtifactCapabilities
+    queries?: Record<string, QueryBinding>
   }> {
     const tt = typeOf(input)
     if (tt) return collectTemplate(input, tt)
@@ -395,8 +410,10 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
     const total = [...items.values()].reduce((n, b) => n + b.length, 0)
     if (total > limits.maxBytes) throw new LimitError(`this artifact is ${total} bytes: at most ${limits.maxBytes} bytes`)
     const kind = input.markdown !== undefined ? 'markdown' : input.html !== undefined ? 'html' : kindOfEntry(entry)
-    const capabilities = normalizeCapabilities(input.capabilities)
+    const { queries, query } = await liveOf(input)
+    const capabilities = mergeCapabilities(normalizeCapabilities(input.capabilities), query)
     return {
+      ...(queries ? { queries } : {}),
       items: [...items].map(([path, bytes]) => ({ path, bytes })),
       entry,
       kind,
@@ -410,6 +427,19 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
     if (p === KIT_DIR || p.startsWith(`${KIT_DIR}/`) || p === '_mp' || p.startsWith('_mp/'))
       throw new ValidationError(`${p}: ${KIT_DIR}/ and _mp/ are reserved for the harness (the design kit and the runtime)`)
     return p
+  }
+
+  const needLive = () => {
+    if (!live) throw new ValidationError('live queries are not available here: no database can be read')
+    return live
+  }
+
+  /** The queries an employee's own page declared (`capabilities.query`), bound. */
+  async function liveOf(input: PublishInput) {
+    const requests = queryRequests((input.capabilities as { query?: unknown } | undefined)?.query)
+    if (!Object.keys(requests).length) return {}
+    const { bindings, capability } = await needLive().bind(input.employeeId, requests)
+    return { queries: bindings, query: { query: capability } }
   }
 
   /** A typed artifact: its data checked and stored by the type, plus supporting files (images, …). */
@@ -434,6 +464,21 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
       ...(fileName ? { fileName } : {}),
       ...(input.options ? { options: input.options } : {}),
     })
+    const { queries, query } = await liveOf(input)
+    let bound: { queries: Record<string, QueryBinding>; capabilities: ArtifactCapabilities } | undefined
+    if (prepared.dashboard) {
+      const l = needLive()
+      const { dashboard, requests, first } = bindDashboard(
+        prepared.dashboard,
+        await l.queries(input.employeeId, dashboardQueries(prepared.dashboard)),
+      )
+      const b = await l.bind(input.employeeId, requests, first)
+      checkPanels(dashboard, b.results)
+      bound = { queries: b.bindings, capabilities: { query: b.capability } }
+      const entry = prepared.files.find((f) => f.path === prepared.entry)!
+      const spec = JSON.parse(new TextDecoder().decode(entry.bytes))
+      entry.bytes = textBytes(JSON.stringify({ ...spec, dashboard }, null, 2))
+    }
     const items = new Map<string, Uint8Array>()
     for (const f of prepared.files) items.set(reservedCheck(artifactPath(f.path)), f.bytes)
     for (const f of input.files ?? []) {
@@ -454,8 +499,11 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
         throw new LimitError(`this ${tt} is ${b.length} bytes: a file of an artifact is at most ${limits.maxFileBytes} bytes`)
     const total = [...items.values()].reduce((n, b) => n + b.length, 0)
     if (total > limits.maxBytes) throw new LimitError(`this artifact is ${total} bytes: at most ${limits.maxBytes} bytes`)
-    const capabilities = mergeCapabilities(prepared.capabilities, normalizeCapabilities(input.capabilities))
+    const declared = mergeCapabilities(mergeCapabilities(prepared.capabilities, normalizeCapabilities(input.capabilities)), query)
+    const capabilities = mergeCapabilities(declared, bound?.capabilities)
+    const all = { ...queries, ...bound?.queries }
     return {
+      ...(Object.keys(all).length ? { queries: all } : {}),
       items: [...items].map(([path, bytes]) => ({ path, bytes })),
       entry: prepared.entry,
       kind: prepared.kind as ArtifactKind,
@@ -607,7 +655,7 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
       if (!title) throw new ValidationError('a new artifact needs a title')
       if (title.length > 200) throw new ValidationError('the title is at most 200 characters')
       const description = input.description?.trim() || existing?.data.description
-      const { items, entry, kind, source, capabilities } = await collect(input)
+      const { items, entry, kind, source, capabilities, queries } = await collect(input)
       const size = items.reduce((n, i) => n + i.bytes.length, 0)
 
       if (!existing) {
@@ -633,6 +681,7 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
                 ...(input.callKey ? { callKey: input.callKey } : {}),
                 ...(source ? { source } : {}),
                 ...(capabilities ? { capabilities } : {}),
+                ...(queries ? { queries } : {}),
                 createdAt: now,
               },
               { id: versionId, key: versionKey(artifactId, 1), ...(input.actor ? { actor: input.actor } : {}) },
@@ -695,6 +744,7 @@ export function createArtifacts(deps: ArtifactsDeps): Artifacts {
                 ...(input.callKey ? { callKey: input.callKey } : {}),
                 ...(source ? { source } : {}),
                 ...(capabilities ? { capabilities } : {}),
+                ...(queries ? { queries } : {}),
                 createdAt: now,
               },
               { id: versionId, key: versionKey(cur.id, n), ...(input.actor ? { actor: input.actor } : {}) },

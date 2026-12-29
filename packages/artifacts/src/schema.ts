@@ -1,3 +1,4 @@
+import type { QueryBinding } from './live.ts'
 import type { ArtifactCapabilities, ArtifactKind } from '@mp/api'
 import type { KindSchema } from '@mp/core'
 import type { Ref, StoredRecord } from '@mp/store'
@@ -103,6 +104,8 @@ export interface ArtifactVersionData extends Record<string, unknown> {
   source?: string
   /** What the page may do at run time, as declared when this version was published. */
   capabilities?: ArtifactCapabilities
+  /** The queries behind `capabilities.query`, in full: never sent to a page or through the API. */
+  queries?: Record<string, QueryBinding>
   createdAt: string
 }
 export type ArtifactVersion = StoredRecord<ArtifactVersionData>
@@ -178,6 +181,7 @@ export const artifactVersionSchema: KindSchema = {
     { name: 'callKey', type: 'string' },
     { name: 'source', type: 'string' },
     { name: 'capabilities', type: 'json' },
+    { name: 'queries', type: 'json', description: 'Its live queries, copied from the saved ones when it was published.' },
     { name: 'createdAt', type: 'timestamp', required: true },
   ],
 }

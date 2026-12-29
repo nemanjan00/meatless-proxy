@@ -119,7 +119,8 @@ export function normalizeFields(input: unknown, where = 'fields'): ArtifactFormF
 export function normalizeCapabilities(raw: unknown): ArtifactCapabilities | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObj(raw)) throw new ValidationError('capabilities is an object, e.g. { db: {}, viewer: {} }')
-  const known = ['db', 'viewer', 'files', 'ask', 'board']
+  // `query` names saved queries: bound at publishing (live.ts), not here.
+  const known = ['db', 'viewer', 'files', 'ask', 'board', 'query']
   for (const k of Object.keys(raw))
     if (!known.includes(k)) throw new ValidationError(`unknown capability ${k}: one of ${known.join(', ')}`)
   const out: ArtifactCapabilities = {}
@@ -203,6 +204,7 @@ export function mergeCapabilities(
       ...b.db,
       ...(a.db?.collections || b.db?.collections ? { collections: { ...a.db?.collections, ...b.db?.collections } } : {}),
     }
+  if (a.query || b.query) out.query = { ...a.query, ...b.query }
   return out
 }
 

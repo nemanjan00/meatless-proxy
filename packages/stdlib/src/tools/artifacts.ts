@@ -16,10 +16,10 @@ export const PEOPLES_INPUT_NOTE =
 
 /** The tool description's guide to the types and the runtime, in short. */
 const TYPES_NOTE =
-  'type picks a page the harness makes from your data, so you write content, not HTML: doc (Markdown → a long-form document with a contents list, callouts, tables, code), data (a dashboard or report: JSON { title, stats:[{label, value, delta?, source}], charts:[{title, type: bar|line|area|pie|doughnut|scatter, labels, series:[{name, values}], source}], tables:[{title, columns, rows, source}], sections:[{title, markdown}] }; give every number its source; options { live: true } lets you update numbers later with artifacts.data), sheet (CSV, rows, { columns, rows }, or the path of an .xlsx → a spreadsheet: sort, filter, formulas, CSV/.xlsx download; options { editable: true } lets viewers edit cells), slides (Markdown, slides split by a line ---, speaker notes after Note:; options { aspect: "16:9" | "4:3" }; front matter marp: true for Marp directives), form (JSON { title, intro, fields:[{name, label, type: text|textarea|email|url|number|date|select|multiselect|checkbox|rating, required, options}], once?, public? }: answers are saved and attributed, and each one wakes this session), whiteboard (a live board people and you edit together; content optional: { ops }, the ops of whiteboard.apply; then whiteboard.read and whiteboard.apply). Prefer a type to hand-written HTML. html is your own page for anything interactive (a tool, a tracker, a game): the design kit is at _kit/kit.css and _kit/kit.js (tokens, layout, tables, kit.chart), body-only HTML is wrapped for you; artifacts.guide { topic: "html" } has the page rules and { topic: "sdk" } the runtime.'
+  'type picks a page the harness makes from your data, so you write content, not HTML: doc (Markdown → a long-form document with a contents list, callouts, tables, code), data (a dashboard or report: JSON { title, stats:[{label, value, delta?, source}], charts:[{title, type: bar|line|area|pie|doughnut|scatter, labels, series:[{name, values}], source}], tables:[{title, columns, rows, source}], sections:[{title, markdown}] }; give every number its source; options { live: true } lets you update numbers later with artifacts.data; for anything that comes from a database you read with db.query, also "a table of …", use panels instead: tables, charts, stats and gauges that run your saved queries whenever someone looks, so the page is always current: { filters?, panels: [{ title, type, query: <saved query name>, … }] }, artifacts.guide { topic: "dashboard" } first), sheet (CSV, rows, { columns, rows }, or the path of an .xlsx → a spreadsheet: sort, filter, formulas, CSV/.xlsx download; options { editable: true } lets viewers edit cells), slides (Markdown, slides split by a line ---, speaker notes after Note:; options { aspect: "16:9" | "4:3" }; front matter marp: true for Marp directives), form (JSON { title, intro, fields:[{name, label, type: text|textarea|email|url|number|date|select|multiselect|checkbox|rating, required, options}], once?, public? }: answers are saved and attributed, and each one wakes this session), whiteboard (a live board people and you edit together; content optional: { ops }, the ops of whiteboard.apply; then whiteboard.read and whiteboard.apply). Prefer a type to hand-written HTML. html is your own page for anything interactive (a tool, a tracker, a game): the design kit is at _kit/kit.css and _kit/kit.js (tokens, layout, tables, kit.chart), body-only HTML is wrapped for you; artifacts.guide { topic: "html" } has the page rules and { topic: "sdk" } the runtime.'
 
 const RUNTIME_NOTE =
-  "capabilities declares what an html page may do while people view it, through window.vegan (the SDK, added for you): db (a shared database: vegan.use('db').get/query/set/update/delete/subscribe; rules per collection: schema, perViewer, visibility own, readOnly, notify), viewer (who is viewing, and their own store), files (viewers upload files), ask (the page asks you a question: it comes here as an event; answer with artifacts.answer). Records people add later (sign-ups, a tracker, a log) belong in db, not in the page: seed and update them with artifacts.data. Writes that notify, questions and form answers wake this session."
+  "capabilities declares what an html page may do while people view it, through window.vegan (the SDK, added for you): db (a shared database: vegan.use('db').get/query/set/update/delete/subscribe; rules per collection: schema, perViewer, visibility own, readOnly, notify), viewer (who is viewing, and their own store), files (viewers upload files), ask (the page asks you a question: it comes here as an event; answer with artifacts.answer), query (your saved database queries, live: guide topic dashboard). Records people add later (sign-ups, a tracker, a log) belong in db, not in the page: seed and update them with artifacts.data. Writes that notify, questions and form answers wake this session."
 
 const view = (arts: Artifacts, a: Artifact) => ({
   id: a.id,
@@ -125,10 +125,29 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
 
   const whereAsked = (ctx: ToolContext) => whereAskedFor(kit, ctx)
 
+  /**
+   * Whether this run read a database (`db.query`, `queries.run`) and now publishes the rows as a table or dashboard.
+   * Live, an employee that could read the database pasted its rows in a sheet, then offered to republish it on a
+   * schedule when asked whether it updates: guidance in the descriptions wasn't enough.
+   */
+  const pastesRows = async (a: Record<string, any>, ctx: ToolContext) => {
+    if (!deps.databases || a.snapshot === true || a.capabilities?.query) return false
+    const type = String(a.type ?? '').toLowerCase()
+    const tabular =
+      ['data', 'sheet', 'dashboard', 'report', 'spreadsheet', 'table'].includes(type) || /\.(csv|tsv|xlsx?)$/i.test(a.path ?? '')
+    if (!tabular || /"(panels|dashboard)"\s*:/.test(typeof a.content === 'string' ? a.content : JSON.stringify(a.content ?? '')))
+      return false
+    const history = await deps.sessions.runHistory(ctx.runId).catch(() => [])
+    return history.some((e) => {
+      const c = e.content as { name?: string; isError?: boolean } | null
+      return e.kind === 'tool_result' && !c?.isError && (c?.name === 'db.query' || c?.name === 'queries.run')
+    })
+  }
+
   kit.tool(
     {
       name: 'artifacts.publish',
-      description: `Publish work as an artifact: a page people open by link in the harness (a document, a dashboard, a spreadsheet, a deck, a form, a small tool), or a new version of one you published (id). ${TYPES_NOTE} Give exactly one of content (a type's data), markdown, html, or path (a file or directory of your filesystem: a directory needs an index.html or index.md, or entry; a CSV becomes a sheet; for a type, the file holding its data). files adds images, CSV, JS or CSS from your filesystem next to the page, so relative links (img/chart.png, data.csv) resolve. ${NETWORK_NOTE} ${RUNTIME_NOTE} Load the "Building mini apps" skill for anything interactive. A new artifact opens for the people where you were asked (the Slack channel's members, the person in a DM, the harness channel's members), the person you work for and admins; artifacts.share widens or narrows it. Every version is kept, and pages open in viewers update to it. Everything people open must work on a phone first (most open links from Slack): no horizontal page scroll, 16px gutters, 44px tap targets, full-width inputs with the right types. Returns url (the artifact alone, full screen) and dashboardUrl (the harness's view): post url, one plain link with the title, where you were asked.  ${SANDBOX_PATHS_NOTE}`,
+      description: `Publish work as an artifact: a page people open by link in the harness (a document, a dashboard, a spreadsheet, a deck, a form, a small tool), or a new version of one you published (id). A table or chart of what is in one of your databases is type data with panels: it reads the database itself, so it is always current. ${TYPES_NOTE} Give exactly one of content (a type's data), markdown, html, or path (a file or directory of your filesystem: a directory needs an index.html or index.md, or entry; a CSV becomes a sheet; for a type, the file holding its data). files adds images, CSV, JS or CSS from your filesystem next to the page, so relative links (img/chart.png, data.csv) resolve. ${NETWORK_NOTE} ${RUNTIME_NOTE} Load the "Building mini apps" skill for anything interactive. A new artifact opens for the people where you were asked (the Slack channel's members, the person in a DM, the harness channel's members), the person you work for and admins; artifacts.share widens or narrows it. Every version is kept, and pages open in viewers update to it. Everything people open must work on a phone first (most open links from Slack): no horizontal page scroll, 16px gutters, 44px tap targets, full-width inputs with the right types. Returns url (the artifact alone, full screen) and dashboardUrl (the harness's view): post url, one plain link with the title, where you were asked.  ${SANDBOX_PATHS_NOTE}`,
       effect: 'idempotent',
       params: {
         properties: {
@@ -152,7 +171,12 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
           capabilities: {
             type: 'object',
             description:
-              'What an html page may do at run time: { db?: { notify?, collections?: { <name>: { schema?, perViewer?, visibility?: "own", readOnly?, notify? } } }, viewer?: {}, files?: { maxBytes?, types? }, ask?: {} }.',
+              'What an html page may do at run time: { db?: { notify?, collections?: { <name>: { schema?, perViewer?, visibility?: "own", readOnly?, notify? } } }, viewer?: {}, files?: { maxBytes?, types? }, ask?: {}, query?: { <name>: { params?, args?, refresh? } } }.',
+          },
+          snapshot: {
+            type: 'boolean',
+            description:
+              'Rows you read from a database are meant to stay as they are now (a closed month, a one-off count). Otherwise use panels, which stay current.',
           },
           html: { type: 'string', description: 'A whole HTML page (index.html).' },
           markdown: { type: 'string', description: 'A Markdown document (index.md), rendered to a page.' },
@@ -177,6 +201,10 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
     },
     async (a, ctx) => {
       if (a.id) await own(a.id, ctx)
+      if (await pastesRows(a, ctx))
+        return fail('Not published: these rows come from a database you can read, and pasted in they would be old by tomorrow.', {
+          hint: 'Publish live panels instead, so the page reads the database whenever someone opens it: read artifacts.guide { topic: "dashboard" }, keep the query with queries.save, then publish type "data" with panels (a table panel for a table). If it really should stay as it is now, publish again with snapshot: true and say in the title or description when it is from.',
+        })
       const asked = a.id ? null : await whereAsked(ctx)
       const r = await arts.publish({
         employeeId: ctx.employeeId,
@@ -229,7 +257,7 @@ export function registerArtifactTools(kit: Kit, arts: Artifacts) {
         ...view(arts, r.artifact),
         version: r.version.data.version,
         files: r.version.data.files.map((f) => f.path),
-        note: `Published version ${r.version.data.version}. Post this one plain link with its title where you were asked: ${url} (it opens the artifact alone; dashboardUrl is the harness's view).${who}${wakes ? ' What people send through it comes to this session as events.' : ''}`,
+        note: `Published version ${r.version.data.version}. Post this one plain link with its title where you were asked: ${url} (it opens the artifact alone; dashboardUrl is the harness's view).${who}${caps.query ? ' It reads your database whenever someone looks: everyone it is shared with sees what its filters can reach, as it is then.' : ''}${wakes ? ' What people send through it comes to this session as events.' : ''}`,
       })
     },
   )

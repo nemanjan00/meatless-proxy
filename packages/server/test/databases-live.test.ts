@@ -111,6 +111,21 @@ describe.skipIf(!live)('reading a database, live (MP_LIVE_MODEL_TEST=1)', () => 
     const saved = await s.databases.queries.search(employee.id)
     expect(saved).toHaveLength(1)
     expect(saved[0]!.data.params.length).toBeGreaterThan(0)
-    console.log(JSON.stringify(saved[0]!.data, null, 1))
+
+    // A table of it is a page that reads the database itself, not a copy of today's rows.
+    const page = await ask(
+      '@meatless create me an artifact with the customers who have settled invoices, and how much each paid',
+      first.id,
+    )
+    const [artifact] = await s.artifacts.list({ ownerEmployeeId: employee.id })
+    expect(artifact, page.text).toBeTruthy()
+    expect(Object.keys(artifact!.data.capabilities?.query ?? {}).length, page.text).toBeGreaterThan(0)
+    const boss = await t.admin()
+    const run = () =>
+      t.req('POST', `/api/artifacts/${artifact!.id}/rpc`, { op: 'query.run', args: { name: 'p1', fresh: true } }, boss.headers)
+    expect((await run()).body.result.rows.length).toBeGreaterThan(0)
+    const again = await ask('@meatless does that table update itself?', first.id)
+    console.log('PAGE', page.text, 'UPDATES?', again.text)
+    expect(again.text).toMatch(/yes|live|itself|automatic|every \d+|refresh/i)
   })
 })

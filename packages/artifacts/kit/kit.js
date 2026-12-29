@@ -755,6 +755,118 @@
     return new Uint8Array(X.write(wb, { type: 'array', bookType: 'xlsx' }))
   }
 
+  // ── Live panels: a query's rows as what a panel draws ──────────────────
+  /** A database's number: a number, or its digits as text when a number can't hold them exactly. */
+  const asNumber = (v) =>
+    isNum(v) ? v : typeof v === 'string' && /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(v.trim()) ? Number(v) : null
+  const ISO_RE = /^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?)?$/
+  const isTime = (v) => typeof v === 'string' && ISO_RE.test(v)
+  /** Labels of an axis: times shortened to what tells them apart, everything else as its text. */
+  const axisLabels = (values) => {
+    const times = values.filter((v) => !blank(v))
+    if (!times.length || !times.every(isTime)) return values.map((v) => (blank(v) ? '(none)' : String(v)))
+    // Midnights (in UTC: how a database cuts days) are days.
+    const days = times.every((v) => v.length === 10 || /T00:00(:00(\.0+)?)?(Z|[+-]00:?00)?$/.test(v))
+    const years = new Set(times.map((v) => v.slice(0, 4))).size > 1
+    const f = new Intl.DateTimeFormat(undefined, {
+      day: 'numeric',
+      month: 'short',
+      ...(years ? { year: 'numeric' } : {}),
+      ...(days ? { timeZone: 'UTC' } : { hour: '2-digit', minute: '2-digit' }),
+    })
+    return values.map((v) => (blank(v) ? '(none)' : f.format(new Date(v))))
+  }
+  const MAX_SERIES = 20
+  const panelColumn = (result, name) => result.columns.indexOf(name)
+  /** Columns holding numbers (and nothing else but blanks), in order. */
+  const numberColumns = (result) =>
+    result.columns.filter((_, i) => {
+      const vs = result.rows.map((r) => r[i]).filter((v) => !blank(v))
+      return vs.length > 0 && vs.every((v) => asNumber(v) !== null)
+    })
+  /** A chart panel's `kit.chart` spec from its query's rows. */
+  const panelChart = (panel, result) => {
+    const x = panel.x ?? result.columns.find((c) => c !== panel.series && !(panel.y ?? []).includes(c)) ?? result.columns[0]
+    const xi = panelColumn(result, x)
+    const numbers = numberColumns(result).filter((c) => c !== x && c !== panel.series)
+    const ys = panel.y ?? (numbers.length ? numbers : result.columns.filter((c) => c !== x && c !== panel.series).slice(0, 1))
+    const base = {
+      title: panel.title,
+      type: panel.type,
+      ...(panel.format ? { format: panel.format } : {}),
+      ...(panel.stacked ? { stacked: true } : {}),
+      ...(panel.height ? { height: panel.height } : {}),
+    }
+    if (panel.type === 'scatter')
+      return {
+        ...base,
+        labels: [],
+        series: ys.slice(0, MAX_SERIES).map((y) => ({
+          name: y,
+          values: result.rows
+            .map((r) => ({ x: asNumber(r[xi]), y: asNumber(r[panelColumn(result, y)]) }))
+            .filter((p) => p.x !== null && p.y !== null),
+        })),
+      }
+    if (panel.series) {
+      // Long rows (day, app, count) as one series per app.
+      const si = panelColumn(result, panel.series)
+      const yi = panelColumn(result, ys[0])
+      const xs = [...new Set(result.rows.map((r) => r[xi]))]
+      const at = new Map(xs.map((v, i) => [v, i]))
+      const bySeries = new Map()
+      result.rows.forEach((r) => {
+        const name = blank(r[si]) ? '(none)' : String(r[si])
+        if (!bySeries.has(name))
+          bySeries.set(
+            name,
+            xs.map(() => null),
+          )
+        bySeries.get(name)[at.get(r[xi])] = asNumber(r[yi])
+      })
+      return {
+        ...base,
+        labels: axisLabels(xs),
+        series: [...bySeries].slice(0, MAX_SERIES).map(([name, values]) => ({ name, values })),
+      }
+    }
+    const round = panel.type === 'pie' || panel.type === 'doughnut'
+    return {
+      ...base,
+      labels: axisLabels(result.rows.map((r) => r[xi])),
+      series: ys
+        .slice(0, round ? 1 : MAX_SERIES)
+        .map((y) => ({ name: y, values: result.rows.map((r) => asNumber(r[panelColumn(result, y)])) })),
+    }
+  }
+  /** The one value of a stat or gauge: from the first row. */
+  const panelValue = (panel, result, name = panel.value ?? numberColumns(result)[0] ?? result.columns[0]) => {
+    const v = result.rows[0]?.[panelColumn(result, name)]
+    return blank(v) ? null : (asNumber(v) ?? v)
+  }
+  /** The tone of the highest threshold a value reached. */
+  const toneOf = (thresholds, v) => (isNum(v) ? (thresholds ?? []).filter((t) => v >= t.value).at(-1)?.tone : undefined)
+  /** A table panel's columns: the ones it names, else all; numbers found by their values. */
+  const panelTable = (panel, result) => {
+    const numbers = numberColumns(result)
+    const columns = (panel.columns ?? result.columns.map((key) => ({ key }))).map((c) => ({
+      key: c.key,
+      label: c.label ?? c.key,
+      type: c.type ?? (numbers.includes(c.key) && !/(^|_)id$/i.test(c.key) ? 'number' : 'text'),
+      ...(c.format ? { format: c.format } : {}),
+    }))
+    const at = columns.map((c) => panelColumn(result, c.key))
+    const two = (n) => String(n).padStart(2, '0')
+    // Times in the viewer's own zone, written so that they still sort; days as they are.
+    const time = (v) => {
+      const d = new Date(v)
+      return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+    }
+    const show = (v) =>
+      v !== null && typeof v === 'object' ? JSON.stringify(v) : isTime(v) && /T.*(Z|[+-]\d\d:?\d\d)$/.test(v) ? time(v) : v
+    return { columns, rows: result.rows.map((r) => at.map((i) => show(r[i]))) }
+  }
+
   // ── Adapters: a library first, the kit's own when it doesn't load ───────
   /** Who draws each kind of page, in order of preference: the last is always the kit's own. */
   const ADAPTERS = {
@@ -824,6 +936,7 @@
     format: { number: formatNumber },
     _sheet: sheetApi,
     _adapters: { ADAPTERS, pick: pickAdapter, run: runAdapters, skipped: skippedHere },
+    _panels: { chart: panelChart, value: panelValue, table: panelTable, tone: toneOf, labels: axisLabels },
   }
   root.kit = kit
   if (!doc) return
@@ -1096,6 +1209,12 @@
     const round = type === 'pie' || type === 'doughnut'
     const fmt = (v) => formatNumber(v, spec.format)
     const horizontal = type === 'hbar'
+    // Big amounts are short on an axis (€20K): the tooltip has them in full.
+    const currency = /^currency:([A-Z]{3})$/i.exec(spec.format ?? '')?.[1]
+    const axisNumber = (v) =>
+      currency && (Math.abs(v) >= 1000 || v === 0)
+        ? nf({ style: 'currency', currency: currency.toUpperCase(), notation: 'compact', maximumFractionDigits: 1 }).format(v)
+        : fmt(v)
     const stacked = spec.stacked || type === 'stacked-bar'
     const tooltip = {
       trigger: round || type === 'scatter' ? 'item' : 'axis',
@@ -1132,6 +1251,64 @@
           },
         ],
       }
+    if (type === 'gauge') {
+      const [min, max] = [spec.min ?? 0, spec.max ?? 100]
+      const tones = { good: css('--good'), warn: css('--warn'), bad: css('--bad'), neutral: fg3 }
+      const color = tones[toneOf(spec.thresholds, spec.value)] || colors[0]
+      const arc = { center: ['50%', '64%'], radius: '96%', startAngle: 200, endAngle: -20, min, max }
+      const off = { pointer: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
+      const band = (spec.thresholds ?? []).map((t, i, all) => [
+        Math.min(1, Math.max(0, ((all[i + 1]?.value ?? max) - min) / (max - min))),
+        tones[t.tone],
+      ])
+      const start = spec.thresholds?.length
+        ? [[Math.min(1, Math.max(0, (spec.thresholds[0].value - min) / (max - min))), border]]
+        : []
+      return {
+        ...base,
+        tooltip: { show: false },
+        series: [
+          {
+            type: 'gauge',
+            ...arc,
+            ...off,
+            progress: { show: true, width: 14, itemStyle: { color } },
+            axisLine: { lineStyle: { width: 14, color: [[1, border]] } },
+            axisLabel: {
+              color: fg3,
+              fontSize: 11,
+              distance: -26,
+              // The two ends only.
+              formatter: (v) => (v === min || v === max ? fmt(v) : ''),
+            },
+            detail: {
+              offsetCenter: [0, '-8%'],
+              fontSize: 26,
+              fontWeight: 600,
+              fontFamily: font,
+              color: css('--fg'),
+              formatter: (v) => `${fmt(v)}${spec.unit ? ` ${spec.unit}` : ''}`,
+            },
+            // The needle stops at the end of the scale; the number is the real one.
+            data: [{ value: spec.value }],
+          },
+          // Where the thresholds are, as a thin band outside.
+          ...(band.length
+            ? [
+                {
+                  type: 'gauge',
+                  ...arc,
+                  radius: '100%',
+                  ...off,
+                  axisLabel: { show: false },
+                  detail: { show: false },
+                  axisLine: { lineStyle: { width: 3, color: [...start, ...band] } },
+                },
+              ]
+            : []),
+        ],
+      }
+    }
     const axisLine = { lineStyle: { color: border } }
     const axisLabel = { color: fg3, fontSize: 11, margin: 10 }
     const splitLine = { lineStyle: { color: border } }
@@ -1146,9 +1323,9 @@
     const value = {
       type: 'value',
       axisLine: { show: false },
-      axisLabel: { ...axisLabel, formatter: (v) => fmt(v) },
+      axisLabel: { ...axisLabel, hideOverlap: true, formatter: axisNumber },
       splitLine,
-      splitNumber: 5,
+      splitNumber: horizontal ? 4 : 5,
       scale: type === 'scatter',
     }
     const grid = { left: 8, right: 12, top: 12, bottom: 4, containLabel: true }
@@ -1235,6 +1412,9 @@
         },
         update: (next) => {
           current = { ...current, ...next }
+          const l = legendFor(current)
+          el.querySelector('.kit-legend')?.remove()
+          if (l) el.prepend(l)
           chart.setOption(chartOption(current), true)
         },
       }))
@@ -1286,8 +1466,299 @@
     })
   }
 
+  // ── Live panels (docs/spec.md#live-data) ───────────────────────────────
+  const clockTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const fileName = (s) => s.replace(/[^\w.\- ]+/g, '_').trim() || 'data'
+
+  /**
+   * Draws a query's result in `el` as a panel (`{ type, title, x?, y?, series?, value?, columns?, format?, … }`), and
+   * again with every newer result: `kit.panel(el, panel).draw(result)`.
+   */
+  kit.panel = (target, panel) => {
+    const el = typeof target === 'string' ? doc.querySelector(target) : target
+    /** What is drawn now: its kind, and how to give it new rows. */
+    let shown = null
+    const fresh = (kind, make) => {
+      const node = h('div', { class: 'kit-panel-view' })
+      el.replaceChildren(node)
+      shown = { kind }
+      const mine = shown
+      return Promise.resolve(make(node)).then((update) => {
+        mine.update = update
+      })
+    }
+    const text = (kind, message) => fresh(kind, (node) => node.append(h('div', { class: 'kit-panel-empty' }, message)))
+
+    const drawTable = (result) => {
+      const t = panelTable(panel, result)
+      const kind = `table:${t.columns.map((c) => `${c.key}/${c.type}`).join('|')}`
+      const count = `${formatNumber(t.rows.length, 'integer')}${result.truncated ? '+' : ''} rows`
+      if (shown?.kind === kind && shown.update) return shown.update(t.rows, count)
+      return fresh(kind, (node) => {
+        const search = h('input', {
+          class: 'kit-input',
+          type: 'search',
+          placeholder: 'Search…',
+          'aria-label': `Search ${panel.title}`,
+        })
+        const status = h('span', { class: 'kit-status' }, count)
+        const stage = h('div', { class: 'kit-grid-wrap' })
+        return mountGrid(stage, { columns: t.columns, rows: t.rows, search }).then((api) => {
+          const csv = h(
+            'button',
+            {
+              class: 'kit-btn',
+              type: 'button',
+              onclick: () => api.exportDataAsCsv({ fileName: `${fileName(panel.title)}.csv` }),
+            },
+            svgIcon(ICONS.download),
+            'CSV',
+          )
+          node.replaceChildren(
+            h('div', { class: 'kit-sheet-bar' }, search, status, h('span', { class: 'kit-spacer' }), csv),
+            stage,
+          )
+          return (rows, n) => {
+            // Sorting, filters and the scroll position stay: only the rows are new.
+            api.setGridOption('domLayout', rows.length <= 12 ? 'autoHeight' : 'normal')
+            stage.querySelector('.kit-aggrid')?.classList.toggle('kit-aggrid-auto', rows.length <= 12)
+            api.setGridOption('rowData', gridRows(t.columns, rows))
+            status.textContent = n
+          }
+        })
+      })
+    }
+
+    const drawStat = (result) => {
+      const v = panelValue(panel, result)
+      const tone = toneOf(panel.thresholds, v)
+      const d = panel.delta ? panelValue(panel, result, panel.delta) : null
+      return fresh('stat', (node) => {
+        node.append(
+          h(
+            'div',
+            { class: `kit-stat-value${tone ? ` kit-tone-${tone}` : ''}` },
+            isNum(v) ? formatNumber(v, panel.format) : String(v ?? '–'),
+            panel.unit ? h('span', { class: 'kit-stat-unit' }, panel.unit) : null,
+          ),
+        )
+        if (isNum(d))
+          node.append(
+            h(
+              'div',
+              { class: 'kit-stat-foot' },
+              h(
+                'span',
+                { class: `kit-delta kit-${d > 0 ? 'good' : d < 0 ? 'bad' : 'neutral'}` },
+                `${d > 0 ? '↑ +' : d < 0 ? '↓ −' : ''}${formatNumber(Math.abs(d), panel.format)}`,
+              ),
+            ),
+          )
+      })
+    }
+
+    const drawChart = (spec) => {
+      if (shown?.kind === 'chart' && shown.update) return shown.update(spec)
+      return fresh('chart', (node) => kit.chart(node, spec).then((ch) => (next) => ch.update(next)))
+    }
+
+    return {
+      text,
+      draw: (result) => {
+        if (!result.rows.length) return text('empty', 'No data')
+        if (panel.type === 'table') return drawTable(result)
+        if (panel.type === 'stat') return drawStat(result)
+        if (panel.type !== 'gauge') return drawChart(panelChart(panel, result))
+        const value = panelValue(panel, result)
+        if (!isNum(value)) return text('empty', 'No data')
+        const { title, type, format, unit, min, max, thresholds, height } = panel
+        return drawChart({ title, type, format, unit, min, max, thresholds, height, value })
+      },
+    }
+  }
+
+  const PERIOD_UNITS = { m: 'minutes', h: 'hours', d: 'days', w: 'weeks' }
+  /** `now-7d` → "Last 7 days". */
+  const periodLabel = (v) => {
+    const m = /^now-(\d+)([mhdw])$/.exec(v)
+    return m ? `Last ${m[1]} ${PERIOD_UNITS[m[2]]}` : String(v)
+  }
+
+  /** The filters of a dashboard, in its form. Calls `changed()` when a value changed; `values` holds them. */
+  const mountFilters = (form, filters, values, changed) => {
+    const controls = filters.map((f) => {
+      const id = `kit-filter-${f.name}`
+      const set = (v) => {
+        values[f.name] = v
+        changed()
+      }
+      const wrap = (control) => h('div', { class: 'kit-filter' }, h('label', { for: id }, f.label), control)
+      if (f.type === 'select' || f.type === 'period') {
+        const select = h('select', { id, class: 'kit-select' })
+        let options = []
+        const fill = (next) => {
+          const same = (a, b) => String(a) === String(b)
+          options = [...(f.all ? [{ value: null, label: 'All' }] : []), ...next]
+          // A choice that is gone from the options stays shown: it is what the panels were asked for.
+          const now = values[f.name]
+          if (!options.some((o) => same(o.value, now))) options.push({ value: now, label: String(now) })
+          select.replaceChildren(
+            ...options.map((o, i) => h('option', { value: String(i) }, f.type === 'period' ? periodLabel(o.label) : o.label)),
+          )
+          select.value = String(options.findIndex((o) => same(o.value, now)))
+        }
+        fill(f.options ?? [])
+        select.addEventListener('change', () => set(options[Number(select.value)].value))
+        return { filter: f, fill, node: wrap(select) }
+      }
+      const input = h('input', {
+        id,
+        class: 'kit-input',
+        type: { date: 'date', datetime: 'datetime-local', number: 'number' }[f.type] ?? 'search',
+        ...(f.type === 'text' ? { placeholder: 'All' } : {}),
+      })
+      // A relative start (now-7d) as the day it means.
+      const start = values[f.name]
+      const rel = typeof start === 'string' ? /^now(?:-(\d+)([mhdw]))?$/.exec(start) : null
+      if (rel) {
+        const ms = { m: 60000, h: 3600000, d: 86400000, w: 604800000 }[rel[2]] ?? 0
+        const at = new Date(Date.now() - Number(rel[1] ?? 0) * ms)
+        const local = new Date(at.getTime() - at.getTimezoneOffset() * 60000).toISOString()
+        input.value = f.type === 'datetime' ? local.slice(0, 16) : local.slice(0, 10)
+      } else if (start !== null) input.value = String(start)
+      let timer = 0
+      input.addEventListener('input', () => {
+        root.clearTimeout(timer)
+        timer = root.setTimeout(() => {
+          const v = input.value.trim()
+          if (!v) set(f.all ? null : f.default)
+          else if (f.type === 'number') set(Number(v))
+          else set(f.type === 'datetime' ? new Date(v).toISOString() : v)
+        }, 400)
+      })
+      return { filter: f, node: wrap(input) }
+    })
+    form.addEventListener('submit', (e) => e.preventDefault())
+    form.replaceChildren(...controls.map((c) => c.node))
+    return controls
+  }
+
+  const bootPanels = (d) => {
+    const stamp = doc.querySelector('[data-kit-refresh]')
+    const form = doc.querySelector('[data-kit-filters]')
+    const values = Object.fromEntries(d.filters.map((f) => [f.name, f.default]))
+    const panels = d.panels
+      .map((p) => {
+        const card = doc.querySelector(`[data-kit-panel="${p.id}"]`)
+        if (!card) return null
+        const body = card.querySelector('.kit-panel-body')
+        return { p, card, note: card.querySelector('.kit-panel-note'), view: kit.panel(body, p), turn: 0, drawn: false }
+      })
+      .filter(Boolean)
+    let updatedAt = 0
+    let timer = 0
+
+    const load = (x, opts) => {
+      const turn = ++x.turn
+      const args = Object.fromEntries(Object.entries(x.p.bind ?? {}).map(([param, f]) => [param, values[f]]))
+      x.card.setAttribute('aria-busy', 'true')
+      return root.vegan
+        .use('query')(x.p.id, args, opts)
+        .then(
+          (r) => {
+            // The filters moved on while this was running: a newer answer is on its way.
+            if (turn !== x.turn) return
+            x.note.textContent = r.stale
+              ? `Can't update: from ${clockTime(r.at)}`
+              : r.truncated
+                ? `First ${formatNumber(r.rows.length, 'integer')} rows`
+                : ''
+            x.note.classList.toggle('kit-panel-stale', !!r.stale)
+            x.drawn = true
+            return x.view.draw(r)
+          },
+          (e) => {
+            if (turn !== x.turn) return
+            x.note.classList.add('kit-panel-stale')
+            // What is drawn stays when an update fails; after a changed filter it would be someone else's numbers.
+            if (x.drawn && !opts?.changed) x.note.textContent = "Can't update"
+            else {
+              x.note.textContent = ''
+              x.drawn = false
+              return x.view.text('error', e?.message || 'This could not be loaded.')
+            }
+          },
+        )
+        .catch(() => x.view.text('error', 'This could not be drawn.'))
+        .then(() => {
+          if (turn === x.turn) x.card.removeAttribute('aria-busy')
+        })
+    }
+    const refresh = (opts) => {
+      root.clearTimeout(timer)
+      updatedAt = Date.now()
+      return Promise.all(panels.map((x) => load(x, opts))).then(() => {
+        if (stamp) stamp.textContent = `Live · ${clockTime(Date.now())}`
+        root.clearTimeout(timer)
+        timer = root.setTimeout(tick, d.refresh * 1000)
+      })
+    }
+    // Only while someone looks: a tab in the background asks nothing, and catches up when it is back.
+    const tick = () => (doc.hidden ? undefined : refresh())
+    doc.addEventListener('visibilitychange', () => {
+      if (!doc.hidden && Date.now() - updatedAt >= d.refresh * 1000) refresh()
+    })
+    stamp?.addEventListener('click', () => refresh({ fresh: true }))
+
+    const start = () => {
+      const controls = form
+        ? mountFilters(form, d.filters, values, () => {
+            panels
+              .filter((x) => Object.keys(x.p.bind ?? {}).length)
+              .forEach((x) => {
+                load(x, { changed: true })
+              })
+          })
+        : []
+      controls
+        .filter((c) => c.filter.optionsQuery)
+        .forEach((c) => {
+          root.vegan
+            .use('query')(c.filter.optionsQuery)
+            .then(
+              (r) => c.fill(r.rows.filter((x) => !blank(x[0])).map((x) => ({ value: x[0], label: String(x[1] ?? x[0]) }))),
+              () => {},
+            )
+        })
+      return refresh()
+    }
+    track(
+      runtimeReady().then((hello) => {
+        if (!has(hello, 'query')) {
+          if (stamp) stamp.hidden = true
+          panels.forEach((x) => {
+            x.card.removeAttribute('aria-busy')
+            x.view.text('error', 'Open this from vegan to see its live data.')
+          })
+          return
+        }
+        // A new version keeps the filters people had set.
+        root.vegan.hot.snapshot(() => ({ filters: values }))
+        return new Promise((resolve) => {
+          root.vegan.hot.ready((state) => {
+            d.filters.forEach((f) => {
+              if (state?.filters && Object.hasOwn(state.filters, f.name)) values[f.name] = state.filters[f.name]
+            })
+            resolve(start())
+          })
+        })
+      }),
+    )
+  }
+
   // ── Data (dashboards) ──────────────────────────────────────────────────
   const bootData = (data) => {
+    if (data.dashboard) bootPanels(data.dashboard)
     ;(data.grids || []).forEach((g) => {
       const card = doc.querySelector(`[data-kit-grid="${g.index}"]`)
       const scroll = card?.querySelector('.kit-scroll')
@@ -1912,6 +2383,19 @@
       browserColorScheme: theme.get(),
     })
 
+  /** Rows as the grid takes them: a field per column, numbers as numbers. */
+  const gridRows = (columns, rows) =>
+    rows.map((r) =>
+      Object.fromEntries(
+        columns.map((c, i) => {
+          const v = r[i] ?? null
+          if (!NUMERIC.includes(c.type) || isNum(v) || blank(v)) return [`c${i}`, v]
+          const n = parseNumber(v)
+          return [`c${i}`, Number.isNaN(n) ? v : n]
+        }),
+      ),
+    )
+
   /** A big read-only table in AG Grid (ag-grid.js): sort, filter per column, search, resize. Resolves to its API. */
   const mountGrid = (target, { columns, rows, search }) =>
     within(loadScript('ag-grid.js', 'agGrid'), 15000, 'the grid').then((ag) => {
@@ -1939,16 +2423,7 @@
               }
             : { filter: 'agTextColumnFilter' }),
         })),
-        rowData: rows.map((r) =>
-          Object.fromEntries(
-            columns.map((c, i) => {
-              const v = r[i] ?? null
-              if (!num(c) || isNum(v) || blank(v)) return [`c${i}`, v]
-              const n = parseNumber(v)
-              return [`c${i}`, Number.isNaN(n) ? v : n]
-            }),
-          ),
-        ),
+        rowData: gridRows(columns, rows),
         defaultColDef: { sortable: true, filter: true, resizable: true, minWidth: 96, flex: 1 },
         enableCellTextSelection: true,
         ensureDomOrder: true,

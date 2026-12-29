@@ -58,6 +58,32 @@ export interface ArtifactCapabilities {
    * only managers (admins and the person it was made for). People with a public link only look.
    */
   board?: { editors?: 'everyone' | 'managers' }
+  /**
+   * Queries of the employee's databases the page runs while it is viewed, by name, with the parameters viewers may set
+   * (docs/spec.md#live-data). What the queries are stays on the server.
+   */
+  query?: Record<string, { params: ArtifactQueryParam[]; refresh: number }>
+}
+
+/** A parameter of a live query that viewers set. */
+export interface ArtifactQueryParam {
+  name: string
+  /** string, number, integer, boolean, date, datetime, string[] or number[]. Dates may be relative: `now-7d`. */
+  type: string
+  options?: (string | number)[]
+  optional?: boolean
+}
+
+/** What a live query answered. */
+export interface ArtifactQueryResult {
+  columns: string[]
+  rows: unknown[][]
+  /** Whether there were more rows than a page gets. */
+  truncated: boolean
+  /** ISO: when the database was asked. */
+  at: string
+  /** The query fails now: these are the last rows it gave. */
+  stale?: boolean
 }
 
 /** Who can see an artifact, in short, for lists. */
@@ -258,6 +284,7 @@ export type ArtifactRpc =
   | { op: 'ask.create'; args: { question: string } }
   | { op: 'ask.get'; args: { id: string } }
   | { op: 'ask.list'; args?: Record<string, never> }
+  | { op: 'query.run'; args: { name: string; args?: Record<string, unknown>; fresh?: boolean } }
   | { op: 'board.open'; args: { session?: string } }
   | {
       op: 'board.push'
@@ -297,6 +324,7 @@ export const ARTIFACT_RPC_OPS: readonly ArtifactRpcOp[] = [
   'ask.create',
   'ask.get',
   'ask.list',
+  'query.run',
   'board.open',
   'board.push',
   'board.pull',

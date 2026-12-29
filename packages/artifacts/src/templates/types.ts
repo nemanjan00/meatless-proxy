@@ -1,4 +1,5 @@
 import type { ArtifactCapabilities } from '@mp/api'
+import type { Dashboard } from './panels.ts'
 
 export type TemplateType = 'data' | 'doc' | 'sheet' | 'slides' | 'form' | 'whiteboard'
 
@@ -20,6 +21,8 @@ export interface PreparedTemplate {
   files: { path: string; bytes: Uint8Array }[]
   /** Capabilities the type needs (a form's submissions collection, an editable sheet's cells). */
   capabilities?: ArtifactCapabilities
+  /** Live panels (`data`): the publisher binds their queries and puts the result in the entry file. */
+  dashboard?: Dashboard
 }
 
 export interface RenderContext {

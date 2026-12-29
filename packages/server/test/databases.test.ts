@@ -70,4 +70,35 @@ describe('databases API', () => {
     const person = await t.a.services.directory.contacts.create({ name: 'Di', kind: 'person', access: 'member' })
     expect((await t.req('POST', '/api/databases/test', { url: URL }, await t.as(person.id))).status).toBe(403)
   })
+
+  it('feeds a live dashboard to who may open it, as the employee that published it', async () => {
+    const s = t.a.services
+    await t.req('POST', '/api/databases', { employeeId: ana, name: 'shop', url: URL })
+    const actor = { type: 'system', id: 'test' } as const
+    await s.databases.queries.save(
+      ana,
+      { name: 'orders', description: 'All orders', database: 'shop', query: 'from orders' },
+      actor,
+    )
+    const person = await s.directory.contacts.create({ name: 'Eve', kind: 'person', access: 'member' })
+    const eve = await t.as(person.id)
+    const { artifact } = await s.artifacts.publish({
+      employeeId: ana,
+      title: 'Orders',
+      type: 'data',
+      content: { panels: [{ title: 'Orders', type: 'table', query: 'orders' }] },
+    })
+    const rpc = (headers: Record<string, string>, args: object = { name: 'p1' }) =>
+      t.req('POST', `/api/artifacts/${artifact.id}/rpc`, { op: 'query.run', args }, headers)
+    expect((await rpc(eve)).status).toBe(404)
+    await s.artifacts.share(artifact.id, { add: { contacts: [person.id] } }, { kind: 'contact', id: person.id })
+    expect((await rpc(eve)).body.result).toMatchObject({ columns: ['id'], rows: [[1]], truncated: false })
+    expect((await rpc(eve, { name: 'orders' })).status).toBe(404)
+    const detail = await t.req('GET', `/api/artifacts/${artifact.id}`, undefined, eve)
+    expect(detail.status).toBe(200)
+    expect(JSON.stringify(detail.body)).not.toContain('from orders')
+    // Another employee can't publish on a query that isn't its own.
+    const theirs = { employeeId: bo, title: 'X', type: 'data', content: { panels: [{ title: 'X', query: 'orders' }] } }
+    await expect(s.artifacts.publish(theirs)).rejects.toThrow(/orders not found/)
+  })
 })

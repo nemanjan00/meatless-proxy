@@ -1,13 +1,15 @@
 import { ValidationError } from '@mp/core'
 import { renderMarkdown } from './markdown.ts'
 import { byline, header, shell } from './page.ts'
+import { type Dashboard, normalizeDashboard, panelsData, panelsHtml } from './panels.ts'
 import { escapeHtml, formatDate, formatNumber } from './text.ts'
 import { isObj, type PreparedTemplate, type RenderContext, specOf, type TemplateInput } from './types.ts'
 
 /**
  * The `data` type: a dashboard or report from a JSON spec. Stats, charts, tables and sections, and every number with
  * where it came from (`source`). With `live`, the page reads `data/spec` from its database and the employee updates
- * the numbers there (`artifacts.data`) without publishing again.
+ * the numbers there (`artifacts.data`) without publishing again. `panels` draw saved queries of the employee's databases,
+ * and update themselves (panels.ts).
  */
 
 export const CHART_TYPES = ['bar', 'line', 'area', 'pie', 'doughnut', 'scatter', 'stacked-bar', 'hbar'] as const
@@ -65,6 +67,8 @@ export interface DataSpec {
   tables: DataTable[]
   sections: { title?: string; markdown: string }[]
   live?: boolean
+  /** Live panels and their filters. */
+  dashboard?: Dashboard
 }
 
 const str = (v: unknown, max = 500) => (v === undefined || v === null ? undefined : String(v).slice(0, max))
@@ -210,9 +214,11 @@ export function normalizeDataSpec(raw: Record<string, unknown>): DataSpec {
     if (!isObj(s) || typeof s.markdown !== 'string') throw new ValidationError(`sections[${i}] is { title?, markdown }`)
     return { ...(s.title !== undefined ? { title: String(s.title).slice(0, 200) } : {}), markdown: s.markdown }
   })
-  if (!stats.length && !charts.length && !tables.length && !sections.length && typeof raw.intro !== 'string')
-    throw new ValidationError('a data page needs stats, charts, tables or sections')
-  const spec: DataSpec = { stats, charts, tables, sections }
+  // Published before, and read back to change it: the panels are under `dashboard`.
+  const dashboard = normalizeDashboard(isObj(raw.dashboard) ? { ...raw.dashboard, ...raw } : raw)
+  if (!dashboard && !stats.length && !charts.length && !tables.length && !sections.length && typeof raw.intro !== 'string')
+    throw new ValidationError('a data page needs panels, stats, charts, tables or sections')
+  const spec: DataSpec = { stats, charts, tables, sections, ...(dashboard ? { dashboard } : {}) }
   if (raw.title !== undefined) spec.title = str(raw.title, 200)!
   if (raw.subtitle !== undefined) spec.subtitle = str(raw.subtitle, 500)!
   if (typeof raw.intro === 'string') spec.intro = raw.intro
@@ -229,6 +235,7 @@ export function prepareData(input: TemplateInput): PreparedTemplate {
     entry: 'data.json',
     files: [{ path: 'data.json', bytes: new TextEncoder().encode(JSON.stringify(spec, null, 2)) }],
     ...(live ? { capabilities: { db: { collections: { data: { readOnly: true } } } } } : {}),
+    ...(spec.dashboard ? { dashboard: spec.dashboard } : {}),
   }
 }
 
@@ -311,6 +318,7 @@ export function renderData(json: string, ctx: RenderContext): string {
   const asOf = formatDate(spec.asOf)
   const parts: string[] = []
   if (spec.intro) parts.push(`<div class="kit-prose kit-intro">${renderMarkdown(spec.intro, { anchors: false }).html}</div>`)
+  if (spec.dashboard) parts.push(panelsHtml(spec.dashboard))
   if (spec.stats.length)
     parts.push(
       `<section class="kit-section kit-stats" aria-label="Key numbers"><div class="kit-grid">${spec.stats.map(statHtml).join('')}</div></section>`,
@@ -326,7 +334,11 @@ export function renderData(json: string, ctx: RenderContext): string {
     parts.push(
       `<section class="kit-section">${s.title ? `<h2>${escapeHtml(s.title)}</h2>` : ''}<div class="kit-prose">${renderMarkdown(s.markdown, { anchors: false }).html}</div></section>`,
     )
-  const live = spec.live ? '<span class="kit-pill kit-good" data-kit-updated>Live</span>' : ''
+  const live = spec.dashboard
+    ? '<button class="kit-pill kit-good kit-refresh" type="button" data-kit-refresh title="Update now">Live</button>'
+    : spec.live
+      ? '<span class="kit-pill kit-good" data-kit-updated>Live</span>'
+      : ''
   const body = `<main class="kit-page">
 ${header({
   title,
@@ -343,6 +355,7 @@ ${parts.join('\n')}
 </main>`
   // kit.js gets what it draws (charts) and what it updates live (ids), not the whole page again.
   const data = {
+    ...(spec.dashboard ? { dashboard: panelsData(spec.dashboard) } : {}),
     live: !!spec.live,
     charts: spec.charts.map((c) => ({
       ...(c.id ? { id: c.id } : {}),

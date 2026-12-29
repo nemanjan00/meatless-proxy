@@ -124,7 +124,7 @@ import { elasticDatabase } from '@mp/database-elastic'
 import { mongoDatabase } from '@mp/database-mongo'
 import { postgresDatabase } from '@mp/database-postgres'
 import { redisDatabase } from '@mp/database-redis'
-import { createDatabases, type Databases } from '@mp/databases'
+import { createDatabases, type Databases, type QueryParam } from '@mp/databases'
 import { McpServers } from './mcp-servers/index.ts'
 import { privateEvents, privateSessions, watchDmLinks } from './private-work.ts'
 import { scheduledTaskRecipients } from './schedules/recipients.ts'
@@ -544,6 +544,14 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     limits: { maxBytes: config.CHAT_ATTACHMENT_MAX_BYTES, maxPerMessage: config.CHAT_ATTACHMENTS_PER_MESSAGE },
   })
   // Artifacts' versions are copied onto the files volume too, under `artifacts/`, where no employee tool reaches.
+  const databases = createDatabases({
+    records,
+    secrets,
+    adapters: o.databaseAdapters ?? [postgresDatabase(), redisDatabase(), mongoDatabase(), elasticDatabase()],
+    clock,
+    logger,
+    bus,
+  })
   const artifacts = createArtifacts({
     records,
     storage: fileStorage,
@@ -553,6 +561,16 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     logger: logger.child({ component: 'artifacts' }),
     publicLinks: config.ARTIFACTS_PUBLIC_LINKS,
     publicApproval: config.ARTIFACTS_PUBLIC_APPROVAL,
+    // Live panels: the employee's saved queries, run on its databases.
+    liveQueries: {
+      async get(employeeId, name) {
+        const { data: q, version } = await databases.queries.get(employeeId, name)
+        return { name: q.name, revision: version, database: q.database, query: q.query, params: q.params }
+      },
+      check: (q, args) => databases.queries.check(q.params as QueryParam[], args),
+      run: (employeeId, q, args, limits) =>
+        databases.queries.runCopy(employeeId, { ...q, params: q.params as QueryParam[] }, args, limits),
+    },
     // Who a whiteboard's notes @mention: its employee's handle (and name, without spaces).
     boardOwner: async (employeeId) => {
       const e = await directory.employees.get(employeeId).catch(() => null)
@@ -709,14 +727,6 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     return typeof def === 'string' ? def : null
   }
 
-  const databases = createDatabases({
-    records,
-    secrets,
-    adapters: o.databaseAdapters ?? [postgresDatabase(), redisDatabase(), mongoDatabase(), elasticDatabase()],
-    clock,
-    logger,
-    bus,
-  })
   const baseToolLists = async (employeeId: string): Promise<ToolLists> => {
     const e = await employee(employeeId)
     return { allow: e?.data.toolAllow ?? [], deny: e?.data.toolDeny ?? [] }

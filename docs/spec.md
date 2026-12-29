@@ -4333,6 +4333,7 @@ without capabilities has none). The page uses it through `window.vegan`
 | `viewer` | Who is viewing (`id`, `name`), and their own key-value store on the server (`viewer.store.get/set/delete/keys`), which the page can't otherwise have (no storage on an opaque origin). Without it, the page sees nobody's name | The same per-artifact bytes |
 | `files` `{ maxBytes?, types?, notify? }` | Viewers upload files (`upload`, `list`, `get`); the employee reads them | At most 10 MB a file (or `maxBytes`), 100 MB and 500 files an artifact; `types` like `image/*`, `application/pdf`, `.csv` |
 | `ask` | `vegan.use('ask')(question)`: asks the employee; resolves with the answer | 4,000 characters; 20 waiting per person |
+| `query` `{ <name>: { query?, args?, params?, refresh? } }` | Runs a saved query of the employee's databases, live: `vegan.use('query')(name, args)` → `{ columns, rows, records, truncated, at, stale? }` | [Live data](#live-data): 5,000 rows, 150 calls in 10 seconds per viewer; people signed in only |
 | `board` `{ editors? }` | A whiteboard's board (`whiteboard` artifacts, which declare it with `viewer`): `vegan.use('board').call('board.open' \| 'board.push' \| 'board.pull' \| 'board.presence' \| 'board.ask' \| 'board.undo', args)`, `onEvent` (the harness's pushes) | Its own budget: 300 calls and 150 changes in 10 seconds per viewer, 20 questions an hour; [whiteboards](#whiteboards) |
 
 - **Who.** Everyone it is shared with, as themselves; the harness checks
@@ -4387,6 +4388,54 @@ Open questions:
 - tldraw asks for a license key in production (`TLDRAW_LICENSE_KEY`,
   covering the artifact origin's domain): without one it shows its
   watermark on http and hides the board after a few seconds on https.
+
+#### Live data
+
+An artifact can read the employee's [databases](#databases) while people look at
+it, like a Grafana dashboard, without giving anyone a way to query them.
+
+- **Panels.** A `data` artifact with `panels` is a dashboard: `table` (sort,
+  filter, search, CSV), `stat`, `gauge` (thresholds), `bar`, `stacked-bar`,
+  `hbar`, `line`, `area`, `pie`, `doughnut` and `scatter`, on twelve columns.
+  Each names one of the employee's saved queries and the columns it draws (by
+  default the first is x and the numbers are y; `series` makes a series per
+  value of a column). Drawn by the design kit (`kit.js`, `kit.panel`).
+- **Filters** (`period`, `date`, `datetime`, `select` with fixed options or
+  `optionsFrom` a saved query, `text`, `number`) set the parameters with their
+  name, or the ones a panel's `args` give as `"{{filter}}"`.
+- **The page never has the query.** Publishing copies each saved query, with the
+  values fixed in `args`, into the version record (`queries`), which no page and
+  no API answer shows. The page and `hello` know a panel's id and the parameters
+  viewers may set. A call (`query.run { name, args }`) names one of the
+  version's queries; anything else is not found, and a value for any other
+  parameter, or one that isn't among a select's options, is refused. Values are
+  bound, as for every saved query.
+- **Pinned.** Changing or deleting the saved query doesn't change a published
+  page: publish again for that.
+- **Checked when published.** Each query runs once with the values the page
+  starts with, and the columns panels name must be there; else nothing is
+  published and the employee gets the reason.
+- **Who sees it.** Whoever may open the artifact, checked on every call, as the
+  data is then and as far as its filters reach; it runs with the employee's
+  database, not the viewer's rights. People with only a public link get no live
+  data.
+- **Fresh, and cheap for the database.** The page asks again every `refresh`
+  seconds (60 by default, at least 10) while its tab is shown. Everyone asking
+  the same shares one run for that long (kept in memory, 64 MB for all); at
+  most 3 queries of artifacts run at once on a database. The Live button asks
+  for newer rows, at most every 5 seconds.
+- **When a query fails**, the page keeps the last good rows, marked as old.
+  Without any it says so; only the person it was for, admins and the employee
+  see the database's reason.
+
+- **Not by accident a copy.** When a run read a database and then publishes a
+  table or dashboard with the rows pasted in, `artifacts.publish` refuses and
+  points to panels; `snapshot: true` publishes the copy on purpose. Live, an
+  employee with access to a database pasted its rows in a sheet, and offered
+  to republish it on a schedule when asked whether it updates.
+
+Open question: waking the employee when a published query starts to fail, so it
+can repair the page.
 
 #### Whiteboards
 
@@ -4793,9 +4842,8 @@ are its own. Packages `@mp/database` (the port), `@mp/database-postgres`
 | queries.run | `{ name, args?, maxRows?, timeoutSeconds? }` → the values used, the query and its rows |
 | queries.delete | `{ name }` |
 
-Next: artifacts whose charts run saved queries when they are viewed, by name and
-arguments through the [artifact runtime](#artifact-runtime), so a page updates
-itself and never holds a query.
+People see this data through artifacts that read it themselves:
+[live data](#live-data).
 
 ### Page thumbnails
 

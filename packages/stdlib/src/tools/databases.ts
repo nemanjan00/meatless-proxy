@@ -140,7 +140,7 @@ export function registerDatabaseTools(kit: Kit, databases: Databases): void {
   tool(
     {
       name: 'db.query',
-      description: `Run one read-only query on one of your databases. Writes are refused. Let the database count, group and limit instead of fetching rows to do it yourself. A query worth asking again: queries.save. ${DATA_NOTE}`,
+      description: `Run one read-only query on one of your databases. Writes are refused. Let the database count, group and limit instead of fetching rows to do it yourself. A query worth asking again: queries.save. To show people data that stays current, save the query and publish a dashboard on it (artifacts.guide { topic: "dashboard" }). ${DATA_NOTE}`,
       effect: 'read',
       timeoutMs: (QUERY_LIMITS.seconds.max + 30) * 1000,
       params: {

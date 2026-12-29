@@ -63,6 +63,7 @@ const THUMBNAIL_OPS = new Set([
   'files.get',
   'ask.get',
   'ask.list',
+  'query.run',
   'board.open',
   'board.pull',
 ])

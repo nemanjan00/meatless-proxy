@@ -5,6 +5,7 @@ import { createFiles, memoryStorage } from '@mp/files'
 import { createRecords } from '@mp/records'
 import { memoryStore } from '@mp/store'
 import { createArtifacts } from '../artifacts.ts'
+import { previewQueries } from './live-queries.ts'
 import { kitAsset } from '../kit.ts'
 import { prepareKit } from '../kit-build.ts'
 import type { RuntimeCaller } from '../runtime.ts'
@@ -31,6 +32,7 @@ const arts = createArtifacts({
   files: createFiles({ records, storage }),
   bus,
   boardOwner: async () => ({ name: 'Iris', handles: ['iris'] }),
+  liveQueries: previewQueries,
 })
 const EMP = 'emp_preview'
 
@@ -85,6 +87,49 @@ async function seed() {
           columns: ['Order', 'Region', { key: 'Amount', label: 'Amount', type: 'number' }, 'Date'],
           rows,
           source: 'made-up',
+        },
+      ],
+    },
+  })
+  await pub('dashboard', {
+    employeeId: EMP,
+    title: 'Shop live',
+    type: 'data',
+    content: {
+      subtitle: 'Made-up orders, read when you look',
+      refresh: 10,
+      filters: [
+        { name: 'since', type: 'period', default: 'now-30d' },
+        { name: 'app', type: 'select', optionsFrom: 'apps' },
+      ],
+      panels: [
+        { title: 'Orders', type: 'stat', query: 'totals', value: 'orders', delta: 'change' },
+        { title: 'Revenue', type: 'stat', query: 'totals', value: 'revenue', format: 'currency:EUR' },
+        {
+          title: 'Error rate',
+          type: 'gauge',
+          query: 'totals',
+          value: 'errors',
+          max: 5,
+          unit: '%',
+          format: 'decimal:1',
+          thresholds: [
+            { value: 1, tone: 'warn' },
+            { value: 3, tone: 'bad' },
+          ],
+        },
+        { title: 'Load', type: 'gauge', query: 'totals', value: 'load' },
+        { title: 'Orders per day', type: 'line', query: 'by_day', series: 'app', width: 8 },
+        { title: 'By app', type: 'doughnut', query: 'by_app' },
+        { title: 'Per day, stacked', type: 'stacked-bar', query: 'by_day', series: 'app' },
+        { title: 'Revenue by app', type: 'hbar', query: 'by_app', y: 'revenue', format: 'currency:EUR' },
+        { title: 'Size and price', type: 'scatter', query: 'orders', x: 'items', y: 'amount' },
+        { title: 'Broken', type: 'bar', query: 'broken' },
+        {
+          title: 'Orders',
+          type: 'table',
+          query: 'orders',
+          columns: ['id', 'at', 'app', 'items', { key: 'amount', format: 'currency:EUR' }],
         },
       ],
     },

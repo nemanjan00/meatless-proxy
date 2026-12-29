@@ -15,6 +15,8 @@ export const RUNTIME_RATE = {
   /** Someone with a public link: writes per minute, and per artifact per day. */
   publicPerMinute: 5,
   publicPerDay: 300,
+  /** Live queries: a dashboard asks for every panel at once, and most answers are shared ones. */
+  queries: 150,
 } as const
 
 const WRITES = new Set(['db.set', 'db.update', 'db.delete', 'viewer.set', 'viewer.delete', 'files.upload', 'ask.create'])
@@ -64,6 +66,10 @@ export function createRuntimeGlue(s: Services) {
         throw new LimitError('too many board changes: slow down')
       if (rpc.op === 'board.ask' && !rate.take(`bask:${key}`, BOARD_RATE.asksPerHour, 3600_000))
         throw new LimitError('too many questions this hour')
+      return
+    }
+    if (rpc.op === 'query.run') {
+      if (!rate.take(`q:${key}`, RUNTIME_RATE.queries, RUNTIME_RATE.windowMs)) throw new LimitError('too many queries: slow down')
       return
     }
     const write = WRITES.has(rpc.op)

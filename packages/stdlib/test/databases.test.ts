@@ -98,4 +98,18 @@ describe('database tools', () => {
     const r = await t.call('db.query', { database: 'shop', query: 'from gone' })
     expect(r.output).toMatchObject({ error: 'table gone does not exist', hint: expect.stringContaining('db.schema') })
   })
+
+  it('ask for live panels when database rows are about to be pasted in a page, unless it is a snapshot', async () => {
+    const t = await withDatabase()
+    const rows = { columns: ['id', 'status'], rows: [[1, 'paid']] }
+    const publish = (args: object) => t.call('artifacts.publish', { title: 'Orders', ...args })
+    // Rows from anywhere else are fine.
+    expect((await publish({ type: 'sheet', content: rows })).isError).toBeFalsy()
+    const read = { kind: 'tool_result', meta: {}, content: { toolCallId: 'c1', name: 'db.query', output: {} } }
+    t.deps.sessions.runHistory = async () => [read] as never
+    const refused = await publish({ type: 'sheet', content: rows })
+    expect(refused).toMatchObject({ isError: true, output: { hint: expect.stringContaining('panels') } })
+    expect((await publish({ type: 'sheet', content: rows, snapshot: true })).isError).toBeFalsy()
+    expect((await publish({ type: 'doc', markdown: '# Notes' })).isError).toBeFalsy()
+  })
 })
