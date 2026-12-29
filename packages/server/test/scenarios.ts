@@ -3,7 +3,7 @@
  * `scenarioSuite` runs them against one backend (memory, or Postgres + BullMQ).
  */
 import { randomBytes } from 'node:crypto'
-import { UnavailableError, isMpError, type Json } from '@mp/core'
+import { UnavailableError, isMpError, sleep, type Json } from '@mp/core'
 import { fakeMcpHub } from '@mp/mcp'
 import { callTools, reply, type ModelRequest, type ScriptResult } from '@mp/model'
 import type { Run, RunState } from '@mp/sessions'
@@ -515,6 +515,12 @@ export function scenarioSuite(backend: Backend) {
   it('3. a loop fans out, waits for every child and resumes with their results', async () => {
     const script = async (req: ModelRequest): Promise<ScriptResult> => {
       if (has(req, 'CHILD:')) {
+        // Not before the parent waits: with every child done already, sessions.wait answers at once and nothing resumes.
+        const parent = await requestSessionId(t)
+        for (let i = 0; i < 500; i++) {
+          if ((await t.a.services.sessions.runs({ sessionId: parent }))[0]?.data.state === 'suspended') break
+          await sleep(10)
+        }
         const item = /Your item \(\d+ of 3\):\n(\w+)/.exec(req.messages.map((m) => m.content ?? '').join('\n'))?.[1]
         return reply(`done: ${item}`)
       }
