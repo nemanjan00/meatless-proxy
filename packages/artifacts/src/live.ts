@@ -31,7 +31,10 @@ export interface LiveQueryParam {
 export interface LiveQuery {
   name: string
   revision: number
-  database: string
+  /** What it reads: a database, or a tool of the employee's that only reads. */
+  database?: string
+  tool?: string
+  rows?: string
   query: Json
   params: LiveQueryParam[]
 }
@@ -75,6 +78,8 @@ export const LIVE_LIMITS = {
   queries: 60,
   rows: 5000,
   refresh: { default: 60, min: 10, max: 86_400 },
+  /** Seconds a tool's answer is shared at least, and how soon a newer one may be asked for: services limit calls. */
+  toolRefresh: { min: 300, fresh: 30 },
   /** Queries of artifacts running at once on one employee's database; more wait. */
   concurrent: 3,
   waiting: 200,
@@ -133,7 +138,7 @@ function limiter(max: number, maxWaiting: number) {
   const waiting: (() => void)[] = []
   return async <T>(fn: () => Promise<T>): Promise<T> => {
     if (running >= max) {
-      if (waiting.length >= maxWaiting) throw new LimitError('this database is busy: try again in a moment')
+      if (waiting.length >= maxWaiting) throw new LimitError('too many are asking at once: try again in a moment')
       await new Promise<void>((go) => waiting.push(go))
     } else running++
     try {
@@ -190,8 +195,9 @@ export function createLiveData(deps: { source: LiveQuerySource; clock: Clock; lo
   const lanes = new Map<string, ReturnType<typeof limiter>>()
   let cached = 0
 
-  const lane = (employeeId: string, database: string) => {
-    const key = `${employeeId}:${database}`
+  /** One line per database, or per MCP server (`mcp.<server>.<tool>`). */
+  const lane = (employeeId: string, q: LiveQuery) => {
+    const key = `${employeeId}:${q.tool ? q.tool.split('.').slice(0, 2).join('.') : q.database}`
     let l = lanes.get(key)
     if (!l) lanes.set(key, (l = limiter(LIVE_LIMITS.concurrent, LIVE_LIMITS.waiting)))
     return l
@@ -200,7 +206,7 @@ export function createLiveData(deps: { source: LiveQuerySource; clock: Clock; lo
   const execute = async (employeeId: string, b: QueryBinding, args: Record<string, unknown>): Promise<ArtifactQueryResult> => {
     const r = await lane(
       employeeId,
-      b.query.database,
+      b.query,
     )(() => source.run(employeeId, b.query, { ...args, ...b.args }, { maxRows: b.maxRows }))
     return { columns: r.columns.map((c) => c.name), rows: r.rows, truncated: r.truncated, at: clock.iso() }
   }
@@ -252,9 +258,10 @@ export function createLiveData(deps: { source: LiveQuerySource; clock: Clock; lo
           )
         const both = r.params.find((p) => Object.hasOwn(r.args, p))
         if (both) throw new ValidationError(`${name}: ${both} is either fixed (args) or set by viewers (params), not both`)
-        bindings[name] = { ...r, query }
+        const refresh = query.tool ? Math.max(r.refresh, LIVE_LIMITS.toolRefresh.min) : r.refresh
+        bindings[name] = { ...r, refresh, query }
         capability[name] = {
-          refresh: r.refresh,
+          refresh,
           params: query.params
             .filter((p) => r.params.includes(p.name))
             .map((p) => {
@@ -294,7 +301,8 @@ export function createLiveData(deps: { source: LiveQuerySource; clock: Clock; lo
       cache.delete(key)
       cache.set(key, entry)
       const age = clock.now() - entry.ranAt
-      const keep = entry.error || fresh ? LIVE_LIMITS.freshMs : binding.refresh * 1000
+      const soonest = binding.query.tool ? LIVE_LIMITS.toolRefresh.fresh * 1000 : LIVE_LIMITS.freshMs
+      const keep = entry.error || fresh ? soonest : binding.refresh * 1000
 
       if (!entry.running && age >= keep) {
         entry.running = execute(employeeId, binding, args).then(

@@ -441,6 +441,11 @@ export class McpServers {
     )
   }
 
+  /** What a tool does on the server this employee's calls go to; undefined for a name that isn't a runtime server's. */
+  effectFor(name: string, employeeId: string): Api.McpEffect | undefined {
+    return this.ownerFor(name, employeeId)?.effect
+  }
+
   /** The server a call of `name` goes to for this employee: its own, else the global one. */
   private ownerFor(name: string, employeeId: string): Owner | undefined {
     const all = [...(this.owners.get(name)?.values() ?? [])]

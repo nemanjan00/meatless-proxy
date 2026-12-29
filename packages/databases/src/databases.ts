@@ -24,6 +24,7 @@ import type { Records } from '@mp/records'
 import type { SecretScope, SecretStore } from '@mp/secrets'
 import type { Actor, StoredRecord } from '@mp/store'
 import { argsOf, bindArgs, checkParams } from './params.ts'
+import { toolArguments, toolTable } from './tool-rows.ts'
 import {
   DATABASE_KIND,
   type DatabaseData,
@@ -39,6 +40,8 @@ export const QUERY_LIMITS = {
   rows: { default: 100, max: 5000 },
   seconds: { default: 15, max: 60 },
   bytes: 1024 * 1024,
+  /** Tools answer slower than databases. */
+  toolSeconds: 30,
 }
 const NAME_RE = /^[a-z0-9](?:[a-z0-9_-]{0,58}[a-z0-9])?$/
 /** The secret holding a database's URL, in a scope of its own: nothing else resolves it. */
@@ -69,7 +72,12 @@ export interface RunLimits {
 export interface SaveQueryInput {
   name: string
   description: string
-  database: string
+  /** The database it is for; or `tool`. */
+  database?: string
+  /** The tool it calls, with `query` as its arguments. */
+  tool?: string
+  /** For a tool: where the rows are in its answer. */
+  rows?: string
   query: DatabaseQuery
   params?: unknown
   /** Values to try it with, for parameters without a default. */
@@ -80,6 +88,16 @@ export interface DatabasesDeps {
   records: Records
   secrets: SecretStore
   adapters: DatabaseAdapter[]
+  /**
+   * Calls a tool as the employee, for queries that read through one. It refuses any that isn't the employee's or doesn't
+   * only read. Without it, queries are of databases only.
+   */
+  callTool?: (
+    employeeId: string,
+    tool: string,
+    args: Record<string, unknown>,
+    opts: { timeoutMs: number; signal?: AbortSignal },
+  ) => Promise<Json>
   clock: Clock
   logger: Logger
   bus?: EventBus
@@ -136,7 +154,7 @@ export interface Databases {
     /** Runs a copy of a saved query (a published artifact keeps the one it was published with). */
     runCopy(
       employeeId: string,
-      q: Pick<SavedQueryData, 'database' | 'query' | 'params'>,
+      q: Pick<SavedQueryData, 'database' | 'tool' | 'rows' | 'query' | 'params'>,
       args: Record<string, unknown>,
       limits?: RunLimits,
     ): Promise<QueryResult>
@@ -288,6 +306,23 @@ export function createDatabases(d: DatabasesDeps): Databases {
     })
   }
 
+  /** Runs a saved query where it reads: its database, or its tool. */
+  const runSaved = async (
+    employeeId: string,
+    q: Pick<SavedQueryData, 'database' | 'tool' | 'rows' | 'query'>,
+    params: BoundParams,
+    limits: RunLimits = {},
+  ): Promise<QueryResult> => {
+    if (q.database) return execute(employeeId, q.database, q.query, params, limits)
+    if (!q.tool || !d.callTool) throw new ValidationError('queries through tools are not available here')
+    const seconds = within(limits.timeoutSeconds, { default: QUERY_LIMITS.toolSeconds, max: QUERY_LIMITS.seconds.max })
+    const answer = await d.callTool(employeeId, q.tool, toolArguments(q.query, params), {
+      timeoutMs: seconds * 1000,
+      ...(limits.signal ? { signal: limits.signal } : {}),
+    })
+    return toolTable(answer, q.rows, { maxRows: within(limits.maxRows, QUERY_LIMITS.rows), maxBytes: QUERY_LIMITS.bytes })
+  }
+
   const savedNamed = async (employeeId: string, name: string): Promise<SavedQuery> => {
     const rec = await records.getByKey<SavedQueryData>(SAVED_QUERY_KIND, keyOf(employeeId, name))
     if (!rec) throw new NotFoundError(`saved query ${name}`)
@@ -367,7 +402,7 @@ export function createDatabases(d: DatabasesDeps): Databases {
         const all = await records.query<SavedQueryData>(SAVED_QUERY_KIND, { where: { employeeId }, limit: 1000 })
         return all.items
           .filter(({ data: q }) => {
-            const hay = `${q.name} ${q.description} ${q.database}`.toLowerCase()
+            const hay = `${q.name} ${q.description} ${q.database ?? q.tool}`.toLowerCase()
             return words.every((w) => hay.includes(w))
           })
           .sort((a, b) => a.data.name.localeCompare(b.data.name))
@@ -377,11 +412,18 @@ export function createDatabases(d: DatabasesDeps): Databases {
         const name = checkName(input.name, 'the name')
         if (typeof input.description !== 'string' || !input.description.trim())
           throw new ValidationError('say in description what the query answers: it is how it is found again')
+        if (!input.database === !input.tool)
+          throw new ValidationError(
+            'a query is for one of your databases (database) or through one of your tools (tool): give one',
+          )
+        if (input.rows !== undefined && !input.tool) throw new ValidationError("rows is for a tool's answer")
+        const from = input.tool
+          ? { tool: input.tool, ...(input.rows ? { rows: input.rows } : {}) }
+          : { database: input.database! }
         const params: QueryParam[] = checkParams(input.params, input.query, clock.now())
-        const result = await execute(
+        const result = await runSaved(
           employeeId,
-          input.database,
-          input.query,
+          { ...from, query: input.query },
           bindArgs(params, input.args ?? {}, clock.now()),
           signal ? { signal } : {},
         )
@@ -389,7 +431,7 @@ export function createDatabases(d: DatabasesDeps): Databases {
           employeeId,
           name,
           description: input.description.trim(),
-          database: input.database,
+          ...from,
           query: input.query,
           params,
         }
@@ -411,7 +453,7 @@ export function createDatabases(d: DatabasesDeps): Databases {
         return {
           saved,
           args: argsOf(bound),
-          result: await execute(employeeId, saved.data.database, saved.data.query, bound, limits),
+          result: await runSaved(employeeId, saved.data, bound, limits),
         }
       },
 
@@ -421,8 +463,7 @@ export function createDatabases(d: DatabasesDeps): Databases {
         bindArgs(params, args, clock.now())
       },
 
-      runCopy: async (employeeId, q, args, limits) =>
-        execute(employeeId, q.database, q.query, bindArgs(q.params, args, clock.now()), limits),
+      runCopy: async (employeeId, q, args, limits) => runSaved(employeeId, q, bindArgs(q.params, args, clock.now()), limits),
 
       async remove(employeeId, name, actor) {
         const saved = await savedNamed(employeeId, name)

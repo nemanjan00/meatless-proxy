@@ -34,7 +34,7 @@ const table = (r: QueryResult): Record<string, Json> => ({
 const savedView = ({ data: q, version }: SavedQuery): Record<string, Json> => ({
   name: q.name,
   description: q.description,
-  database: q.database,
+  ...(q.tool ? { tool: q.tool, ...(q.rows ? { rows: q.rows } : {}) } : { database: q.database ?? '' }),
   params: q.params as unknown as Json,
   revision: version,
 })
@@ -52,7 +52,7 @@ function hintFor(message: string): string | undefined {
 
 /**
  * `db.list`, `db.schema` and `db.query` read the databases an admin gave this employee; `queries.*` keeps queries with
- * typed parameters. Every failure comes back as the tool's error: a database that is down or a query that is too slow
+ * typed parameters, of databases or through read tools. Every failure comes back as the tool's error: a database that is down or a query that is too slow
  * is the model's to tell or fix, not a reason to pause the run.
  */
 export function registerDatabaseTools(kit: Kit, databases: Databases): void {
@@ -155,15 +155,23 @@ export function registerDatabaseTools(kit: Kit, databases: Databases): void {
     {
       name: 'queries.save',
       description:
-        'Keep a query under a name, to run again with other values. Write {{name}} where a value goes, without quotes (in JSON the whole string is "{{name}}"; in a Redis argument it may be a part, "user:{{id}}"), and declare each in params. It is run once first and only saved if it works. A name you already have gets a new revision.',
+        'Keep a query under a name, to run again with other values. Write {{name}} where a value goes, without quotes (in JSON the whole string is "{{name}}"; in a Redis argument it may be a part, "user:{{id}}"), and declare each in params. It is run once first and only saved if it works. A name you already have gets a new revision. Besides a database, a query can read through one of your MCP tools that only reads (Chargebee, Sentry, Linear, …) and answers with JSON: give tool instead of database, its arguments as query, and rows (where the list is in its answer). Its nested fields become columns like customer.email. Then live pages can show it too.',
       effect: 'idempotent',
       timeoutMs: (QUERY_LIMITS.seconds.max + 30) * 1000,
       params: {
         properties: {
           name: { type: 'string', description: 'A slug, e.g. signups_by_day.' },
           description: { type: 'string', description: 'What it answers, and what its numbers mean: how you find it again.' },
-          database: { type: 'string' },
-          query: QUERY_PARAM,
+          database: { type: 'string', description: 'One of your databases (db.list). Or give tool.' },
+          tool: {
+            type: 'string',
+            description: 'Instead of database: a tool of yours that only reads, e.g. mcp.billing.list_subscriptions.',
+          },
+          rows: {
+            type: 'string',
+            description: 'With tool: the path of the list in its answer, e.g. data.items. Not needed when it has one list.',
+          },
+          query: { description: "The query in the database's language; with tool, the tool's arguments (an object)." },
           params: {
             type: 'array',
             description:
@@ -172,7 +180,7 @@ export function registerDatabaseTools(kit: Kit, databases: Databases): void {
           },
           args: { type: 'object', description: 'Values to try it with, for params without a default.' },
         },
-        required: ['name', 'description', 'database', 'query'],
+        required: ['name', 'description', 'query'],
       },
     },
     async (a, ctx) => {
@@ -181,7 +189,9 @@ export function registerDatabaseTools(kit: Kit, databases: Databases): void {
         {
           name: a.name,
           description: a.description,
-          database: a.database,
+          ...(str(a.database) ? { database: a.database } : {}),
+          ...(str(a.tool) ? { tool: a.tool } : {}),
+          ...(str(a.rows) ? { rows: a.rows } : {}),
           query: a.query,
           ...(a.params !== undefined ? { params: a.params } : {}),
           ...(a.args !== undefined ? { args: a.args } : {}),

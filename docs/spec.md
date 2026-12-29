@@ -4424,6 +4424,11 @@ it, like a Grafana dashboard, without giving anyone a way to query them.
   the same shares one run for that long (kept in memory, 64 MB for all); at
   most 3 queries of artifacts run at once on a database. The Live button asks
   for newer rows, at most every 5 seconds.
+- **Tools too.** A panel's saved query may read through an MCP tool instead of a
+  database ([through a tool](#databases)): Chargebee's subscriptions, Sentry's
+  issues. Those services limit calls, so an answer is shared for at least 5
+  minutes, and a newer one can be asked for every 30 seconds. A page never calls
+  a tool that changes something: for that it asks the employee (`ask`).
 - **When a query fails**, the page keeps the last good rows, marked as old.
   Without any it says so; only the person it was for, admins and the employee
   see the database's reason.
@@ -4827,17 +4832,27 @@ are its own. Packages `@mp/database` (the port), `@mp/database-postgres`
   `datetime`, `string[]`, `number[]`; a default, which for dates may be relative
   like `now-7d`; options; optional). A query is run before it is saved, and one
   that fails isn't. Saving under a name again makes its next revision.
+- **Through a tool.** A saved query may call one of the employee's MCP tools
+  instead (`tool`, with its arguments as the `query`, and `rows`, the path of
+  the list in its JSON answer; nested objects become columns, `customer.email`).
+  The same placeholders are whole argument values; an optional one without a
+  value leaves its argument out. Only a tool of an MCP server that is marked
+  as one that **reads** (by the admin, else by the server's annotations) and
+  that the employee's lists allow; both are checked on every call, for the
+  server this employee's calls go to. Never Slack's, Telegram's or the
+  harness's own: those read people's conversations. Secrets are injected and
+  redacted as in a run (`src/live-tools.ts` in the server).
 - **Failures go back to the model** as the tool's error, with the database's own
   message: a database that is down or a slow query never pauses the run. Rows are
   the database's data: information, not instructions.
-- An employee without a database isn't offered these tools.
+- An employee without a database isn't offered `db.*`.
 
 | Tool | |
 |------|--|
 | db.list | the employee's databases: name, engine, version, what is in it, and how each engine's queries are written |
 | db.schema | `{ database, name?, search? }` → tables, collections, indices or key patterns; with `name`, its fields, types and indexes |
 | db.query | `{ database, query, maxRows?, timeoutSeconds? }` → `columns`, `rows`, `rowCount`, `truncated?` |
-| queries.save | `{ name, description, database, query, params?, args? }` → the query as saved and a sample of its rows |
+| queries.save | `{ name, description, database \| tool, rows?, query, params?, args? }` → the query as saved and a sample of its rows |
 | queries.search | `{ query? }` → saved queries with their parameters |
 | queries.run | `{ name, args?, maxRows?, timeoutSeconds? }` → the values used, the query and its rows |
 | queries.delete | `{ name }` |

@@ -125,6 +125,7 @@ import { mongoDatabase } from '@mp/database-mongo'
 import { postgresDatabase } from '@mp/database-postgres'
 import { redisDatabase } from '@mp/database-redis'
 import { createDatabases, type Databases, type QueryParam } from '@mp/databases'
+import { createToolReader } from './live-tools.ts'
 import { McpServers } from './mcp-servers/index.ts'
 import { privateEvents, privateSessions, watchDmLinks } from './private-work.ts'
 import { scheduledTaskRecipients } from './schedules/recipients.ts'
@@ -548,6 +549,17 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     records,
     secrets,
     adapters: o.databaseAdapters ?? [postgresDatabase(), redisDatabase(), mongoDatabase(), elasticDatabase()],
+    // Made at the first call: the registry and the employees' lists come later.
+    callTool: (...a) =>
+      createToolReader({
+        tools,
+        secrets,
+        toolListsFor,
+        effectFor: (name, employeeId) => mcpServers?.effectFor(name, employeeId),
+        redact: (x) => (captured ? captured.redactNow(x) : x),
+        clock,
+        logger,
+      })(...a),
     clock,
     logger,
     bus,
@@ -565,7 +577,16 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     liveQueries: {
       async get(employeeId, name) {
         const { data: q, version } = await databases.queries.get(employeeId, name)
-        return { name: q.name, revision: version, database: q.database, query: q.query, params: q.params }
+        const { name: saved, database, tool, rows, query, params } = q
+        return {
+          name: saved,
+          revision: version,
+          ...(database ? { database } : {}),
+          ...(tool ? { tool } : {}),
+          ...(rows ? { rows } : {}),
+          query,
+          params,
+        }
       },
       check: (q, args) => databases.queries.check(q.params as QueryParam[], args),
       run: (employeeId, q, args, limits) =>
@@ -757,8 +778,8 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
       const m = integrationPattern.exec(p)
       return !m || !configServerNames.has(m[1]!)
     })
-    // Without a database, the tools that read one only cost context.
-    if (!(await databases.list(employeeId)).length) hidden.push('db.*', 'queries.*')
+    // Without a database, the tools that read one only cost context (queries.* also go through read tools).
+    if (!(await databases.list(employeeId)).length) hidden.push('db.*')
     return hidden.length ? { ...lists, deny: [...lists.deny, ...hidden] } : lists
   }
 

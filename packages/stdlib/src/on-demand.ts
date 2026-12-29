@@ -164,7 +164,8 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
   },
   {
     name: 'databases',
-    about: "reading your databases directly (SQL, Redis, MongoDB, Elasticsearch) and the queries you've saved on them",
+    about:
+      "reading your databases directly (SQL, Redis, MongoDB, Elasticsearch) and the queries you've saved, on them or through read-only MCP tools",
     tools: ['db.*', 'queries.*'],
     list: 'db.list/schema/query, queries.search/run/save/delete',
   },

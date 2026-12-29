@@ -1,6 +1,7 @@
 import {
   ConflictError,
   createEventBus,
+  type Json,
   DeniedError,
   ManualClock,
   memoryLogger,
@@ -187,5 +188,84 @@ describe('parameters', () => {
     expect(() => checkParams([{ ...p, type: 'sql' }], '{{a}}', NOW)).toThrow(/type must be/)
     expect(() => checkParams([{ ...p, type: 'date', default: 'soon' }], '{{a}}', NOW)).toThrow(/must be a date/)
     expect(checkParams([{ ...p, type: 'date', default: 'now-7d' }], '{{a}}', NOW)[0]!.default).toBe('now-7d')
+  })
+})
+
+describe('queries through a tool', () => {
+  const answer: Json = {
+    list: [
+      { subscription: { id: 's1', plan: { id: 'pro' }, tags: ['a'] }, customer: { email: 'ana@example.com' } },
+      { subscription: { id: 's2', plan: { id: 'free' } }, customer: { email: 'bo@example.com' } },
+    ],
+    next: 'x',
+  }
+  function withTool(reply: Json = JSON.stringify(answer)) {
+    const calls: { employeeId: string; tool: string; args: Record<string, unknown> }[] = []
+    const t = setup()
+    const dbs = createDatabases({
+      records: t.records,
+      secrets: t.secrets,
+      adapters: [t.adapter],
+      clock: new ManualClock(NOW),
+      logger: memoryLogger([]),
+      callTool: async (employeeId, tool, args) => {
+        calls.push({ employeeId, tool, args })
+        return reply
+      },
+    })
+    return { dbs, calls }
+  }
+  const subs = {
+    name: 'subs',
+    description: 'Subscriptions',
+    tool: 'mcp.billing.list',
+    query: { filter: { status: '{{status}}', plans: ['{{plan}}'] }, limit: 50 },
+    params: [
+      { name: 'status', type: 'string', default: 'active' },
+      { name: 'plan', type: 'string', optional: true },
+    ],
+  }
+
+  it('saves the call, fills its arguments, and makes a table of the answer', async () => {
+    const { dbs, calls } = withTool()
+    const { saved, result } = await dbs.queries.save('emp_ana', subs, SYSTEM)
+    expect(saved.data).toMatchObject({ tool: 'mcp.billing.list' })
+    expect(saved.data.database).toBeUndefined()
+    expect(result.columns.map((c) => c.name)).toEqual([
+      'subscription.id',
+      'subscription.plan.id',
+      'subscription.tags',
+      'customer.email',
+    ])
+    expect(result.rows[1]).toEqual(['s2', 'free', null, 'bo@example.com'])
+    // An optional value that isn't given leaves its argument out.
+    expect(calls[0]).toEqual({
+      employeeId: 'emp_ana',
+      tool: 'mcp.billing.list',
+      args: { filter: { status: 'active', plans: [] }, limit: 50 },
+    })
+    await dbs.queries.run('emp_ana', 'subs', { plan: '{"$ne":1}' })
+    expect(calls[1]!.args).toEqual({ filter: { status: 'active', plans: ['{"$ne":1}'] }, limit: 50 })
+  })
+
+  it('finds the rows, or says where they could be', async () => {
+    const save = (reply: Json, more: object = {}) => withTool(reply).dbs.queries.save('emp_ana', { ...subs, ...more }, SYSTEM)
+    expect((await save([1, 2])).result.rows).toEqual([[1], [2]])
+    expect((await save({ total: 7 })).result).toMatchObject({ columns: [{ name: 'total' }], rows: [[7]] })
+    expect((await save({ a: { items: [{ n: 1 }] }, b: [] }, { rows: 'a.items' })).result.rows).toEqual([[1]])
+    await expect(save({ a: { items: [] }, b: [] })).rejects.toThrow(/a\.items, b/)
+    await expect(save(answer, { rows: 'data' })).rejects.toThrow(/no rows at data: lists in the answer: list/)
+    await expect(save('Found 3 subscriptions')).rejects.toThrow(/text, not JSON.*Found 3/)
+    expect((await save(answer as unknown as Json)).result.rows).toHaveLength(2)
+  })
+
+  it('is of a database or through a tool, not both or neither', async () => {
+    const { dbs } = withTool()
+    const { tool: _t, ...neither } = subs
+    await expect(dbs.queries.save('emp_ana', neither, SYSTEM)).rejects.toThrow(/give one/)
+    await expect(dbs.queries.save('emp_ana', { ...subs, database: 'shop' }, SYSTEM)).rejects.toThrow(/give one/)
+    await expect(
+      dbs.queries.save('emp_ana', { ...subs, query: { '{{status}}': 1 }, params: subs.params.slice(0, 1) }, SYSTEM),
+    ).rejects.toThrow(/field name/)
   })
 })

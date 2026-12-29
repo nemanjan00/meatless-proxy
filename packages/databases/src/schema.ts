@@ -43,7 +43,11 @@ export interface SavedQueryData extends Record<string, unknown> {
   name: string
   description: string
   /** The database's name, not its id: one set up again under the same name keeps its queries. */
-  database: string
+  database?: string
+  /** Or the MCP server's tool it calls, one that only reads: then `query` is the tool's arguments. */
+  tool?: string
+  /** For a tool: where the rows are in its answer (`data.items`). Default: the only list in it. */
+  rows?: string
   query: Json
   params: QueryParam[]
 }
@@ -68,13 +72,15 @@ export const databaseKind: KindSchema = {
 export const savedQueryKind: KindSchema = {
   kind: SAVED_QUERY_KIND,
   prefix: 'sqr',
-  description: 'A database query an employee saved, with typed parameters.',
+  description: 'A query an employee saved, of a database or through a tool that only reads, with typed parameters.',
   titleField: 'name',
   core: [
     { name: 'employeeId', type: 'ref', ref: 'employee', required: true },
     { name: 'name', type: 'string', required: true },
     { name: 'description', type: 'string', required: true },
-    { name: 'database', type: 'string', required: true },
+    { name: 'database', type: 'string' },
+    { name: 'tool', type: 'string' },
+    { name: 'rows', type: 'string' },
     { name: 'query', type: 'json', required: true },
     { name: 'params', type: 'json', required: true },
   ],
