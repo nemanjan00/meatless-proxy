@@ -496,6 +496,8 @@ export const configSchema = z.object({
     .optional()
     .transform((v) => (v ?? '').trim().toLowerCase() || 'off')
     .pipe(z.enum(['model', 'off'])),
+  /** The model that drafts skills from what the review found. Default: the deployment's main model, since people read and rely on its text. */
+  REVIEW_LEARN_MODEL: optStr,
   /** The review's struggle report counts a first reply after this many minutes as slow. */
   REVIEW_SLOW_REPLY_MINUTES: z.coerce.number().min(1).default(15),
   HOUSEKEEPING_TIMEZONE: optStr,

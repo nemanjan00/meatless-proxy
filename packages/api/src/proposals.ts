@@ -1,5 +1,5 @@
 import type { EmployeeSummary, Json } from './resources.ts'
-import type { SkillChannel } from './knowledge.ts'
+import type { SkillChannel, SkillScope } from './knowledge.ts'
 
 // ─── Proposals: changes an employee drafted, for an admin to approve ───────
 //
@@ -53,7 +53,7 @@ export interface ProposalHeldItem {
 /** A proposal in the list. */
 export interface ProposalSummary {
   id: string
-  /** `employee.new`, `employee.change` or `skill.install`. */
+  /** `employee.new`, `employee.change`, `memory.cleanup`, `skill.install` or `skill.learn`. */
   type: string
   state: ProposalState
   title: string
@@ -94,6 +94,8 @@ export interface ProposalDetail extends ProposalSummary {
   memoryCleanup?: MemoryCleanupView
   /** For `skill.install`: the public skill to install, and where. */
   skill?: SkillInstallProposal
+  /** For `skill.learn`: the method learned, the skill as it is now, and what it was learned from. */
+  skillLearn?: SkillLearnView
 }
 
 /** One edit a `memory.cleanup` proposal makes to a memory. */
@@ -130,6 +132,48 @@ export interface MemoryCleanupView {
   memories: Record<string, { summary: string; content?: string; kind: string; archived: boolean; updatedAt: string } | null>
 }
 
+/** Something a learned method came from: a correction in a session, or a memory an employee saved. */
+export interface SkillLearnEvidence {
+  /** What happened, in one line. */
+  text: string
+  /** What the person (or the employee) wrote, clipped. */
+  quote?: string
+  where?: string
+  sessionId?: string
+  memoryId?: string
+  at: string
+}
+
+/** The payload of `skill.learn`: a skill to add, or new text for one the company wrote. An admin may edit the text. */
+export interface SkillLearnPayload {
+  /** The employee whose work taught it. */
+  employeeId: string
+  /** The review that drafted it. */
+  runId: string
+  op: 'create' | 'update'
+  /** For `update`: the skill, and a hash of what it said when this was drafted. */
+  skillId?: string
+  base?: string
+  name: string
+  description: string
+  whenToUse?: string
+  body: string
+  scope: SkillScope
+  /** Why it is worth keeping. */
+  reason: string
+  evidence: SkillLearnEvidence[]
+}
+
+/** A `skill.learn` proposal as the review page shows it. */
+export interface SkillLearnView {
+  /** For a project skill: the project. */
+  project: { id: string; name: string } | null
+  /** For `update`: what the skill says now, and whether it changed since this was drafted (then it can't be approved). */
+  current?: { description: string; whenToUse?: string; body: string; changed: boolean }
+  /** Once approved: the skill. */
+  skillId?: string
+}
+
 /** A `skill.install` proposal: an employee suggests installing a public skill; approving installs it. */
 export interface SkillInstallProposal {
   /** `owner/repo@ref/path`. */
@@ -156,7 +200,7 @@ export interface SkillInstallProposal {
 
 /** `POST /api/proposals/:id/approve` body: the payload as the admin edited it (default: as proposed). */
 export interface ApproveProposalBody {
-  payload?: EmployeeSetup | MemoryCleanupPayload
+  payload?: EmployeeSetup | MemoryCleanupPayload | SkillLearnPayload
   note?: string
 }
 

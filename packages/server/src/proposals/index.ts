@@ -12,6 +12,7 @@ import {
   PROPOSAL_KIND,
   PROPOSAL_REJECTED,
   SKILL_INSTALL,
+  SKILL_LEARN,
   parseEmployeeSetup,
   proposalSchema,
   type EmployeeSetup,
@@ -23,13 +24,14 @@ import { principalOf } from '../auth/guard.ts'
 import { BadRequestError, jsonBody, requireString } from '../http/util.ts'
 import { actorOf, type Views } from '../http/views.ts'
 import { cleanupView, memoryCleanupHandler } from '../housekeeping/cleanup.ts'
+import { skillLearnHandler, skillLearnView } from '../housekeeping/learning.ts'
 import { createEmployee, provisionEmployee } from '../provision.ts'
 import type { Services } from '../services.ts'
 import { skillProposalHandlers, skillProposalView } from './skills.ts'
 
 /**
  * Proposals (docs/spec.md#proposals): changes an employee drafted for a person, e.g. a new employee
- * (`employee.new`), a change to one (`employee.change`), or a public skill to install (`skill.install`). The stdlib's tools create them; admins
+ * (`employee.new`), a change to one (`employee.change`), a public skill to install (`skill.install`), or a method the review learned (`skill.learn`). The stdlib's tools create them; admins
  * review, edit, approve or reject them here. Approving runs the type's handler once (a double click,
  * a retry or a second admin changes nothing), and the proposing session hears the decision as an
  * event on the proposal's subject.
@@ -273,6 +275,7 @@ export class Proposals {
       ...employeeHandlers(s),
       ...skillProposalHandlers(s),
       [MEMORY_CLEANUP]: memoryCleanupHandler(s),
+      [SKILL_LEARN]: skillLearnHandler(s),
     }
   }
 
@@ -427,7 +430,8 @@ export class Proposals {
     let target: Api.ProposalSummary['target']
     if (p.data.target) {
       const e = p.data.target.kind === 'employee' ? await this.s.directory.employees.get(p.data.target.id) : null
-      target = { ...p.data.target, name: e?.data.name ?? p.data.target.id }
+      const k = p.data.target.kind === 'skill' ? await this.s.skills.get(p.data.target.id) : null
+      target = { ...p.data.target, name: e?.data.name ?? k?.data.name ?? p.data.target.id }
     }
     return {
       id: p.id,
@@ -496,6 +500,7 @@ export class Proposals {
       ...(current ? { current } : {}),
       ...(p.data.type === MEMORY_CLEANUP ? { memoryCleanup: await cleanupView(this.s, p.data.payload) } : {}),
       ...(p.data.type === SKILL_INSTALL ? { skill: await skillProposalView(this.s, p) } : {}),
+      ...(p.data.type === SKILL_LEARN ? { skillLearn: await skillLearnView(this.s, p) } : {}),
     }
   }
 

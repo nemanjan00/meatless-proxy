@@ -17,6 +17,8 @@ export const EMPLOYEE_NEW = 'employee.new'
 export const EMPLOYEE_CHANGE = 'employee.change'
 /** Install a public skill (docs/spec.md "Public skill sources"): an employee suggests it, an admin approves. */
 export const SKILL_INSTALL = 'skill.install'
+/** A method the housekeeping review learned from an employee's work, as a new skill or a change to one. */
+export const SKILL_LEARN = 'skill.learn'
 
 /**
  * The employee-setup tools (an HR employee's, or any assistant's that is given them): off for everyone
@@ -222,7 +224,7 @@ export const proposalSchema: KindSchema = {
       name: 'type',
       type: 'string',
       required: true,
-      description: 'What it proposes: employee.new, employee.change or skill.install.',
+      description: 'What it proposes: employee.new, employee.change, memory.cleanup, skill.install or skill.learn.',
     },
     { name: 'state', type: 'enum', values: ['pending', 'approving', 'approved', 'rejected'], required: true },
     { name: 'title', type: 'string', required: true },
@@ -264,6 +266,9 @@ const textOf = (v: unknown, field: string, max = MAX_TEXT): string | undefined =
     )
   return t || undefined
 }
+
+/** A proposal's text field, trimmed: `ValidationError` when it is too long or looks like it holds a secret. */
+export const proposalText = textOf
 
 const listOf = (v: unknown, field: string, check?: (x: string) => boolean, what = 'names'): string[] | undefined => {
   if (v === undefined || v === null) return undefined

@@ -3,6 +3,7 @@ import {
   ApiRequestError,
   type CreatedEmployee,
   type CreateEmployeeBody,
+  type CreateSkillBody,
   type EmployeePresetInfo,
   type EmployeeSetup,
   type MemoryCleanupEdit,
@@ -13,6 +14,7 @@ import {
   type ProposalState,
   type ProposalSummary,
   type SkillDetail,
+  type SkillLearnPayload,
 } from '@mp/api'
 import { CHN, CON, EMP, type MockDb, mockId, PRO } from './data.ts'
 import { MOCK_HK_RUN } from './housekeeping.ts'
@@ -33,6 +35,8 @@ export interface MockProposalsHelpers {
   whoami?(): Promise<{ contactId: string; access: string }>
   /** Installs a public skill (`skill.install` approvals). */
   installSkill(body: InstallSkillBody): Promise<SkillDetail>
+  /** Adds a skill (`skill.learn` approvals). */
+  createSkill(body: CreateSkillBody): Promise<SkillDetail>
 }
 
 /** The HR employee that drafted them (no record of its own in the mock data). */
@@ -43,6 +47,7 @@ export const PRP = {
   standup: mockId('prp', 3),
   lunchSkill: mockId('prp', 4),
   cleanup: mockId('prp', 5),
+  learned: mockId('prp', 6),
 }
 
 /** The built-in presets, as the server lists them (packages/stdlib/src/employee-presets.ts). */
@@ -191,6 +196,24 @@ function seed(db: MockDb): ProposalDetail[] {
       held: [],
       heldCount: 0,
     },
+    // What the weekly review learned from Support Bot's corrections.
+    {
+      id: PRP.learned,
+      type: 'skill.learn',
+      state: 'pending',
+      title: 'New skill: suggest-a-place',
+      summary: 'It named a lunch place that was closed that day. This adds a check of the opening hours.',
+      createdAt: ago(db, 10 * 60),
+      updatedAt: ago(db, 10 * 60),
+      requester: { id: CON.supportBot, name: 'Support Bot' },
+      requesterAccess: 'admin',
+      proposedBy: { employee: { id: EMP.support, name: 'Support Bot' }, sessionId: '', system: 'housekeeping' },
+      payload: learnedPayload as unknown as EmployeeSetup,
+      skillLearn: { project: null },
+      held: [],
+      heldCount: 0,
+      names: {},
+    },
     // Dreaming's cleanup for Support Bot: an over-broad rule it won't archive without an admin.
     {
       id: PRP.cleanup,
@@ -226,6 +249,26 @@ function seed(db: MockDb): ProposalDetail[] {
 }
 
 /** The one edit of the mock cleanup proposal. */
+const learnedPayload: SkillLearnPayload = {
+  employeeId: EMP.support,
+  runId: MOCK_HK_RUN.review,
+  op: 'create',
+  name: 'suggest-a-place',
+  description: 'Suggesting somewhere to eat.',
+  whenToUse: 'Someone asks where to eat.',
+  body: '## Before you name a place\n\n1. Look up its opening hours for that day.\n2. Say which day you checked.',
+  scope: { type: 'company' },
+  reason: 'It named a lunch place that was closed that day. This adds a check of the opening hours.',
+  evidence: [
+    {
+      text: 'said it was wrong or incomplete',
+      quote: 'That place is closed on Mondays.',
+      where: '#lunch',
+      at: '2026-01-05T11:00:00.000Z',
+    },
+  ],
+}
+
 const cleanupEdit: MemoryCleanupEdit = {
   op: 'archive',
   memoryId: MOCK_MEM.overbroad,
@@ -323,6 +366,25 @@ export function createMockProposalsApi(h: MockProposalsHelpers): ProposalsApi {
         }
         p.payload = c as unknown as EmployeeSetup
         p.result = { done: c.edits.length, applied: c.edits.map((e) => e.memoryId), skipped: [] }
+        p.state = 'approved'
+        p.decidedBy = { id: CON.ana, name: 'Ana Novak' }
+        p.decidedAt = h.iso()
+        p.updatedAt = p.decidedAt
+        decided(p)
+        return h.delay({ proposal: structuredClone(p), applied: true })
+      }
+      if (p.type === 'skill.learn') {
+        const l = (body.payload ?? p.payload) as unknown as SkillLearnPayload
+        const { skill } = await h.createSkill({
+          name: l.name,
+          description: l.description,
+          ...(l.whenToUse ? { whenToUse: l.whenToUse } : {}),
+          body: l.body,
+          scope: l.scope,
+        })
+        p.payload = l as unknown as EmployeeSetup
+        p.result = { skillId: skill.id }
+        p.skillLearn = { project: null, skillId: skill.id }
         p.state = 'approved'
         p.decidedBy = { id: CON.ana, name: 'Ana Novak' }
         p.decidedAt = h.iso()

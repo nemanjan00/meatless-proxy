@@ -123,7 +123,7 @@ export interface ReviewStruggles {
 
 /** A change the review suggests. `proposalId`: it drafted an `employee.change` proposal for it. */
 export interface ReviewSuggestion {
-  kind: 'struggles' | 'tool_access' | 'access' | 'stuck' | 'finish_gate' | 'tool_errors' | 'usage'
+  kind: 'struggles' | 'tool_access' | 'access' | 'stuck' | 'finish_gate' | 'tool_errors' | 'usage' | 'learned'
   text: string
   proposalId?: string
 }

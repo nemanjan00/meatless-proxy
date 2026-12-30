@@ -1480,6 +1480,7 @@ export function createMockApi(db: MockDb, opts: MockApiOptions = {}): ApiClient 
       createEmployee: (b) => api.createEmployee(b),
       whoami: () => api.me(),
       installSkill: (b) => api.installCatalogSkill(b),
+      createSkill: (b) => api.createSkill(b),
     }),
 
     // Dreaming and the housekeeping review (./housekeeping.ts).

@@ -72,6 +72,12 @@ export const skillSchema: KindSchema = {
       description:
         'Where it was installed from: a public repository (repo, path, ref, commitSha, treeSha, installedAt). Its content is external.',
     },
+    {
+      name: 'learned',
+      type: 'json',
+      description:
+        "The approved proposal its text last came from, when learned from an employee's work: employeeId, proposalId, at.",
+    },
   ],
 }
 
@@ -210,6 +216,13 @@ export interface SkillSource extends Record<string, unknown> {
   packPath?: string
 }
 
+/** Where a learned skill's text came from: the employee whose work taught it, and the proposal an admin approved. */
+export interface SkillLearned {
+  employeeId: string
+  proposalId: string
+  at: string
+}
+
 export interface SkillData extends Record<string, unknown> {
   name: string
   description: string
@@ -225,6 +238,8 @@ export interface SkillData extends Record<string, unknown> {
   source?: SkillSource
   /** A skill of a pack: its folder is inside the pack's. */
   pack?: SkillPackRef
+  /** The approved `skill.learn` proposal its text last came from. */
+  learned?: SkillLearned
 }
 
 export type Skill = StoredRecord<SkillData>

@@ -37,6 +37,7 @@ describe('feature flags', () => {
         'assistant',
         'dreaming',
         'dreaming.autoApply',
+        'housekeeping.learning',
         'housekeeping.review',
         'integrations.telegram',
         'schedules.modelNames',

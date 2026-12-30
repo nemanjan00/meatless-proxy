@@ -15,6 +15,7 @@ import { defineCorrectionField } from '../knowledge/memories.ts'
 import type { Services } from '../services.ts'
 import { type FeatureName, featureOffMessage } from '../features.ts'
 import { type DreamOwner, coverageOf, dream, dreamingState, memoriesOf, patchDreamingState } from './dreaming.ts'
+import { tryLearn } from './learning.ts'
 import { gatherSignals, missingTools, proposeTools, reportText, suggestionsFor, summarize } from './review.ts'
 import { strugglesLine } from './struggles.ts'
 import {
@@ -341,8 +342,23 @@ export class Housekeeping {
       const sg = suggestions.find((x) => x.kind === 'tool_access')
       if (sg) sg.proposalId = proposalId
     }
-    const text = reportText(employee, signals, suggestions)
     const stats = { ...r.data.stats }
+    if (await this.s.features.enabled('housekeeping.learning')) {
+      const l = await tryLearn(this.s, {
+        employee,
+        runId: r.id,
+        since: signals.since,
+        until: signals.until,
+        modelName: c.REVIEW_LEARN_MODEL,
+      })
+      stats.modelCalls += l.modelCalls
+      stats.tokens += l.tokens
+      for (const p of l.proposals) {
+        if (!proposalIds.includes(p.id)) proposalIds.push(p.id)
+        suggestions.push({ kind: 'learned', text: `${p.data.title}: ${p.data.summary ?? ''}`, proposalId: p.id })
+      }
+    }
+    const text = reportText(employee, signals, suggestions)
     let summary: string | undefined
     if (c.REVIEW_SUMMARY === 'model') {
       const s = await summarize(this.s, this.s.model, c.DREAMING_MODEL ?? c.TASK_NAME_MODEL ?? c.ROUTER_MODEL, employee, text)

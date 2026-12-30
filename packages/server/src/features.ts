@@ -45,6 +45,13 @@ export const FEATURE_LIST: readonly Api.FeatureInfo[] = [
     whenOff: 'No review runs, scheduled or by hand.',
   },
   {
+    name: 'housekeeping.learning',
+    label: 'Learning from work',
+    description:
+      'The weekly review drafts skills, or changes to them, from corrections and feedback. An admin approves each one before anyone uses it.',
+    whenOff: 'The review drafts no skills. Drafts already waiting can still be approved.',
+  },
+  {
     name: 'integrations.telegram',
     label: 'Telegram',
     description: 'The Telegram integration: its webhook, tools and setup.',
@@ -90,6 +97,7 @@ export type FeatureName =
   | 'dreaming'
   | 'dreaming.autoApply'
   | 'housekeeping.review'
+  | 'housekeeping.learning'
   | 'integrations.telegram'
   | 'skills.publicSources'
   | 'skills.run_scripts'

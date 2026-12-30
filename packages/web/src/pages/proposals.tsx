@@ -9,6 +9,7 @@ import { channelLabel } from '@/components/new-skill-dialog.tsx'
 import { Page, SectionTitle } from '@/components/page.tsx'
 import { EmployeeAvatar, PersonAvatar } from '@/components/people.tsx'
 import { ExternalNote, SkillPreviewDialog } from '@/components/skill-catalog.tsx'
+import { SkillLearnProposal } from '@/components/skill-learn.tsx'
 import { selectClass } from '@/components/start-form.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
@@ -47,6 +48,7 @@ const TYPE_LABELS: Record<string, string> = {
   'employee.change': 'Change to an employee',
   'memory.cleanup': 'Memory cleanup',
   'skill.install': 'Install a public skill',
+  'skill.learn': 'Learned from work',
 }
 const typeLabel = (t: string) => TYPE_LABELS[t] ?? t
 
@@ -308,6 +310,7 @@ export function ProposalPage() {
   if (!p || !draft) return <Page title="Proposal">{<LoadingRows />}</Page>
   // Dreaming's memory edits have their own review (components/memory-cleanup.tsx).
   if (p.type === 'memory.cleanup') return <MemoryCleanupProposal p={p} reload={loaded.reload} />
+  if (p.type === 'skill.learn') return <SkillLearnProposal key={p.updatedAt} p={p} reload={loaded.reload} />
 
   // Only an admin edits and decides; the member who asked follows it, read-only.
   const pending = p.state === 'pending' && admin

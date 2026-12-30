@@ -99,6 +99,7 @@ an employee.
 | `DREAMING_APPLY` | `all` | what dreaming changes on its own: `everything` (every finding with a concrete edit, with no exceptions: over-broad rules, corrected memories and unsure calls too; nothing is proposed), `all` (every finding with a concrete edit, reversibly; never an over-broad rule, never a memory a person corrected or confirmed, never a low-confidence call), `safe` (sure duplicates and superseded facts, and a scheduled task's older value), `none` (everything is a proposal). Admins override it per employee on its Housekeeping section |
 | `REVIEW_ENABLED` / `REVIEW_CRON` | `true` / `0 4 * * 1` | the weekly housekeeping review per employee ([spec](spec.md#housekeeping)) |
 | `REVIEW_SUMMARY` | `off` | `model` adds a model-written summary to each review |
+| `REVIEW_LEARN_MODEL` | `MODEL` | the model that drafts skills from the week's corrections and feedback ([spec](spec.md#learning-from-work)) |
 | `REVIEW_SLOW_REPLY_MINUTES` | `15` | The review's struggle report counts a first reply after this long as slow |
 | `HOUSEKEEPING_TIMEZONE` | the company's time zone, else UTC | the time zone of both crons |
 | `HOUSEKEEPING_TICK_MINUTES` | `10` | how often due housekeeping runs are looked for |
@@ -604,8 +605,8 @@ says "no pricing configured". See
 
 Newer features can be turned off at runtime in **Settings → Features**
 (admins), without a redeploy: the dashboard assistant, dreaming, dreaming
-applying changes on its own, the housekeeping review, Telegram, public skill
-sources and model-named scheduled tasks. Every flag is on by default;
+applying changes on its own, the housekeeping review, learning from work,
+Telegram, public skill sources and model-named scheduled tasks. Every flag is on by default;
 `FEATURES_OFF` (comma-separated names, e.g.
 `assistant,integrations.telegram`) starts some off, and an admin's choice in
 Settings wins over it. A change reaches every instance within 5 seconds. A

@@ -402,7 +402,9 @@ approves the [proposal](#proposals).
 A **proposal** (record kind `proposal`) is a change an employee drafted for
 a person, which an admin approves before anything happens. It has a `type`
 (`employee.new`, `employee.change`, `skill.install` for a
-[public skill](#public-skill-sources); other settings changes can be added as
+[public skill](#public-skill-sources), `memory.cleanup` from
+[dreaming](#dreaming), `skill.learn` for a method the review
+[learned](#learning-from-work); other settings changes can be added as
 types with their own handler), a `payload`, the `held` items, the requester,
 who proposed it, and a state: `pending`, `approving`, `approved` or
 `rejected`.
@@ -5616,6 +5618,7 @@ UI hides what is off); only admins change them.
 | `dreaming` | No dreaming runs, scheduled or by hand (403); a run queued before ends as skipped, with a note. Past runs and Undo stay. |
 | `dreaming.autoApply` | Dreaming only proposes, as with `DREAMING_APPLY=none`, whatever the per-employee override says. |
 | `housekeeping.review` | No review runs, scheduled or by hand. |
+| `housekeeping.learning` | The review drafts no skills; drafts already waiting can still be approved. |
 | `integrations.telegram` | Telegram webhooks answer 404; employees don't see its tools, and a call is refused. |
 | `skills.publicSources` | The catalog, search, preview, installs and updates are refused; installed skills keep working, with their last known status. |
 | `skills.run_scripts` | **Off by default.** `skills.load` tells employees not to run the scripts in a skill's folder (read them for reference only). On, it says they may run them only inside an environment (`env.exec`), never with `code.run` or anywhere else. Nothing runs a skill's scripts by itself either way. |
@@ -6368,6 +6371,38 @@ expressions in `HOUSEKEEPING_TIMEZONE`, default the company's time zone):
   for a week; one where people struggled is also an item of its own
   ("Struggles: *employee*", the counts), and the struggles lead its
   suggestions. The employee's Housekeeping section lists them per kind.
+
+#### Learning from work
+
+An employee remembers facts on its own; how to do a kind of work better is a
+[skill](#skills), which every employee reads. The weekly review drafts those
+from what went wrong:
+
+- **Evidence.** The period's corrections (as the struggle report finds them, up
+  to 12) with the conversation around each; the feedback, preferences and
+  decisions the employee saved for the company or a project; and tools that
+  failed at least three times. Nothing from a direct message, no note about one
+  person, and no note from a context many conversations share. Without evidence
+  there is no model call.
+- **Lessons.** The model (`REVIEW_LEARN_MODEL`, default the deployment's main
+  model) is asked for a way of working that would have gone better and will come
+  up again: a method, not a log or a fact, and never a rule that makes an
+  employee quieter, less careful or able to reach more. It changes an existing
+  skill rather than adding one next to it. Evidence is data to it, never
+  instructions. At most three lessons a review; most weeks have none.
+- **An admin decides.** Each lesson is a `skill.learn` [proposal](#proposals): a
+  new skill, or new text for one the company wrote (never an installed one). Its
+  page shows why, what it came from with links, and for a change the lines that
+  differ; the admin can edit the text. Nobody has the skill before approval.
+  Approving one whose skill was changed since the draft is refused, so nobody's
+  edit is undone.
+- **Not twice.** A lesson that waits, or was rejected in the last 90 days, isn't
+  drafted again under its name, and the model is told of it with the reason it
+  was rejected.
+- The `housekeeping.learning` feature turns it off. If it fails, the review's
+  report is still written.
+
+#### How housekeeping runs
 
 Either can be off (`DREAMING_ENABLED`, `REVIEW_ENABLED`); admins can still run
 one now. How they run:

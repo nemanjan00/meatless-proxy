@@ -207,6 +207,8 @@ export async function gatherStruggles(
     slowReplyS: number
     accessHits: AccessHit[]
     waiting: { runId: string; sessionId: string; since: string; why: string }[]
+    /** How many of each kind it lists. Default `MAX_PER_KIND`. */
+    perKind?: number
   },
 ): Promise<Api.ReviewStruggles> {
   const now = Date.parse(until)
@@ -409,7 +411,7 @@ export async function gatherStruggles(
   const counts = Object.fromEntries(STRUGGLE_KINDS.map((k) => [k, found[k].length])) as Record<Api.StruggleKind, number>
   const items: Api.ReviewStruggle[] = []
   for (const k of STRUGGLE_KINDS) {
-    const worst = found[k].sort((a, b) => b.score - a.score || (a.at < b.at ? 1 : -1)).slice(0, MAX_PER_KIND)
+    const worst = found[k].sort((a, b) => b.score - a.score || (a.at < b.at ? 1 : -1)).slice(0, o.perKind ?? MAX_PER_KIND)
     for (const { score: _score, ...x } of worst) {
       const name = await personName(x.personId)
       items.push({ ...x, ...(name ? { personName: name } : {}) })

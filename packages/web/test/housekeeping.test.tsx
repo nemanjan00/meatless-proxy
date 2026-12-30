@@ -117,6 +117,23 @@ describe('the memory cleanup proposal', () => {
   })
 })
 
+describe('the learned skill proposal', () => {
+  it('shows what it came from; an admin edits the text and adds the skill', async () => {
+    const user = userEvent.setup()
+    const data = renderAt(`/proposals/${PRP.learned}`)
+    expect(await screen.findByTestId('skill-evidence')).toHaveTextContent('closed on Mondays')
+    const body = screen.getByLabelText('Instructions')
+    await user.clear(body)
+    expect(screen.getByTestId('approve-proposal')).toBeDisabled()
+    await user.type(body, 'Check the hours.')
+    await user.click(screen.getByTestId('approve-proposal'))
+    await waitFor(async () => expect((await data.api.proposal(PRP.learned)).state).toBe('approved'))
+    const id = (await data.api.proposal(PRP.learned)).skillLearn!.skillId!
+    expect((await data.api.skill(id)).skill.data.body).toBe('Check the hours.')
+    expect(await screen.findByRole('link', { name: 'Open the skill' })).toHaveAttribute('href', `/skills/${id}`)
+  })
+})
+
 describe('archived memories', () => {
   it('are hidden until the Archived filter, then shown with the reason and Restore', async () => {
     const user = userEvent.setup()

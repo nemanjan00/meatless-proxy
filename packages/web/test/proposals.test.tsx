@@ -24,7 +24,7 @@ describe('proposals list', () => {
   it('shows what waits for approval, with held items, and everything under All', async () => {
     renderAt('/proposals')
     const rows = await screen.findAllByTestId('proposal-row')
-    expect(rows).toHaveLength(4)
+    expect(rows).toHaveLength(5)
     expect(within(rows[0]!).getByText('New employee: Goal Coach')).toBeInTheDocument()
     expect(within(rows[0]!).getByText('3 held')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: 'All' }))
