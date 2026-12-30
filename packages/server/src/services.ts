@@ -57,9 +57,11 @@ import {
   SKILL_BLOBS_OWNER,
   type SkillSourceFetcher,
   type SkillSources,
+  type SkillUploads,
   type SkillTree,
   type SkillsService,
   createSkillSources,
+  createSkillUploads,
   createSkillTree,
   createSkills,
   githubFetcher,
@@ -234,6 +236,8 @@ export interface Services {
   skills: SkillsService
   /** Public skill sources: the catalog, installing and updating (docs/spec.md "Public skill sources"). */
   skillSources: SkillSources
+  /** Packs of skills uploaded as a zip. */
+  skillUploads: SkillUploads
   /** Every enabled skill as a read-only folder under /skills, synced from the records (src/skill-tree.ts). */
   skillTree: SkillTree
   files: FilesService
@@ -702,6 +706,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
   const settings = createSettings(records)
   // Feature flags (src/features.ts): Settings → Features, defaulting from FEATURES_OFF.
   const features = createFeatures({ settings, clock, off: config.FEATURES_OFF })
+  const skillUploads = createSkillUploads({ skills, blobs: skillBlobs, clock })
   // Public skill sources: the admins' list (a setting), or the deployment default; read with an optional token.
   const skillSources = gatedSkillSources(
     features,
@@ -1110,6 +1115,7 @@ export async function buildServices(config: Config, o: AppOverrides = {}): Promi
     memory,
     skills,
     skillSources,
+    skillUploads,
     skillTree,
     files,
     events,

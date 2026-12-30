@@ -9,7 +9,7 @@ export interface EmployeePromptInput {
   /** The employee's own (AI) contact. */
   contact: Contact
   procedures?: Procedure[]
-  skills?: Pick<SkillSummary, 'name' | 'description' | 'external'>[]
+  skills?: Pick<SkillSummary, 'name' | 'description' | 'external' | 'unlisted'>[]
   memories?: Memory[]
   /** When the session was created (ISO). The only time in the prompt. */
   now: string
@@ -34,6 +34,12 @@ const oneLine = (s: string | undefined, max = 200) => {
   const t = (s ?? '').replace(/\s+/g, ' ').trim()
   return t.length <= max ? t : `${t.slice(0, max - 1)}…`
 }
+
+/** Says that there are skills the lists leave out, or '' when there are none. */
+export const unlistedSkillsLine = (n: number) =>
+  n > 0
+    ? `${n} more ${n === 1 ? "skill isn't" : "skills aren't"} listed: before work of a kind you have no skill for, look with skills.search.`
+    : ''
 
 const RULES = `## How you work
 
@@ -154,10 +160,11 @@ export function employeePrompt(input: EmployeePromptInput): string {
     out.push(
       `## Procedures you run\n${procedures.map((p) => `- ${p.data.name} (${p.id}): applies when ${oneLine(p.data.applies)}`).join('\n')}`,
     )
-  const skills = input.skills ?? []
-  if (skills.length)
+  const skills = (input.skills ?? []).filter((s) => !s.unlisted)
+  const more = unlistedSkillsLine((input.skills ?? []).length - skills.length)
+  if (skills.length || more)
     out.push(
-      `## Skills\nLoad one with skills.load when a task calls for it.\n${skills.map((s) => `- ${s.name}${s.external ? ' (external, from a public repository)' : ''}: ${oneLine(s.description)}`).join('\n')}`,
+      `## Skills\nLoad one with skills.load when a task calls for it.${more ? ` ${more}` : ''}\n${skills.map((s) => `- ${s.name}${s.external ? ' (external, from a public repository)' : ''}: ${oneLine(s.description)}`).join('\n')}`,
     )
   const memories = input.memories ?? []
   if (memories.length)

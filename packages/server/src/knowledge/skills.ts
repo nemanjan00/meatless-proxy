@@ -286,6 +286,7 @@ export function skillRoutes(s: Services): Hono {
     if (body.version !== undefined && typeof body.version !== 'number') throw new BadRequestError('version must be a number')
     if (body.enabled !== undefined && typeof body.enabled !== 'boolean')
       throw new BadRequestError('enabled must be true or false')
+    if (body.listed !== undefined && typeof body.listed !== 'boolean') throw new BadRequestError('listed must be true or false')
     const patch: Partial<SkillData> = {}
     if (body.name !== undefined) patch.name = optLine(requireString(body.name, 'name'), 'name', MAX_NAME)!
     if (body.description !== undefined)
@@ -301,6 +302,7 @@ export function skillRoutes(s: Services): Hono {
       patch.apply = apply
     }
     if (typeof body.enabled === 'boolean') patch.enabled = body.enabled
+    if (typeof body.listed === 'boolean') patch.listed = body.listed
     if (!Object.keys(patch).length) throw new BadRequestError('nothing to change')
     if ((patch.apply ?? k.data.apply) === 'always' && (patch.scope ?? k.data.scope).type === 'channel') alwaysNeedsAdmin(c)
     const next = await named(patch.name ?? k.data.name, async () => {

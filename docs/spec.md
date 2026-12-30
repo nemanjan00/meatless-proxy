@@ -3662,6 +3662,7 @@ for it, so skills cost almost no context until they're used.
 | Tool         | What it does                                                  |
 |--------------|---------------------------------------------------------------|
 | list skills  | skills available here (company, the session's projects and its channels), with descriptions; a channel's marked `for: #name` |
+| search skills | find skills for a piece of work in plain words, also ones [not listed](#listed-or-found-by-searching) (`skills.search`) |
 | load skill   | load a skill's instructions, with its folder under `/skills` and the files in it (`skills.load`) |
 | search public skills | search the public skill catalog (`skills.search_public`) |
 | propose a public skill | propose installing one (or a pack, `pack: true`), company-wide, for a project or for a channel (`channel: "here"` or a place, with `alwaysApply`), for an admin to approve (`skills.propose_install`) |
@@ -3825,6 +3826,49 @@ would break those links, so a pack installs whole:
   for a single skill. Any change in the pack's folder is an update for each of
   its skills.
 
+#### Uploaded packs
+
+A pack that isn't in a public repository (bought, or written in the company)
+is uploaded as a zip: **Skills → Upload a pack** (admins).
+
+- **Look first.** Reading a zip stores nothing. It lists the skills (folders
+  with a `SKILL.md`; the one folder around everything is taken off) and, for
+  each, places to revise because they won't work here as written, with the
+  file and line: a file the pack doesn't have, a script it wants run (see
+  `skills.run_scripts`), a tool of another coding agent, saving into the pack's
+  own folder (read-only here), a webhook or telemetry, and instructions longer
+  than `skills.load` returns. It also names the parts nothing here uses (hooks,
+  agents, MCP servers, `CLAUDE.md`). They are found by patterns: hints for a
+  person, never a refusal. **Copy what to revise** gives them as a list.
+- **Install** takes the skills picked, for the company, a project or a channel,
+  as a [pack](#skill-packs) with its shared folders; a skill left out takes its
+  own files with it. Names must be free, or nothing is installed. An uploaded
+  pack is the company's own content: it isn't marked external, and follows no
+  repository.
+- **A new version** of a pack is another upload for it: files are replaced, and
+  skills updated, added and removed to match; a skill whose folder moved keeps
+  its record. A skill edited here since the last upload is named first, and
+  replaced only when confirmed (its text stays under Versions).
+- **Limits:** those of a pack from a repository (5 MiB a file, 20 MiB and 2,000
+  files unpacked), checked before unpacking; a path that would leave the pack is
+  refused. `.git`, `node_modules` and what macOS and Windows add are left out.
+- `GET /api/skill-packs`, and for admins `POST /api/skill-packs/preview`, `POST
+  /api/skill-packs` (multipart: `file`, and `options` as JSON: `packId?`,
+  `name?`, `scope?`, `skills?`, `listed?`, `alwaysApply?`, `confirm?`) and
+  `DELETE /api/skill-packs/:id` (the pack with its skills).
+
+#### Listed or found by searching
+
+Every listed skill's name and description is in each piece of work's prompt. A
+pack of hundreds would fill it, so a skill can be **not listed** (`listed:
+false`): it is left out of the prompt, `skills.list` and the channel's list,
+which say how many more there are, and employees find it with `skills.search`,
+in plain words, over every skill available there (the name counts most, then
+the description and when to use it, then the instructions; rare words count
+more). It loads like any other. A pack of more than 30 skills starts that way;
+one of its skills can be the **entry**: listed, or in a channel applied always,
+to point to the others. A skill's page has the switch.
+
 #### Public skill sources
 
 People publish skills in public GitHub repositories: folders that each hold a
@@ -3859,7 +3903,7 @@ harness browses such repositories and installs from them.
   `e2e` folder isn't listed, unless the source's path points inside one.
 - **Bounded, to fit real packs:** a file is at most 5 MiB
   (`SKILL_FILE_MAX_BYTES`), a skill or a pack 20 MiB (`SKILL_MAX_BYTES`) and
-  2,000 files (`SKILL_MAX_FILES`), a `SKILL.md` 512 KiB, a source 200
+  2,000 files (`SKILL_MAX_FILES`), a `SKILL.md` 512 KiB, a source 500
   skills; reads stop at the limit, and a pack's `SKILL.md` files count first,
   so a limit never drops a skill. Binary files (fonts, images, JSON data…)
   are installed, as files in the skill's folder, and never put in the

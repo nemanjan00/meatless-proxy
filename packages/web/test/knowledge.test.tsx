@@ -284,7 +284,7 @@ describe('skills page', () => {
       expect(k.skill.data.whenToUse).toBeUndefined()
     })
     // The page reloads the skill after the restore: click the switch once it is back.
-    await user.click(await screen.findByRole('switch'))
+    await user.click(await screen.findByRole('switch', { name: /employees can load it/ }))
     await waitFor(async () => expect((await data.api.skill(mockId('skl', 3))).skill.data.enabled).toBe(false))
   })
 })

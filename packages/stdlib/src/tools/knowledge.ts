@@ -4,11 +4,13 @@ import { SKILLS_DIR, isWithin } from '@mp/files'
 import type { Memory, MemoryKind } from '@mp/memory'
 import { chapters, type DocData } from '@mp/records'
 import { snippet } from '@mp/sessions'
+import type { SkillSummary } from '@mp/skills'
 import type { Ref, StoredRecord } from '@mp/store'
 import type { ToolContext } from '@mp/tools'
 import { checkRef, clip, fail, line, ok, str, type Kit } from '../kit.ts'
 import { SANDBOX_PATHS_NOTE } from './chat.ts'
 import { harnessUrl } from './env.ts'
+import { unlistedSkillsLine } from '../prompt.ts'
 import { withProduced } from '../session-outcomes.ts'
 import { placeLabeler } from '../channel-skills.ts'
 
@@ -21,11 +23,11 @@ export const FS_READ_PAGE = 20_000
 export const FS_READ_MAX = 100_000
 
 /** skills.load's note on a skill's folder; what it says about scripts follows the `skills.run_scripts` flag. */
-export function skillFolderNote(path: string, scriptsAllowed: boolean): string {
+export function skillFolderNote(path: string, scriptsAllowed: boolean, packPath?: string): string {
   const scripts = scriptsAllowed
     ? `Scripts in it may be run only inside an environment (env.exec, e.g. ["python3", "${path}/scripts/x.py"]), never with code.run or anywhere else, and only when the task needs them.`
     : 'Scripts in it (shell, Python, Node…) must not be run: running skill scripts is turned off here. Read them for reference only, and do the work with your own tools.'
-  return `This skill's folder is ${path} (read-only). Where its instructions say <skill-base-dir> (or the skill's base directory), they mean ${path}; relative links in it resolve from there. Read its files with fs.read { path: "${path}/<file>" } (offset and limit page through large files); code.run and environments see the same path. Binary files (images, fonts, data) are there as files, not shown here. ${scripts}`
+  return `This skill's folder is ${path} (read-only). Where its instructions say <skill-base-dir> (or the skill's base directory), they mean ${path}; relative links in it resolve from there${packPath ? `, and other paths it names start at its pack's folder, ${packPath}` : ''}. Read its files with fs.read { path: "${path}/<file>" } (offset and limit page through large files); code.run and environments see the same path. Binary files (images, fonts, data) are there as files, not shown here. ${scripts}`
 }
 
 const OWNER_KINDS = ['project', 'session', 'procedure', 'contact', 'memory', 'employee']
@@ -406,6 +408,22 @@ export function registerKnowledgeTools(kit: Kit): void {
 
   // ─── skills ───
 
+  const skillViews = async (list: SkillSummary[]): Promise<Json[]> => {
+    const label = placeLabeler(kit.deps)
+    const out: Json[] = []
+    for (const s of list)
+      out.push({
+        name: s.name,
+        description: s.description,
+        ...(s.whenToUse ? { whenToUse: s.whenToUse } : {}),
+        ...(s.scope.type === 'project' ? { projectId: s.scope.projectId! } : {}),
+        ...(s.scope.type === 'channel' && s.scope.place ? { for: await label(s.scope.place), place: s.scope.place } : {}),
+        ...(s.apply === 'always' ? { appliedAlways: true } : {}),
+        ...(s.external ? { external: true } : {}),
+      })
+    return out
+  }
+
   kit.tool(
     {
       name: 'skills.list',
@@ -417,19 +435,35 @@ export function registerKnowledgeTools(kit: Kit): void {
       const session = await kit.ownSession(undefined, ctx)
       const places = await kit.placesOf(session)
       const list = await skills.available({ projectIds: await kit.projectsOf(session), places })
-      const label = placeLabeler(kit.deps)
-      const out: Json[] = []
-      for (const s of list)
-        out.push({
-          name: s.name,
-          description: s.description,
-          ...(s.whenToUse ? { whenToUse: s.whenToUse } : {}),
-          ...(s.scope.type === 'project' ? { projectId: s.scope.projectId! } : {}),
-          ...(s.scope.type === 'channel' && s.scope.place ? { for: await label(s.scope.place), place: s.scope.place } : {}),
-          ...(s.apply === 'always' ? { appliedAlways: true } : {}),
-          ...(s.external ? { external: true } : {}),
-        })
-      return ok({ skills: out })
+      const listed = list.filter((s) => !s.unlisted)
+      const more = unlistedSkillsLine(list.length - listed.length)
+      return ok({ skills: await skillViews(listed), ...(more ? { more } : {}) })
+    },
+  )
+
+  kit.tool(
+    {
+      name: 'skills.search',
+      description:
+        'Find skills for a piece of work, in plain words ("a metric dropped and nobody knows why"): the best matches of all skills available here, also those skills.list leaves out. Load the one that fits with skills.load.',
+      effect: 'read',
+      params: {
+        properties: {
+          query: { type: 'string' },
+          limit: { type: 'number', description: 'At most this many (default 8, at most 30).' },
+        },
+        required: ['query'],
+      },
+    },
+    async (a, ctx) => {
+      const session = await kit.ownSession(undefined, ctx)
+      const where = { projectIds: await kit.projectsOf(session), places: await kit.placesOf(session) }
+      const limit = Math.min(30, Math.max(1, Math.round(typeof a.limit === 'number' ? a.limit : 8)))
+      const found = await skills.search(String(a.query), where, limit)
+      return ok({
+        skills: await skillViews(found),
+        ...(found.length ? {} : { note: 'No skill matches. Try other words, or work without one.' }),
+      })
     },
   )
 
@@ -493,7 +527,7 @@ export function registerKnowledgeTools(kit: Kit): void {
           ...(folder.total > folder.files.length ? { filesTotal: folder.total } : {}),
           ...(folder.pack ? { pack: { path: folder.pack.path, entries: folder.pack.entries } } : {}),
           ...(file ? { file } : {}),
-          note: skillFolderNote(folder.path, scripts),
+          note: skillFolderNote(folder.path, scripts, folder.pack?.path),
         })
       }
       const file = a.file ? loaded.files.find((f) => f.path === a.file) : undefined

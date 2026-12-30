@@ -238,6 +238,79 @@ export interface SkillChannel {
   name?: string
 }
 
+// ─── Uploaded packs ─────────────────────────────────────────────────────────
+
+/** Something in an uploaded skill that won't work here as written, and where. */
+export interface PackNote {
+  /**
+   * `missing_file`: a file the pack doesn't have; `script`: a command it wants run; `other_tool`: a tool of another
+   * agent; `saves_files`: saving into the pack's folder, which is read-only; `sends_data`: a webhook or telemetry;
+   * `too_long`: more than an employee loads at once.
+   */
+  kind: 'missing_file' | 'script' | 'other_tool' | 'saves_files' | 'sends_data' | 'too_long'
+  what: string
+  /** Relative to the pack. */
+  file: string
+  line: number
+}
+
+/** A skill in an uploaded zip. */
+export interface UploadedSkill {
+  /** Its folder in the pack, which picks it. */
+  dir: string
+  name: string
+  description: string
+  files: number
+  notes: PackNote[]
+  /** Why it can't be installed. */
+  problem?: string
+  /** For a new version of a pack: against what is installed. */
+  change?: 'new' | 'changed' | 'same'
+  /** Edited here since the last upload: installing replaces that. */
+  editedHere?: boolean
+}
+
+/** `POST /api/skill-packs/preview`: what a zip holds; nothing is stored. */
+export interface SkillPackPreview {
+  name: string
+  files: number
+  bytes: number
+  skills: UploadedSkill[]
+  /** Hooks, agents, MCP servers and other parts nothing here uses. */
+  unused: string[]
+  /** For a new version: installed skills the zip no longer has. */
+  gone: string[]
+}
+
+/** The `options` field of `POST /api/skill-packs` (multipart, with the zip as `file`). */
+export interface InstallSkillPackOptions {
+  /** The pack this is a new version of (its scope and name stay). */
+  packId?: string
+  name?: string
+  /** Default: company. */
+  scope?: SkillScope
+  /** The folders of the skills to install. Default: all. */
+  skills?: string[]
+  /** The ones in employees' skill lists, by folder; the rest are found by search. Default: all, for a pack of at most 30. */
+  listed?: 'all' | string[]
+  /** For a channel: the skill applied always there, by folder. */
+  alwaysApply?: string
+  /** Replace skills edited here since the last upload. */
+  confirm?: boolean
+}
+
+/** A pack of skills: from a public repository, or uploaded. */
+export interface SkillPackInfo {
+  id: string
+  name: string
+  scope: SkillScope
+  skills: number
+  /** How many of them are found by search only. */
+  unlisted: number
+  /** For an uploaded one. */
+  upload?: { fileName: string; uploadedAt: string }
+}
+
 /** Kind `skill`, as `@mp/skills` stores it. */
 export interface SkillRecordData extends Record<string, unknown> {
   name: string
@@ -246,6 +319,8 @@ export interface SkillRecordData extends Record<string, unknown> {
   whenToUse?: string
   body: string
   scope: SkillScope
+  /** False: left out of employees' skill lists; they find it by searching. Default true. */
+  listed?: boolean
   /** A channel skill: `always` gives its instructions to every run working in that channel; `offered` (default) lists it. */
   apply?: SkillApply
   /** Text files inline (`content`), or files of any kind kept as blobs (installed ones). */
@@ -363,6 +438,8 @@ export interface UpdateSkillBody {
   /** For a channel skill only (moving a skill out of a channel drops it). */
   apply?: SkillApply
   enabled?: boolean
+  /** False: employees find it by searching instead of seeing it in their list. */
+  listed?: boolean
   /** The version the edit is based on: 409 when it has changed since. */
   version?: number
 }
@@ -782,6 +859,10 @@ export const KNOWLEDGE_ROUTES = {
   inspectSkillSource: ['GET', '/api/skill-catalog/inspect'],
   previewCatalogSkill: ['GET', '/api/skill-catalog/preview'],
   installCatalogSkill: ['POST', '/api/skill-catalog/install'],
+  skillPacks: ['GET', '/api/skill-packs'],
+  previewSkillPack: ['POST', '/api/skill-packs/preview'],
+  installSkillPack: ['POST', '/api/skill-packs'],
+  deleteSkillPack: ['DELETE', '/api/skill-packs/:id'],
   skillChannels: ['GET', '/api/skill-channels'],
   listPeople: ['GET', '/api/people'],
   personAvatars: ['GET', '/api/people/avatars'],
@@ -844,6 +925,14 @@ export interface KnowledgeApi {
   previewCatalogSkill(ref: string): Promise<SkillPreview>
   /** `POST /api/skill-catalog/install` → 201 with the installed skill (admins). 409 when the name is taken in that scope. */
   installCatalogSkill(body: InstallSkillBody): Promise<SkillDetail>
+  /** `GET /api/skill-packs` → the packs of skills, uploaded or from a public repository. */
+  skillPacks(): Promise<SkillPackInfo[]>
+  /** `POST /api/skill-packs/preview` → what a zip holds and what in it won't work here (admins). Nothing is stored. */
+  previewSkillPack(file: Blob, opts?: { packId?: string }): Promise<SkillPackPreview>
+  /** `POST /api/skill-packs` → the zip installed, or with `packId` as that pack's new version (admins). */
+  installSkillPack(file: Blob, opts?: InstallSkillPackOptions): Promise<SkillPackInfo>
+  /** `DELETE /api/skill-packs/:id`: the pack and every skill of it (admins). */
+  deleteSkillPack(id: string): Promise<void>
   /** `GET /api/skill-channels` → the channels a channel skill can be for (harness channels, Slack and Telegram ones seen), with names. */
   skillChannels(): Promise<SkillChannel[]>
 
@@ -876,8 +965,16 @@ type Call = <T>(
   body?: unknown,
 ) => Promise<T>
 
-/** The `KnowledgeApi` part of `createApiClient`. */
-export function knowledgeMethods(call: Call): KnowledgeApi {
+/** A zip with its options, as `/api/skill-packs` takes them. */
+function packForm(file: Blob, options: object): FormData {
+  const form = new FormData()
+  form.set('file', file, (file as { name?: string }).name ?? 'pack.zip')
+  form.set('options', JSON.stringify(options))
+  return form
+}
+
+/** The `KnowledgeApi` part of `createApiClient`. `postForm` posts a multipart form. */
+export function knowledgeMethods(call: Call, postForm: <T>(path: string, form: FormData) => Promise<T>): KnowledgeApi {
   return {
     memories: (q = {}) => call('listMemories', undefined, { ...q }),
     memory: (id) => call('getMemory', { id }),
@@ -902,6 +999,10 @@ export function knowledgeMethods(call: Call): KnowledgeApi {
     inspectSkillSource: (ref) => call('inspectSkillSource', undefined, { ref }),
     previewCatalogSkill: (ref) => call('previewCatalogSkill', undefined, { ref }),
     installCatalogSkill: (body) => call('installCatalogSkill', undefined, undefined, body),
+    skillPacks: () => call('skillPacks'),
+    previewSkillPack: (file, o = {}) => postForm(KNOWLEDGE_ROUTES.previewSkillPack[1], packForm(file, o)),
+    installSkillPack: (file, o = {}) => postForm(KNOWLEDGE_ROUTES.installSkillPack[1], packForm(file, o)),
+    deleteSkillPack: (id) => call('deleteSkillPack', { id }),
     skillChannels: () => call('skillChannels'),
     people: (q = {}) => call('listPeople', undefined, { ...q }),
     personAvatars: () => call('personAvatars'),

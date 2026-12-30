@@ -3,6 +3,7 @@ import type { ChatVisibility } from '../auth/visibility.ts'
 import type { Services } from '../services.ts'
 import { memoryRoutes } from './memories.ts'
 import { peopleRoutes } from './people.ts'
+import { skillPackRoutes } from './skill-packs.ts'
 import { skillSourceRoutes } from './skill-sources.ts'
 import { skillRoutes } from './skills.ts'
 
@@ -23,6 +24,7 @@ export function knowledgeRoutes(s: Services, vis: ChatVisibility): Hono {
   app.route('/', memoryRoutes(s, vis))
   app.route('/', skillRoutes(s))
   app.route('/', skillSourceRoutes(s))
+  app.route('/', skillPackRoutes(s))
   app.route('/', peopleRoutes(s, vis))
   return app
 }

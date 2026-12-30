@@ -133,6 +133,7 @@ export const DEFAULT_TOOLSET: readonly string[] = [
   'sessions.unlink',
   'sessions.wait',
   'skills.list',
+  'skills.search',
   'skills.load',
   'skills.propose_install',
   'skills.search_public',

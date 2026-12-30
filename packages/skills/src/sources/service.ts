@@ -54,7 +54,7 @@ export const DEFAULT_SKILL_SOURCE_LIMITS: SkillSourceLimits = {
   fileBytes: SKILL_FILE_MAX_BYTES,
   skillBytes: SKILL_MAX_BYTES,
   files: SKILL_MAX_FILES,
-  skillsPerSource: 200,
+  skillsPerSource: 500,
 }
 
 /** How long a source's index and a ref's commit are reused before they are read again. */

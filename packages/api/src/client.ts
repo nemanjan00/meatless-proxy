@@ -895,7 +895,19 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     ...artifactsMethods(call, base),
     ...appsMethods(call),
     ...modelsMethods(call),
-    ...knowledgeMethods(call),
+    ...knowledgeMethods(call, async (path, form) => {
+      const headers = { accept: 'application/json', ...(typeof opts.headers === 'function' ? opts.headers() : opts.headers) }
+      const res = await doFetch(`${base}${path}`, { method: 'POST', headers, body: form })
+      const body = await res.json().catch(() => undefined)
+      if (res.ok) return body
+      const e = (body as { error?: Partial<ApiErrorBody> } | undefined)?.error
+      throw new ApiRequestError(
+        res.status,
+        e?.code ?? codeForStatus(res.status),
+        e?.message ?? `upload failed: ${res.status}`,
+        e?.details,
+      )
+    }),
     ...environmentsMethods(call),
     ...identityMethods(call),
     ...chatActivityMethods(call),

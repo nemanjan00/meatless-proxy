@@ -5,6 +5,7 @@ import type { Records } from '@mp/records'
 import type { Session, SessionData, Sessions } from '@mp/sessions'
 import { type SkillSummary, type SkillTree, type SkillsService, parseSkillPlace } from '@mp/skills'
 import type { Entry } from '@mp/store'
+import { unlistedSkillsLine } from './prompt.ts'
 
 /**
  * Channel skills (docs/spec.md "Channel skills"): skills scoped to one conversation place, a Slack channel
@@ -196,7 +197,10 @@ export async function channelSkillsText(
     if (!here.length) continue
     const label = await deps.label(place)
     lines.push(`In ${label}${label === place ? '' : ` (${place})`}:`)
-    for (const s of here) lines.push(skillLine(s, 'here', 'applied always here: its instructions are below'))
+    const listed = here.filter((s) => !s.unlisted)
+    for (const s of listed) lines.push(skillLine(s, 'here', 'applied always here: its instructions are below'))
+    const more = unlistedSkillsLine(here.length - listed.length)
+    if (more) lines.push(more)
     for (const s of here.filter((x) => x.apply === 'always')) {
       const loaded = await deps.skills.load(s.id, {
         places: ctx.places,
@@ -275,7 +279,8 @@ export async function routerChannelSkillsEntry(
   const label = await deps.label(place)
   const text = [
     `${ROUTER_CHANNEL_SKILLS_HEADER}, ${label}${label === place ? '' : ` (${place})`} (names only: the session that takes the work gets them; consider them when deciding who handles it and how):`,
-    ...here.map((s) => skillLine(s, 'there', 'applied always there')),
+    ...here.filter((s) => !s.unlisted).map((s) => skillLine(s, 'there', 'applied always there')),
+    ...(here.some((s) => s.unlisted) ? [`And ${here.filter((s) => s.unlisted).length} more that the session can search.`] : []),
   ].join('\n')
   return { kind: 'system', content: { text }, meta: { [CHANNEL_SKILLS_META]: [place], routerChannelSkills: true } }
 }

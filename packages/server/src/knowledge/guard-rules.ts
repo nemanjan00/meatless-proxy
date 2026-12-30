@@ -45,6 +45,10 @@ export const KNOWLEDGE_GUARD_RULES: GuardRule[] = [
   { method: 'POST', path: '/api/skill-catalog/refresh', need: 'admin' },
   { method: 'POST', path: '/api/skill-catalog/install', need: 'admin' },
   { method: 'POST', path: '/api/skills/:id/upstream/update', need: 'admin' },
+  // Uploaded packs: many skills at once, for everyone's work.
+  { method: 'POST', path: '/api/skill-packs/preview', need: 'admin' },
+  { method: 'POST', path: '/api/skill-packs', need: 'admin' },
+  { method: 'DELETE', path: '/api/skill-packs/:id', need: 'admin' },
   { method: 'POST', path: '/api/skills/:id/upstream/ignore', need: 'admin' },
   // People: admins add them, send sign-in links and deactivate; members edit profiles (access: admins, checked by the handler).
   { method: 'POST', path: '/api/people', need: 'admin' },

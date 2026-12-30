@@ -65,6 +65,11 @@ export const skillSchema: KindSchema = {
       description:
         'For a channel skill: always gives its instructions to every run working in that channel; offered (default) lists it.',
     },
+    {
+      name: 'listed',
+      type: 'boolean',
+      description: 'False: not in the skill lists employees start with; they find it with skills.search. Default true.',
+    },
     { name: 'enabled', type: 'boolean', description: 'False switches it off: no session sees or loads it. Default true.' },
     {
       name: 'source',
@@ -121,6 +126,7 @@ export const skillPackSchema: KindSchema = {
       },
     },
     { name: 'source', type: 'json', description: 'Where it was installed from (repo, path, ref, commitSha, treeSha, url).' },
+    { name: 'upload', type: 'json', description: 'For a pack uploaded as a zip: the file, when, and what each skill said.' },
   ],
 }
 
@@ -184,6 +190,16 @@ export interface SkillPackData extends Record<string, unknown> {
   scope: SkillScope
   files: SkillPackFile[]
   source?: SkillPackSource
+  /** Uploaded as a zip instead (see `SkillUploads`). */
+  upload?: SkillPackUpload
+}
+
+/** The zip an uploaded pack came from. */
+export interface SkillPackUpload {
+  fileName: string
+  uploadedAt: string
+  /** Each skill's content hash as uploaded, by folder: a different one now means it was edited here. */
+  hashes: Record<string, string>
 }
 
 export type SkillPack = StoredRecord<SkillPackData>
@@ -232,6 +248,8 @@ export interface SkillData extends Record<string, unknown> {
   /** For a channel skill only: `always` puts its instructions in every run working in the channel. Default offered. */
   apply?: SkillApply
   files?: SkillFile[]
+  /** False: found with `search` instead of listed up front (for packs of many skills). Default true. */
+  listed?: boolean
   /** False: switched off (not listed or loaded anywhere). Default true. */
   enabled?: boolean
   /** Installed from a public source (see `SkillSources`). */
@@ -258,6 +276,8 @@ export interface SkillSummary {
   overrides?: string
   /** Installed from a public source: external content, not the company's own. */
   external?: boolean
+  /** Not to be listed up front: `search` finds it. */
+  unlisted?: boolean
 }
 
 export interface LoadedSkill {
@@ -290,6 +310,11 @@ export interface SkillsService {
    * one listed first wins. Switched-off skills (`enabled: false`) are left out, and don't override.
    */
   available(ctx?: SkillContext): Promise<SkillSummary[]>
+  /**
+   * The available skills that fit `query` best, listed or not: the more of its words (rare ones count more) in the
+   * name, then the description and when-to-use, then the instructions, the higher.
+   */
+  search(query: string, ctx?: SkillContext, limit?: number): Promise<SkillSummary[]>
   /** Loads the skill with this name (or id) as `available` resolves it. `NotFoundError` if there's none. */
   load(nameOrId: string, ctx?: SkillContext): Promise<LoadedSkill>
   /** Deletes a skill. The last skill of a pack takes the pack with it. */
@@ -374,7 +399,13 @@ const summary = (s: Skill, overrides?: string): SkillSummary => ({
   ...(s.data.scope.type === 'channel' && s.data.apply === 'always' ? { apply: 'always' as const } : {}),
   ...(overrides ? { overrides } : {}),
   ...(s.data.source ? { external: true } : {}),
+  // One applied always is given in full where it applies, so it is never hidden.
+  ...(s.data.listed === false && !(s.data.scope.type === 'channel' && s.data.apply === 'always') ? { unlisted: true } : {}),
 })
+
+const queryWords = (q: string) => [...new Set(q.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])]
+/** A word without a common ending, so "decisions" finds "decision" and "prioritizing" finds "prioritize". */
+const stem = (w: string) => (w.length > 5 ? w.replace(/(?:ing|ies|ed|es|s|e|y)$/, '') : w)
 
 /** Registers the `skill` kind and returns the skills service. */
 export function createSkills({ records }: SkillsDeps): SkillsService {
@@ -457,6 +488,29 @@ export function createSkills({ records }: SkillsDeps): SkillsService {
     async available(ctx) {
       const out = [...(await resolve(ctx)).values()].map((v) => summary(v.skill, v.overrides))
       return out.sort((a, b) => a.name.localeCompare(b.name))
+    },
+
+    async search(query, ctx, limit = 10) {
+      const words = [...new Set(queryWords(query).map(stem))]
+      if (!words.length) return []
+      const all = [...(await resolve(ctx)).values()].map((v) => {
+        const { name, description, whenToUse, body } = v.skill.data
+        const about = `${description} ${whenToUse ?? ''}`.toLowerCase()
+        return { v, name: name.toLowerCase().replace(/[-_]/g, ' '), about, body: body.toLowerCase() }
+      })
+      const starts = (text: string, w: string) => new RegExp(`(?<![\\p{L}\\p{N}])${w}`, 'u').test(text)
+      const scores = new Map<(typeof all)[number], number>()
+      for (const w of words) {
+        const hits = all.map((k) => (starts(k.name, w) ? 6 : 0) + (starts(k.about, w) ? 3 : 0) + (starts(k.body, w) ? 0.5 : 0))
+        const rarity = Math.log(1 + all.length / Math.max(1, hits.filter((h) => h >= 3).length))
+        all.forEach((k, i) => {
+          if (hits[i]) scores.set(k, (scores.get(k) ?? 0) + hits[i]! * rarity)
+        })
+      }
+      return [...scores]
+        .sort(([a, x], [b, y]) => y - x || a.name.localeCompare(b.name))
+        .slice(0, limit)
+        .map(([k]) => summary(k.v.skill, k.v.overrides))
     },
 
     async load(nameOrId, ctx) {

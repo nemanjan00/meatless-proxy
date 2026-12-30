@@ -81,6 +81,7 @@ export const CORE_TOOLS: readonly string[] = [
   'sessions.save_metadata',
   'sessions.wait',
   'skills.list',
+  'skills.search',
   'skills.load',
   'time.now',
   'time.sleep',

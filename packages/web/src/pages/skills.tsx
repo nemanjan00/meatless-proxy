@@ -17,6 +17,7 @@ import {
   Hash,
   History,
   MoreHorizontal,
+  Package,
   Pencil,
   Plus,
   Search,
@@ -30,6 +31,7 @@ import { EmptyState, ErrorState, LoadingRows } from '@/components/empty.tsx'
 import { ConfirmDialog, DetailSection, Field, SidePanel, Tag, errorText } from '@/components/knowledge-ui.tsx'
 import { Markdown } from '@/components/markdown.tsx'
 import { NewSkillDialog, ScopePicker, channelLabel, scopeProblem } from '@/components/new-skill-dialog.tsx'
+import { SkillPackDialog, SkillPackRow } from '@/components/skill-packs.tsx'
 import { ExternalNote, SkillBrowsePage, SkillSourcePanel } from '@/components/skill-catalog.tsx'
 import { Page } from '@/components/page.tsx'
 import { EmployeeAvatar } from '@/components/people.tsx'
@@ -94,6 +96,7 @@ function SkillRow({ item }: { item: SkillListItem }) {
         <span className="flex min-w-0 items-center gap-2">
           <span className="shrink-0 font-medium text-fg-secondary group-hover:text-foreground">{k.data.name}</span>
           {off && <Tag>off</Tag>}
+          {k.data.listed === false && <Tag title="Not in employees' skill list: they find it by searching">by search</Tag>}
           {k.data.scope.type === 'channel' && k.data.apply === 'always' && (
             <Tag title={`Its instructions are given to every run working in ${channelLabel(item.channel)}`}>always</Tag>
           )}
@@ -179,7 +182,15 @@ function InstalledSkills({ tabs }: { tabs: ReactNode }) {
   const [text, setText] = useState('')
   const [newOpen, setNewOpen] = useState<false | 'new' | 'import'>(false)
   const list = useLoad((a) => a.skills(), [])
-  useLiveReload([...LIVE], list.reload)
+  const packs = useLoad((a) => a.skillPacks(), [])
+  const [uploading, setUploading] = useState(false)
+  const reload = () => {
+    list.reload()
+    packs.reload()
+  }
+  useLiveReload([...LIVE], reload)
+  const uploaded = new Map((packs.data ?? []).filter((p) => p.upload).map((p) => [p.id, p]))
+  const packOf = (i: SkillListItem) => uploaded.get(i.skill.data.pack?.id ?? '')
   const q = text.trim().toLowerCase()
   const shown = (list.data ?? []).filter(
     (i) =>
@@ -206,6 +217,11 @@ function InstalledSkills({ tabs }: { tabs: ReactNode }) {
   }, [shown])
   const buttons = (variant: 'outline' | 'default') => (
     <Can>
+      <Can need="admin">
+        <Button size="sm" variant="ghost" onClick={() => setUploading(true)} className="hidden sm:inline-flex">
+          <Package /> Upload a pack
+        </Button>
+      </Can>
       <Button size="sm" variant="ghost" onClick={() => setNewOpen('import')} className="hidden sm:inline-flex">
         <FileUp /> Import
       </Button>
@@ -286,14 +302,27 @@ function InstalledSkills({ tabs }: { tabs: ReactNode }) {
                 )}
                 <span className="text-fg-quaternary tabular-nums">{g.rows.length}</span>
               </h2>
-              {g.rows.map((i) => (
-                <SkillRow key={i.skill.id} item={i} />
+              {[...new Set(g.rows.flatMap((i) => packOf(i) ?? []))].map((p) => (
+                <SkillPackRow
+                  key={p.id}
+                  pack={p}
+                  items={g.rows.filter((i) => packOf(i) === p)}
+                  open={!!q}
+                  row={(i) => <SkillRow key={i.skill.id} item={i} />}
+                  onChanged={reload}
+                />
               ))}
+              {g.rows
+                .filter((i) => !packOf(i))
+                .map((i) => (
+                  <SkillRow key={i.skill.id} item={i} />
+                ))}
             </section>
           ))}
         </div>
       )}
       <NewSkillDialog open={!!newOpen} importing={newOpen === 'import'} onOpenChange={(o) => setNewOpen(o ? 'new' : false)} />
+      <SkillPackDialog open={uploading} onOpenChange={setUploading} onDone={reload} />
     </Page>
   )
 }
@@ -605,6 +634,7 @@ export function SkillPage() {
   const detail = d.data
   const k = detail.skill
   const on = k.data.enabled !== false
+  const listed = k.data.listed !== false
   const set = (next: SkillDetail) => d.setData(next)
   const md = skillMarkdown({
     name: k.data.name,
@@ -612,6 +642,13 @@ export function SkillPage() {
     ...(k.data.whenToUse ? { whenToUse: k.data.whenToUse } : {}),
     body: k.data.body,
   })
+  const setListed = async (next: boolean) => {
+    try {
+      set(await api.updateSkill(k.id, { listed: next }))
+    } catch (e) {
+      toast(errorText(e))
+    }
+  }
   const toggle = async (next: boolean) => {
     try {
       set(await api.updateSkill(k.id, { enabled: next }))
@@ -702,6 +739,16 @@ export function SkillPage() {
                   <label htmlFor="skill-on">{on ? 'On: employees can load it' : 'Off: hidden from employees'}</label>
                 </Can>
               </div>
+              {on && k.data.apply !== 'always' && (
+                <div className="mt-2 flex items-center gap-2 text-mini text-fg-secondary">
+                  <Can fallback={<span>{listed ? 'In employees’ skill list' : 'Found by searching'}</span>}>
+                    <Switch id="skill-listed" checked={listed} onCheckedChange={setListed} />
+                    <label htmlFor="skill-listed">
+                      {listed ? 'In employees’ skill list' : 'Not listed: employees find it by searching'}
+                    </label>
+                  </Can>
+                </div>
+              )}
             </SidePanel>
             <SkillSourcePanel detail={detail} onChange={set} />
             <SidePanel title="Where it applies">

@@ -27,6 +27,7 @@ import {
 } from '@mp/api'
 import { type MockDb, mockId } from './data.ts'
 import { MOCK_SLACK_CHANNELS, knowledgeState } from './knowledge-data.ts'
+import { createMockSkillPacksApi } from './skill-packs.ts'
 import { createMockSkillSourcesApi, mockUpstream } from './skill-sources.ts'
 
 /** What the knowledge mock borrows from the mock API. */
@@ -410,11 +411,20 @@ export function createMockKnowledgeApi(h: MockKnowledgeHelpers): KnowledgeApi {
     }
   }
   const requests = new Map<string, string>()
+  const skillPacks = createMockSkillPacksApi({
+    now: () => db.now(),
+    delay,
+    access,
+    all,
+    write,
+    remove: (kind, id) => void map(kind).delete(id),
+  })
   const skillSources = createMockSkillSourcesApi({ db, delay, get, all, write, access, skillDetail, nameTaken, channelOf })
 
   return {
     // ── Public skill sources (./skill-sources.ts) ──
     ...skillSources,
+    ...skillPacks,
     // ── Memory ──
     memories: (q = {}) => {
       const everything = all<MemoryRecordData>('memory')
