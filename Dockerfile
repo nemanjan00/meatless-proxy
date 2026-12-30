@@ -20,16 +20,20 @@ RUN mkdir -p packages/web/dist \
       echo "no web build script, skipping the UI"; \
     fi
 
-# ── Build: install dependencies for the target platform ──────────────────────
-FROM node:26-slim AS build
+# The artifact kit's bundles (Univer for sheets, tldraw for whiteboards): served under every artifact's _kit/.
+RUN npm run build:kit -w @mp/artifacts
+
+# ── Dependencies for the target platform ─────────────────────────────────────
+# Installed on the build machine's own platform for the target's CPU: Node under QEMU dies with an illegal
+# instruction now and then. Install scripts would run for the wrong CPU, and none is needed: native parts come as
+# prebuilt packages per platform, and the ones that would compile (ssh2, cpu-features) have a JS fallback.
+FROM --platform=$BUILDPLATFORM node:26-slim AS build
+ARG TARGETARCH
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
 COPY packages ./packages
-# Retried: building another platform runs under QEMU, where node now and then dies with an illegal instruction
-# (exit 132, three image builds on one day); a second try passes.
-RUN for i in 1 2 3; do npm ci --no-audit --no-fund && exit 0; echo "npm ci failed (try $i), retrying"; sleep 5; done; exit 1
-# The artifact kit's bundles (Univer for sheets, tldraw for whiteboards): served under every artifact's _kit/.
-RUN npm run build:kit -w @mp/artifacts
+RUN npm ci --no-audit --no-fund --ignore-scripts --os=linux --libc=glibc \
+  --cpu="$(if [ "$TARGETARCH" = amd64 ]; then echo x64; else echo "$TARGETARCH"; fi)"
 
 # ── Runtime ──────────────────────────────────────────────────────────────────
 FROM node:26-slim AS runtime
@@ -48,6 +52,7 @@ COPY --from=build /app/package.json /app/package-lock.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
 COPY --from=web /app/packages/web/dist ./packages/web/dist
+COPY --from=web /app/packages/artifacts/kit/dist ./packages/artifacts/kit/dist
 # The docs, for the dashboard assistant and the Docs page (packages/server/src/assistant/docs.ts).
 COPY docs ./docs
 COPY CONTEXT.md README.md ./
