@@ -354,12 +354,13 @@ export interface Runner {
    * call for a run another worker already finished: it's skipped. Throws only
    * for errors worth retrying (e.g. the model provider is unavailable): the
    * run stays `running` and the next attempt resumes from its journal.
+   * `timer`: the job is a wait's time running out (`enqueue { timer }`): it only wakes a run still waiting.
    */
-  execute(runId: string): Promise<ExecuteOutcome>
+  execute(runId: string, opts?: { timer?: boolean }): Promise<ExecuteOutcome>
   /** Re-queues suspended runs whose wait is satisfied. Called when runs end and by timers. */
   wake(runId: string): Promise<boolean>
-  /** Adds a run to the queue. */
-  enqueue(runId: string, opts?: { delayMs?: number; priority?: number }): Promise<void>
+  /** Adds a run to the queue. `timer`: the job is for when a wait's time runs out; pass it on to `execute`. */
+  enqueue(runId: string, opts?: { delayMs?: number; priority?: number; timer?: boolean }): Promise<void>
 }
 
 const WAKE_PREFIX = 'wake:'
@@ -449,10 +450,10 @@ export function createRunner(opts: RunnerOptions): Runner {
   const summaryMaxTokens = opts.compactSummaryMaxTokens ?? 8000
   const resultMaxChars = opts.toolResultMaxChars ?? 20_000
 
-  const enqueue: Runner['enqueue'] = async (runId, o = {}) => {
+  const enqueue: Runner['enqueue'] = async (runId, { timer, ...o } = {}) => {
     await queue.add(
       RUNS_QUEUE,
-      { runId },
+      { runId, ...(timer ? { timer } : {}) },
       { jobId: o.delayMs ? `${WAKE_PREFIX}${runId}:${clock.now() + o.delayMs}` : runId, ...o },
     )
   }
@@ -483,7 +484,7 @@ export function createRunner(opts: RunnerOptions): Runner {
     const at = wait.type === 'timer' ? wait.until : wait.timeoutAt
     if (!at) return
     const delayMs = Math.max(0, Date.parse(at) - clock.now())
-    await enqueue(run.id, { delayMs })
+    await enqueue(run.id, { delayMs, timer: true })
   }
 
   const wakeWaiters = async (runId: string) => {
@@ -1242,7 +1243,19 @@ export function createRunner(opts: RunnerOptions): Runner {
     }
   }
 
-  const execute: Runner['execute'] = async (runId) => {
+  /** Runs this process is working on now, and which call of `execute` is. */
+  const working = new Map<string, object>()
+  const execute: Runner['execute'] = async (runId, o = {}) => {
+    const me = {}
+    try {
+      return await work(runId, me, o.timer === true)
+    } finally {
+      // Not the mark of the call that took over: a run that suspended may be woken before this one has returned.
+      if (working.get(runId) === me) working.delete(runId)
+    }
+  }
+
+  const work = async (runId: string, me: object, timer: boolean): Promise<ExecuteOutcome> => {
     let run = await sessions.getRun(runId)
     if (!run) return { status: 'skipped', runId, reason: 'run not found' }
     const logger = baseLogger.child({ runId, sessionId: run.data.sessionId })
@@ -1254,6 +1267,9 @@ export function createRunner(opts: RunnerOptions): Runner {
         ? { status: 'skipped', runId, reason: 'woken; queued again' }
         : { status: 'skipped', runId, reason: 'still waiting' }
     }
+    // A wait that ended early leaves its timer behind. Live, it went off while the woken run was working, was taken for
+    // the retry of a crashed job, and a second worker went on with the same run.
+    if (timer) return { status: 'skipped', runId, reason: `no longer waiting: the run is ${run.data.state}` }
     let resumed = false
     if (run.data.state === 'queued') {
       // An employee over its concurrency cap: the run waits in the queue and is tried again.
@@ -1267,6 +1283,7 @@ export function createRunner(opts: RunnerOptions): Runner {
         }
       }
       const limitPaused = run.data.limitPaused
+      if (!working.has(runId)) working.set(runId, me)
       try {
         run = await sessions.transition(runId, 'queued', 'running', {
           ...(run.data.startedAt ? {} : { startedAt: clock.iso() }),
@@ -1281,11 +1298,13 @@ export function createRunner(opts: RunnerOptions): Runner {
         throw err
       }
     } else if (run.data.state === 'running') {
+      if (working.has(runId)) return { status: 'skipped', runId, reason: 'this process is already working on it' }
       // A retried or recovered job: resume from the journal.
       resumed = true
     } else {
       return { status: 'skipped', runId, reason: `run is ${run.data.state}` }
     }
+    working.set(runId, me)
 
     let session = await sessions.require(run.data.sessionId)
     let finishBlocks = 0

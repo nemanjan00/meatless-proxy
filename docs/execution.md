@@ -343,6 +343,13 @@ Anything that takes a while **suspends** the run instead of holding a worker:
   handle straight away, and the model can `wait` on it or keep working.
 - **Timeouts and cancelling children** (an open question in the spec): `wait`
   takes an optional timeout, and a parent can cancel any of its children.
+- **One worker per run.** Only one `queued -> running` transition wins. A job
+  that finds its run `running` takes it for the retry of a job whose process
+  died, and resumes from the journal, so nothing else may look like that: the
+  timer of a wait only wakes a run that is still waiting (its job says it is a
+  timer), and a process never works on a run twice at once. Live, a wait ended
+  early, and when its time ran out while the woken run was working, a second
+  worker went on with the same run.
   Cancelling is a flag the child sees at its next step.
 
 ## Side effects

@@ -684,6 +684,78 @@ describe('a run killed between a suspend and its result', () => {
   })
 })
 
+describe('one worker per run', () => {
+  const later = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const until = async (ok: () => boolean | Promise<boolean>) => {
+    for (let i = 0; i < 400 && !(await ok()); i++) await later(5)
+  }
+
+  it("a wait that ended early doesn't start a second worker when its time runs out", async () => {
+    const h = harness([callTools([{ name: 'waiter' }]), callTools([{ name: 'post' }]), reply('done'), reply('a second worker')])
+    const child = await h.start((await h.session()).id, 'child', 'ephemeral')
+    await h.sessions.transition(child.id, 'queued', 'running')
+    let posts = 0
+    h.tool({ name: 'waiter', effect: 'idempotent' }, async () => ({
+      output: 'waiting',
+      control: [
+        {
+          type: 'suspend',
+          wait: { type: 'runs', runIds: [child.id], mode: 'all', timeoutAt: new Date(Date.now() + 120).toISOString() },
+        },
+      ],
+    }))
+    // Still working when the wait's time runs out.
+    h.tool({ name: 'post', effect: 'non_idempotent' }, async () => {
+      posts++
+      await later(300)
+      return { output: 'posted' }
+    })
+    const s = await h.session(['waiter', 'post'])
+    const run = await h.start(s.id)
+    const w = h.work()
+    await h.runner.enqueue(run.id)
+    await until(async () => (await h.sessions.requireRun(run.id)).data.state === 'suspended')
+    // What it waits for comes at once.
+    await h.sessions.transition(child.id, 'running', 'completed', { result: { status: 'completed' } })
+    expect(await h.runner.wake(run.id)).toBe(true)
+    await until(async () => (await h.sessions.requireRun(run.id)).data.state === 'completed')
+    await later(50)
+    await w.close()
+    expect(posts).toBe(1)
+    expect(h.model.calls).toHaveLength(3)
+    // The second worker took the call for one cut off by a crash, and ended the run before it was done.
+    const results = (await h.sessions.runHistory(run.id)).filter((e) => e.kind === 'tool_result')
+    expect(results.map((e) => (e.content as { output: unknown }).output)).toEqual(['waiting', 'posted'])
+    expect((await h.sessions.requireRun(run.id)).data.result?.output).toBe('done')
+  })
+
+  it('a second job for a run this process works on is skipped; a crashed one is still resumed', async () => {
+    const h = harness([callTools([{ name: 'slow' }]), reply('done')])
+    let calls = 0
+    h.tool({ name: 'slow' }, async () => {
+      calls++
+      await later(80)
+      return { output: 'ok' }
+    })
+    const run = await h.start((await h.session(['slow'])).id)
+    const first = h.runner.execute(run.id)
+    await until(() => calls === 1)
+    expect(await h.runner.execute(run.id)).toMatchObject({
+      status: 'skipped',
+      reason: expect.stringContaining('already working'),
+    })
+    expect((await first).status).toBe('completed')
+    expect(calls).toBe(1)
+
+    // Left running by a process that died: nobody here works on it, so the job takes it up. A timer doesn't.
+    const h2 = harness([reply('recovered')])
+    const left = await h2.start((await h2.session()).id)
+    await h2.sessions.transition(left.id, 'queued', 'running')
+    expect((await h2.runner.execute(left.id, { timer: true })).status).toBe('skipped')
+    expect((await h2.runner.execute(left.id)).status).toBe('completed')
+  })
+})
+
 describe('sessions started before their tools and prompt changed', () => {
   it('get the tools added since, with a note that earlier claims of a missing tool are out of date', async () => {
     const h = harness([reply('first'), reply('second')], {

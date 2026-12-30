@@ -56,6 +56,10 @@ export function harness(script: Script, extra: Partial<RunnerOptions> = {}) {
     })
   /** Processes the runs queue with the runner until idle. */
   const work = () =>
-    queue.process<{ runId: string }>(RUNS_QUEUE, async (job) => void (await runner.execute(job.data.runId)), { concurrency: 4 })
+    queue.process<{ runId: string; timer?: boolean }>(
+      RUNS_QUEUE,
+      async (job) => void (await runner.execute(job.data.runId, { timer: job.data.timer === true })),
+      { concurrency: 4 },
+    )
   return { bus, store, records, sessions, tools, model, queue, hooks, secrets, runner, tool, session, start, work }
 }

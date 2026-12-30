@@ -168,7 +168,7 @@ export function startWorkers(s: Services): Workers {
     ),
   )
   handles.push(
-    s.queue.process<{ runId: string }>(
+    s.queue.process<{ runId: string; timer?: boolean }>(
       QUEUES.runs,
       async (job) => {
         const runId = job.data.runId
@@ -176,7 +176,9 @@ export function startWorkers(s: Services): Workers {
         activeJobs.add(key)
         try {
           const run = await s.sessions.getRun(runId)
-          const outcome = await asEmployee(run?.data.employeeId, () => s.runner.execute(runId))
+          const outcome = await asEmployee(run?.data.employeeId, () =>
+            s.runner.execute(runId, { timer: job.data.timer === true }),
+          )
           log.debug('run job done', { runId, attempt: job.attempt, outcome: outcome.status })
         } catch (err) {
           // The deep health check's model state (src/health.ts).
@@ -239,7 +241,11 @@ export async function recoverQueues(s: Services): Promise<{ events: number; runs
     const w = r.data.wait
     const at = w?.type === 'timer' ? w.until : w?.timeoutAt
     if (at) {
-      await s.runner.enqueue(r.id, { delayMs: Math.max(0, Date.parse(at) - s.clock.now()), priority: r.data.priority })
+      await s.runner.enqueue(r.id, {
+        delayMs: Math.max(0, Date.parse(at) - s.clock.now()),
+        priority: r.data.priority,
+        timer: true,
+      })
       out.timers++
     }
   }
