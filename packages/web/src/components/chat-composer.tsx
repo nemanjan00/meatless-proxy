@@ -1,6 +1,7 @@
-import { Paperclip, Send } from 'lucide-react'
+import { Paperclip, Send, Smile } from 'lucide-react'
 import { type DragEvent, forwardRef, type KeyboardEvent, useImperativeHandle, useRef, useState } from 'react'
 import { PendingAttachments, usePendingAttachments } from '@/components/chat-attachments.tsx'
+import { EmojiPicker } from '@/components/emoji-picker.tsx'
 import { AuthorAvatar } from '@/components/people.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Textarea } from '@/components/ui/textarea.tsx'
@@ -74,6 +75,18 @@ export const Composer = forwardRef<
       area.current?.setSelectionRange(next.caret, next.caret)
     })
   }
+  /** Focuses the box with the caret where it was (or where the text just put in ends). */
+  const caretRef = useRef(0)
+  caretRef.current = caret
+  const refocus = () => {
+    area.current?.focus()
+    area.current?.setSelectionRange(caretRef.current, caretRef.current)
+  }
+  const insertEmoji = (emoji: string) => {
+    const end = Math.max(caret, area.current?.selectionEnd ?? caret)
+    setText(text.slice(0, caret) + emoji + text.slice(end))
+    setCaret(caret + emoji.length)
+  }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (open) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -111,7 +124,7 @@ export const Composer = forwardRef<
       data-testid="composer"
       onMouseDown={(e) => {
         const target = e.target as HTMLElement
-        if (target.closest('textarea, button, a, input, [role="listbox"]')) return
+        if (target.closest('textarea, button, a, input, [role="listbox"], [data-slot="popover-content"]')) return
         e.preventDefault()
         area.current?.focus()
       }}
@@ -215,6 +228,11 @@ export const Composer = forwardRef<
             </Button>
           </>
         )}
+        <EmojiPicker onPick={insertEmoji} returnTo={refocus}>
+          <Button variant="ghost" size="icon-sm" aria-label="Add an emoji" title="Add an emoji" className="text-fg-tertiary">
+            <Smile />
+          </Button>
+        </EmojiPicker>
         {pending.notice && (
           <span className="min-w-0 truncate text-destructive" role="status" data-testid="attach-notice">
             {pending.notice}

@@ -7095,6 +7095,10 @@ All of these update live over the WebSocket.
   current rows, and `chat.activity` / `chat.activity.done` on the channel's
   live topic keep them current, for people who may see the channel only.
   Reduced motion shows a static dot instead of the spinner.
+- **Emoji:** the composer has a picker (search in words, every emoji by group,
+  the ones used lately on this device first) that puts the emoji at the caret.
+  A message's reaction button offers the six usual ones, and the rest behind
+  **More emoji**.
 - Attachments: the composer (channel and thread) has an attach button, takes
   pasted and dropped files of any type, and shows pending ones as thumbnails
   (images) or file tiles with upload progress and a remove button. Messages

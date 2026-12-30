@@ -1,8 +1,9 @@
 import type { ApiRef, FeedbackRating, Message } from '@mp/api'
-import { BookmarkPlus, MessageSquare, MoreHorizontal, Pencil, SmilePlus, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react'
+import { BookmarkPlus, MessageSquare, MoreHorizontal, Pencil, Plus, SmilePlus, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { ArtifactLinkCards } from '@/components/artifacts.tsx'
 import { AttachmentGrid } from '@/components/chat-attachments.tsx'
+import { EmojiPanel } from '@/components/emoji-picker.tsx'
 import { Markdown } from '@/components/markdown.tsx'
 import { AuthorAvatar } from '@/components/people.tsx'
 import { Button } from '@/components/ui/button.tsx'
@@ -104,31 +105,49 @@ function ThumbsDownButton({ onSend }: { onSend(comment: string): Promise<void> }
   )
 }
 
+/** The usual reactions, and every other emoji behind "More". */
 function ReactionPicker({ onPick }: { onPick(emoji: string): void }) {
   const [open, setOpen] = useState(false)
+  const [more, setMore] = useState(false)
+  const pick = (e: string) => {
+    onPick(e)
+    setOpen(false)
+  }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o)
+        if (o) setMore(false)
+      }}
+    >
       <PopoverTrigger asChild>
         <Button variant="ghost" size="icon-xs" aria-label="Add a reaction">
           <SmilePlus />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="flex w-auto gap-0.5 p-1" data-testid="reaction-picker">
-        {REACTIONS.map((e) => (
-          <button
-            key={e}
-            type="button"
-            className="flex size-7 items-center justify-center rounded-md text-base transition-quick hover:bg-accent"
-            aria-label={`React ${e}`}
-            onClick={() => {
-              onPick(e)
-              setOpen(false)
-            }}
-          >
-            {e}
-          </button>
-        ))}
-      </PopoverContent>
+      {more ? (
+        <PopoverContent align="end" className="w-[312px] max-w-[calc(100vw-1rem)] p-2">
+          <EmojiPanel onPick={pick} />
+        </PopoverContent>
+      ) : (
+        <PopoverContent align="end" className="flex w-auto gap-0.5 p-1" data-testid="reaction-picker">
+          {REACTIONS.map((e) => (
+            <button
+              key={e}
+              type="button"
+              className="flex size-7 items-center justify-center rounded-md text-base transition-quick hover:bg-accent"
+              aria-label={`React ${e}`}
+              onClick={() => pick(e)}
+            >
+              {e}
+            </button>
+          ))}
+          <Button variant="ghost" size="icon-sm" aria-label="More emoji" title="More emoji" onClick={() => setMore(true)}>
+            <Plus />
+          </Button>
+        </PopoverContent>
+      )}
     </Popover>
   )
 }
