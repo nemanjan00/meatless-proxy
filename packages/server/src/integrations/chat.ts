@@ -112,6 +112,38 @@ export const telegramChat: ChatPolicy = {
       : null,
 }
 
+// ── WhatsApp ────────────────────────────────────────────────────────────────
+
+const whatsappPosted = (o: Record<string, unknown>) => {
+  const s = str(o.subject)
+  const id = s?.startsWith('whatsapp:') ? s.slice('whatsapp:'.length) : undefined
+  const chat = str(o.chat_id)
+  return {
+    subject: id ? { system: 'whatsapp', id } : null,
+    // Every chat is one-to-one.
+    dm: chat ? { system: 'whatsapp', id: chat } : null,
+  }
+}
+
+export const whatsappChat: ChatPolicy = {
+  system: 'whatsapp',
+  ack: (p) =>
+    str(p.chat_id) && str(p.message_id)
+      ? { tool: 'react', args: { chat_id: p.chat_id, message_id: p.message_id, emoji: '👀' } }
+      : null,
+  answer(_subject, p, text) {
+    const chat_id = str(p.chat_id)
+    if (!chat_id) return null
+    const message_id = str(p.message_id)
+    return p.is_reply === true && message_id
+      ? { tool: 'reply', args: { chat_id, message_id, text } }
+      : { tool: 'send_message', args: { chat_id, text } }
+  },
+  posted: { send_message: whatsappPosted, reply: whatsappPosted, send_template: whatsappPosted, upload_file: whatsappPosted },
+  dmOfEvent: (type, p) =>
+    type === 'message.direct' && p.is_reply !== true && str(p.chat_id) ? { system: 'whatsapp', id: str(p.chat_id)! } : null,
+}
+
 /** An output or payload as a plain object (`{}` for anything else). */
 export const objectOf = (v: Json | undefined): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}

@@ -15,7 +15,7 @@ import type { ApiEntry, AssistantContent, ChatAttachment, EventEntryContent, Mes
  * a router) and a question the dashboard assistant asked an employee (`assistant.ask_employee`) read as chat too.
  */
 
-export type ChatPlatform = 'slack' | 'telegram' | 'chat' | 'session'
+export type ChatPlatform = 'slack' | 'telegram' | 'whatsapp' | 'chat' | 'session'
 
 export interface ChatFile {
   name: string
@@ -133,6 +133,7 @@ export function parseEventHeader(text: string): EventHeader | null {
 
 const isSlack = (source: string) => /(^|:)slack$/.test(source)
 const isTelegram = (source: string) => /(^|:)telegram$/.test(source)
+const isWhatsApp = (source: string) => /(^|:)whatsapp$/.test(source)
 
 /** `Ana Novak (slack U0ANA)`, `U0ANA`, `B0BOT`, `someone`. */
 function slackWho(who: string): { name?: string; id?: string } {
@@ -282,6 +283,48 @@ function telegramFromEvent(h: EventHeader, c: EventEntryContent): ChatMessage | 
   }
 }
 
+const WHATSAPP_HEAD =
+  /^WhatsApp DM \(message (\S+?)(, reply to message \S+?(?: by you)?(?:: "[\s\S]*?")?)?\) (.+?) \(whatsapp ([\w.]+)\)( edited)?: /
+const WHATSAPP_FILE = / \[(\w+): ([^\]\n]*), whatsapp file ([^\]\n]+)\]/g
+
+function whatsappFromEvent(h: EventHeader, c: EventEntryContent): ChatMessage | null {
+  if (!/^message\.(direct|edited)$/.test(h.type)) return null
+  const head = WHATSAPP_HEAD.exec(h.body)
+  if (!head) return null
+  const files: ChatFile[] = []
+  const shared: ChatShared[] = []
+  const text = h.body
+    .slice(head[0].length)
+    .replace(/ \[forwarded\]$/, () => {
+      shared.push({ text: 'Forwarded' })
+      return ''
+    })
+    .replace(WHATSAPP_FILE, (_all, _kind: string, name: string, id: string) => {
+      files.push({ name: name.trim() || id, id })
+      return ''
+    })
+  return {
+    platform: 'whatsapp',
+    direction: 'in',
+    kind: 'message',
+    author: { ...(head[3] !== 'someone' ? { name: head[3]! } : {}), id: head[4]! },
+    channel: { id: head[4]!, label: 'DM', dm: true },
+    threadKey: `whatsapp:${head[4]}`,
+    inThread: !!head[2],
+    ts: head[1]!,
+    text,
+    format: 'plain',
+    files,
+    shared,
+    ...(head[5] ? { edited: true } : {}),
+    ...(h.at ? { at: h.at } : {}),
+    ...(h.from ? { from: h.from } : {}),
+    trusted: c.trusted,
+    expectedToAct: c.expectedToAct,
+    ...(h.truncated ? { truncated: true } : {}),
+  }
+}
+
 // ── harness chat and session messages ──
 
 /** `[image: chart.png 800x600, attachment att_…: "…"]`, `[file: notes.txt 1.2 KB text/plain, attachment att_…]`. */
@@ -393,19 +436,21 @@ export function chatMessageFromEvent(content: EventEntryContent): ChatMessage | 
   if (typeof content?.text !== 'string') return null
   const slack = isSlack(content.source)
   const telegram = isTelegram(content.source)
+  const whatsapp = isWhatsApp(content.source)
   const harness = content.source === 'chat'
   const session = content.source === 'session'
-  if (!slack && !telegram && !harness && !session) return null
+  if (!slack && !telegram && !whatsapp && !harness && !session) return null
   const h = parseEventHeader(content.text)
   if (!h) return null
   if (harness) return harnessChatFromEvent(h, content)
   if (session) return relayFromEvent(h, content)
+  if (whatsapp) return whatsappFromEvent(h, content)
   return slack ? slackFromEvent(h, content) : telegramFromEvent(h, content)
 }
 
 // ── outgoing: tool calls ──
 
-const TOOL = /^mcp\.(slack|telegram)\.(\w+)$/
+const TOOL = /^mcp\.(slack|telegram|whatsapp)\.(\w+)$/
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : undefined)
 
@@ -440,10 +485,15 @@ export function harnessToolName(name: string): string {
 export const isChatTool = (raw: string) => {
   const m = TOOL.exec(harnessToolName(raw))
   if (!m) return false
-  return m[1] === 'slack' ? SLACK_POSTING.has(m[2]!) : TELEGRAM_POSTING.has(m[2]!)
+  return POSTING[m[1]!]!.has(m[2]!)
 }
 const SLACK_POSTING = new Set(['post_message', 'reply', 'post_blocks', 'update_message', 'upload_file', 'react'])
 const TELEGRAM_POSTING = new Set(['send_message', 'reply', 'edit_message', 'upload_file', 'react'])
+const POSTING: Record<string, ReadonlySet<string>> = {
+  slack: SLACK_POSTING,
+  telegram: TELEGRAM_POSTING,
+  whatsapp: new Set(['send_message', 'reply', 'upload_file', 'react']),
+}
 
 /**
  * The message a successful posting call made, or null: not a posting tool, still running, failed (it stays a
@@ -460,7 +510,8 @@ export function chatMessageFromCall(call: { name: string; arguments: string }, r
   const args = outputObject(call.arguments)
   const out = result.kind === 'tool_result' ? outputObject((result.content as unknown as ToolResultContent).output) : {}
   if (harness) return harnessFromCall(harness[1]!, args, out)
-  return m![1] === 'slack' ? slackFromCall(m![2]!, args, out) : telegramFromCall(m![2]!, args, out)
+  if (m![1] === 'slack') return slackFromCall(m![2]!, args, out)
+  return telegramFromCall(m![2]!, args, out, m![1] as 'telegram' | 'whatsapp')
 }
 
 /** Harness chat's posting tools (@mp/stdlib tools/chat.ts) and the dashboard assistant's question to an employee. */
@@ -680,19 +731,25 @@ function slackFromCall(tool: string, a: Record<string, unknown>, out: Record<str
   }
 }
 
-function telegramFromCall(tool: string, a: Record<string, unknown>, out: Record<string, unknown>): ChatMessage | null {
+/** A Telegram or WhatsApp call: their tools take the same arguments. */
+function telegramFromCall(
+  tool: string,
+  a: Record<string, unknown>,
+  out: Record<string, unknown>,
+  platform: 'telegram' | 'whatsapp',
+): ChatMessage | null {
   const chat = str(a.chat_id) ?? str(out.chat_id)
   if (!chat) return null
-  // Private chats have positive ids; groups and channels negative ones.
-  const dm = /^\d+$/.test(chat)
-  const subject = str(out.subject)?.replace(/^telegram:/, '')
+  // On Telegram, private chats have positive ids; groups and channels negative ones. WhatsApp's are all private.
+  const dm = platform === 'whatsapp' || /^\d+$/.test(chat)
+  const subject = str(out.subject)?.replace(/^(telegram|whatsapp):/, '')
   const ts = tool === 'edit_message' || tool === 'react' ? str(a.message_id) : str(out.message_id)
   const inThread = !!(str(a.reply_to_message_id) ?? (tool === 'reply' ? str(a.message_id) : undefined))
   const base = {
-    platform: 'telegram' as const,
+    platform,
     direction: 'out' as const,
     channel: { id: chat, label: dm ? 'DM' : chat, dm },
-    threadKey: dm ? `telegram:${chat}` : `telegram:${subject ?? chat}`,
+    threadKey: dm ? `${platform}:${chat}` : `${platform}:${subject ?? chat}`,
     inThread,
     format: 'markdown' as const,
     shared: [],

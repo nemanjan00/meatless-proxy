@@ -306,7 +306,7 @@ GitHub's setup steps add the repositories the employee's account can reach
 at the start of every piece of work, and the harness registers GitLab and
 GitHub webhooks on their repositories.
 
-## Connecting Slack, Telegram, GitLab, GitHub and Linear
+## Connecting Slack, Telegram, WhatsApp, GitLab, GitHub and Linear
 
 Each employee's page (`/employees/<id>`) has a guided setup per integration.
 Every step says what to do, gives the exact values to copy, and is ticked
@@ -329,6 +329,13 @@ only when the harness has checked it for real:
   mentions, replies and commands until privacy mode is turned off with
   BotFather's `/setprivacy`; the page says which it is, and offers the
   recommended trigger.
+- **WhatsApp:** in Meta's developer dashboard, create a Business app with
+  WhatsApp and add a number that isn't used in the WhatsApp app. Paste its
+  Phone number ID, a system user's access token, the app's secret and the
+  WhatsApp Business Account ID. Once per app, paste the callback URL and
+  verify token the page shows under WhatsApp → Configuration and subscribe
+  to `messages`; then "Connect this number". Only people you link get
+  through: add their number to their contact (People, system `whatsapp`).
 - **GitLab:** paste the service account's token (checked for the `api` scope
   and its expiry). "Add it for me" puts the employee's SSH key on the
   account. The page warns about Maintainer access and unprotected default
@@ -351,6 +358,7 @@ Webhook URLs use `PUBLIC_URL`, so set it to the address the systems can
 reach. The manual steps are in each integration's README
 ([Slack](../packages/integration-slack/README.md#setup),
 [Telegram](../packages/integration-telegram/README.md#setup),
+[WhatsApp](../packages/integration-whatsapp/README.md#setup),
 [GitLab](../packages/integration-gitlab/README.md#setup-on-gitlab),
 [GitHub](../packages/integration-github/README.md#setup-on-github),
 [Linear](../packages/integration-linear/README.md#setup-on-the-linear-side)).

@@ -92,6 +92,8 @@ export function subjectView(subject: EventSubject, ctx: LinkContext = {}): LinkV
       const label = title ?? (topic ? `Telegram topic in ${where}` : `Telegram conversation in ${where}`)
       return href ? { label, raw, href } : plain(label)
     }
+    case 'whatsapp':
+      return plain(title ?? 'WhatsApp chat')
     case 'gitlab': {
       const base = trimBase(subject.baseUrl ?? ctx.gitlabBaseUrl ?? DEFAULT_GITLAB_URL)
       const at = ref.indexOf('@')
@@ -170,6 +172,8 @@ export function handleView(handle: { system: string; id: string }, ctx: LinkCont
       raw,
       href: `${trimBase(ctx.githubBaseUrl ?? DEFAULT_GITHUB_URL)}/${encodeURIComponent(handle.id)}`,
     }
+  if (handle.system === 'whatsapp' && /^\d{6,15}$/.test(handle.id))
+    return { label: `+${handle.id}`, raw, href: `https://wa.me/${handle.id}` }
   // Telegram: a username opens the person's profile; a numeric user id has no link.
   if (handle.system === 'telegram' && /^[A-Za-z]\w{3,31}$/.test(handle.id))
     return { label: `@${handle.id}`, raw, href: `https://t.me/${encodeURIComponent(handle.id)}` }

@@ -31,7 +31,7 @@ All from the web UI's mock mode, with made-up data.
 
 ### Talk where people already are
 
-- **Slack, Telegram, GitLab, GitHub and Linear** as first-party integrations, each an MCP server ([spec](docs/spec.md#integrations)).
+- **Slack, Telegram, WhatsApp, GitLab, GitHub and Linear** as first-party integrations, each an MCP server ([spec](docs/spec.md#integrations)).
 - **Slack as a home:** each employee's Home tab lists a person's requests and what was shared with them; questions come as forms ([spec](docs/spec.md#slack-as-a-home)).
 - **Harness chat** in the web UI, with channels, threads, @tags, attachments and search ([spec](docs/spec.md#harness-chat)).
 - **A router per employee** sends each message to the session that already has the context, or starts one ([spec](docs/spec.md#the-router-context)).
@@ -124,10 +124,10 @@ message ([spec](docs/spec.md#first-run-checklist)).
   `OPENAI_BASE_URL`, `OPENAI_API_KEY` and `MODEL`. Router contexts,
   dreaming and the assistant can use cheaper models
   ([setup](docs/setup.md#model-provider)).
-- **Slack** (and Telegram, GitLab, GitHub, Linear). Each employee has its
+- **Slack** (and Telegram, WhatsApp, GitLab, GitHub, Linear). Each employee has its
   own Slack app; the guided setup on the employee's page gives the exact
   values to copy and checks each step
-  ([setup](docs/setup.md#connecting-slack-telegram-gitlab-github-and-linear)).
+  ([setup](docs/setup.md#connecting-slack-telegram-whatsapp-gitlab-github-and-linear)).
 - **Google sign-in.** Set `PUBLIC_URL` and the four `OIDC_*` variables
   (issuer `https://accounts.google.com`, redirect
   `<PUBLIC_URL>/auth/oidc/callback`); `OIDC_HOSTED_DOMAIN` limits sign-in to
@@ -152,7 +152,7 @@ flowchart TB
   L5["<b>L5 stdlib</b><br/>the model's tools, the employee prompt, policy hooks"]
   L4["<b>L4 engine</b><br/>router · runner"]
   L3["<b>L3 domain</b><br/>records · sessions · chat · memory · skills · artifacts · apps · …"]
-  L2["<b>L2 adapters</b><br/>Postgres · BullMQ · OpenAI-compatible model · Docker · git · MCP SDK<br/>integrations: Slack · Telegram · GitLab · GitHub · Linear"]
+  L2["<b>L2 adapters</b><br/>Postgres · BullMQ · OpenAI-compatible model · Docker · git · MCP SDK<br/>integrations: Slack · Telegram · WhatsApp · GitLab · GitHub · Linear"]
   L1["<b>L1 ports</b><br/>store · queue · model · mcp · containers · git · secrets"]
   L0["<b>L0 core</b><br/>ids · errors · clock · logger · event bus · hooks"]
   L6 --> L5 --> L4 --> L3 --> L1 --> L0
@@ -243,7 +243,7 @@ packages/
   core/               ids, errors, clock, logger, event bus, hooks, schemas
   store/ queue/ …     ports: generic interfaces with in-memory implementations
   store-postgres/ …   adapters: real implementations of the ports
-  integration-*/      Slack, Telegram, GitLab, GitHub and Linear, as MCP servers
+  integration-*/      Slack, Telegram, WhatsApp, GitLab, GitHub and Linear, as MCP servers
   records/ sessions/… domain: contacts, projects, sessions, chat, artifacts, apps, …
   router/ runner/     the engine
   stdlib/             the model's tools and the employee prompt

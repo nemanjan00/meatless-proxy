@@ -38,6 +38,10 @@ const INTEGRATION_SECRETS: Record<string, string> = {
   SLACK_SIGNING_SECRET: 'Slack',
   TELEGRAM_BOT_TOKEN: 'Telegram',
   TELEGRAM_WEBHOOK_SECRET: 'Telegram',
+  WHATSAPP_PHONE_NUMBER_ID: 'WhatsApp',
+  WHATSAPP_ACCESS_TOKEN: 'WhatsApp',
+  WHATSAPP_APP_SECRET: 'WhatsApp',
+  WHATSAPP_BUSINESS_ACCOUNT_ID: 'WhatsApp',
   GITLAB_TOKEN: 'GitLab',
   GITLAB_WEBHOOK_SECRET: 'GitLab',
   GITLAB_HOOKS_TOKEN: 'GitLab',
@@ -356,8 +360,8 @@ export function SecretsSettings() {
               title="Integrations"
               description={
                 <>
-                  Credentials Slack, GitLab, GitHub, Linear, Telegram and MCP servers sign in with. Set them up on each employee’s
-                  page, with the guided setup; replace one here when it’s rotated.
+                  Credentials Slack, GitLab, GitHub, Linear, Telegram, WhatsApp and MCP servers sign in with. Set them up on each
+                  employee’s page, with the guided setup; replace one here when it’s rotated.
                 </>
               }
               testId="secrets-integrations"

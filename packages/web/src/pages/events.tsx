@@ -464,7 +464,7 @@ export function EventsPage() {
       return (
         <EmptyState
           className="py-12"
-          text={`No events in the last ${RANGES.find((r) => r.key === view.range)!.label}. Events are what Slack, GitLab, Linear, Telegram, chat, schedules and webhooks send in: each is stored, then routed to the sessions following its thread, to a trigger, or to a router.`}
+          text={`No events in the last ${RANGES.find((r) => r.key === view.range)!.label}. Events are what Slack, GitLab, Linear, Telegram, WhatsApp, chat, schedules and webhooks send in: each is stored, then routed to the sessions following its thread, to a trigger, or to a router.`}
           action={
             can('admin') ? (
               <Button size="sm" variant="secondary" asChild>

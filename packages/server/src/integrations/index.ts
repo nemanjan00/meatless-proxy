@@ -21,6 +21,7 @@ import { githubCommentWithFilesHandler, gitlabCommentWithFilesHandler, gitlabUpl
 import { slackGetFileHandler, slackUploadFileHandler } from './slack-files.ts'
 import { createSlackMembership, type SlackMembership } from './slack-members.ts'
 import { INTEGRATION_SPECS, integrationEffect, type IntegrationSpec } from './specs.ts'
+import { whatsappGetFileHandler, whatsappReadMessagesHandler, whatsappUploadFileHandler } from './whatsapp-tools.ts'
 import { telegramGetFileHandler, telegramReadMessagesHandler, telegramUploadFileHandler } from './telegram-tools.ts'
 
 export { closingReason, mergeRequestSubject, needsExternalReply, pullRequestSubject } from './policies.ts'
@@ -250,6 +251,18 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
       serverHandlers[`mcp.${specs.telegram.name}.upload_file`] = telegramUploadFileHandler({ ...tg, files: deps.files })
     }
   }
+  if (specs.whatsapp) {
+    const wa = { instanceFor: (employeeId: string) => instanceFor(specs.whatsapp!, employeeId), logger }
+    serverHandlers['mcp.whatsapp.read_messages'] = whatsappReadMessagesHandler({
+      ...wa,
+      events: deps.events,
+      now: () => deps.clock.now(),
+    })
+    if (deps.files) {
+      serverHandlers['mcp.whatsapp.get_file'] = whatsappGetFileHandler({ ...wa, files: deps.files })
+      serverHandlers['mcp.whatsapp.upload_file'] = whatsappUploadFileHandler({ ...wa, files: deps.files })
+    }
+  }
   /** An integration that is off (feature flag) refuses its tools' calls. */
   const gateTool =
     (spec: IntegrationSpec, handler: ToolHandler): ToolHandler =>
@@ -353,7 +366,11 @@ export async function createIntegrations(deps: IntegrationsDeps, opts: Integrati
 
   const ingestOne = async (instance: IntegrationInstance, e: IntegrationEvent, employeeId: string | undefined) => {
     // Who it is, before routing: the router's priority, the requester and `payload.author` filters depend on it.
-    const who = await identity.annotate(instance.integration, lookupOf(instance.spec), e)
+    // A contact is made of a stranger (anyone who has the number) only for an employee that takes their messages.
+    const employee = employeeId ? await deps.directory.employees.get(employeeId) : null
+    const who = await identity.annotate(instance.integration, lookupOf(instance.spec), e, {
+      strangers: employee?.data.outsiderDms === true,
+    })
     const input: IngestInput = {
       source: e.source,
       type: e.type,

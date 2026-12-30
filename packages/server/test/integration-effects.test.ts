@@ -23,6 +23,7 @@ const KNOWN_READS: Record<string, string[]> = {
   gitlab: ['get_project', 'get_file', 'list_tree', 'list_merge_requests', 'pipeline_status', 'job_log', 'current_user'],
   github: ['get_repo', 'get_file', 'list_tree', 'list_pull_requests', 'checks_status', 'job_log', 'current_user'],
   telegram: ['get_chat', 'read_messages'],
+  whatsapp: ['list_templates', 'read_messages'],
 }
 
 /** Tools that change things: never `read`. */
@@ -32,6 +33,7 @@ const KNOWN_WRITES: Record<string, string[]> = {
   gitlab: ['create_merge_request', 'comment_issue', 'update_merge_request', 'comment_with_files', 'upload_file'],
   github: ['create_pull_request', 'comment_issue', 'update_pull_request', 'comment_with_files'],
   telegram: ['send_message', 'reply', 'upload_file'],
+  whatsapp: ['send_message', 'reply', 'send_template', 'upload_file'],
 }
 
 describe('integration tool effects', () => {

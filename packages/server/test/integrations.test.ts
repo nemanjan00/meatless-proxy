@@ -668,9 +668,9 @@ function integrationSuite(backend: Backend) {
   it("offers an integration's tools only to employees with its token", async () => {
     const s = t.a.services
     const deny = async (id: string) => [...(await s.toolListsFor(id)).deny, ...(await s.integrations!.hiddenToolsFor(id))]
-    // Meatless has every token; Kai only GitLab's.
-    expect((await deny(meatless)).filter((p) => p.startsWith('mcp.'))).toEqual([])
-    expect(await deny(kai)).toEqual(expect.arrayContaining(['mcp.slack.*', 'mcp.linear.*', 'mcp.github.*', 'mcp.telegram.*']))
+    // Meatless has every token but a WhatsApp number; Kai only GitLab's.
+    expect((await deny(meatless)).filter((p) => p.startsWith('mcp.'))).toEqual(['mcp.whatsapp.*'])
+    expect(await deny(kai)).toEqual(expect.arrayContaining(['mcp.slack.*', 'mcp.linear.*', 'mcp.github.*', 'mcp.telegram.*', 'mcp.whatsapp.*']))
     expect(await deny(kai)).not.toContain('mcp.gitlab.*')
     const lists = { ...(await s.toolListsFor(kai)), deny: await deny(kai) }
     expect(s.tools.isAllowed('mcp.slack.post_message', lists)).toBe(false)

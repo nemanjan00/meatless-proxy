@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Send,
   SquareKanban,
+  MessageCircle,
 } from 'lucide-react'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { toast } from 'sonner'
@@ -32,6 +33,7 @@ import { cn } from '@/lib/utils.ts'
 const ICON: Record<string, LucideIcon> = {
   slack: MessagesSquare,
   telegram: Send,
+  whatsapp: MessageCircle,
   gitlab: GitMerge,
   github: GitPullRequest,
   linear: SquareKanban,
@@ -387,6 +389,29 @@ function StepExtras({ integration, step, all }: { integration: string; step: Set
               : []),
           ]}
         />
+      ) : null
+    case 'whatsapp.number':
+      return str(d.number) ? (
+        <Facts
+          rows={[
+            ['Number', d.number],
+            ...(str(d.name) ? ([['Shown as', d.name]] as [string, ReactNode][]) : []),
+            ['Templates', d.templates ? 'yes' : 'add the Business Account ID to use them'],
+          ]}
+        />
+      ) : null
+    case 'whatsapp.webhook':
+      return str(d.url) ? (
+        <div className="flex flex-col gap-2">
+          <Labeled label="Callback URL">
+            <CopyField value={d.url} label="Copy callback URL" />
+          </Labeled>
+          {str(d.verifyToken) && (
+            <Labeled label="Verify token">
+              <CopyField value={d.verifyToken} label="Copy verify token" />
+            </Labeled>
+          )}
+        </div>
       ) : null
     case 'telegram.webhook':
       return str(d.url) ? (

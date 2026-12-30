@@ -18,6 +18,7 @@ import {
   Webhook,
   Workflow,
   Zap,
+  MessageCircle,
 } from 'lucide-react'
 import { AuthorAvatar, EmployeeAvatar } from '@/components/people.tsx'
 import { SERIES_COLORS } from '@/components/usage-charts.tsx'
@@ -35,6 +36,7 @@ const SOURCE_ICONS: [RegExp, LucideIcon][] = [
   [/github/, GitBranch],
   [/linear/, ListTodo],
   [/telegram/, Send],
+  [/whatsapp/, MessageCircle],
   [/zendesk/, LifeBuoy],
   [/mail/, Mail],
   [/^chat$/, MessagesSquare],

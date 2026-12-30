@@ -101,6 +101,7 @@ const NAMED: Record<string, string> = {
   github: 'GitHub',
   stripe: 'Stripe',
   telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
   zendesk: 'Zendesk',
   jira: 'Jira',
   sentry: 'Sentry',

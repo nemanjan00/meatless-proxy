@@ -1330,7 +1330,8 @@ what's new into events.
 
 #### Integrations
 
-The harness ships **first-party integrations** for Slack, Telegram, Linear, GitLab and GitHub.
+The harness ships **first-party integrations** for Slack, Telegram, WhatsApp, Linear, GitLab
+and GitHub.
 Each one is an MCP server that lives in this repo, so the MCP principle holds:
 the harness only ever talks MCP, and any integration can be replaced by
 another MCP server or extended later.
@@ -1443,6 +1444,38 @@ Each integration has three parts:
   `TELEGRAM_API_URL`. People are matched by their numeric user id; a contact
   whose Telegram handle is the person's username is matched too, and gets the
   id added.
+- <a id="whatsapp"></a>**WhatsApp**, over Meta's official Cloud API: each
+  employee has its own business number (`WHATSAPP_PHONE_NUMBER_ID`; the access
+  token `WHATSAPP_ACCESS_TOKEN` and the Meta app's secret `WHATSAPP_APP_SECRET`
+  may be the deployment's). One-to-one chats only: group messages are left out.
+  - **Who gets through.** Anyone in the world can write to a phone number and
+    call themselves anything, so a name is never matched. A person is the
+    contact with their number (or their id for the business, `RS.1349…`, which
+    is recorded with it, since people may hide their number) among its handles.
+    Everyone else is an [outsider](#identity-from-integrations): not delivered,
+    no contact made, and listed among the unlinked users for an admin to link. An
+    employee with "DMs from outsiders" on takes their messages, and they get a
+    contact marked `outside: external`.
+  - **Events** come in at `/webhooks/whatsapp/<employee>`, signed with the app's
+    secret (`X-Hub-Signature-256`, else 401); Meta's check of the address (a
+    `GET`) is answered only for a verify token made from that secret and the
+    number. A message is `message.direct` (a WhatsApp Business app user's edit
+    `message.edited`), an added reaction `reaction.added`; one the employee sent
+    that WhatsApp accepted and then couldn't deliver is `message.failed`, on its
+    conversation. A notification for another number of the same app is ignored,
+    and sent, delivered and read are left out. The subject is
+    `whatsapp:<number or id>/<hash of the first message's id>`, a reply chain as
+    for Telegram.
+  - **24 hours.** An employee can write freely for 24 hours after the person's
+    last message. After that only a template approved by Meta reaches them:
+    `list_templates` (needs `WHATSAPP_BUSINESS_ACCOUNT_ID`) and `send_template`.
+  - **Tools:** `send_message`, `reply`, `react`, `list_templates`,
+    `send_template`, `read_messages` (the stored events: there is no history),
+    `get_file` (into `/whatsapp/<id>-<name>`, at most 50 MB, downloaded only from
+    Meta's hosts) and `upload_file` (images up to 5 MB, audio and video up to 16
+    MB, documents up to 100 MB; other kinds are refused). Text is converted from
+    Markdown to WhatsApp's marks and split at 4,096 characters. A rate limit is
+    waited out; a send that may have gone out is never repeated.
 - **Linear is the task system:** a new issue assigned to an employee starts
   work through a trigger, and comments on it come back through the
   subscription.
@@ -1475,6 +1508,8 @@ Each integration has three parts:
     and signing secret.
   - Telegram: a **bot** per employee, with its own bot token and webhook
     secret token.
+  - WhatsApp: a **business number** per employee, with an access token and the
+    Meta app's secret.
   - Linear: an API key per employee.
 - Tokens and webhook secrets are [secrets](#secrets) **scoped to the
   employee**, so a tool call always acts as the employee who makes it. A
@@ -1681,6 +1716,7 @@ found. **Steps are ticked by real checks, never by the admin saying so.**
 |---|---|
 | Slack | **Create the app** from a manifest generated for the employee (its name, bot scopes, events, the request URL `<PUBLIC_URL>/webhooks/slack/<employee id>`, its Home tab, its slash command and the unfurl domain), with a one-click link that opens Slack with it filled in · **Tokens**: the bot token and signing secret, checked with `auth.test` (bot user, workspace, missing scopes) · **Events** reached the harness with a valid signature · **Buttons and forms** (optional): a signed interactivity request reached `<PUBLIC_URL>/webhooks/slack/<employee id>/interactive` (the manifest enables interactivity with that URL) · **Home tab**, **Link previews** and **Slash command** (optional, [Slack as a home](#slack-as-a-home)): done once an `app_home_opened`, a `link_shared` or a signed command request arrived; link previews also check the `links:*` scopes and that `PUBLIC_URL` is a public domain · **Channels** the bot is in (`users.conversations`), with the `/invite` command · **Routing**: a trigger for its mentions and DMs, or "Add recommended trigger" (router context, ephemeral) |
 | Telegram | **Bot**: the token from @BotFather, checked with `getMe` (a token Telegram refuses isn't stored) · **Webhook**: "Register webhook" calls `setWebhook` with `<PUBLIC_URL>/webhooks/telegram/<employee id>`, a secret token it generates and stores (or the one pasted), and the updates the harness reads; `getWebhookInfo` says whether it points here and Telegram's last delivery error, and a warning says when `PUBLIC_URL` isn't a public https address on a port Telegram delivers to · **Groups** (optional): whether privacy mode is off (`can_read_all_group_messages`), and how to turn it off with `/setprivacy` · **Routing**: a trigger for its mentions and DMs, or "Add recommended trigger" (router context, ephemeral) |
+| WhatsApp | **Number**: its Phone number ID, an access token and the app's secret, checked with Meta before they are saved (and the Business Account ID, for templates) · **Webhook**: the callback URL and verify token to paste once per Meta app, and "Connect this number", which has Meta send this number's messages to `<PUBLIC_URL>/webhooks/whatsapp/<employee id>`; it says when nothing has arrived yet · **Who may write to it**: only linked people, or anyone with "DMs from outsiders" · **Routing**: its messages go to the router context |
 | GitLab | **Instance** (`GITLAB_BASE_URL`, or a secret) · **Service account** (a service account on Premium or Ultimate, else a dedicated user; never an administrator) · **Token** with the `api` scope, checked with `/user` and `/personal_access_tokens/self`, with a warning under 30 days to expiry · **SSH key** on the account, found by fingerprint in `/user/keys`; "Add it for me" adds it (and removes the key it replaced after a rotation), and a key that's already on another account is reported as such · **Projects** it's a member of, with a warning for Maintainer or higher and for an unprotected default branch, and whether each is one of the employee's harness projects yet: "Add as project" (or "Add selected") creates a harness project with the repository (ssh as its `url`, https as its `httpUrl`) and the employee as a member; one whose repository the harness already has is only linked, so adding twice changes nothing. Admins search every project the account reaches (GitLab searches, most recently active first) and page through them with a total; the selection holds across pages and searches, an Added filter narrows the list, and each row's default branch is checked on its own, so a page stays fast · **Webhooks**: the hooks the harness registered, their errors and when each project last sent an event, with "Register webhooks now" · **Routing**: issues assigned to its username |
 | GitHub | **Instance** (`GITHUB_BASE_URL`, or a secret; github.com by default) · **Machine user** (never a site administrator) · **Token**, checked with `/user`: a classic token needs the `repo` scope (`X-OAuth-Scopes`), a fine-grained one is taken as it is, with a warning under 30 days to expiry (`GitHub-Authentication-Token-Expiration`) · **SSH key** on the account, found by fingerprint in `/user/keys`; "Add it for me" adds it (and replaces the one a rotation made stale); a fine-grained token needs the Git SSH keys permission · **Repositories** it reaches (`/user/repos`, the 50 most recently pushed), with a warning for Admin or Maintain, for read-only access, and for an unprotected default branch (the first 20 checked), and whether each is one of its harness projects yet: "Add selected" creates a harness project per repository (ssh as its `url`, https as its `httpUrl`) with the employee as a member, or only links one the harness already has · **Webhooks**: the hooks the harness registered, their errors and when each repository last sent an event, with "Register webhooks now" · **Routing**: issues assigned to its login |
 | Linear | **API key**, checked with the `viewer` query · **Webhook**: created with `webhookCreate` and a generated signing secret (Linear admins only), or by hand with the URL shown · **Routing**: issues assigned to it |

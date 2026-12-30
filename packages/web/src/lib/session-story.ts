@@ -32,7 +32,7 @@ export function wherePhrase(
       if (place.dm) return { text: 'in a DM', kind: 'dm' }
       return place.channel ? { text: `in #${place.channel}`, kind: 'channel' } : { text: 'in chat', kind: 'channel' }
     }
-    if (sys === 'slack' || sys === 'telegram') {
+    if (sys === 'slack' || sys === 'telegram' || sys === 'whatsapp') {
       const name = systemLabel(sys)
       if (place.dm) return { text: `in a ${name} DM`, kind: 'dm' }
       if (place.channel)

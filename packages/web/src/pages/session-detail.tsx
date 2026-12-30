@@ -204,7 +204,10 @@ export function followGroups<
   )
   for (const sub of ordered) {
     const { system, ref } = sub.data.subject
-    const key = system === 'slack' || system === 'telegram' ? `${system}:${ref.split('/')[0]}` : `${system}:${ref}:${sub.id}`
+    const key =
+      system === 'slack' || system === 'telegram' || system === 'whatsapp'
+        ? `${system}:${ref.split('/')[0]}`
+        : `${system}:${ref}:${sub.id}`
     groups.set(key, [...(groups.get(key) ?? []), sub])
   }
   return [...groups.values()]

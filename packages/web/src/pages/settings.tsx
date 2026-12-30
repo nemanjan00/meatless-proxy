@@ -80,7 +80,7 @@ const SECTIONS = [
     admin: true,
     group: 'Employees',
     description:
-      'Each employee connects Slack, Telegram, GitLab, GitHub and Linear as its own account, with a guided setup on its page that checks every step.',
+      'Each employee connects Slack, Telegram, WhatsApp, GitLab, GitHub and Linear as its own account, with a guided setup on its page that checks every step.',
   },
   { key: 'mcp', label: 'MCP servers', icon: Server, admin: true, group: 'Employees' },
   {
@@ -483,6 +483,7 @@ function Employees() {
 const INTEGRATIONS = [
   { name: 'slack', label: 'Slack' },
   { name: 'telegram', label: 'Telegram' },
+  { name: 'whatsapp', label: 'WhatsApp' },
   { name: 'gitlab', label: 'GitLab' },
   { name: 'github', label: 'GitHub' },
   { name: 'linear', label: 'Linear' },

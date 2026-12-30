@@ -25,6 +25,7 @@ import {
 import { linearSetup } from './linear.ts'
 import { manifestFor, slackSetup } from './slack.ts'
 import { telegramSetup } from './telegram.ts'
+import { whatsappSetup } from './whatsapp.ts'
 
 export { createWebhookActivity, type WebhookActivity } from './activity.ts'
 export { slackManifest } from './slack.ts'
@@ -33,7 +34,14 @@ export { slackManifest } from './slack.ts'
 export const SETUP_CACHE_MS = 30_000
 
 /** The guided setups, in the order the page shows them. */
-export const SETUP_MODULES: IntegrationSetupModule[] = [slackSetup, telegramSetup, gitlabSetup, githubSetup, linearSetup]
+export const SETUP_MODULES: IntegrationSetupModule[] = [
+  slackSetup,
+  telegramSetup,
+  whatsappSetup,
+  gitlabSetup,
+  githubSetup,
+  linearSetup,
+]
 
 export interface SetupOptions {
   /** The integrations' options: their `fetch` and base URLs are used for the checks too. */

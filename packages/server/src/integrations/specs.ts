@@ -5,9 +5,10 @@ import { createGitlabIntegration } from '@mp/integration-gitlab'
 import { createLinearIntegration } from '@mp/integration-linear'
 import { createSlackIntegration, type SlackInteractionStore, type SlackSurfaces } from '@mp/integration-slack'
 import { createTelegramIntegration } from '@mp/integration-telegram'
+import { createWhatsAppIntegration } from '@mp/integration-whatsapp'
 import type { Integration, McpToolInfo } from '@mp/mcp'
 import type { EffectClass } from '@mp/tools'
-import { type ChatPolicy, slackChat, telegramChat } from './chat.ts'
+import { type ChatPolicy, slackChat, telegramChat, whatsappChat } from './chat.ts'
 import {
   githubIdentity,
   gitlabIdentity,
@@ -15,6 +16,7 @@ import {
   linearIdentity,
   slackIdentity,
   telegramIdentity,
+  whatsappIdentity,
 } from './identity-lookups.ts'
 
 /** What an integration factory gets besides its secrets. */
@@ -260,6 +262,42 @@ export const telegramSpec: IntegrationSpec = {
     }),
 }
 
+export const whatsappSpec: IntegrationSpec = {
+  name: 'whatsapp',
+  label: 'WhatsApp',
+  // The number is what makes it an employee's: the token and the app's secret may be the deployment's.
+  tokenSecret: 'WHATSAPP_PHONE_NUMBER_ID',
+  webhookSecret: 'WHATSAPP_APP_SECRET',
+  optionalSecrets: ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_BUSINESS_ACCOUNT_ID'],
+  effects: {
+    send_message: 'non_idempotent',
+    reply: 'non_idempotent',
+    react: 'idempotent',
+    list_templates: 'read',
+    send_template: 'non_idempotent',
+    read_messages: 'read',
+    get_file: 'idempotent',
+    upload_file: 'non_idempotent',
+  },
+  answerTools: ['send_message', 'reply', 'send_template', 'upload_file'],
+  identity: whatsappIdentity,
+  chat: whatsappChat,
+  create: (v, d) =>
+    createWhatsAppIntegration({
+      secrets: {
+        accessToken: v.WHATSAPP_ACCESS_TOKEN || UNSET,
+        // A random placeholder when it is unset: no signature can match it.
+        appSecret: v.WHATSAPP_APP_SECRET || `${UNSET}:${randomUUID()}`,
+        phoneNumberId: v.WHATSAPP_PHONE_NUMBER_ID || UNSET,
+        ...(v.WHATSAPP_BUSINESS_ACCOUNT_ID ? { businessAccountId: v.WHATSAPP_BUSINESS_ACCOUNT_ID } : {}),
+      },
+      clock: d.clock,
+      logger: d.logger,
+      ...(d.fetch ? { fetch: d.fetch } : {}),
+      ...(d.baseUrl ? { baseUrl: d.baseUrl } : {}),
+    }),
+}
+
 /**
  * A tool's effect: the spec's table, else what the integration's MCP annotations say (`readOnlyHint` → `read`,
  * `idempotentHint` without `destructiveHint` → `idempotent`), else `non_idempotent`.
@@ -282,6 +320,7 @@ export const INTEGRATION_SPECS: Record<string, IntegrationSpec> = {
   gitlab: gitlabSpec,
   github: githubSpec,
   telegram: telegramSpec,
+  whatsapp: whatsappSpec,
 }
 
 /** Every secret name an integration reads. */

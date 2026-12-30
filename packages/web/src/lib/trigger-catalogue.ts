@@ -151,6 +151,13 @@ export const CATALOGUE: SourceChoice[] = [
     ],
   },
   {
+    key: 'whatsapp',
+    label: 'WhatsApp',
+    source: 'integration:whatsapp',
+    integration: true,
+    events: [{ key: 'direct', phrase: 'Someone it knows sends it a message', type: 'message.direct' }],
+  },
+  {
     key: 'custom',
     label: 'Something else',
     source: '',

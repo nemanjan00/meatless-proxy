@@ -216,6 +216,12 @@ export const ON_DEMAND_GROUPS: readonly ToolGroup[] = [
     list: 'mcp.telegram.send_message/reply/react/read_messages/get_file/upload_file/edit_message/get_chat/unreact',
   },
   {
+    name: 'whatsapp',
+    about: 'messages, files and templates on WhatsApp',
+    tools: ['mcp.whatsapp.*'],
+    list: 'mcp.whatsapp.send_message/reply/react/read_messages/get_file/upload_file/list_templates/send_template',
+  },
+  {
     name: 'gitlab',
     about: 'merge request reviews, issues, pipelines, job logs',
     tools: ['mcp.gitlab.*'],

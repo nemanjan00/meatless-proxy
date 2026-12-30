@@ -280,6 +280,7 @@ export function subjectNoun(system: string | undefined): string {
     case 'slack':
     case 'mp':
     case 'telegram':
+    case 'whatsapp':
       return 'thread'
     case 'linear':
     case 'github':

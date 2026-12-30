@@ -6,13 +6,13 @@ import { afterRun, afterToolCall } from '@mp/runner'
 import type { AssistantContent, Run, Session, Sessions, ToolResultContent } from '@mp/sessions'
 import { crashNotice, markReplied, needsCrashNotice } from '@mp/stdlib'
 import type { Entry } from '@mp/store'
-import { type ChatPolicy, isSlackDm, objectOf, slackChat, slackDmSubject, telegramChat } from './chat.ts'
+import { type ChatPolicy, isSlackDm, objectOf, slackChat, slackDmSubject, telegramChat, whatsappChat } from './chat.ts'
 import type { IntegrationInstance } from './instances.ts'
 import type { IntegrationSpec } from './specs.ts'
 import type { PostedMessage } from '../feedback/index.ts'
 
 /** The chat integrations' policies, by integration name (./chat.ts). */
-export const CHAT_POLICIES: Record<string, ChatPolicy> = { slack: slackChat, telegram: telegramChat }
+export const CHAT_POLICIES: Record<string, ChatPolicy> = { slack: slackChat, telegram: telegramChat, whatsapp: whatsappChat }
 
 /** The project path of a GitLab repository URL (ssh or https), or null for anything else (local: repositories). */
 export function gitlabProjectPath(url: string): string | null {

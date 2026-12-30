@@ -176,6 +176,16 @@ describe('handles and repositories', () => {
     })
   })
 
+  it('WhatsApp: a phone number opens a chat with them; a chat is named, not its number', () => {
+    expect(handleView({ system: 'whatsapp', id: '381600000001' })).toEqual({
+      label: '+381600000001',
+      raw: 'whatsapp:381600000001',
+      href: 'https://wa.me/381600000001',
+    })
+    expect(handleView({ system: 'whatsapp', id: 'RS.10000000000001' }).href).toBeUndefined()
+    expect(view('whatsapp:381600000001/0a1b').label).toBe('WhatsApp chat')
+  })
+
   it('a Telegram username opens their profile; a numeric id is plain', () => {
     expect(handleView({ system: 'telegram', id: 'ana_tg' })).toEqual({
       label: '@ana_tg',

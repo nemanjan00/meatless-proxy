@@ -31,7 +31,7 @@ describe('the router toolset', () => {
     expect(router).toContain('mcp.linear.get_issue')
     expect(router).not.toContain('mcp.gitlab.create_merge_request')
     expect(router).not.toContain('mcp.slack.list_channels')
-    expect(router.filter((n) => n.startsWith('mcp.')).length).toBeLessThan(15)
+    expect(router.filter((n) => n.startsWith('mcp.')).length).toBeLessThan(20)
     // The live router context has it (provisioning brings older ones up to date).
     expect((await s.sessions.require(employee.data.routerSessionId!)).data.toolset).toEqual(router)
 

@@ -28,6 +28,7 @@ const LABELS: Record<string, string> = {
   github: 'GitHub',
   linear: 'Linear',
   telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
 }
 const integrationLabel = (name: string) => LABELS[name] ?? name
 

@@ -25,7 +25,7 @@ export interface IntegrationDoc {
 
 /** How integrations work, at the top of the employee page's Integrations section. */
 export const HOW_INTEGRATIONS_WORK = [
-  'Each employee has its own identity in every system: its own Slack and Telegram bots, its own GitLab or GitHub account, its own Linear member. It never uses a person’s account.',
+  'Each employee has its own identity in every system: its own Slack and Telegram bots, its own WhatsApp number, its own GitLab or GitHub account, its own Linear member. It never uses a person’s account.',
   'Its tools act as that account, with the token you paste here. Tokens are stored as secrets scoped to the employee and are never shown again, not even to the model.',
   'Events come in through webhooks, signed by the system and verified by the harness, and triggers route them to the employee.',
   'Its router context reads each new event and decides: answer it, hand it to the session already working on it, or start new work.',
@@ -123,6 +123,44 @@ export const INTEGRATION_DOCS: Record<string, IntegrationDoc> = {
       routing: {
         text: [
           'A trigger decides which Telegram messages reach the employee. The recommended one sends its DMs and its mentions and replies in groups to its router context, which answers or starts a session that then owns the conversation.',
+        ],
+        action: { name: 'add-trigger', label: 'Add recommended trigger' },
+      },
+    },
+  },
+  whatsapp: {
+    summary: 'Its own WhatsApp business number, over Meta’s official Cloud API: one-to-one chats with the people you let in.',
+    gives: 'send and reply, react, approved templates, read what the number received, files in and out',
+    steps: {
+      number: {
+        text: [
+          'Each employee needs its own number that isn’t used in the WhatsApp app. In Meta’s developer dashboard, create a Business app with WhatsApp, add the number under WhatsApp → API Setup, and copy its Phone number ID and the WhatsApp Business Account ID. The app’s secret is under App settings → Basic.',
+          'For the token, create a system user in Business settings, give it the app and the WhatsApp account, and generate a token that doesn’t expire, with whatsapp_business_messaging and whatsapp_business_management. The temporary token of API Setup stops working after a day.',
+          'WhatsApp’s terms don’t allow general AI assistants as the service itself. An employee that helps with your own business’s work or customers is the usual case; check the terms for yours.',
+        ],
+        fields: ['WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_APP_SECRET', 'WHATSAPP_BUSINESS_ACCOUNT_ID'],
+        links: [
+          { label: 'Meta’s app dashboard', href: 'https://developers.facebook.com/apps' },
+          { label: 'WhatsApp’s terms', href: 'https://www.whatsapp.com/legal/business-solution-terms' },
+        ],
+      },
+      webhook: {
+        text: [
+          'Once per Meta app: under WhatsApp → Configuration, paste the callback URL and verify token below, and subscribe to “messages”.',
+          'Then “Connect this number” has Meta send this number’s messages to this employee, also when several employees share the app. Every notification is signed with the app’s secret, or it is refused.',
+        ],
+        action: { name: 'register-webhook', label: 'Connect this number' },
+      },
+      people: {
+        text: [
+          'Anyone in the world can write to a phone number, so only people you know get through: add a colleague’s number to their contact in People (system whatsapp), or link them there after their first message. A name proves nothing on WhatsApp, so nobody is matched by it.',
+          'For an employee that answers customers, turn on “DMs from outsiders” in Settings → Employees. It then treats them as people outside the company.',
+          'An employee can write freely for 24 hours after a person’s last message. After that, only a template you had approved in Meta’s dashboard reaches them. Groups aren’t supported.',
+        ],
+      },
+      routing: {
+        text: [
+          'A trigger decides which messages reach the employee. The recommended one sends them to its router context, which answers or starts a session that then follows the chat.',
         ],
         action: { name: 'add-trigger', label: 'Add recommended trigger' },
       },

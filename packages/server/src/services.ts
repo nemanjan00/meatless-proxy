@@ -158,6 +158,7 @@ export function isAcknowledgement(text: unknown): boolean {
 const OWN_COPY_SECRETS: Record<string, string> = {
   [SLACK_SOURCE]: 'SLACK_SIGNING_SECRET',
   'integration:telegram': 'TELEGRAM_WEBHOOK_SECRET',
+  'integration:whatsapp': 'WHATSAPP_PHONE_NUMBER_ID',
 }
 
 /** Replacements for adapters and ambient services, mostly for tests. */

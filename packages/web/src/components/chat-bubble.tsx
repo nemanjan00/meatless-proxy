@@ -41,7 +41,7 @@ export interface ChatContext {
 export function useChatContext(employee: { id: string; name: string } | undefined, entries: ApiEntry[] | undefined): ChatContext {
   const api = useApi()
   const events = (entries ?? []).filter((e) => e.kind === 'event').map((e) => e.content as unknown as EventEntryContent)
-  const hasChat = events.some((c) => /(^|:)(slack|telegram)$/.test(c.source) || c.source === 'chat')
+  const hasChat = events.some((c) => /(^|:)(slack|telegram|whatsapp)$/.test(c.source) || c.source === 'chat')
   // Harness chat: the threads (who wrote what, attachments, reactions) and the channels (names, DMs).
   const threadIds = chatThreadIds(entries ?? []).slice(0, 40)
   const threadKey = threadIds.join(',')
@@ -111,6 +111,7 @@ const IMAGE = /\.(png|jpe?g|gif|webp)$/i
 const PLATFORM: Record<ChatMessage['platform'], string> = {
   slack: 'Slack',
   telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
   chat: 'Chat',
   session: 'Session',
 }

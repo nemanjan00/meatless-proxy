@@ -96,6 +96,8 @@ export function createWebhookActivity(s: Pick<Services, 'settings' | 'directory'
   const middleware: MiddlewareHandler = async (c, next) => {
     await next()
     if (c.res.status < 200 || c.res.status >= 300) return
+    // Only a look at the address (Meta's check of it), not something that happened.
+    if (c.req.method === 'GET') return
     const parts = c.req.path.split('/').filter(Boolean) // webhooks, integration, employee?, interactive? or command?
     if (parts[0] !== 'webhooks' || !parts[1]) return
     if (parts.length > 4 || (parts.length === 4 && parts[3] !== 'interactive' && parts[3] !== 'command')) return

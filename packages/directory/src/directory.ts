@@ -149,7 +149,13 @@ export interface DirectoryDeps {
 
 const MAX_SEARCH_WORDS = 8
 
-const normHandle = (h: Handle): Handle => ({ system: h.system.trim().toLowerCase(), id: h.id.trim() })
+const normHandle = (h: Handle): Handle => {
+  const system = h.system.trim().toLowerCase()
+  const id = h.id.trim()
+  // WhatsApp knows phone numbers as digits only; people write them in many ways.
+  const phone = system === 'whatsapp' ? id.replace(/[\s().+/-]/g, '') : ''
+  return { system, id: /^\d{6,15}$/.test(phone) ? phone : id }
+}
 const normEmail = (e: string) => e.trim().toLowerCase()
 const actorOpt = (o: WriteOpts | undefined) => (o?.actor ? { actor: o.actor } : {})
 

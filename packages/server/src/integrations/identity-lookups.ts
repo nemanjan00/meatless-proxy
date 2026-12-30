@@ -59,3 +59,6 @@ export const linearIdentity: IdentityLookup = { system: 'linear', lookup: viaRes
 
 /** Telegram users by their numeric id; names come from the updates themselves, or getChat for people who messaged the bot. */
 export const telegramIdentity: IdentityLookup = { system: 'telegram', lookup: viaResolveUser }
+
+/** WhatsApp people by their id for the business; names and numbers come from their own messages. */
+export const whatsappIdentity: IdentityLookup = { system: 'whatsapp', lookup: viaResolveUser }

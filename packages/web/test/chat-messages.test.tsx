@@ -154,6 +154,36 @@ describe('incoming Slack messages', () => {
       files: [{ name: 'cat.jpg', id: 'AgAD1' }],
     })
   })
+
+  it('reads WhatsApp messages: a reply, its file, someone without a name', () => {
+    const read = (body: string, type = 'message.direct') =>
+      chatMessageFromEvent(
+        event(
+          `[integration:whatsapp ${type} whatsapp:381600000001/0a1b; from a person; Tue 2026-09-29 12:07 UTC]\n${body}`,
+          type,
+          true,
+          'integration:whatsapp',
+        ),
+      )
+    expect(
+      read(
+        'WhatsApp DM (message wamid.IN2, reply to message wamid.OUT1 by you: "noon (whatsapp time): ok?") Ana Lima (whatsapp 381600000001): this one [document: menu.pdf, whatsapp file 55]',
+      ),
+    ).toMatchObject({
+      platform: 'whatsapp',
+      author: { name: 'Ana Lima', id: '381600000001' },
+      channel: { label: 'DM', dm: true },
+      threadKey: 'whatsapp:381600000001',
+      inThread: true,
+      ts: 'wamid.IN2',
+      text: 'this one',
+      files: [{ name: 'menu.pdf', id: '55' }],
+    })
+    expect(read('WhatsApp DM (message wamid.IN3) someone (whatsapp RS.100): hi')!.author).toEqual({ id: 'RS.100' })
+    expect(read('WhatsApp DM (message wamid.IN3) Ana (whatsapp RS.100) edited: hi', 'message.edited')).toMatchObject({
+      edited: true,
+    })
+  })
 })
 
 describe('outgoing messages from tool calls', () => {
@@ -251,6 +281,21 @@ describe('outgoing messages from tool calls', () => {
         ok({ chat_id: -100, message_id: 7, subject: 'telegram:-100/5' }),
       ),
     ).toMatchObject({ platform: 'telegram', format: 'markdown', ts: '7', threadKey: 'telegram:-100/5', channel: { dm: false } })
+  })
+
+  it('reads WhatsApp sends', () => {
+    expect(
+      chatMessageFromCall(
+        { name: 'mcp.whatsapp.reply', arguments: args({ chat_id: '381600000001', message_id: 'wamid.IN1', text: 'noon' }) },
+        ok({ chat_id: '381600000001', message_id: 'wamid.OUT1', subject: 'whatsapp:381600000001/0a1b' }),
+      ),
+    ).toMatchObject({
+      platform: 'whatsapp',
+      ts: 'wamid.OUT1',
+      inThread: true,
+      threadKey: 'whatsapp:381600000001',
+      channel: { dm: true },
+    })
   })
 })
 

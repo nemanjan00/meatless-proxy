@@ -993,7 +993,7 @@ The same module registers GitHub repository webhooks, over a hook provider per h
 
 ## Identity from integrations
 
-`src/integrations/identity.ts` links Slack, Telegram, GitLab, GitHub and Linear users to contacts
+`src/integrations/identity.ts` links Slack, Telegram, WhatsApp, GitLab, GitHub and Linear users to contacts
 (docs/spec.md#identity-from-integrations). Every webhook event goes through
 `identity.annotate(integration, lookup, event)` before it's ingested: the actor
 and the users mentioned in the text are resolved, `actorContactId` and
@@ -1081,6 +1081,9 @@ and the users mentioned in the text are resolved, `actorContactId` and
   `upload_file` (read with `readFileToShare`, the same paths and grants as Slack's, at most 50 MB, sent as a photo or
   a document), and `read_messages` (the employee's stored `integration:telegram` message events of a chat, or one
   forum topic, over `since_hours`, one entry per message with its latest text; bots have no history to fetch).
+- **WhatsApp** (`whatsappChat`, `src/integrations/whatsapp-tools.ts`, `setup/whatsapp.ts`): every chat is a DM. Its users
+  are strangers (`ExternalUser.stranger`): `identity.ts` links them by their number or id only, and
+  `outsiders.ts` keeps an unlinked one's message from the employee.
 - **Own copies:** an employee with its own `TELEGRAM_WEBHOOK_SECRET` gets its own copy of Telegram events, like
   Slack's signing secret (`OWN_COPY_SECRETS`).
 - **Config:** `TELEGRAM_API_URL` points every Telegram call at a self-hosted Bot API server; the bot token and

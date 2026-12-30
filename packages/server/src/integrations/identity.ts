@@ -143,9 +143,15 @@ export interface IdentityResolver {
    * The contact of an external user (docs/spec.md#identity-from-integrations): by handle; else the
    * system's directory is asked (`lookup`), and the user is linked by email, suggested for a person
    * with the same name, or created as a contact that can't sign in. Bots get no contact. Waits at most
-   * the timeout; after that the event goes on without it and the lookup finishes in the background.
+   * the timeout; after that the event goes on without it and the lookup finishes in the background. A `stranger`
+   * (`ExternalUser.stranger`) gets a contact only with `strangers`; else they are listed for an admin to link.
    */
-  resolve(integration: Integration, lookup: IdentityLookup | undefined, handle: Handle): Promise<ResolvedUser | undefined>
+  resolve(
+    integration: Integration,
+    lookup: IdentityLookup | undefined,
+    handle: Handle,
+    opts?: { strangers?: boolean },
+  ): Promise<ResolvedUser | undefined>
   /**
    * An event with its actor and the users it mentions resolved: the actor's contact (for
    * `actorContactId`), the text with names in, and `payload.author` set to the contact.
@@ -154,6 +160,7 @@ export interface IdentityResolver {
     integration: Integration,
     lookup: IdentityLookup | undefined,
     e: IntegrationEvent,
+    opts?: { strangers?: boolean },
   ): Promise<{ contactId?: string; text: string; payload: Json }>
   /** Forgets the cached outcome for a user (after an admin linked or ignored them). */
   forget(system: string, id: string): void
@@ -264,6 +271,7 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
     lookup: IdentityLookup | undefined,
     handle: Handle,
     key: string,
+    strangers = false,
   ): Promise<ResolvedUser | undefined> => {
     const system = handle.system
     try {
@@ -290,7 +298,7 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
       const info = {
         ...(name ? { name } : {}),
         ...(user.email ? { email: user.email.trim().toLowerCase() } : {}),
-        ...(user.outside ? { outside: user.outside } : {}),
+        ...(user.outside || user.stranger ? { outside: user.outside ?? ('external' as const) } : {}),
       }
 
       // 0. A contact with one of the user's other ids in the system (a Telegram username an admin typed in for a
@@ -306,6 +314,13 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
         await note(handle, { status: 'linked', contactId: byAlias.id, ...info })
         logger.info('contact matched by another id in the system: linked', { contactId: byAlias.id, system })
         return { contactId: byAlias.id, name: cleanName(byAlias.data.name) ?? name }
+      }
+      // Where anyone may write, a name proves nothing: whoever isn't known by an id is a stranger, listed for an admin
+      // to link. Not cached: they are looked at again as soon as an admin adds their number somewhere.
+      if (user.stranger && !strangers) {
+        const shown = [name, user.displayName].filter((x, i, all) => x && all.indexOf(x) === i).join(', ')
+        await note(handle, { status: 'unknown', ...info, ...(shown ? { name: shown } : {}) })
+        return name ? { name } : undefined
       }
       // 1. The same email: the same person.
       const byEmail = user.email ? await directory.contacts.byEmail(user.email) : null
@@ -326,7 +341,7 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
         made.data.source !== system &&
         !made.data.email &&
         user.email &&
-        !user.outside &&
+        !info.outside &&
         (made.data.access ?? NO_ACCESS) === NO_ACCESS
       ) {
         await addHandles(made, handles, system, user, !!lookup?.avatars, user.email.trim().toLowerCase())
@@ -351,7 +366,7 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
             status: 'active',
             access: NO_ACCESS,
             source: system,
-            ...(user.outside ? { outside: user.outside } : {}),
+            ...(info.outside ? { outside: info.outside } : {}),
             ...(lookup?.avatars ? avatarFields(system, user, clock.iso()) : {}),
           },
           { actor: SYSTEM_ACTOR(system) },
@@ -395,7 +410,7 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
     )
   }
 
-  const resolve: IdentityResolver['resolve'] = async (integration, lookup, handle) => {
+  const resolve: IdentityResolver['resolve'] = async (integration, lookup, handle, opts) => {
     if (!handle?.id?.trim() || !handle.system) return undefined
     const contact = await directory.contacts.byHandle(handle.system, handle.id)
     if (contact) {
@@ -410,7 +425,13 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
     }
     let work = inflight.get(key)
     if (!work) {
-      work = settle(integration, lookup, { system: handle.system.trim().toLowerCase(), id: handle.id.trim() }, key)
+      work = settle(
+        integration,
+        lookup,
+        { system: handle.system.trim().toLowerCase(), id: handle.id.trim() },
+        key,
+        opts?.strangers,
+      )
       inflight.set(key, work)
       track(work.finally(() => inflight.delete(key)))
     }
@@ -432,7 +453,7 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
 
   return {
     resolve,
-    async annotate(integration, lookup, e) {
+    async annotate(integration, lookup, e, opts) {
       const actor = e.actor?.id ? e.actor : undefined
       const mentioned =
         lookup?.mentions && e.text
@@ -442,7 +463,7 @@ export function createIdentityResolver(deps: IdentityResolverDeps, opts: Identit
               .slice(0, MAX_MENTIONS)
           : []
       const [who, ...others] = await Promise.all([
-        actor ? resolve(integration, lookup, actor) : Promise.resolve(undefined),
+        actor ? resolve(integration, lookup, actor, opts) : Promise.resolve(undefined),
         ...mentioned.map((id) => resolve(integration, lookup, { system: lookup!.system, id })),
       ])
       const names = new Map<string, string>()

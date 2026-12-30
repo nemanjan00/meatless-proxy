@@ -35,6 +35,7 @@
     "@mp/integration-linear": "0.0.0",
     "@mp/integration-slack": "0.0.0",
     "@mp/integration-telegram": "0.0.0",
+    "@mp/integration-whatsapp": "0.0.0",
     "@mp/mcp": "0.0.0",
     "@mp/mcp-sdk": "0.0.0",
     "@mp/memory": "0.0.0",

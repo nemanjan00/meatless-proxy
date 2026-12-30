@@ -98,6 +98,7 @@ const INITIAL: Record<string, Stage> = {
   [EMP.billing]: {
     slack: { app: 'done', tokens: 'done', events: 'done', channels: 'done', routing: 'done' },
     telegram: { bot: 'done', webhook: 'done', groups: 'todo', routing: 'done' },
+    whatsapp: { number: 'todo', webhook: 'todo', people: 'done', routing: 'todo' },
     gitlab: {
       instance: 'done',
       account: 'done',
@@ -121,6 +122,7 @@ const INITIAL: Record<string, Stage> = {
   [EMP.infra]: {
     slack: { app: 'done', tokens: 'done', events: 'todo', channels: 'todo', routing: 'todo' },
     telegram: { bot: 'todo', webhook: 'todo', groups: 'todo', routing: 'todo' },
+    whatsapp: { number: 'todo', webhook: 'todo', people: 'done', routing: 'todo' },
     gitlab: {
       instance: 'done',
       account: 'done',
@@ -146,6 +148,7 @@ const INITIAL: Record<string, Stage> = {
 const blank = (): Stage => ({
   slack: { app: 'todo', tokens: 'todo', events: 'todo', channels: 'todo', routing: 'todo' },
   telegram: { bot: 'todo', webhook: 'todo', groups: 'todo', routing: 'todo' },
+  whatsapp: { number: 'todo', webhook: 'todo', people: 'done', routing: 'todo' },
   gitlab: {
     instance: 'done',
     account: 'todo',
@@ -167,16 +170,24 @@ const blank = (): Stage => ({
   linear: { 'api-key': 'todo', webhook: 'todo', routing: 'todo' },
 })
 
-const TOKEN_OF: Record<string, string> = { slack: 'tokens', telegram: 'bot', gitlab: 'token', github: 'token', linear: 'api-key' }
+const TOKEN_OF: Record<string, string> = {
+  slack: 'tokens',
+  telegram: 'bot',
+  whatsapp: 'number',
+  gitlab: 'token',
+  github: 'token',
+  linear: 'api-key',
+}
 const LABEL: Record<string, string> = {
   slack: 'Slack',
   telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
   gitlab: 'GitLab',
   github: 'GitHub',
   linear: 'Linear',
 }
 /** The integrations in the order the employee page shows them. */
-const NAMES = ['slack', 'telegram', 'gitlab', 'github', 'linear']
+const NAMES = ['slack', 'telegram', 'whatsapp', 'gitlab', 'github', 'linear']
 const SECRETS: Record<string, { name: string; label: string; placeholder: string }[]> = {
   slack: [
     { name: 'SLACK_BOT_TOKEN', label: 'Bot User OAuth Token', placeholder: 'xoxb-…' },
@@ -185,6 +196,16 @@ const SECRETS: Record<string, { name: string; label: string; placeholder: string
   telegram: [
     { name: 'TELEGRAM_BOT_TOKEN', label: 'Bot token', placeholder: '123456789:AA…' },
     { name: 'TELEGRAM_WEBHOOK_SECRET', label: 'Webhook secret token (optional: “Register webhook” makes one)', placeholder: '' },
+  ],
+  whatsapp: [
+    { name: 'WHATSAPP_PHONE_NUMBER_ID', label: 'Phone number ID (not the number)', placeholder: '15 or so digits' },
+    { name: 'WHATSAPP_ACCESS_TOKEN', label: 'System user access token', placeholder: 'EAA…' },
+    { name: 'WHATSAPP_APP_SECRET', label: 'App secret', placeholder: '32 hex characters' },
+    {
+      name: 'WHATSAPP_BUSINESS_ACCOUNT_ID',
+      label: 'WhatsApp Business Account ID (for templates)',
+      placeholder: '15 or so digits',
+    },
   ],
   gitlab: [
     { name: 'GITLAB_TOKEN', label: 'Personal access token (api scope)', placeholder: 'glpat-…' },
@@ -430,6 +451,47 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
           'Telegram',
           'Telegram: mentions and DMs',
           'The recommended trigger sends its mentions and DMs to the router context.',
+        ),
+      ]
+    }
+    if (name === 'whatsapp') {
+      const url = hookUrl('whatsapp', id)
+      return [
+        st.number === 'done'
+          ? s('number', 'Connect its business number', 'done', 'Connected as Example Corp, +1 555 0100.', {
+              number: '+1 555 0100',
+              name: 'Example Corp',
+              templates: true,
+            })
+          : s(
+              'number',
+              'Connect its business number',
+              'todo',
+              'Paste the number’s ID, an access token and the app’s secret from Meta’s dashboard.',
+            ),
+        st.webhook === 'done'
+          ? s('webhook', 'Receive its messages', 'done', 'Connected; the last notification arrived 4 minutes ago.', {
+              url,
+              verifyToken: '5e1f0c0a9b',
+            })
+          : s('webhook', 'Receive its messages', 'todo', 'Meta doesn’t send this number’s messages here yet.', {
+              url,
+              ...(st.number === 'done' ? { verifyToken: '5e1f0c0a9b' } : {}),
+            }),
+        s(
+          'people',
+          'Decide who may write to it',
+          'done',
+          'Only people you link. Everyone else is ignored, whatever name they use.',
+          {
+            open: false,
+          },
+        ),
+        routing(
+          st.routing!,
+          'WhatsApp',
+          'WhatsApp: messages',
+          'The recommended trigger sends its messages to the router context.',
         ),
       ]
     }
@@ -682,6 +744,10 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
       if (open('webhook')) actions.push('register-webhook')
       if (open('routing')) actions.push('add-trigger')
     }
+    if (name === 'whatsapp' && tokenSet) {
+      if (open('webhook')) actions.push('register-webhook')
+      if (open('routing')) actions.push('add-trigger')
+    }
     if (name === 'gitlab' && tokenSet) {
       if (open('ssh-key')) actions.push('add-ssh-key')
       actions.push('add-projects')
@@ -823,6 +889,14 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         if (t) st.tokens = st.app = st.channels = 'done'
         return result(id, name, t ? `Connected as @${handleOf(employee(id))} in Example Corp.` : 'Signing secret saved.')
       }
+      if (name === 'whatsapp') {
+        const number = values.WHATSAPP_PHONE_NUMBER_ID
+        if (number !== undefined && !/^\d{5,25}$/.test(number))
+          return bad('The Phone number ID is digits only: the ID under the number in Meta’s dashboard, not the number.')
+        if (values.WHATSAPP_ACCESS_TOKEN?.includes('bad')) return bad('Meta rejected the access token. Nothing was saved.')
+        if (number) st.number = 'done'
+        return result(id, name, number ? 'Connected as Example Corp, +1 555 0100.' : 'Saved.')
+      }
       if (name === 'telegram') {
         const t = values.TELEGRAM_BOT_TOKEN
         if (t?.includes('bad')) return bad('Telegram rejected the bot token. It was not saved.')
@@ -926,6 +1000,10 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
           `Registered the webhook at ${hookUrl('telegram', id)} with a new secret token, saved for this employee.`,
         )
       }
+      if (name === 'whatsapp' && action === 'register-webhook') {
+        st.webhook = 'done'
+        return result(id, name, `Meta now sends this number’s messages to ${hookUrl('whatsapp', id)}.`)
+      }
       if (name === 'linear' && action === 'create-webhook') {
         st.webhook = 'done'
         return result(id, name, 'Registered the webhook; its signing secret is saved.')
@@ -967,6 +1045,7 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
       const TOKEN: Record<string, string> = {
         slack: 'SLACK_BOT_TOKEN',
         telegram: 'TELEGRAM_BOT_TOKEN',
+        whatsapp: 'WHATSAPP_PHONE_NUMBER_ID',
         gitlab: 'GITLAB_TOKEN',
         github: 'GITHUB_TOKEN',
         linear: 'LINEAR_API_KEY',
@@ -974,6 +1053,7 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
       const HOOK: Record<string, string> = {
         slack: 'SLACK_SIGNING_SECRET',
         telegram: 'TELEGRAM_WEBHOOK_SECRET',
+        whatsapp: 'WHATSAPP_APP_SECRET',
         gitlab: 'GITLAB_WEBHOOK_SECRET',
         github: 'GITHUB_WEBHOOK_SECRET',
         linear: 'LINEAR_WEBHOOK_SECRET',
@@ -1017,7 +1097,7 @@ export function createMockSetupApi(h: MockSetupHelpers): SetupApi {
         }
       })
       return h.delay({
-        enabled: ['slack', 'linear', 'gitlab', 'github', 'telegram'],
+        enabled: ['slack', 'linear', 'gitlab', 'github', 'telegram', 'whatsapp'],
         gitlabHooks: { enabled: true, provisioningToken: true, lastRunAt: h.iso() },
         githubHooks: { enabled: true, provisioningToken: false, lastRunAt: h.iso() },
         employees,

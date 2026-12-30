@@ -240,6 +240,7 @@ export const ROUTER_MCP_TOOLS: readonly string[] = [
   'mcp.slack.lookup_user',
   'mcp.slack.open_dm',
   'mcp.telegram.reply',
+  'mcp.whatsapp.reply',
   'mcp.gitlab.get_merge_request',
   'mcp.gitlab.get_issue',
   'mcp.github.get_pull_request',
@@ -248,4 +249,4 @@ export const ROUTER_MCP_TOOLS: readonly string[] = [
 ]
 
 /** The version of the router toolset's shape: router contexts with an older one get it again at start. */
-export const ROUTER_TOOLSET_VERSION = 4
+export const ROUTER_TOOLSET_VERSION = 5

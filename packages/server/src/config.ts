@@ -540,7 +540,7 @@ export const configSchema = z.object({
   ),
   /** First-party integrations to enable (src/integrations): comma-separated, or `none`. Default all. */
   INTEGRATIONS: optStr.transform((v) => {
-    if (v === undefined) return ['slack', 'linear', 'gitlab', 'github', 'telegram']
+    if (v === undefined) return ['slack', 'linear', 'gitlab', 'github', 'telegram', 'whatsapp']
     if (v === 'none') return []
     return v
       .split(',')

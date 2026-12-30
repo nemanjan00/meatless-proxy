@@ -80,6 +80,12 @@ export interface ExternalUser {
    */
   outside?: 'guest' | 'external'
   /**
+   * The system says nothing about who this is: anyone may write there (WhatsApp). They are the contact that has one of
+   * their ids; otherwise a stranger, whatever name they gave: no contact is made or matched by name, unless the
+   * employee takes messages from outsiders.
+   */
+  stranger?: boolean
+  /**
    * Their profile picture: a public https URL of an image the user chose themselves (Slack's
    * `image_192`), never the system's generated placeholder. Absent when they have none.
    */

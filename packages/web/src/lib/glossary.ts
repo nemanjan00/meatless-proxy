@@ -83,6 +83,7 @@ const SYSTEMS: Record<string, string> = {
   github: 'GitHub',
   linear: 'Linear',
   telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
   zendesk: 'Zendesk',
   stripe: 'Stripe',
   jira: 'Jira',

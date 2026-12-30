@@ -69,6 +69,27 @@ describe('employee page', () => {
     await waitFor(() => expect(panelStep('routing').dataset.status).toBe('done'))
   })
 
+  it('walks through WhatsApp: the number checked, its address and verify token to copy, who may write', async () => {
+    const user = userEvent.setup()
+    renderAt(`/employees/${EMP.support}?setup=whatsapp`)
+    const panel = await screen.findByTestId('setup-panel')
+    expect(within(panel).getByText('WhatsApp for Support Bot')).toBeInTheDocument()
+    const number = within(panelStep('number')).getByLabelText(/Phone number ID/)
+    await user.type(number, '+1 555 0100')
+    await user.click(within(panelStep('number')).getByRole('button', { name: 'Save and check' }))
+    expect(await within(panelStep('number')).findByRole('alert')).toHaveTextContent('digits only')
+    await user.clear(number)
+    await user.type(number, '100000000000001')
+    await user.click(within(panelStep('number')).getByRole('button', { name: 'Save and check' }))
+    await waitFor(() => expect(panelStep('number').dataset.status).toBe('done'))
+    expect(within(panelStep('webhook')).getByText(/\/webhooks\/whatsapp\//)).toBeInTheDocument()
+    expect(within(panelStep('webhook')).getByText('Verify token')).toBeInTheDocument()
+    await user.click(within(panelStep('people')).getByRole('button', { expanded: false }))
+    expect(within(panelStep('people')).getByText(/A name proves nothing/)).toBeInTheDocument()
+    await user.click(within(panelStep('webhook')).getByRole('button', { name: 'Connect this number' }))
+    await waitFor(() => expect(panelStep('webhook').dataset.status).toBe('done'))
+  })
+
   it('walks through GitLab: checked steps, the SSH key added for you', async () => {
     const user = userEvent.setup()
     renderAt(`/employees/${EMP.billing}`)
