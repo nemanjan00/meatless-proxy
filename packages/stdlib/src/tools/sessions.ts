@@ -83,8 +83,13 @@ const entryChars = (e: Entry): number => JSON.stringify(e.content).length
 /** `9.2k`, `850`: an estimated token count for a person or a model to read. */
 const kTok = (n: number): string => (n < 1000 ? String(Math.round(n)) : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`)
 
-/** Entries per word an any-word search looks through, to rank by how many words they have. */
-const CLOSEST_SCAN = 200
+/**
+ * How far back a search that ranks by how many words an entry has looks, in entries (less when it reads tool results
+ * too: they are most of the text), and how many it ranks closely.
+ */
+const CLOSEST_SCAN = 20_000
+const CLOSEST_SCAN_RESULTS = 10_000
+const CLOSEST_CANDIDATES = 200
 
 /** Characters a search hit's ready read starts before the match, and reads. */
 const READ_BEFORE = 300
@@ -784,14 +789,14 @@ export function registerSessionTools(kit: Kit): void {
       // No entry has every word: rank entries by how many of the words they have, so a question asked in other
       // words than the text still finds it (with what matched, so the model can judge).
       let closest: Map<string, number> | undefined
+      const scan = !a.kinds || (a.kinds as string[]).includes('tool_result') ? CLOSEST_SCAN_RESULTS : CLOSEST_SCAN
       const terms = searchTerms(text)
       if (!hits.total && terms.length >= 2) {
-        // Candidates: entries with any of the words, each once (copies made by collapses share their content).
+        // Candidates: the entries with the most of the words, each once (copies made by collapses share their content).
         const byContent = new Map<string, (typeof hits.items)[number]>()
-        for (const term of terms) {
-          const r = await sessions.search({ ...query, text: term, allWords: false, ...scope, limit: CLOSEST_SCAN })
-          for (const h of r.items) if (!byContent.has(h.entry.hash)) byContent.set(h.entry.hash, h)
-        }
+        const { text: _text, allWords: _all, ...by } = query
+        for (const h of await sessions.closest({ ...by, ...scope, words: terms, scan, limit: CLOSEST_CANDIDATES }))
+          if (!byContent.has(h.entry.hash)) byContent.set(h.entry.hash, h)
         // Ranked by their best passage: the most different words close together, where the thing described is.
         const ranked = [...byContent.values()]
           .map((hit) => ({ hit, n: bestPassage(entryText(hit.entry), terms).count }))
@@ -816,7 +821,7 @@ export function registerSessionTools(kit: Kit): void {
         totalEntries: hits.total,
         ...(closest
           ? {
-              closest: `No entry has every word, so these have the most of them (${terms.join(', ')}): check that one is what you are looking for.`,
+              closest: `No entry has every word, so these have the most of them (${terms.join(', ')}), of the newest ${scan.toLocaleString('en-US')} entries: check that one is what you are looking for.`,
             }
           : {}),
         ...(inThis

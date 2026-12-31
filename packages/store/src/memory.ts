@@ -7,6 +7,7 @@ import {
   type Actor,
   type AppendEntry,
   type Entry,
+  type EntrySearch,
   type Link,
   type LinkQuery,
   type RecordChanged,
@@ -55,6 +56,22 @@ function copyState(s: State): State {
     blobs: new Map(s.blobs),
     children: new Map([...s.children].map(([k, v]) => [k, [...v]])),
   }
+}
+
+/** Whether an entry passes a search's kinds and meta filters. */
+function entryFits(
+  e: { kind: string; meta: Record<string, Json> },
+  q: Pick<EntrySearch, 'kinds' | 'meta' | 'excludeMeta'>,
+): boolean {
+  const equals = (k: string, v: Json | Json[]) =>
+    Array.isArray(v)
+      ? v.some((x) => JSON.stringify(x) === JSON.stringify(e.meta[k]))
+      : JSON.stringify(v) === JSON.stringify(e.meta[k])
+  return (
+    (!q.kinds || (q.kinds as string[]).includes(e.kind)) &&
+    Object.entries(q.meta ?? {}).every(([k, v]) => equals(k, v)) &&
+    !Object.entries(q.excludeMeta ?? {}).some(([k, v]) => equals(k, v))
+  )
 }
 
 /**
@@ -389,15 +406,8 @@ export function memoryStore(opts: StoreOptions = {}): Store {
         async search(q) {
           const s = getState()
           const words = searchWords(q.text, q.allWords)
-          const equals = (meta: Record<string, Json>, k: string, v: Json | Json[]) =>
-            Array.isArray(v)
-              ? v.some((x) => JSON.stringify(x) === JSON.stringify(meta[k]))
-              : JSON.stringify(v) === JSON.stringify(meta[k])
-          const metaOk = (meta: Record<string, Json>) =>
-            Object.entries(q.meta ?? {}).every(([k, v]) => equals(meta, k, v)) &&
-            !Object.entries(q.excludeMeta ?? {}).some(([k, v]) => equals(meta, k, v))
           const all = [...s.entries.values()]
-            .filter((e) => (!q.kinds || q.kinds.includes(e.kind)) && metaOk(e.meta))
+            .filter((e) => entryFits(e, q))
             .filter((e) => {
               const text = JSON.stringify(s.blobs.get(e.hash)).toLowerCase()
               return words.every((w) => text.includes(w))
@@ -406,6 +416,23 @@ export function memoryStore(opts: StoreOptions = {}): Store {
           const offset = q.offset ?? 0
           const page = all.slice(offset, q.limit === undefined ? undefined : offset + q.limit)
           return { items: page.map((e) => ({ ...clone(e), content: clone(s.blobs.get(e.hash)) }) as any), total: all.length }
+        },
+
+        async closest(q) {
+          const s = getState()
+          const words = [...new Set(q.words.map((w) => w.toLowerCase()))]
+          return [...s.entries.values()]
+            .filter((e) => entryFits(e, q))
+            .sort((a, b) => (a.id < b.id ? 1 : -1))
+            .slice(0, q.scan)
+            .map((e) => {
+              const text = JSON.stringify(s.blobs.get(e.hash)).toLowerCase()
+              return { e, n: words.filter((w) => text.includes(w)).length }
+            })
+            .filter((x) => x.n >= 2)
+            .sort((a, b) => b.n - a.n)
+            .slice(0, q.limit)
+            .map(({ e }) => ({ ...clone(e), content: clone(s.blobs.get(e.hash)) }) as any)
         },
 
         async blob(hash) {

@@ -21,6 +21,7 @@ import {
   type AppendEntry,
   type Entry,
   type EntryAppended,
+  type EntrySearch,
   type Link,
   type LinkChanged,
   type LinkQuery,
@@ -87,6 +88,21 @@ const PG_UNAVAILABLE = new Set([
   '08003',
   '08006',
 ])
+
+/** A search's kinds and meta filters, as conditions on `e`. */
+function entryFilters(q: Pick<EntrySearch, 'kinds' | 'meta' | 'excludeMeta'>, p: Params): string[] {
+  const metaEquals = (k: string, v: Json | Json[]) =>
+    Array.isArray(v)
+      ? `coalesce(e.meta -> ${p.add(k)} = any(${p.add(v.map((x) => jsonText(x)))}::jsonb[]), false)`
+      : v === null || typeof v !== 'object'
+        ? `e.meta @> ${p.json({ [k]: v })}`
+        : `coalesce(e.meta -> ${p.add(k)} = ${p.json(v)}, false)`
+  return [
+    ...(q.kinds ? [`e.kind = any(${p.add(q.kinds)}::text[])`] : []),
+    ...Object.entries(q.meta ?? {}).map(([k, v]) => metaEquals(k, v)),
+    ...Object.entries(q.excludeMeta ?? {}).map(([k, v]) => `not ${metaEquals(k, v)}`),
+  ]
+}
 
 /** Maps driver errors to the typed errors of `@mp/core`. */
 export function mapPgError(e: unknown): unknown {
@@ -731,15 +747,7 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
           x.read(async (db) => {
             const p = new Params()
             const parts = searchWords(q.text ?? '', q.allWords).map((w) => `b.content::text ilike ${p.add(likePattern(w))}`)
-            if (q.kinds) parts.push(`e.kind = any(${p.add(q.kinds)}::text[])`)
-            const metaEquals = (k: string, v: Json | Json[]) =>
-              Array.isArray(v)
-                ? `coalesce(e.meta -> ${p.add(k)} = any(${p.add(v.map((x) => jsonText(x)))}::jsonb[]), false)`
-                : v === null || typeof v !== 'object'
-                  ? `e.meta @> ${p.json({ [k]: v })}`
-                  : `coalesce(e.meta -> ${p.add(k)} = ${p.json(v)}, false)`
-            for (const [k, v] of Object.entries(q.meta ?? {})) parts.push(metaEquals(k, v))
-            for (const [k, v] of Object.entries(q.excludeMeta ?? {})) parts.push(`not ${metaEquals(k, v)}`)
+            parts.push(...entryFilters(q, p))
             const where = parts.join(' and ')
             const cp = p.values.length
             const page = pageSql(q, p)
@@ -747,11 +755,39 @@ export async function postgresStore(opts: PostgresStoreOptions = {}): Promise<Po
               `${selectEntries} where ${where} order by e.id collate "C" desc${page}`,
               p.values,
             )
+            const seen = (q.offset ?? 0) + rows.rows.length
+            // A page that isn't full is the last one: nothing left to count, which would read every match again.
+            if ((q.limit === undefined || rows.rows.length < q.limit) && (rows.rows.length > 0 || !q.offset))
+              return { items: rows.rows.map(toEntry) as any, total: seen }
             const total = await db.query<{ n: string }>(
               `select count(*) as n from ${T.entries} e join ${T.blobs} b on b.hash = e.hash where ${where}`,
               p.values.slice(0, cp),
             )
             return { items: rows.rows.map(toEntry) as any, total: Number(total.rows[0]!.n) }
+          }),
+
+        closest: (q) =>
+          x.read(async (db) => {
+            const words = [...new Set(q.words.map((w) => w.toLowerCase()))]
+            if (words.length < 2) return []
+            const p = new Params()
+            const score = words.map((w) => `(t.text ilike ${p.add(likePattern(w))})::int`).join(' + ')
+            const where = entryFilters(q, p)
+            // `offset 0` keeps the text made once per entry: turning jsonb into text is most of the work.
+            const rows = await db.query<EntryRow>(
+              `select e.id, e.parent, e.kind, e.hash, e.meta, e.created_at, b.content
+               from (
+                 select e.* from ${T.entries} e ${where.length ? `where ${where.join(' and ')}` : ''}
+                 order by e.id collate "C" desc limit ${p.add(q.scan)}
+               ) e
+               join ${T.blobs} b on b.hash = e.hash
+               cross join lateral (select b.content::text as text offset 0) t
+               cross join lateral (select ${score} as n) s
+               where s.n >= 2
+               order by s.n desc, e.id collate "C" desc limit ${p.add(q.limit)}`,
+              p.values,
+            )
+            return rows.rows.map(toEntry) as any
           }),
 
         blob: (hash) =>

@@ -29,6 +29,7 @@ import {
   type RunState,
   type RunStateChanged,
   type SearchHit,
+  type SearchQuery,
   type Session,
   type SessionData,
   type SessionHeadChanged,
@@ -482,6 +483,32 @@ export function createSessions(opts: SessionsOptions): Sessions {
 
   // ─── The service ─────────────────────────────────────────────────────────
 
+  /** A search's filters as the store takes them; null when no session can match. */
+  const searchFilters = (q: Pick<SearchQuery, 'employeeId' | 'sessionIds' | 'excludeSessionIds' | 'kinds'>) => {
+    if (q.sessionIds && !q.sessionIds.length) return null
+    return {
+      ...(q.kinds ? { kinds: q.kinds } : {}),
+      meta: {
+        ...(q.employeeId ? { employeeId: q.employeeId } : {}),
+        ...(q.sessionIds ? { sessionId: q.sessionIds } : {}),
+      } as Record<string, Json | Json[]>,
+      ...(q.excludeSessionIds?.length ? { excludeMeta: { sessionId: q.excludeSessionIds } } : {}),
+    }
+  }
+
+  /** Entries as search hits: with their sessions, and a snippet around what matched. */
+  const hitsOf = async (entries: Entry[], text: string, allWords?: boolean): Promise<SearchHit[]> => {
+    const cache = new Map<string, Promise<Session | null>>()
+    const items: SearchHit[] = []
+    for (const entry of entries) {
+      const sessionId = typeof entry.meta.sessionId === 'string' ? entry.meta.sessionId : ''
+      if (sessionId && !cache.has(sessionId)) cache.set(sessionId, svc.get(sessionId))
+      const session = sessionId ? await cache.get(sessionId)! : null
+      items.push({ entry, sessionId, session, snippet: searchSnippet(searchableText(entry.content), text, allWords) })
+    }
+    return items
+  }
+
   const svc: Sessions = {
     create: (input: CreateSessionInput) =>
       atomic((t) =>
@@ -595,30 +622,26 @@ export function createSessions(opts: SessionsOptions): Sessions {
 
     async search(q) {
       if (!q.text?.trim()) throw new ValidationError('search text is required')
-      const meta: Record<string, Json | Json[]> = {}
-      if (q.employeeId) meta.employeeId = q.employeeId
-      if (q.sessionIds) {
-        if (!q.sessionIds.length) return { items: [], total: 0 }
-        meta.sessionId = q.sessionIds
-      }
+      const where = searchFilters(q)
+      if (!where) return { items: [], total: 0 }
       const res = await store.entries.search({
         text: q.text,
         ...(q.allWords ? { allWords: true } : {}),
-        ...(q.kinds ? { kinds: q.kinds } : {}),
-        meta,
-        ...(q.excludeSessionIds?.length ? { excludeMeta: { sessionId: q.excludeSessionIds } } : {}),
+        ...where,
         ...(q.limit !== undefined ? { limit: q.limit } : {}),
         ...(q.offset !== undefined ? { offset: q.offset } : {}),
       })
-      const cache = new Map<string, Promise<Session | null>>()
-      const items: SearchHit[] = []
-      for (const entry of res.items) {
-        const sessionId = typeof entry.meta.sessionId === 'string' ? entry.meta.sessionId : ''
-        if (sessionId && !cache.has(sessionId)) cache.set(sessionId, svc.get(sessionId))
-        const session = sessionId ? await cache.get(sessionId)! : null
-        items.push({ entry, sessionId, session, snippet: searchSnippet(searchableText(entry.content), q.text, q.allWords) })
-      }
-      return { items, total: res.total }
+      return { items: await hitsOf(res.items, q.text, q.allWords), total: res.total }
+    },
+
+    async closest(q) {
+      const where = searchFilters(q)
+      if (!where) return []
+      return hitsOf(
+        await store.entries.closest({ words: q.words, ...where, scan: q.scan, limit: q.limit }),
+        q.words.join(' '),
+        true,
+      )
     },
 
     searchSessions: (text, o = {}) =>

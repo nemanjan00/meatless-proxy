@@ -503,6 +503,9 @@ export function storeContract(name: string, make: (ctx: ContractContext) => Prom
         expect(page.items).toHaveLength(1)
         expect(page.total).toBe(3)
         expect((await store.entries.search({ text: 'nothing matches this' })).total).toBe(0)
+        // The total is every match, whatever the page.
+        for (const page of [{ limit: 1 }, { limit: 50 }, { limit: 1, offset: 50 }])
+          expect((await store.entries.search({ text: 'billing', ...page })).total).toBe(all.total)
         // Every word, in any order, instead of one phrase.
         expect((await store.entries.search({ text: 'service deploy' })).total).toBe(0)
         expect((await store.entries.search({ text: 'service  DEPLOY', allWords: true })).items.map((e) => e.id)).toEqual([a.id])
@@ -537,6 +540,28 @@ export function storeContract(name: string, make: (ctx: ContractContext) => Prom
       it('refuses a missing parent', async () => {
         await expect(store.entries.append({ parent: 'ent_nope', kind: 'user', content: 'x' })).rejects.toBeInstanceOf(
           NotFoundError,
+        )
+      })
+
+      it('finds the entries with the most of some words, newest first among equals, within the newest it scans', async () => {
+        const add = (text: string, sessionId: string, kind: 'user' | 'assistant' = 'assistant') =>
+          store.entries.append({ parent: null, kind, content: { text }, meta: { sessionId } })
+        const three = await add('Lunch at the noodle bar, 100% closed on Mondays', 'ses_a')
+        const old = await add('the noodle bar was open', 'ses_a')
+        await add('only noodles here', 'ses_a')
+        const recent = await add('NOODLE BAR again', 'ses_b')
+        const asked = await add('is the noodle bar closed?', 'ses_b', 'user')
+        const find = async (more: object = {}) =>
+          (await store.entries.closest({ words: ['noodle', 'BAR', '100%', 'mondays'], scan: 100, limit: 10, ...more })).map(
+            (e) => e.id,
+          )
+        expect(await find()).toEqual([three.id, asked.id, recent.id, old.id])
+        expect(await find({ kinds: ['assistant'], excludeMeta: { sessionId: ['ses_b'] } })).toEqual([three.id, old.id])
+        expect(await find({ meta: { sessionId: 'ses_b' }, limit: 1 })).toEqual([asked.id])
+        expect(await find({ scan: 2 })).toEqual([asked.id, recent.id])
+        expect(await find({ words: ['noodle', 'Noodle'] })).toEqual([])
+        expect((await store.entries.closest({ words: ['noodle', 'mondays'], scan: 100, limit: 1 }))[0]!.content).toEqual(
+          three.content,
         )
       })
 

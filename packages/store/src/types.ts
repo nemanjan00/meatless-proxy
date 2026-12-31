@@ -235,6 +235,12 @@ export interface EntryStore {
    */
   search<C = Json>(q: EntrySearch): Promise<{ items: Entry<C>[]; total: number }>
   /**
+   * The entries with the most of `words` in their JSON content (case-insensitive substrings; at least two of them),
+   * most first, then newest. Reads the newest `scan` entries the filters leave, once for all the words: a search per
+   * word reads the history again for each.
+   */
+  closest<C = Json>(q: EntryClosest): Promise<Entry<C>[]>
+  /**
    * Replaces an entry's content (its id, parent, kind and meta stay; its hash follows the new content), and
    * drops the old content when no other entry has it. The one exception to "never modified": only for taking
    * out what must never have been stored (a secret someone pasted). `NotFoundError` for a missing entry.
@@ -256,6 +262,13 @@ export interface EntrySearch {
   excludeMeta?: Record<string, Json | Json[]>
   limit?: number
   offset?: number
+}
+
+export interface EntryClosest extends Pick<EntrySearch, 'kinds' | 'meta' | 'excludeMeta'> {
+  words: string[]
+  /** How many entries to look through, newest first. */
+  scan: number
+  limit: number
 }
 
 export interface Store {

@@ -372,6 +372,14 @@ export interface WaitResult {
   done: boolean
 }
 
+/** For `closest`: the words, and how far back and how many. */
+export interface ClosestQuery extends Omit<SearchQuery, 'text' | 'allWords' | 'offset'> {
+  words: string[]
+  /** How many entries to look through, newest first. */
+  scan: number
+  limit: number
+}
+
 export interface SearchQuery {
   text: string
   /** Match every word of `text`, in any order, instead of `text` as one phrase. */
@@ -476,6 +484,8 @@ export interface Sessions {
    * searched by `searchSessions`.
    */
   search(q: SearchQuery): Promise<{ items: SearchHit[]; total: number }>
+  /** The entries with the most of `words` (at least two), most first, among the newest `scan` that fit. */
+  closest(q: ClosestQuery): Promise<SearchHit[]>
   /** Sessions whose title, document or other data contain `text` (same as `query({ text })`). */
   searchSessions(
     text: string,

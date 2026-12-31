@@ -63,7 +63,10 @@ async function setup(env: Record<string, string> = {}) {
   const review = async () => {
     await new Promise((r) => setTimeout(r, 2))
     const admin = await t.admin()
-    return (await hk.execute((await hk.runNow(bo.id, 'review', admin.contactId)).run.id))!
+    const done = (await hk.execute((await hk.runNow(bo.id, 'review', admin.contactId)).run.id))!
+    // What comes next is in the next period, also when it is written at once.
+    await new Promise((r) => setTimeout(r, 2))
+    return done
   }
   const calls = () => t.model.calls.filter((c) => isLearning(c as unknown as ModelRequest)) as unknown as ModelRequest[]
   const drafts = async () => (await s.records.query<ProposalData>(PROPOSAL_KIND, { where: { type: SKILL_LEARN } })).items
@@ -225,6 +228,7 @@ describe('learning from work', () => {
     const done = await review()
     await s.records.update('housekeeping_run', done.id, { state: 'queued', proposalIds: [] })
     const resumed = (await hk.execute(done.id))!
+    await new Promise((r) => setTimeout(r, 2))
     expect(resumed.data.proposalIds).toEqual(done.data.proposalIds)
     expect(calls()).toHaveLength(1)
 
